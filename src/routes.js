@@ -130,7 +130,7 @@ export function createRoomRoute(hub, store) {
             return
           }
           if (route === '/room/remove') {
-            write(res, 200, { ok: true, removed: store.removeRoom(body.room) })
+            write(res, 200, { ok: true, removed: hub.removeRoom(body.room) })
             return
           }
           if (route === '/member') {
@@ -151,6 +151,7 @@ export function createRoomRoute(hub, store) {
               permission: body.permission,
               command: body.command,
               home: body.home,
+              transport: body.transport,
               timeoutMs: body.timeoutMs,
               env: body.env,
             })
@@ -158,7 +159,7 @@ export function createRoomRoute(hub, store) {
             return
           }
           if (route === '/member/remove') {
-            write(res, 200, { ok: true, removed: store.removeMember(body.room, body.member) })
+            write(res, 200, { ok: true, removed: hub.removeMember(body.room, body.member) })
             return
           }
           if (route === '/say') {

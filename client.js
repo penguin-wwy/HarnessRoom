@@ -38,6 +38,10 @@ window.__ModuleLoader__.load({
       'members.fieldRole': '角色',
       'members.fieldCwd': '工作目录',
       'members.fieldModel': '模型',
+      'members.fieldTransport': '连接方式',
+      'transport.cli': 'CLI（每轮一次）',
+      'transport.acp': 'ACP（长连接）',
+      'transport.appserver': 'App server（持久线程）',
       'composer.placeholder': '发消息；@成员 让它回复，例如 @codex 看下这个测试',
       'composer.send': '发送',
       'composer.sending': '发送中…',
@@ -90,6 +94,10 @@ window.__ModuleLoader__.load({
       'members.fieldRole': 'Role',
       'members.fieldCwd': 'Working directory',
       'members.fieldModel': 'Model',
+      'members.fieldTransport': 'Transport',
+      'transport.cli': 'CLI (per turn)',
+      'transport.acp': 'ACP (long-lived)',
+      'transport.appserver': 'App server (persistent thread)',
       'composer.placeholder': 'Message the room; @member wakes it, such as @codex check this test',
       'composer.send': 'Send',
       'composer.sending': 'Sending…',
@@ -192,11 +200,19 @@ window.__ModuleLoader__.load({
       mcode: 'kind.mcode',
     }
 
+    /** Transport choices offered for each backend kind. */
+    const TRANSPORTS = {
+      codex: [['cli', 'transport.cli'], ['app-server', 'transport.appserver']],
+      kimi: [['cli', 'transport.cli'], ['acp', 'transport.acp']],
+      mcode: [['cli', 'transport.cli'], ['acp', 'transport.acp']],
+    }
+
     const EMPTY_FORM = {
       name: '',
       handle: '',
       role: '',
       kind: 'dsh',
+      transport: 'cli',
       cwd: '',
       model: '',
       preset: '',
@@ -285,9 +301,11 @@ window.__ModuleLoader__.load({
       const addMember = async () => {
         if (room === null || form.name.trim() === '') return
         try {
+          const payload = { room: room.id, ...form, name: form.name.trim() }
+          if (form.kind === 'dsh') delete payload.transport
           await api('/member', {
             method: 'POST',
-            body: JSON.stringify({ room: room.id, ...form, name: form.name.trim() }),
+            body: JSON.stringify(payload),
           })
           setForm(EMPTY_FORM)
           setAdding(false)
@@ -334,7 +352,11 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const renderMember = (member) => h('span', { className: 'sqr-chip', key: member.id, title: `${t('members.title')}: ${member.name}` },
+      const renderMember = (member) => h('span', {
+        className: 'sqr-chip',
+        key: member.id,
+        title: `${member.name} · ${member.adapter?.kind ?? 'dsh'}${member.adapter?.transport === undefined ? '' : ` · ${member.adapter.transport}`}`,
+      },
         h('button', {
           type: 'button',
           className: 'sqr-chip-name',
@@ -444,12 +466,23 @@ window.__ModuleLoader__.load({
                     h(Field, { label: t('members.fieldKind') }, h('select', {
                       className: 'sqr-input',
                       value: form.kind,
-                      onChange: (event) => setForm({ ...form, kind: event.target.value }),
+                      onChange: (event) => {
+                        const kind = event.target.value
+                        const options = TRANSPORTS[kind] ?? []
+                        setForm({ ...form, kind, transport: options[0]?.[0] ?? 'cli' })
+                      },
                     },
-                    h('option', { value: 'dsh' }, KIND_LABEL.dsh),
-                    h('option', { value: 'codex' }, KIND_LABEL.codex),
-                    h('option', { value: 'kimi' }, KIND_LABEL.kimi),
-                    h('option', { value: 'mcode' }, KIND_LABEL.mcode),
+                    h('option', { value: 'dsh' }, t(KIND_LABEL.dsh)),
+                    h('option', { value: 'codex' }, t(KIND_LABEL.codex)),
+                    h('option', { value: 'kimi' }, t(KIND_LABEL.kimi)),
+                    h('option', { value: 'mcode' }, t(KIND_LABEL.mcode)),
+                    )),
+                    (TRANSPORTS[form.kind] ?? []).length === 0 ? null : h(Field, { label: t('members.fieldTransport') }, h('select', {
+                      className: 'sqr-input',
+                      value: form.transport,
+                      onChange: (event) => setForm({ ...form, transport: event.target.value }),
+                    },
+                    ...(TRANSPORTS[form.kind] ?? []).map(([value, key]) => h('option', { key: value, value }, t(key))),
                     )),
                     h(Field, { label: t('members.fieldHandle') }, h('input', {
                       className: 'sqr-input',

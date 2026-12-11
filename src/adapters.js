@@ -1,6 +1,6 @@
 /**
- * Member backends: one DSH agent session, or one CLI process per turn for
- * Codex, Kimi Code and MiniMax Code (mcode). Each adapter turns the bounded
+ * Member backends: one DSH agent session, one CLI process per turn, or a
+ * long-lived ACP / Codex app-server process. Each adapter turns the bounded
  * room context into one prompt, runs the backend, and returns the reply text
  * plus the backend session id that makes the next turn a continuation.
  * @module dsh-harness-room/adapters
@@ -10,6 +10,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { AcpSession } from './acp-session.js'
+import { CodexSession } from './codex-session.js'
+import { memberEnvironment } from './member-env.js'
 
 /** Prompt characters one member may receive. */
 const PROMPT_CHARS = 20000
@@ -143,6 +146,10 @@ export function createAdapters({ ctx, logger }) {
   const pendingTurns = new Map()
   /** Running child processes, for unload cleanup. */
   const children = new Set()
+  /** Long-lived ACP sessions by member id. */
+  const acpSessions = new Map()
+  /** Long-lived Codex app-server sessions by member id. */
+  const codexSessions = new Map()
 
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     const pending = pendingTurns.get(agent.session.id)
@@ -260,21 +267,6 @@ export function createAdapters({ ctx, logger }) {
   }
 
   /**
-   * Environment for one CLI member, including its optional isolated home.
-   * @param {object} member - the room member.
-   * @returns {object} the process environment.
-   */
-  function memberEnv(member) {
-    const env = { ...process.env, ...(member.adapter.env ?? {}) }
-    const home = member.adapter.home
-    if (home === undefined) return env
-    if (member.adapter.kind === 'kimi') env.KIMI_CODE_HOME = home
-    else if (member.adapter.kind === 'mcode') env.MINIMAX_DATA_DIR = home
-    else if (member.adapter.kind === 'codex') env.CODEX_HOME = home
-    return env
-  }
-
-  /**
    * Run one Codex turn through `codex exec` / `codex exec resume`.
    * @param {object} member - the room member.
    * @param {string} prompt - the turn prompt.
@@ -297,7 +289,7 @@ export function createAdapters({ ctx, logger }) {
         command: member.adapter.command ?? 'codex',
         args,
         cwd: member.adapter.cwd,
-        env: memberEnv(member),
+        env: memberEnvironment(member),
         stdin: prompt,
         timeoutMs: member.adapter.timeoutMs,
       }, children)
@@ -338,7 +330,7 @@ export function createAdapters({ ctx, logger }) {
       command: member.adapter.command ?? 'kimi',
       args,
       cwd: member.adapter.cwd,
-      env: memberEnv(member),
+      env: memberEnvironment(member),
       timeoutMs: member.adapter.timeoutMs,
     }, children)
     const events = jsonLines(result.stdout)
@@ -370,7 +362,7 @@ export function createAdapters({ ctx, logger }) {
       command: member.adapter.command ?? 'mcode',
       args,
       cwd: member.adapter.cwd,
-      env: memberEnv(member),
+      env: memberEnvironment(member),
       stdin: prompt,
       timeoutMs: member.adapter.timeoutMs,
     }, children)
@@ -393,6 +385,60 @@ export function createAdapters({ ctx, logger }) {
     return { text, sessionId: typeof parsed?.sessionId === 'string' ? parsed.sessionId : member.adapter.sessionId ?? '' }
   }
 
+  /**
+   * Run one turn over a long-lived ACP process.
+   * @param {object} member - the room member.
+   * @param {string} prompt - the turn prompt.
+   * @returns {Promise<{ text: string, sessionId: string }>} the reply.
+   */
+  async function runAcp(member, prompt) {
+    let session = acpSessions.get(member.id)
+    if (session === undefined || session.dead) {
+      session = new AcpSession({
+        member,
+        logger,
+        onSessionId: (id) => {
+          member.adapter.sessionId = id
+        },
+      })
+      acpSessions.set(member.id, session)
+    }
+    try {
+      const result = await session.prompt(prompt, member.adapter.timeoutMs)
+      return { text: result.text, sessionId: session.sessionId ?? member.adapter.sessionId ?? '' }
+    } catch (error) {
+      if (session.dead) acpSessions.delete(member.id)
+      throw error
+    }
+  }
+
+  /**
+   * Run one turn over a long-lived Codex app-server process.
+   * @param {object} member - the room member.
+   * @param {string} prompt - the turn prompt.
+   * @returns {Promise<{ text: string, sessionId: string }>} the reply.
+   */
+  async function runCodexApp(member, prompt) {
+    let session = codexSessions.get(member.id)
+    if (session === undefined || session.dead) {
+      session = new CodexSession({
+        member,
+        logger,
+        onSessionId: (id) => {
+          member.adapter.sessionId = id
+        },
+      })
+      codexSessions.set(member.id, session)
+    }
+    try {
+      const result = await session.prompt(prompt, member.adapter.timeoutMs)
+      return { text: result.text, sessionId: session.threadId ?? '' }
+    } catch (error) {
+      if (session.dead) codexSessions.delete(member.id)
+      throw error
+    }
+  }
+
   return {
     /**
      * Run one member turn with the adapter its definition selects.
@@ -403,13 +449,39 @@ export function createAdapters({ ctx, logger }) {
       const prompt = promptText(context)
       const kind = member.adapter.kind
       if (kind === 'dsh') return runDsh({ member, context })
-      if (kind === 'codex') return runCodex(member, prompt)
-      if (kind === 'kimi') return runKimi(member, prompt)
-      if (kind === 'mcode') return runMc(member, prompt)
+      if (kind === 'codex') {
+        return member.adapter.transport === 'app-server'
+          ? runCodexApp(member, prompt)
+          : runCodex(member, prompt)
+      }
+      if (kind === 'kimi' || kind === 'mcode') {
+        if (member.adapter.transport === 'acp') return runAcp(member, prompt)
+        return kind === 'kimi' ? runKimi(member, prompt) : runMc(member, prompt)
+      }
       throw new Error(`unknown member kind ${kind}`)
+    },
+    /**
+     * Retire the long-lived session of one removed member.
+     * @param {string} memberId - the member id.
+     */
+    disposeMember(memberId) {
+      const acp = acpSessions.get(memberId)
+      if (acp !== undefined) {
+        acp.dispose()
+        acpSessions.delete(memberId)
+      }
+      const codex = codexSessions.get(memberId)
+      if (codex !== undefined) {
+        codex.dispose()
+        codexSessions.delete(memberId)
+      }
     },
     /** Kill every child process this plugin started. */
     dispose() {
+      for (const session of acpSessions.values()) session.dispose()
+      acpSessions.clear()
+      for (const session of codexSessions.values()) session.dispose()
+      codexSessions.clear()
       for (const child of children) {
         try {
           child.kill('SIGKILL')

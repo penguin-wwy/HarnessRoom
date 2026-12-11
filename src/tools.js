@@ -33,6 +33,11 @@ const MEMBER_FIELDS = {
   permission: { type: 'string', description: 'Backend permission mode: codex sandbox (read-only/workspace-write/danger-full-access) or mcode policy (smart/full/off).' },
   command: { type: 'string', description: 'Executable override for a CLI member, such as an absolute path.' },
   home: { type: 'string', description: 'Isolated home for a CLI member: sets CODEX_HOME, KIMI_CODE_HOME or MINIMAX_DATA_DIR for that backend.' },
+  transport: {
+    type: 'string',
+    enum: ['cli', 'acp', 'app-server'],
+    description: 'Backend transport. cli runs one process per turn (default); acp keeps a long-lived kimi/mcode ACP process; app-server keeps a long-lived Codex app-server thread.',
+  },
   timeoutMs: { type: 'number', description: 'Per-turn timeout in milliseconds. Defaults to 300000.' },
 }
 
@@ -89,7 +94,7 @@ export function createRoomTools(hub, store) {
       }),
       output: OUTPUT,
       async execute(args) {
-        return { ok: true, removed: store.removeMember(args.room, args.member) }
+        return { ok: true, removed: hub.removeMember(args.room, args.member) }
       },
     },
     {

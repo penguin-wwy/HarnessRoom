@@ -16,6 +16,9 @@ agent 后端作为成员协作——可以是 DSH 会话、Codex、Kimi Code 或
 - **成员互相交流**：成员回复里的 `@someone` 会被路由给对方，工作可以在成员之间
   转交。
 - **会话延续**：每个成员保存自己的后端会话 id，下一轮继续同一个会话。
+- **长连接后端**：Kimi Code、MiniMax Code 可以走 ACP，Codex 可以走
+  app-server 协议，一个进程和一个线程在多个回合之间保持存活，不再每条消息
+  重启一次。
 - **同一套服务**：侧栏面板和 `harness_room_*` 工具操作同一个房间存储，面板里
   创建的房间可以直接被任意会话使用，反之亦然。
 - **持久日志**：房间、成员、消息和后端会话 id 在重启后保留。
@@ -49,7 +52,7 @@ dsh plugin --profile web add <path-to-this-repository>
 1. 在侧边栏打开 **小队群聊**。
 2. 新建一个房间。
 3. 添加至少一个成员：名字、后端（`DSH`、`Codex`、`Kimi Code`、`MiniMax Code`）、
-   角色和角色说明。工作目录和模型可选。
+   连接方式、角色和角色说明。工作目录和模型可选。
 4. 在输入框里发消息，点名应该回复的成员：
    `@codex 看下这个失败的测试`、`@kimi 复核这次改动`。
 5. 成员之间用 `@` 提到对方时，对话会在同一个房间里继续。
@@ -63,6 +66,11 @@ dsh plugin --profile web add <path-to-this-repository>
 | `kimi` | 每轮执行一次 `kimi -p` | `kimi -S <session>` |
 | `mcode` | 每轮执行一次 `mcode exec` | `mcode exec --session <id>` |
 
+默认连接方式是 `cli`（每轮一个进程）。Kimi Code 和 MiniMax Code 还支持
+`transport: "acp"`，Codex 支持 `transport: "app-server"`；这两种方式只启动
+一次后端，保持进程和会话存活，并在重启后重新接上已保存的会话（ACP
+`session/load`、Codex `thread/resume`）。
+
 CLI 成员继承 DSH 进程的环境变量。要隔离某个后端，在成员配置里给它单独指定
 home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
 `MINIMAX_DATA_DIR`。该 home 需要单独登录。CLI 成员以启动 DSH 的账号权限访问
@@ -75,7 +83,7 @@ home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
 | 工具 | 用途 |
 | --- | --- |
 | `harness_room_create` | 创建房间并设置路由策略 |
-| `harness_room_add_member` | 添加 DSH、Codex、Kimi Code 或 mcode 成员 |
+| `harness_room_add_member` | 添加 DSH、Codex、Kimi Code 或 mcode 成员，可指定连接方式 |
 | `harness_room_remove_member` | 移除成员 |
 | `harness_room_roster` | 读取房间与成员 |
 | `harness_room_say` | 以用户身份发消息，唤醒被 `@` 的成员 |
@@ -98,6 +106,8 @@ home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
   使用同一套服务。
 - 成员是"角色卡 + 后端适配器"。适配器把有界的房间上下文变成一条提示词，运行
   后端，返回回复和后端会话 id，用于下一轮续聊。
+- `cli` 连接方式每轮启动一个进程；`acp` 和 `app-server` 为每个成员保持一个
+  长连接进程和一个会话。成员失败或超时后会被回收，并在下一轮重新接上。
 - 路由默认只投递给被 @ 的成员，并限制 @ 的跳数，成员互发不会无限循环。
 - 每个成员同一时间只跑一轮，后面的 @ 会排队。
 
@@ -105,7 +115,8 @@ home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
 
 - 面板每 2.5 秒轮询一次房间状态，暂不支持流式输出和逐条投递回执。
 - 每个成员同时只跑一轮，暂不支持成员级 token 预算和速率限制。
-- CLI 成员每轮启动一个进程，后续计划改用 ACP 长连接。
+- ACP 和 app-server 成员每个保持一个长连接进程，暂时没有空闲回收；`cli`
+  仍然是每轮一个进程。
 - 删除房间目前只在面板提供，没有对应的模型工具。
 
 ## 开发

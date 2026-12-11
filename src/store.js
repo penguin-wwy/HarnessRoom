@@ -148,6 +148,17 @@ export function createStore(dir, logger) {
       if (list.some(member => member.handle === handle)) throw new Error(`handle @${handle} is already taken`)
       /** Keep only meaningful optional fields: tool results must be lossless JSON. */
       const optional = (value) => typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+      const transport = optional(spec.transport)
+      if (transport !== undefined) {
+        const allowed = kind === 'codex'
+          ? ['cli', 'app-server']
+          : kind === 'kimi' || kind === 'mcode'
+            ? ['cli', 'acp']
+            : []
+        if (!allowed.includes(transport)) {
+          throw new Error(`transport "${transport}" is not supported for kind ${kind}`)
+        }
+      }
       const adapter = {
         kind,
         cwd: optional(spec.cwd) ?? room.cwd,
@@ -160,6 +171,7 @@ export function createStore(dir, logger) {
         permission: optional(spec.permission),
         command: optional(spec.command),
         home: optional(spec.home),
+        transport,
         env: spec.env !== null && typeof spec.env === 'object' ? spec.env : undefined,
       }
       for (const [key, value] of Object.entries(extra)) {

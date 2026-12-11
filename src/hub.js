@@ -247,5 +247,39 @@ export function createHub({ ctx, store, adapters, logger }) {
     }
   }
 
-  return { post, parseMentions, waitFor, state, dispose() { queues.clear(); draining.clear() } }
+  /**
+   * Remove one member and retire its long-lived backend session.
+   * @param {string} roomId - room id.
+   * @param {string} reference - member id, handle or display name.
+   * @returns {boolean} whether a member was removed.
+   */
+  function removeMember(roomId, reference) {
+    const member = store.findMember(roomId, reference)
+    if (member === undefined) return false
+    adapters.disposeMember?.(member.id)
+    return store.removeMember(roomId, reference)
+  }
+
+  /**
+   * Remove a room and retire every backend session it owns.
+   * @param {string} roomId - room id.
+   * @returns {boolean} whether the room existed.
+   */
+  function removeRoom(roomId) {
+    for (const member of store.members(roomId)) adapters.disposeMember?.(member.id)
+    return store.removeRoom(roomId)
+  }
+
+  return {
+    post,
+    parseMentions,
+    waitFor,
+    state,
+    removeMember,
+    removeRoom,
+    dispose() {
+      queues.clear()
+      draining.clear()
+    },
+  }
 }

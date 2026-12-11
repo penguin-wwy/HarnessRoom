@@ -18,6 +18,9 @@ other.
   that member, so members can hand work to each other.
 - **Session continuation** — each member keeps its backend session id, so the
   next turn continues the same conversation.
+- **Long-lived backends** — Kimi Code and MiniMax Code can run over ACP, and
+  Codex over its app-server protocol, so one process and one thread stay alive
+  across turns instead of restarting per message.
 - **One shared service** — the sidebar panel and the `harness_room_*` tools
   drive the same room store, so a room created in the panel is immediately
   usable from any session and vice versa.
@@ -56,8 +59,8 @@ enable **Squad rooms**. Restart only if the installer asks for it.
 1. Open **Squad rooms** in the sidebar.
 2. Create a room.
 3. Add at least one member: name, backend (`DSH`, `Codex`, `Kimi Code` or
-   `MiniMax Code`), role, and a role card. A working directory and a model are
-   optional.
+   `MiniMax Code`), transport, role, and a role card. A working directory and a
+   model are optional.
 4. Message the room. Name the members that should answer:
    `@codex check the failing test`, `@kimi review the change`.
 5. Members that mention each other keep the conversation going in the same
@@ -72,6 +75,12 @@ enable **Squad rooms**. Restart only if the installer asks for it.
 | `kimi` | `kimi -p` once per turn | `kimi -S <session>` |
 | `mcode` | `mcode exec` once per turn | `mcode exec --session <id>` |
 
+The default transport is `cli` (one process per turn). Kimi Code and MiniMax
+Code also accept `transport: "acp"`, and Codex accepts
+`transport: "app-server"`; those transports start the backend once, keep the
+process and its session alive, and reattach the stored session after a restart
+(ACP `session/load`, Codex `thread/resume`).
+
 CLI members inherit the environment of the DSH process. To isolate one
 backend, point its home at a separate directory in the member configuration:
 `CODEX_HOME` for Codex, `KIMI_CODE_HOME` for Kimi Code, and
@@ -85,7 +94,7 @@ The calling agent can manage the same rooms through tools:
 | Tool | Purpose |
 | --- | --- |
 | `harness_room_create` | Create a room with a routing policy |
-| `harness_room_add_member` | Add a DSH, Codex, Kimi Code or mcode member |
+| `harness_room_add_member` | Add a DSH, Codex, Kimi Code or mcode member, with an optional transport |
 | `harness_room_remove_member` | Remove a member |
 | `harness_room_roster` | Read the room and its members |
 | `harness_room_say` | Post a message as the user, waking `@`-mentioned members |
@@ -109,6 +118,9 @@ The room is its own message bus, not one agent session:
 - A member is a role card plus a backend adapter. The adapter turns the
   bounded room context into one prompt, runs the backend, and returns the reply
   plus the backend session id that makes the next turn a continuation.
+- The `cli` transport starts one process per turn. The `acp` and `app-server`
+  transports keep one long-lived process and one session per member; a member
+  that fails or times out is retired and reattached on its next turn.
 - Routing is mention-only by default. A mention wakes the named members and
   hops are bounded, so a member-to-member exchange cannot run forever.
 - Each member runs one turn at a time; later mentions queue behind the running
@@ -120,8 +132,9 @@ The room is its own message bus, not one agent session:
   per-message delivery receipt yet.
 - One turn per member at a time, with no per-member token budget or rate limit
   yet.
-- CLI members start one process per turn, so ACP long-lived members are a
-  planned improvement.
+- Long-lived ACP and app-server members keep one process per member with no
+  idle reaping yet; the default `cli` transport still starts a process per
+  turn.
 - Room deletion is available in the panel only; there is no model tool for it.
 
 ## Development
