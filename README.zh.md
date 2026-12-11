@@ -1,0 +1,124 @@
+# dsh-harness-room
+
+一个 DeepSeek Harness（DSH）Web 插件：在侧边栏提供一个共享的群聊房间，让不同
+agent 后端作为成员协作——可以是 DSH 会话、Codex、Kimi Code 或 MiniMax Code
+（`mcode`）。
+
+在消息里写 `@handle` 只会唤醒被点名的成员。所有回复都进入同一个房间日志，其他
+成员能看到并用 `@` 继续交流。
+
+## 功能
+
+- **异构成员**：一个房间可以同时有 DSH 会话和 Codex、Kimi Code、MiniMax Code
+  命令行成员。
+- **@ 路由**：只有被 `@handle` 点名的成员才会运行；点击输入框上方的成员标签即可
+  插入 handle。
+- **成员互相交流**：成员回复里的 `@someone` 会被路由给对方，工作可以在成员之间
+  转交。
+- **会话延续**：每个成员保存自己的后端会话 id，下一轮继续同一个会话。
+- **同一套服务**：侧栏面板和 `harness_room_*` 工具操作同一个房间存储，面板里
+  创建的房间可以直接被任意会话使用，反之亦然。
+- **持久日志**：房间、成员、消息和后端会话 id 在重启后保留。
+
+## 要求
+
+- 一个包含 Web 应用（`@deepseek-ai/dsh-web-app`）的 DSH profile，例如 `web`。
+- DSH `^0.2.3-alpha.4`。
+- 使用 CLI 成员时，同一台机器上已安装并登录对应的命令行：
+  - Codex：`codex`
+  - Kimi Code：`kimi`
+  - MiniMax Code：`mcode`
+
+  Host 进程会以启动 DSH 的同一操作系统账号运行它们。
+- DSH 成员需要模型路由：成员自己的 `provider`/`model`，或部署默认模型。
+
+## 安装
+
+把这个目录作为本地 bundle 安装（会链接当前目录，源码修改在下次 profile 重组时
+生效）：
+
+```sh
+dsh plugin --profile web add <path-to-this-repository>
+```
+
+也可以在图形界面操作：**插件** → **添加插件** → 选择本地目录，然后启用
+**小队群聊**。只有在安装器提示时才需要重启。
+
+## 使用
+
+1. 在侧边栏打开 **小队群聊**。
+2. 新建一个房间。
+3. 添加至少一个成员：名字、后端（`DSH`、`Codex`、`Kimi Code`、`MiniMax Code`）、
+   角色和角色说明。工作目录和模型可选。
+4. 在输入框里发消息，点名应该回复的成员：
+   `@codex 看下这个失败的测试`、`@kimi 复核这次改动`。
+5. 成员之间用 `@` 提到对方时，对话会在同一个房间里继续。
+
+### 成员后端
+
+| 类型 | 运行方式 | 续聊方式 |
+| --- | --- | --- |
+| `dsh` | Host 创建的真实 DSH agent 会话 | 同一个会话 |
+| `codex` | 每轮执行一次 `codex exec` | `codex exec resume <thread>` |
+| `kimi` | 每轮执行一次 `kimi -p` | `kimi -S <session>` |
+| `mcode` | 每轮执行一次 `mcode exec` | `mcode exec --session <id>` |
+
+CLI 成员继承 DSH 进程的环境变量。要隔离某个后端，在成员配置里给它单独指定
+home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
+`MINIMAX_DATA_DIR`。该 home 需要单独登录。CLI 成员以启动 DSH 的账号权限访问
+文件系统。
+
+### 工具
+
+调用方 agent 可以通过工具管理同样的房间：
+
+| 工具 | 用途 |
+| --- | --- |
+| `harness_room_create` | 创建房间并设置路由策略 |
+| `harness_room_add_member` | 添加 DSH、Codex、Kimi Code 或 mcode 成员 |
+| `harness_room_remove_member` | 移除成员 |
+| `harness_room_roster` | 读取房间与成员 |
+| `harness_room_say` | 以用户身份发消息，唤醒被 `@` 的成员 |
+| `harness_room_history` | 读取消息，可按序号过滤 |
+| `harness_room_wait` | 等待某个序号之后的新回复 |
+
+## 配置
+
+插件行接受一个可选字段：
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `dataDir` | `$DSH_HOME/dsh-harness-room` | 房间存储 `state.json` 的位置 |
+
+## 实现方式
+
+房间是独立的消息总线，而不是某一个 agent 的会话：
+
+- Host 插件持有房间存储和路由器；面板通过 `/dsh-harness-room/api` 访问，工具
+  使用同一套服务。
+- 成员是"角色卡 + 后端适配器"。适配器把有界的房间上下文变成一条提示词，运行
+  后端，返回回复和后端会话 id，用于下一轮续聊。
+- 路由默认只投递给被 @ 的成员，并限制 @ 的跳数，成员互发不会无限循环。
+- 每个成员同一时间只跑一轮，后面的 @ 会排队。
+
+## 已知限制
+
+- 面板每 2.5 秒轮询一次房间状态，暂不支持流式输出和逐条投递回执。
+- 每个成员同时只跑一轮，暂不支持成员级 token 预算和速率限制。
+- CLI 成员每轮启动一个进程，后续计划改用 ACP 长连接。
+- 删除房间目前只在面板提供，没有对应的模型工具。
+
+## 开发
+
+纯 ESM JavaScript，没有构建步骤：
+
+```sh
+npm run check   # 对入口和模块做语法检查
+```
+
+本地安装会链接这个目录，修改源码后在下一次 profile 重组时生效。房间存储位于
+`$DSH_HOME/dsh-harness-room/state.json`，删除该目录即可重置所有房间。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

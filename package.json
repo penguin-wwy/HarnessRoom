@@ -1,0 +1,60 @@
+{
+  "name": "dsh-harness-room",
+  "version": "0.1.0",
+  "description": "Heterogeneous agent rooms for the DSH Web GUI: one group chat whose members can be DSH sessions, Codex, Kimi Code or MiniMax Code, with @-mention routing and per-member session continuation.",
+  "type": "module",
+  "license": "MIT",
+  "icon": "icon.svg",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "agents",
+    "group-chat",
+    "codex",
+    "kimi-code",
+    "minimax-code"
+  ],
+  "engines": {
+    "dsh": "^0.2.3-alpha.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src/**/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL*.md",
+    "docs/preview.svg",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --check src/store.js && node --check src/hub.js && node --check src/adapters.js && node --check src/routes.js && node --check src/tools.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

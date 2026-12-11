@@ -1,0 +1,251 @@
+/**
+ * The room hub: append a message, route it by @mention, run each target's
+ * adapter serially, and append each member reply back to the same room log.
+ * Replies are routed again (bounded by a hop limit), which is what lets
+ * members talk to each other with @handles.
+ * @module dsh-harness-room/hub
+ */
+
+/** Maximum mention hops one human message may trigger. */
+const MAX_HOPS = 6
+
+/** Messages of room context one member receives per turn. */
+const CONTEXT_MESSAGES = 16
+
+/** Characters of room context one member receives per turn. */
+const CONTEXT_CHARS = 14000
+
+/** One mention token in a message body, including CJK characters. */
+const MENTION = /@([A-Za-z0-9_\-\u4e00-\u9fa5.]+)/g
+
+/** Cap one reply so one runaway member cannot flood the room. */
+function bounded(text, limit) {
+  const value = String(text ?? '')
+  return value.length <= limit ? value : `${value.slice(0, limit)}\n…（截断）`
+}
+
+/**
+ * Create the room hub.
+ * @param {{ ctx: object, store: object, adapters: object, logger: object }} deps - room dependencies.
+ * @returns {object} the hub API.
+ */
+export function createHub({ ctx, store, adapters, logger }) {
+  /** Per-member delivery queues; a member runs one turn at a time. */
+  const queues = new Map()
+  /** Member ids with a running drain loop. */
+  const draining = new Set()
+
+  /**
+   * Resolve the @handles in one message against the room roster.
+   * @param {string} roomId - room id.
+   * @param {string} text - message body.
+   * @returns {string[]} mentioned member ids.
+   */
+  function parseMentions(roomId, text) {
+    const members = store.members(roomId)
+    const found = []
+    const source = String(text ?? '')
+    MENTION.lastIndex = 0
+    let match
+    while ((match = MENTION.exec(source)) !== null) {
+      const token = match[1].toLowerCase()
+      const member = members.find(entry => entry.handle === token
+        || entry.name.toLowerCase() === token
+        || (entry.role !== '' && entry.role.toLowerCase() === token))
+      if (member !== undefined && !found.includes(member.id)) found.push(member.id)
+    }
+    return found
+  }
+
+  /**
+   * Post one message into a room and start routing it.
+   * @param {{ roomId: string, from: object, text: string }} spec - message input.
+   * @returns {object} the appended message.
+   */
+  function post({ roomId, from, text }) {
+    const room = store.getRoom(roomId)
+    if (room === undefined) throw new Error(`unknown room ${roomId}`)
+    const body = String(text ?? '').trim()
+    if (body === '') throw new Error('message must contain non-whitespace text')
+    const message = store.appendMessage(room.id, {
+      from,
+      text: bounded(body, 8000),
+      mentions: parseMentions(room.id, body),
+      hop: 0,
+    })
+    void dispatch(room, message, 0)
+    return message
+  }
+
+  /**
+   * Deliver one message to every member its mentions name.
+   * @param {object} room - the room.
+   * @param {object} message - the appended message.
+   * @param {number} hop - mention hop count.
+   */
+  async function dispatch(room, message, hop) {
+    if (hop > MAX_HOPS) return
+    const members = store.members(room.id)
+    let targets = []
+    if (message.mentions.length > 0) {
+      targets = members.filter(member => message.mentions.includes(member.id))
+    } else if (room.policy === 'broadcast') {
+      targets = members.slice()
+    }
+    if (message.from?.kind === 'member') {
+      targets = targets.filter(member => member.id !== message.from.id)
+    }
+    for (const member of targets) enqueue(room.id, member.id, message, hop)
+  }
+
+  /**
+   * Queue one delivery for one member.
+   * @param {string} roomId - room id.
+   * @param {string} memberId - target member id.
+   * @param {object} message - triggering message.
+   * @param {number} hop - mention hop count.
+   */
+  function enqueue(roomId, memberId, message, hop) {
+    const list = queues.get(memberId) ?? []
+    list.push({ roomId, message, hop })
+    queues.set(memberId, list)
+    void drain(memberId)
+  }
+
+  /**
+   * Run the member's queued deliveries in order, one turn at a time.
+   * @param {string} memberId - member id.
+   */
+  async function drain(memberId) {
+    if (draining.has(memberId)) return
+    draining.add(memberId)
+    try {
+      while (true) {
+        const list = queues.get(memberId) ?? []
+        const next = list.shift()
+        if (next === undefined) break
+        const room = store.getRoom(next.roomId)
+        const member = store.findMember(next.roomId, memberId)
+        if (room === undefined || member === undefined) continue
+        if (next.hop > MAX_HOPS) continue
+        await deliver(room, member, next.message, next.hop)
+      }
+    } finally {
+      draining.delete(memberId)
+    }
+  }
+
+  /**
+   * Run one member turn and append its reply to the room.
+   * @param {object} room - the room.
+   * @param {object} member - the target member.
+   * @param {object} message - triggering message.
+   * @param {number} hop - mention hop count.
+   */
+  async function deliver(room, member, message, hop) {
+    member.status = 'running'
+    member.lastError = null
+    store.touch()
+    const startedAt = Date.now()
+    try {
+      const context = buildContext(room, member)
+      const reply = await adapters.run({ room, member, context, message })
+      member.status = 'idle'
+      member.lastSeq = message.seq
+      member.lastElapsedMs = Date.now() - startedAt
+      if (typeof reply?.sessionId === 'string' && reply.sessionId !== '') {
+        member.adapter.sessionId = reply.sessionId
+      }
+      store.touch()
+      const text = bounded(String(reply?.text ?? '').trim(), 8000)
+      if (text !== '') {
+        const replyMessage = store.appendMessage(room.id, {
+          from: { kind: 'member', id: member.id, handle: member.handle, name: member.name, role: member.role },
+          text,
+          mentions: parseMentions(room.id, text),
+          hop: hop + 1,
+        })
+        void dispatch(room, replyMessage, hop + 1)
+      }
+    } catch (error) {
+      member.status = 'error'
+      member.lastError = bounded(String(error?.message ?? error), 300)
+      store.touch()
+      store.appendMessage(room.id, {
+        from: { kind: 'system', name: 'system' },
+        text: `@${member.handle} 运行失败：${member.lastError}`,
+        mentions: [],
+        hop: hop + 1,
+        kind: 'system',
+      })
+      logger?.warn('harness-room: member @%s failed: %s', member.handle, member.lastError)
+    }
+  }
+
+  /**
+   * Build one member's delivery context: its role card, the roster, and the
+   * bounded tail of room messages it has not seen yet.
+   * @param {object} room - the room.
+   * @param {object} member - the target member.
+   * @returns {{ head: string, transcript: string, room: object, unread: number }} the context.
+   */
+  function buildContext(room, member) {
+    const roster = store.members(room.id).filter(entry => entry.id !== member.id)
+    const head = [
+      `你是 @${member.handle}（${member.name}${member.role === '' ? '' : `，角色：${member.role}`}）。`,
+      member.brief,
+      roster.length === 0
+        ? '当前没有其他队友。'
+        : `队友：${roster.map(entry => `@${entry.handle}${entry.role === '' ? '' : `（${entry.role}）`}`).join('、')}`,
+      '规则：只回复与你相关的内容；要通知队友时写 @handle；回复保持简短；不要回复自己。',
+    ].filter(line => line !== '').join('\n')
+    const unread = store.messages(room.id).filter(entry => entry.seq > (member.lastSeq ?? 0))
+    const recent = unread.slice(-CONTEXT_MESSAGES)
+    let transcript = ''
+    for (const entry of recent) {
+      const who = entry.from.kind === 'human'
+        ? 'you'
+        : entry.from.kind === 'system' ? 'system' : `@${entry.from.handle}`
+      const role = entry.from.role === undefined || entry.from.role === '' ? '' : ` role="${entry.from.role}"`
+      const line = `<room seq="${entry.seq}" from="${who}"${role}>${entry.text}</room>`
+      if (transcript.length + line.length > CONTEXT_CHARS) break
+      transcript += `${line}\n`
+    }
+    return { head, transcript: transcript.trimEnd(), room: { id: room.id, name: room.name }, unread: unread.length }
+  }
+
+  /**
+   * Wait for a room message after one sequence, for a model tool or the UI.
+   * @param {string} roomId - room id.
+   * @param {number} sinceSeq - the last sequence already seen.
+   * @param {number} [timeoutMs] - bound for the wait.
+   * @returns {Promise<object[]>} messages that arrived, possibly empty on timeout.
+   */
+  async function waitFor(roomId, sinceSeq, timeoutMs = 60000) {
+    const deadline = Date.now() + Math.min(Math.max(Number(timeoutMs) || 60000, 1000), 300000)
+    while (Date.now() < deadline) {
+      const next = store.messages(roomId, sinceSeq)
+      if (next.length > 0) return next
+      await new Promise(resolve => setTimeout(resolve, 400))
+    }
+    return []
+  }
+
+  /**
+   * Current panel state for one room.
+   * @param {string | undefined} roomId - the selected room.
+   * @returns {object} rooms, selected room, members and messages.
+   */
+  function state(roomId) {
+    const rooms = store.listRooms()
+    const selected = roomId === undefined ? rooms[0] : store.getRoom(roomId)
+    return {
+      rooms,
+      room: selected ?? null,
+      members: selected === undefined ? [] : store.members(selected.id),
+      messages: selected === undefined ? [] : store.messages(selected.id),
+    }
+  }
+
+  return { post, parseMentions, waitFor, state, dispose() { queues.clear(); draining.clear() } }
+}

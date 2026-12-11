@@ -1,0 +1,14 @@
+# Local design notes: kept in the working copy, not in the repository.
+DESIGN.md
+
+# Dependencies and local state
+node_modules/
+.local/
+*.log
+coverage/
+.env
+.env.*
+
+# Operating system files
+.DS_Store
+Thumbs.db

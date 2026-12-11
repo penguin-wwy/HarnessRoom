@@ -1,0 +1,6 @@
+# One Host row owns the harness-room store, its /dsh-harness-room/api routes and
+# the harness_room_* tools. The row id stays in this package's namespace.
+- insert:
+    - id: harness-room
+      name: dsh-harness-room
+      config: {}

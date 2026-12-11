@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "小队群聊",
+    "description": "一个共享的群聊房间，成员可以来自 DSH 会话、Codex、Kimi Code 或 MiniMax Code（mcode）。在侧栏的「小队群聊」面板里创建房间、给成员设定角色和角色卡，然后直接发消息：写 @handle 只会唤醒被点名的成员，成员的回复进入同一个房间日志，其他成员能看到并继续用 @ 互相交流。DSH 成员是真实的 DSH agent 会话；CLI 成员每轮在本机运行一次 codex exec、kimi -p 或 mcode exec，并保存各自的 session id 用于续聊。路由默认只投递给被 @ 的成员，并限制 @ 的跳数。CLI 成员需要各自登录（可以为每个成员指定独立 home），并以启动 DSH 的账号权限运行。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}
