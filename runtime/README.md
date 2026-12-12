@@ -29,3 +29,20 @@ strict schemas. Observers receive ordered preview events and cannot commit
 a result. If a worker dies mid-turn, its active member becomes interrupted.
 Never resubmit an uncertain operation automatically. Idle members can resume
 on demand. Dedupe and unacknowledged results are bounded, process-local state.
+
+## Kimi ACP
+
+Install and sign in to Kimi Code as the current OS user. The worker starts
+`kimi acp` with inherited configuration and the member's working directory.
+Each member owns one process. Permission requests are declined. Use a
+trusted directory since the agent can still use its built-in tools.
+
+```sh
+npm run smoke -- kimi                  # create an empty session
+npm run smoke -- kimi --live --cancel  # two model turns and a cancelled turn
+```
+
+Live checks may consume quota and leave test conversations. They run in
+temporary workspaces and print only status and counts. Cancellation retires
+the old connection. The next request loads the same conversation or reports
+a recovery error. Only a confirmed end_turn can produce a routable answer.

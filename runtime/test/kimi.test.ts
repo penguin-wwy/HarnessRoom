@@ -1,0 +1,128 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createRuntime } from '../src/index.js'
+
+const entry = new URL('./fixtures/kimi-worker.js', import.meta.url)
+const bounds = { timeout: 10_000 }
+
+function setup(t: TestContext) {
+  const cwd = mkdtempSync(join(tmpdir(), 'room-kimi-'))
+  const rt = createRuntime({ entry })
+  t.after(async () => {
+    try { await rt.dispose() } finally { rmSync(cwd, { recursive: true, force: true }) }
+  })
+  const adapter = rt.adapters.register({
+    memberId: 'a', kind: 'kimi', cwd, instructions: 'ROLE', model: 'test-model',
+  })
+  const deltas: string[] = []
+  adapter.subscribe(e => { if (e.name === 'text.delta') deltas.push(e.text) })
+  async function run(input: string) {
+    const executionId = randomUUID()
+    const result = await adapter.execute({ executionId, taskId: input, input })
+    await adapter.ack(executionId)
+    return result
+  }
+  const trace = () => readFileSync(join(cwd, 'trace'), 'utf8').trim().split('\n').map(row => JSON.parse(row))
+  return { adapter, run, trace, deltas, cwd, rt }
+}
+
+test('Kimi streams a single session, sets optional model, prefixes role once and denies permissions', bounds, async t => {
+  const { adapter, run, trace, deltas } = setup(t)
+  await adapter.connect()
+  const id = adapter.sessionId
+  assert.ok(id)
+  for (let i = 0; i < 2; i++) assert.deepEqual(await run('end_turn'), { status: 'completed', text: 'hello world' })
+  assert.deepEqual(deltas, ['hello ', 'world', 'hello ', 'world'])
+  await adapter.dispose()
+  const records = trace()
+  assert.equal(new Set(records.map(r => r.pid)).size, 1)
+  const prompts = records.filter(r => r.method === 'session/prompt')
+  assert.deepEqual(prompts.map(r => r.params.prompt[0].text), ['ROLE\n\nend_turn', 'end_turn'])
+  assert.ok(prompts.every(r => r.params.sessionId === id))
+  assert.equal(records.find(r => r.method === 'session/set_model').params.modelId, 'test-model')
+  assert.equal(records.find(r => r.id === 800).result.outcome.outcome, 'cancelled')
+})
+
+test('stop reasons fail closed and never surface diagnostic output', bounds, async t => {
+  const { run } = setup(t)
+  for (const [input, status] of [
+    ['refusal', 'refused'], ['max_tokens', 'truncated'], ['max_turn_requests', 'truncated'],
+    ['missing', 'failed'], ['other', 'failed'], ['cancelled', 'cancelled'], ['fail', 'failed'],
+  ] as const) {
+    const result = await run(input)
+    assert.equal(result.status, status)
+    if (status === 'failed' || status === 'cancelled') assert.equal('text' in result, false)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
+  }
+})
+
+test('a new connection restores the original session immediately after a cancelled turn', bounds, async t => {
+  const { adapter, run, trace, deltas } = setup(t)
+  assert.equal((await run('late')).status, 'cancelled')
+  const original = adapter.sessionId
+  assert.ok(original)
+  assert.deepEqual(await run('delayed'), { status: 'completed', text: 'hello world' })
+  assert.equal(adapter.sessionId, original)
+  assert.deepEqual(deltas, ['hello ', 'world', 'hello ', 'world'])
+  const records = trace()
+  assert.equal(records.find(r => r.method === 'session/load').params.sessionId, original)
+  assert.equal(new Set(records.map(r => r.pid)).size, 2)
+})
+
+test('user cancellation notifies the backend and an unavailable history never silently resets', bounds, async t => {
+  const { adapter, run, cwd, trace, deltas } = setup(t)
+  const pending = run('hang')
+  for (let i = 0; !deltas.length && i < 300; i++) await delay(10)
+  assert.ok(deltas.length)
+  assert.equal(await adapter.cancel('hang'), true)
+  assert.deepEqual(await pending, { status: 'cancelled' })
+  assert.ok(trace().some(r => r.method === 'session/cancel'))
+  writeFileSync(join(cwd, 'reject-load'), '')
+  assert.deepEqual(await run('end_turn'), { status: 'failed', code: 'resume_failed' })
+  assert.equal(trace().filter(r => r.method === 'session/new').length, 1)
+})
+
+test('auth failures preserve the category without prompting for login', bounds, async t => {
+  const { cwd, run } = setup(t)
+  writeFileSync(join(cwd, 'unauthenticated'), '')
+  assert.deepEqual(await run('end_turn'), { status: 'failed', code: 'authentication_required' })
+})
+
+test('a stream closing mid-prompt interrupts instead of publishing a partial result', bounds, async t => {
+  const { adapter, run } = setup(t)
+  assert.deepEqual(await run('die'), { status: 'interrupted' })
+  assert.equal(adapter.status, 'interrupted')
+})
+
+test('idle stream close retires the old process without disturbing its replacement', bounds, async t => {
+  const { run, trace, cwd } = setup(t)
+  writeFileSync(join(cwd, 'ignore-eof'), '')
+  assert.equal((await run('idle-close')).status, 'completed')
+  const pid = trace()[0].pid
+  await delay(80)
+  assert.equal((await run('end_turn')).status, 'completed')
+  await delay(400)
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  assert.equal((await run('end_turn')).status, 'completed')
+  assert.equal(trace().filter(e => e.method === 'session/load').length, 1)
+})
+
+test('server crash between turns starts a new process with the same ACP session', bounds, async t => {
+  const { run, rt, trace, adapter } = setup(t)
+  assert.equal((await run('end_turn')).status, 'completed')
+  const old = adapter.sessionId
+  const worker = rt.servers()[0]!
+  assert.ok(worker.pid)
+  process.kill(worker.pid, 'SIGKILL')
+  for (let i = 0; i < 200 && rt.servers().length; i++) await delay(10)
+  assert.equal(adapter.status, 'disconnected')
+  assert.equal((await run('end_turn')).status, 'completed')
+  assert.notEqual(rt.servers()[0]?.generation, worker.generation)
+  assert.equal(adapter.sessionId, old)
+  assert.equal(trace().find(e => e.method === 'session/load').params.sessionId, old)
+})

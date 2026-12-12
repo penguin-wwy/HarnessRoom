@@ -20,6 +20,7 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --unhandled-rejections=strict --test dist/test/*.test.js",
+    "smoke": "npm run build && node --unhandled-rejections=strict dist/test/live.js",
     "prepack": "npm run build"
   },
   "devDependencies": {

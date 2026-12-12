@@ -1,0 +1,76 @@
+import { createInterface } from 'node:readline'
+import { appendFileSync, existsSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+
+let sessionId: string = randomUUID()
+const lines = createInterface({ input: process.stdin })
+const send = (frame: object) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+function chunk(text: string, session = sessionId) {
+  send({ method: 'session/update', params: { sessionId: session,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+}
+
+lines.on('line', raw => {
+  const { method, params, id, result } = JSON.parse(raw)
+  const reply = (result: object) => send({ id, result })
+  const deny = () => send({ id, error: { code: -32001, message: 'PRIVATE_RPC @other' } })
+  appendFileSync('trace', JSON.stringify({ method, params, id, result, pid: process.pid }) + '\n')
+  if (id === 800) return
+  switch (method) {
+    case 'initialize':
+      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
+      return
+    case 'session/new':
+      if (existsSync('unauthenticated')) send({ id, error: { code: -32000, message: 'PRIVATE_AUTH' } })
+      else reply({ sessionId })
+      return
+    case 'session/load':
+      if (existsSync('reject-load')) return void deny()
+      sessionId = params.sessionId
+      chunk('replayed history')
+      reply({})
+      return
+    case 'session/prompt': {
+      const command = params.prompt[0].text.split('\n').at(-1)
+      if (command === 'fail') {
+        process.stderr.write('PRIVATE_STDERR')
+        deny()
+        break
+      }
+      if (command === 'hang') {
+        chunk('partial @other')
+        break
+      }
+      if (command === 'die') {
+        process.stdout.end()
+        break
+      }
+      chunk('wrong session', 'other')
+      send({ id: 800, method: 'session/request_permission', params: { sessionId,
+        options: [{ kind: 'allow_once', optionId: 'grant' }] } })
+      chunk('hello ')
+      chunk('world')
+      if (command === 'delayed') {
+        setTimeout(() => reply({ stopReason: 'end_turn' }), 100)
+        break
+      }
+      if (command === 'late') {
+        reply({ stopReason: 'cancelled' })
+        setTimeout(() => chunk('LATE @other'), 25)
+        break
+      }
+      if (command === 'idle-close') {
+        reply({stopReason: 'end_turn'})
+        setTimeout(() => process.stdout.end(), 15)
+        break
+      }
+      reply(command === 'missing' ? {} : { stopReason: command })
+      break
+    }
+    default: if (id != null) reply({})
+  }
+})
+lines.on('close', () => {
+  if (!existsSync('ignore-eof')) process.exit(0)
+  setTimeout(() => process.exit(0), 1800)
+})
