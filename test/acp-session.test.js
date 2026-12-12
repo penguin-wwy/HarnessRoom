@@ -42,8 +42,10 @@ test('runs two prompts over one ACP process and one session', async () => {
     onSessionId: (id) => { target.adapter.sessionId = id },
   })
   try {
-    const first = await session.prompt('hi', 10_000)
+    const chunks = []
+    const first = await session.prompt('hi', 10_000, (chunk) => chunks.push(chunk))
     assert.equal(first.text, 'hello allowed world')
+    assert.equal(chunks.join(''), 'hello allowed world')
     assert.equal(target.adapter.sessionId, 'sess-1')
     const pid = session.child.pid
     const second = await session.prompt('again', 10_000)

@@ -143,3 +143,40 @@ test('parses mentions by handle, name or role', () => {
     fixture.cleanup()
   }
 })
+
+test('publishes delivery receipts and live events', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'harness-room-hub-'))
+  const store = createStore(dir, silentLogger)
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const adapters = {
+    async run({ member, onDelta }) {
+      onDelta?.('partial-')
+      await gate
+      return { text: `final-${member.handle}`, sessionId: 'session-1' }
+    },
+    disposeMember() {},
+    dispose() {},
+  }
+  const hub = createHub({ ctx: {}, store, adapters, logger: silentLogger })
+  const room = store.createRoom({ name: 'receipts', cwd: '/tmp' })
+  store.addMember(room.id, { name: 'Alpha', kind: 'kimi', transport: 'acp' })
+  const events = []
+  const unsubscribe = hub.subscribe(room.id, event => events.push(event))
+  try {
+    hub.post({ roomId: room.id, from: { kind: 'human', name: 'user' }, text: '@alpha hi' })
+    await waitUntil(() => hub.state(room.id).deliveries.some(delivery => delivery.state === 'running'))
+    const running = hub.state(room.id).deliveries[0]
+    assert.equal(running.partial, 'partial-')
+    assert.ok(events.some(event => event.type === 'delta' && event.text === 'partial-'))
+    release()
+    await waitUntil(() => hub.state(room.id).deliveries.some(delivery => delivery.state === 'replied'))
+    assert.ok(events.some(event => event.type === 'message' && event.message.text === 'final-alpha'))
+    assert.ok(events.some(event => event.type === 'member' && event.status === 'running'))
+    assert.ok(events.some(event => event.type === 'member' && event.status === 'idle'))
+  } finally {
+    unsubscribe()
+    hub.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

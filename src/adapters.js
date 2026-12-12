@@ -154,7 +154,10 @@ export function createAdapters({ ctx, logger }) {
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     const pending = pendingTurns.get(agent.session.id)
     if (pending === undefined) return
-    if (frame?.type === 'chunk' && frame.chunk?.type === 'text-delta') pending.text += frame.chunk.text
+    if (frame?.type === 'chunk' && frame.chunk?.type === 'text-delta') {
+      pending.text += frame.chunk.text
+      pending.onDelta?.(frame.chunk.text)
+    }
   })
   ctx.on('session/event', (session, event) => {
     if (event?.type !== 'turn/end') return
@@ -241,9 +244,9 @@ export function createAdapters({ ctx, logger }) {
    * @param {object} spec - room, member and context.
    * @returns {Promise<{ text: string, sessionId: string }>} the reply.
    */
-  async function runDsh({ member, context }) {
+  async function runDsh({ member, context, onDelta }) {
     const agent = await ensureDshAgent(member)
-    const pending = { text: '', error: null, resolve: () => {} }
+    const pending = { text: '', error: null, resolve: () => {}, onDelta }
     const done = new Promise((resolve) => { pending.resolve = resolve })
     pendingTurns.set(agent.session.id, pending)
     const timeoutMs = member.adapter.timeoutMs
@@ -391,7 +394,7 @@ export function createAdapters({ ctx, logger }) {
    * @param {string} prompt - the turn prompt.
    * @returns {Promise<{ text: string, sessionId: string }>} the reply.
    */
-  async function runAcp(member, prompt) {
+  async function runAcp(member, prompt, onDelta) {
     let session = acpSessions.get(member.id)
     if (session === undefined || session.dead) {
       session = new AcpSession({
@@ -404,7 +407,7 @@ export function createAdapters({ ctx, logger }) {
       acpSessions.set(member.id, session)
     }
     try {
-      const result = await session.prompt(prompt, member.adapter.timeoutMs)
+      const result = await session.prompt(prompt, member.adapter.timeoutMs, onDelta)
       return { text: result.text, sessionId: session.sessionId ?? member.adapter.sessionId ?? '' }
     } catch (error) {
       if (session.dead) acpSessions.delete(member.id)
@@ -445,17 +448,17 @@ export function createAdapters({ ctx, logger }) {
      * @param {{ room: object, member: object, context: object }} spec - turn input.
      * @returns {Promise<{ text: string, sessionId: string }>} the reply.
      */
-    async run({ member, context }) {
+    async run({ member, context, onDelta }) {
       const prompt = promptText(context)
       const kind = member.adapter.kind
-      if (kind === 'dsh') return runDsh({ member, context })
+      if (kind === 'dsh') return runDsh({ member, context, onDelta })
       if (kind === 'codex') {
         return member.adapter.transport === 'app-server'
           ? runCodexApp(member, prompt)
           : runCodex(member, prompt)
       }
       if (kind === 'kimi' || kind === 'mcode') {
-        if (member.adapter.transport === 'acp') return runAcp(member, prompt)
+        if (member.adapter.transport === 'acp') return runAcp(member, prompt, onDelta)
         return kind === 'kimi' ? runKimi(member, prompt) : runMc(member, prompt)
       }
       throw new Error(`unknown member kind ${kind}`)

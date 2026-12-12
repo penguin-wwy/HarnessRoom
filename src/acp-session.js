@@ -135,12 +135,14 @@ export class AcpSession {
    * Run one turn.
    * @param {string} text - the prompt.
    * @param {number} timeoutMs - turn bound.
+   * @param {(text: string) => void} [onDelta] - live assistant text chunks.
    * @returns {Promise<{ text: string, stopReason?: string }>} the reply.
    */
-  async prompt(text, timeoutMs) {
+  async prompt(text, timeoutMs, onDelta) {
     await this.ensure()
     this.text = ''
     this.collecting = true
+    this.onDelta = typeof onDelta === 'function' ? onDelta : undefined
     try {
       const result = await this.rpc.request('session/prompt', {
         sessionId: this.sessionId,
@@ -160,6 +162,7 @@ export class AcpSession {
       throw error
     } finally {
       this.collecting = false
+      this.onDelta = undefined
     }
   }
 
@@ -194,7 +197,12 @@ export class AcpSession {
   handleNotification(method, params) {
     if (method !== 'session/update' || !this.collecting || params?.sessionId !== this.sessionId) return
     const update = params?.update
-    if (update?.sessionUpdate === 'agent_message_chunk') this.text += contentText(update.content)
+    if (update?.sessionUpdate === 'agent_message_chunk') {
+      const chunk = contentText(update.content)
+      if (chunk === '') return
+      this.text += chunk
+      this.onDelta?.(chunk)
+    }
   }
 
   /** Retire the process and its session. */

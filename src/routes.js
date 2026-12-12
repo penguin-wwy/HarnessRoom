@@ -122,6 +122,45 @@ export function createRoomRoute(hub, store) {
           write(res, 200, { ok: true, messages: store.messages(roomId, Number.isFinite(since) ? since : 0) })
           return
         }
+        if (req.method === 'GET' && route === '/events') {
+          const roomId = url.searchParams.get('room')
+          if (roomId === null || store.getRoom(roomId) === undefined) {
+            refuse(res, 404, 'unknown-room', 'this room no longer exists')
+            return
+          }
+          res.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-store',
+            connection: 'keep-alive',
+            'x-accel-buffering': 'no',
+          })
+          res.write('retry: 2000\n\n')
+          const unsubscribe = hub.subscribe(roomId, (event) => {
+            try {
+              res.write(`data: ${JSON.stringify(event)}\n\n`)
+            } catch {
+              unsubscribe()
+            }
+          })
+          const heartbeat = setInterval(() => {
+            try {
+              res.write(': ping\n\n')
+            } catch {
+              // The connection is already gone; the close listener cleans up.
+            }
+          }, 15_000)
+          heartbeat.unref?.()
+          let closed = false
+          const close = () => {
+            if (closed) return
+            closed = true
+            clearInterval(heartbeat)
+            unsubscribe()
+          }
+          req.on?.('close', close)
+          res.on?.('close', close)
+          return
+        }
         if (req.method === 'POST') {
           const body = await readJson(req)
           if (route === '/room') {

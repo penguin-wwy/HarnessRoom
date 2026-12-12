@@ -26,6 +26,9 @@ other.
   usable from any session and vice versa.
 - **Durable log** — rooms, members, messages and backend session ids survive a
   restart.
+- **Live receipts and streaming** — every message shows per-member delivery
+  receipts (accepted, running, replied, failed), and DSH and ACP members stream
+  assistant text into the room while they answer.
 
 ## Requirements
 
@@ -125,11 +128,15 @@ The room is its own message bus, not one agent session:
   hops are bounded, so a member-to-member exchange cannot run forever.
 - Each member runs one turn at a time; later mentions queue behind the running
   turn.
+- The panel subscribes to `/dsh-harness-room/api/events` (SSE) for messages,
+  delivery receipts, member status and assistant deltas. DSH and ACP members
+  stream partial text; Codex and CLI members publish their final answer only.
+- Delivery receipts live in Host memory and reset when the Host restarts.
 
 ## Limitations
 
-- The panel polls room state every 2.5 seconds; there is no streaming or
-  per-message delivery receipt yet.
+- The panel still polls room state as a fallback when the SSE connection is
+  unavailable; delivery receipts are not persisted across a Host restart.
 - One turn per member at a time, with no per-member token budget or rate limit
   yet.
 - Long-lived ACP and app-server members keep one process per member with no

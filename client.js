@@ -42,6 +42,11 @@ window.__ModuleLoader__.load({
       'transport.cli': 'CLI（每轮一次）',
       'transport.acp': 'ACP（长连接）',
       'transport.appserver': 'App server（持久线程）',
+      'delivery.accepted': '已受理',
+      'delivery.running': '运行中',
+      'delivery.replied': '已回复',
+      'delivery.failed': '失败',
+      'delivery.streaming': '正在回复…',
       'composer.placeholder': '发消息；@成员 让它回复，例如 @codex 看下这个测试',
       'composer.send': '发送',
       'composer.sending': '发送中…',
@@ -98,6 +103,11 @@ window.__ModuleLoader__.load({
       'transport.cli': 'CLI (per turn)',
       'transport.acp': 'ACP (long-lived)',
       'transport.appserver': 'App server (persistent thread)',
+      'delivery.accepted': 'accepted',
+      'delivery.running': 'running',
+      'delivery.replied': 'replied',
+      'delivery.failed': 'failed',
+      'delivery.streaming': 'replying…',
       'composer.placeholder': 'Message the room; @member wakes it, such as @codex check this test',
       'composer.send': 'Send',
       'composer.sending': 'Sending…',
@@ -233,6 +243,8 @@ window.__ModuleLoader__.load({
       const [room, setRoom] = useState(null)
       const [members, setMembers] = useState([])
       const [messages, setMessages] = useState([])
+      const [deliveries, setDeliveries] = useState([])
+      const [streaming, setStreaming] = useState(false)
       const [draft, setDraft] = useState('')
       const [error, setError] = useState(null)
       const [loading, setLoading] = useState(true)
@@ -252,6 +264,7 @@ window.__ModuleLoader__.load({
         setSelected(state.room?.id ?? null)
         setMembers(state.members ?? [])
         setMessages(state.messages ?? [])
+        setDeliveries(state.deliveries ?? [])
         setLoading(false)
       }, [])
 
@@ -264,16 +277,55 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (selected === null) return undefined
+        const period = streaming ? 15000 : 2500
         const timer = setInterval(() => {
           load(selected).catch(() => {})
-        }, 2500)
+        }, period)
         return () => clearInterval(timer)
-      }, [selected, load])
+      }, [selected, load, streaming])
+
+      useEffect(() => {
+        if (selected === null || typeof EventSource === 'undefined') return undefined
+        const source = new EventSource(`${API}/events?room=${encodeURIComponent(selected)}`)
+        source.onopen = () => setStreaming(true)
+        source.onerror = () => setStreaming(false)
+        source.onmessage = (event) => {
+          let payload
+          try {
+            payload = JSON.parse(event.data)
+          } catch {
+            return
+          }
+          if (payload.type === 'message') {
+            const incoming = payload.message
+            setMessages((current) => current.some(entry => entry.id === incoming.id) ? current : [...current, incoming])
+          } else if (payload.type === 'delivery') {
+            const incoming = payload.delivery
+            setDeliveries((current) => {
+              const next = current.filter(entry => entry.id !== incoming.id)
+              next.push(incoming)
+              return next
+            })
+          } else if (payload.type === 'delta') {
+            setDeliveries((current) => current.map(entry => entry.id === payload.deliveryId
+              ? { ...entry, partial: `${entry.partial ?? ''}${payload.text}` }
+              : entry))
+          } else if (payload.type === 'member') {
+            setMembers((current) => current.map(entry => entry.id === payload.memberId
+              ? { ...entry, status: payload.status, lastError: payload.lastError ?? null }
+              : entry))
+          }
+        }
+        return () => {
+          source.close()
+          setStreaming(false)
+        }
+      }, [selected])
 
       useEffect(() => {
         const element = listRef.current
         if (element !== null) element.scrollTop = element.scrollHeight
-      }, [messages])
+      }, [messages, deliveries])
 
       const createRoom = async () => {
         const name = newName.trim()
@@ -390,8 +442,32 @@ window.__ModuleLoader__.load({
           h('span', { className: 'sqr-message-time' }, new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
         ),
         h('div', { className: 'sqr-message-text' }, message.text),
+        renderReceipts(message),
         )
       }
+
+      const renderReceipts = (message) => {
+        const receipts = deliveries.filter(entry => entry.messageId === message.id)
+        if (receipts.length === 0) return null
+        return h('div', { className: 'sqr-receipts' },
+          receipts.map(entry => h('span', {
+            key: entry.id,
+            className: `sqr-receipt sqr-receipt-${entry.state}`,
+            title: entry.error ?? '',
+          },
+          `@${entry.handle} ${t(`delivery.${entry.state}`)}`,
+          entry.error ? ` · ${entry.error}` : null,
+          )))
+      }
+
+      const renderStream = (entry) => h('div', { key: `stream-${entry.id}`, className: 'sqr-message sqr-stream' },
+        h('div', { className: 'sqr-message-meta' },
+          h('span', { className: 'sqr-message-from' }, `@${entry.handle}`),
+          entry.role ? h('span', { className: 'sqr-message-role' }, entry.role) : null,
+          h('span', { className: 'sqr-message-time' }, t('delivery.streaming')),
+        ),
+        h('div', { className: 'sqr-message-text' }, (entry.partial ?? '') || t('delivery.streaming')),
+      )
 
       return h('div', { className: 'sqr-root' },
         h('style', null, CSS),
@@ -524,6 +600,7 @@ window.__ModuleLoader__.load({
                   messages.length === 0
                     ? h('div', { className: 'sqr-center sqr-muted' }, t('chat.empty'))
                     : messages.map(renderMessage),
+                  deliveries.filter(entry => entry.state === 'running').map(renderStream),
                 ),
                 h('div', { className: 'sqr-composer' },
                   h('textarea', {
@@ -599,6 +676,14 @@ window.__ModuleLoader__.load({
     .sqr-message-role { opacity: .8; }
     .sqr-message-time { margin-left: auto; }
     .sqr-message-text { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
+    .sqr-receipts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .sqr-receipt { font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
+    .sqr-receipt-running { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+    .sqr-receipt-replied { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
+    .sqr-receipt-failed { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
+    .sqr-stream { border-style: dashed; }
+    .sqr-stream .sqr-message-text::after { content: '▍'; margin-left: 2px; color: var(--dsw-alias-brand-primary); animation: sqr-blink 1s steps(2, start) infinite; }
+    @keyframes sqr-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
     .sqr-composer { border-top: 1px solid var(--dsw-alias-border-l1); padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 8px; background: var(--dsw-alias-bg-base); }
     .sqr-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .sqr-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; }

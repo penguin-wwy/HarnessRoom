@@ -18,6 +18,12 @@ const CONTEXT_CHARS = 14000
 /** One mention token in a message body, including CJK characters. */
 const MENTION = /@([A-Za-z0-9_\-\u4e00-\u9fa5.]+)/g
 
+/** Delivery receipts kept per room. */
+const MAX_DELIVERIES = 200
+
+/** Partial text kept for one running delivery. */
+const DELTA_CAP = 4000
+
 /** Cap one reply so one runaway member cannot flood the room. */
 function bounded(text, limit) {
   const value = String(text ?? '')
@@ -34,6 +40,109 @@ export function createHub({ ctx, store, adapters, logger }) {
   const queues = new Map()
   /** Member ids with a running drain loop. */
   const draining = new Set()
+  /** Delivery receipts by delivery id. */
+  const deliveries = new Map()
+  /** Live SSE subscribers by room id. */
+  const listeners = new Map()
+
+  /**
+   * Broadcast one event to the live subscribers of a room.
+   * @param {string} roomId - the room.
+   * @param {object} event - the event payload.
+   */
+  function emit(roomId, event) {
+    const set = listeners.get(roomId)
+    if (set === undefined) return
+    for (const listener of set) {
+      try {
+        listener(event)
+      } catch (error) {
+        logger?.warn('harness-room: event listener failed: %s', String(error?.message ?? error))
+      }
+    }
+  }
+
+  /**
+   * Subscribe one live listener to a room.
+   * @param {string} roomId - the room.
+   * @param {(event: object) => void} listener - the listener.
+   * @returns {() => void} unsubscribe.
+   */
+  function subscribe(roomId, listener) {
+    const set = listeners.get(roomId) ?? new Set()
+    set.add(listener)
+    listeners.set(roomId, set)
+    return () => {
+      set.delete(listener)
+      if (set.size === 0) listeners.delete(roomId)
+    }
+  }
+
+  /** Bound the receipts kept for one room. */
+  function trimDeliveries(roomId) {
+    const roomDeliveries = [...deliveries.values()].filter(entry => entry.roomId === roomId)
+    if (roomDeliveries.length <= MAX_DELIVERIES) return
+    let excess = roomDeliveries.length - MAX_DELIVERIES
+    for (const [id, entry] of deliveries) {
+      if (excess <= 0) break
+      if (entry.roomId !== roomId) continue
+      deliveries.delete(id)
+      excess -= 1
+    }
+  }
+
+  /**
+   * Create the receipt for one (message, member) delivery.
+   * @param {object} room - the room.
+   * @param {object} member - the target member.
+   * @param {object} message - the triggering message.
+   * @returns {object} the receipt record.
+   */
+  function createDelivery(room, member, message) {
+    const id = `dlv_${message.id}_${member.id}`
+    const existing = deliveries.get(id)
+    if (existing !== undefined) return existing
+    const delivery = {
+      id,
+      roomId: room.id,
+      messageId: message.id,
+      seq: message.seq,
+      memberId: member.id,
+      handle: member.handle,
+      name: member.name,
+      role: member.role,
+      state: 'accepted',
+      partial: '',
+      error: null,
+      startedAt: null,
+      completedAt: null,
+      replyMessageId: null,
+    }
+    deliveries.set(id, delivery)
+    trimDeliveries(room.id)
+    emit(room.id, { type: 'delivery', delivery: { ...delivery } })
+    return delivery
+  }
+
+  /**
+   * Merge fields into one receipt and publish the new value.
+   * @param {object} delivery - the receipt.
+   * @param {object} patch - the changed fields.
+   */
+  function updateDelivery(delivery, patch) {
+    Object.assign(delivery, patch)
+    emit(delivery.roomId, { type: 'delivery', delivery: { ...delivery } })
+  }
+
+  /** Publish one member status change. */
+  function emitMember(roomId, member) {
+    emit(roomId, {
+      type: 'member',
+      memberId: member.id,
+      status: member.status,
+      lastError: member.lastError ?? null,
+    })
+  }
 
   /**
    * Resolve the @handles in one message against the room roster.
@@ -73,6 +182,7 @@ export function createHub({ ctx, store, adapters, logger }) {
       mentions: parseMentions(room.id, body),
       hop: 0,
     })
+    emit(room.id, { type: 'message', message })
     void dispatch(room, message, 0)
     return message
   }
@@ -95,21 +205,22 @@ export function createHub({ ctx, store, adapters, logger }) {
     if (message.from?.kind === 'member') {
       targets = targets.filter(member => member.id !== message.from.id)
     }
-    for (const member of targets) enqueue(room.id, member.id, message, hop)
+    for (const member of targets) enqueue(room, member, message, hop)
   }
 
   /**
    * Queue one delivery for one member.
-   * @param {string} roomId - room id.
-   * @param {string} memberId - target member id.
+   * @param {object} room - the room.
+   * @param {object} member - target member.
    * @param {object} message - triggering message.
    * @param {number} hop - mention hop count.
    */
-  function enqueue(roomId, memberId, message, hop) {
-    const list = queues.get(memberId) ?? []
-    list.push({ roomId, message, hop })
-    queues.set(memberId, list)
-    void drain(memberId)
+  function enqueue(room, member, message, hop) {
+    createDelivery(room, member, message)
+    const list = queues.get(member.id) ?? []
+    list.push({ roomId: room.id, message, hop })
+    queues.set(member.id, list)
+    void drain(member.id)
   }
 
   /**
@@ -143,13 +254,27 @@ export function createHub({ ctx, store, adapters, logger }) {
    * @param {number} hop - mention hop count.
    */
   async function deliver(room, member, message, hop) {
+    const delivery = createDelivery(room, member, message)
     member.status = 'running'
     member.lastError = null
     store.touch()
+    emitMember(room.id, member)
+    updateDelivery(delivery, { state: 'running', startedAt: Date.now() })
     const startedAt = Date.now()
     try {
       const context = buildContext(room, member)
-      const reply = await adapters.run({ room, member, context, message })
+      const reply = await adapters.run({
+        room,
+        member,
+        context,
+        message,
+        onDelta(text) {
+          const chunk = String(text ?? '')
+          if (chunk === '') return
+          delivery.partial = `${delivery.partial}${chunk}`.slice(-DELTA_CAP)
+          emit(room.id, { type: 'delta', deliveryId: delivery.id, text: chunk })
+        },
+      })
       member.status = 'idle'
       member.lastSeq = message.seq
       member.lastElapsedMs = Date.now() - startedAt
@@ -157,26 +282,41 @@ export function createHub({ ctx, store, adapters, logger }) {
         member.adapter.sessionId = reply.sessionId
       }
       store.touch()
+      emitMember(room.id, member)
       const text = bounded(String(reply?.text ?? '').trim(), 8000)
+      let replyMessage
       if (text !== '') {
-        const replyMessage = store.appendMessage(room.id, {
+        replyMessage = store.appendMessage(room.id, {
           from: { kind: 'member', id: member.id, handle: member.handle, name: member.name, role: member.role },
           text,
           mentions: parseMentions(room.id, text),
           hop: hop + 1,
         })
+        emit(room.id, { type: 'message', message: replyMessage })
         void dispatch(room, replyMessage, hop + 1)
       }
+      updateDelivery(delivery, {
+        state: 'replied',
+        completedAt: Date.now(),
+        replyMessageId: replyMessage?.id ?? null,
+      })
     } catch (error) {
       member.status = 'error'
       member.lastError = bounded(String(error?.message ?? error), 300)
       store.touch()
-      store.appendMessage(room.id, {
+      emitMember(room.id, member)
+      const systemMessage = store.appendMessage(room.id, {
         from: { kind: 'system', name: 'system' },
         text: `@${member.handle} 运行失败：${member.lastError}`,
         mentions: [],
         hop: hop + 1,
         kind: 'system',
+      })
+      emit(room.id, { type: 'message', message: systemMessage })
+      updateDelivery(delivery, {
+        state: 'failed',
+        completedAt: Date.now(),
+        error: member.lastError,
       })
       logger?.warn('harness-room: member @%s failed: %s', member.handle, member.lastError)
     }
@@ -239,11 +379,18 @@ export function createHub({ ctx, store, adapters, logger }) {
   function state(roomId) {
     const rooms = store.listRooms()
     const selected = roomId === undefined ? rooms[0] : store.getRoom(roomId)
+    const receipts = selected === undefined
+      ? []
+      : [...deliveries.values()]
+        .filter(delivery => delivery.roomId === selected.id)
+        .slice(-100)
+        .map(delivery => ({ ...delivery }))
     return {
       rooms,
       room: selected ?? null,
       members: selected === undefined ? [] : store.members(selected.id),
       messages: selected === undefined ? [] : store.messages(selected.id),
+      deliveries: receipts,
     }
   }
 
@@ -267,12 +414,17 @@ export function createHub({ ctx, store, adapters, logger }) {
    */
   function removeRoom(roomId) {
     for (const member of store.members(roomId)) adapters.disposeMember?.(member.id)
-    return store.removeRoom(roomId)
+    const removed = store.removeRoom(roomId)
+    for (const [id, delivery] of deliveries) {
+      if (delivery.roomId === roomId) deliveries.delete(id)
+    }
+    return removed
   }
 
   return {
     post,
     parseMentions,
+    subscribe,
     waitFor,
     state,
     removeMember,
@@ -280,6 +432,8 @@ export function createHub({ ctx, store, adapters, logger }) {
     dispose() {
       queues.clear()
       draining.clear()
+      deliveries.clear()
+      listeners.clear()
     },
   }
 }
