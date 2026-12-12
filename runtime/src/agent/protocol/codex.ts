@@ -1,0 +1,162 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { AgentUpdate, ExecutionResult } from '../../contracts/agent.js'
+import { SessionError, type OpenSession } from '../server/session.js'
+import { fields, RpcPeer, type Fields } from '../transport/json-rpc.js'
+import { unixWebSocket } from '../transport/unix-websocket.js'
+
+function defaultSocket(): string {
+  return join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'app-server-control', 'app-server-control.sock')
+}
+
+function decline(method: string): unknown {
+  switch (method) {
+    case 'item/commandExecution/requestApproval':
+    case 'item/fileChange/requestApproval': return { decision: 'decline' }
+    case 'item/permissions/requestApproval': return { permissions: {}, scope: 'turn' }
+    case 'item/tool/requestUserInput': return { answers: {} }
+    case 'mcpServer/elicitation/request': return { action: 'decline' }
+    default: return undefined
+  }
+}
+
+/** There is no public thread selector. Only a binding returned to this adapter is resumed. */
+export function codexProvider(path = defaultSocket()): OpenSession {
+  return async (spec, resumeId, signal) => {
+    const rpc = new RpcPeer(await unixWebSocket(path, signal), false)
+    const setup = { signal, timeoutMs: 30_000 }
+    rpc.onRequest = decline
+    try {
+      await rpc.request('initialize', {
+        clientInfo: { name: 'agent-room', title: 'Agent Room', version: '0.1.0' },
+        capabilities: { experimentalApi: false, requestAttestation: false },
+      }, setup)
+      rpc.notify('initialized')
+      const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: 'never', sandbox: 'read-only' }
+      const opened = resumeId
+        ? await rpc.request('thread/resume', { ...settings, threadId: resumeId, excludeTurns: true }, setup)
+        : await rpc.request('thread/start', { ...settings, developerInstructions: spec.instructions }, setup)
+      const thread = fields(opened.thread)
+      const id = thread.id
+      if (typeof id !== 'string' || !id || id.length > 256 || (resumeId && id !== resumeId)) {
+        throw new SessionError(resumeId ? 'resume_failed' : 'backend_failure')
+      }
+      if (fields(thread.status).type === 'active') throw new SessionError('busy')
+      if (opened.sandbox && fields(opened.sandbox).type !== 'readOnly') throw new SessionError('unsupported')
+      return {
+        id,
+        get closed() { return rpc.closed },
+        execute: (request, abort, emit) => turn(rpc, id, request.input, abort, emit),
+        async dispose() {
+          // Disconnecting the dedicated client detaches only this subscription.
+          await rpc.close()
+        },
+      }
+    } catch (error) {
+      await rpc.close()
+      if (resumeId && error instanceof SessionError && error.code === 'rejected') throw new SessionError('resume_failed')
+      throw error
+    }
+  }
+}
+
+/** Bind notifications to both thread and turn, including responses received in one socket read. */
+async function turn(
+  rpc: RpcPeer, threadId: string, input: string, signal: AbortSignal, emit: (update: AgentUpdate) => void,
+): Promise<ExecutionResult> {
+  if (signal.aborted) return { status: 'cancelled' }
+  let turnId: string | undefined
+  let activeItem: string | undefined
+  let final = ''
+  let plain = ''
+  let settled = false
+  let cancelTimer: NodeJS.Timeout | undefined
+  let resolve!: (result: ExecutionResult) => void
+  const completed = new Promise<ExecutionResult>(done => { resolve = done })
+  const finish = (result: ExecutionResult) => {
+    if (settled) return
+    settled = true
+    resolve(result)
+  }
+  const interrupted = () => finish({ status: 'interrupted' })
+  const buffered: Array<[string, Fields]> = []
+  let bufferedBytes = 0
+
+  function consume(method: string, params: Fields) {
+    if (!turnId || settled) return
+    if (method === 'turn/completed') {
+      const turn = fields(params.turn)
+      if (turn.id !== turnId) return
+      if (turn.status === 'interrupted' || signal.aborted) return finish({ status: 'cancelled' })
+      const answer = final || plain
+      if (turn.status !== 'completed' || !answer.trim()) return finish({ status: 'failed', code: 'backend_failure' })
+      if (answer.length > 256_000) return finish({ status: 'truncated', text: answer.slice(0, 256_000), reason: 'max_tokens' })
+      return finish({ status: 'completed', text: answer })
+    }
+    if (signal.aborted || params.turnId !== turnId) return
+    if (method === 'item/agentMessage/delta' && typeof params.delta === 'string'
+        && typeof params.itemId === 'string' && params.delta) {
+      if (activeItem !== params.itemId) emit({ name: 'activity.changed', activity: 'generating' })
+      emit({ name: activeItem && activeItem !== params.itemId ? 'text.replace' : 'text.delta',
+        text: params.delta.slice(-256_000) })
+      activeItem = params.itemId
+    } else if (method === 'item/completed') {
+      const item = fields(params.item)
+      if (item.type !== 'agentMessage' || typeof item.text !== 'string') return
+      if (item.phase === 'final_answer') final = item.text
+      else if (item.phase == null) plain = item.text
+    } else if (method === 'error' && params.willRetry === true) {
+      emit({ name: 'activity.changed', activity: 'retrying' })
+    } else if (method === 'item/started' && fields(params.item).type === 'commandExecution') {
+      emit({ name: 'activity.changed', activity: 'executing_tool' })
+    }
+  }
+
+  const interrupt = () => {
+    if (!turnId || settled) return
+    // The RPC acknowledges receipt. Only turn/completed confirms the end.
+    void rpc.request('turn/interrupt', { threadId, turnId }, { timeoutMs: 2500 }).catch(interrupted)
+  }
+  const cancel = () => {
+    if (settled) return
+    cancelTimer = setTimeout(interrupted, 3000)
+    interrupt()
+  }
+  rpc.onClose = interrupted
+  rpc.onNotification = (method, params) => {
+    if (settled || params.threadId !== threadId) return
+    if (method === 'thread/closed') return interrupted()
+    if (!['turn/completed', 'item/completed', 'item/agentMessage/delta', 'item/started', 'error'].includes(method)) return
+    if (turnId) return consume(method, params)
+    bufferedBytes += JSON.stringify(params).length
+    if (buffered.length >= 256 || bufferedBytes > 2_000_000) return interrupted()
+    buffered.push([method, params])
+  }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    // Keep waiting for the real ID during cancellation so an interrupt cannot
+    // target another user's thread or a different turn on this daemon.
+    void rpc.request('turn/start', {
+      threadId, input: [{ type: 'text', text: input, text_elements: [] }],
+    }, { timeoutMs: 30_000 }).then(started => {
+      if (settled) return
+      const id = fields(started.turn).id
+      if (typeof id !== 'string' || !id) return interrupted()
+      turnId = id
+      for (const [method, params] of buffered) consume(method, params)
+      buffered.length = 0
+      if (signal.aborted) interrupt()
+    }).catch(error => {
+      if (error instanceof SessionError && error.code === 'rejected') finish({ status: 'failed', code: 'rejected' })
+      else interrupted()
+    })
+    const outcome = await completed
+    if (outcome.status === 'interrupted') await rpc.close()
+    return outcome
+  } finally {
+    clearTimeout(cancelTimer)
+    signal.removeEventListener('abort', cancel)
+    rpc.onNotification = undefined
+    rpc.onClose = undefined
+  }
+}

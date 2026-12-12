@@ -1,0 +1,195 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { WebSocketServer, WebSocket } from 'ws'
+import { createRuntime, type AgentAdapter, type AgentEvent } from '../src/index.js'
+import { codexProvider } from '../src/agent/protocol/codex.js'
+import { fields } from '../src/agent/transport/json-rpc.js'
+
+const entry = new URL('./fixtures/codex-worker.js', import.meta.url)
+const bounds = { timeout: 10_000, skip: process.platform === 'win32' }
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return
+    await delay(10)
+  }
+  assert.fail('Expected daemon state was not reached')
+}
+
+async function setup(t: TestContext) {
+  const cwd = mkdtempSync(join(tmpdir(), 'room-ws-'))
+  const http = createServer()
+  const daemon = new WebSocketServer({ server: http, path: '/rpc' })
+  const rt = createRuntime({ entry })
+  const conversations = new Map<string, WebSocket>()
+  const trace: Array<{ method: string; threadId?: string; turnId?: string }> = []
+  const approvals: string[] = []
+  let delayed: (() => void) | undefined
+  let rejectResume = false
+  daemon.on('connection', socket => {
+    const send = (message: object) => socket.send(JSON.stringify(message))
+    const complete = (threadId: string, id: string, status: string) =>
+      send({ method: 'turn/completed', params: { threadId, turn: { status, id, error: { message: 'PRIVATE_ERROR' } } } })
+    socket.on('message', data => {
+      const { id, method, params, result } = JSON.parse(data.toString())
+      if (result) {
+        approvals.push(result.decision)
+        return
+      }
+      const reply = (value: object) => send({ id, result: value })
+      trace.push({ method, threadId: params?.threadId, turnId: params?.turnId })
+      if (method === 'initialize') return reply({})
+      if (method === 'initialized') return
+      if (method === 'thread/start' || method === 'thread/resume') {
+        assert.equal(params.sandbox, 'read-only')
+        assert.equal(params.approvalPolicy, 'never')
+        if (rejectResume && method === 'thread/resume') {
+          return send({ id, error: { code: -1, message: 'PRIVATE' } })
+        }
+        const threadId = params.threadId ?? randomUUID()
+        conversations.set(threadId, socket)
+        return reply({ thread: { id: threadId, status: { type: 'idle' } }, sandbox: { type: 'readOnly' } })
+      }
+      const threadId = params.threadId
+      assert.equal(conversations.get(threadId), socket)
+      if (method === 'turn/interrupt') {
+        reply({})
+        return complete(threadId, params.turnId, 'interrupted')
+      }
+      assert.equal(method, 'turn/start')
+      const input = params.input[0].text
+      const turnId = randomUUID()
+      const start = () => reply({ turn: { id: turnId } })
+      if (input === 'delay') { delayed = start; return }
+      if (input === 'bad-id') return reply({})
+      if (input === 'denied') return send({ id, error: { code: -1, message: 'PRIVATE' } })
+      if (input !== 'early') start()
+      if (input === 'hold') return
+      if (input === 'disconnect') return socket.close()
+      if (input === 'failed') return complete(threadId, turnId, 'failed')
+      complete('foreign', turnId, 'failed')
+      complete(threadId, 'previous', 'failed')
+      send({ method: 'item/agentMessage/delta', params: { threadId, turnId: 'previous', itemId: 'a', delta: 'WRONG' } })
+      send({ method: 'item/agentMessage/delta', params: { threadId: 'foreign', turnId, itemId: 'a', delta: 'WRONG' } })
+      send({ id: 'permission', method: 'item/commandExecution/requestApproval', params: { threadId, turnId } })
+      send({ method: 'error', params: { threadId, turnId, willRetry: true, error: { message: 'PRIVATE' } } })
+      for (const [itemId, phase, text] of [['a', 'commentary', 'checking'], ['b', 'final_answer', 'done']]) {
+        send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId, delta: text } })
+        send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase, text } } })
+      }
+      complete(threadId, turnId, 'completed')
+      if (input === 'early') start()
+    })
+  })
+  t.after(async () => {
+    try { await rt.dispose() } finally {
+      for (const socket of daemon.clients) socket.terminate()
+      daemon.close()
+      http.close()
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+  http.listen(join(cwd, 'mock.sock'))
+  await once(http, 'listening')
+  function member(memberId: string) {
+    return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
+  }
+  return { member, rt, conversations, trace, approvals, http, cwd,
+    release() { delayed?.() }, setRejectResume() { rejectResume = true } }
+}
+
+async function run(adapter: AgentAdapter, input: string) {
+  const executionId = randomUUID()
+  const result = await adapter.execute({ input, executionId, taskId: input })
+  await adapter.ack(executionId)
+  return result
+}
+
+test('external Daemon, separate thread per member, isolated streams and no lifecycle ownership', bounds, async t => {
+  const { member, conversations, approvals, http, rt } = await setup(t)
+  const a = member('a')
+  const b = member('b')
+  const events: AgentEvent[] = []
+  a.subscribe(e => events.push(e))
+  const results = await Promise.all([run(a, 'early'), run(b, 'normal')])
+  for (const result of results) assert.deepEqual(result, { status: 'completed', text: 'done' })
+  assert.equal(conversations.size, 2)
+  assert.notEqual(a.sessionId, b.sessionId)
+  assert.ok(events.some(e => e.name === 'activity.changed' && e.activity === 'retrying'))
+  assert.deepEqual(events.filter(e => 'text' in e).map(e => [e.name, e.text]), [
+    ['text.delta', 'checking'], ['text.replace', 'done'],
+  ])
+  assert.doesNotMatch(JSON.stringify(events), /PRIVATE|WRONG/)
+  await until(() => approvals.length === 2)
+  assert.deepEqual(approvals, ['decline', 'decline'])
+  await rt.adapters.remove('a')
+  assert.equal((await run(b, 'normal')).status, 'completed')
+  assert.equal(conversations.size, 2)
+  await rt.dispose()
+  assert.ok(http.listening)
+})
+
+test('cancel before the start response waits for the owned turn ID', bounds, async t => {
+  const { member, trace, release } = await setup(t)
+  const a = member('a')
+  const pending = run(a, 'delay')
+  await until(() => trace.some(r => r.method === 'turn/start'))
+  assert.equal(await a.cancel('delay'), true)
+  assert.ok(!trace.some(r => r.method === 'turn/interrupt'))
+  release()
+  assert.deepEqual(await pending, { status: 'cancelled' })
+  const interrupt = trace.find(r => r.method === 'turn/interrupt')
+  assert.ok(interrupt?.turnId)
+  assert.equal(interrupt.threadId, a.sessionId)
+  assert.equal((await run(a, 'normal')).status, 'completed')
+})
+
+test('disconnect while executing quarantines the member without replay', bounds, async t => {
+  const { member, trace } = await setup(t)
+  const a = member('a')
+  assert.deepEqual(await run(a, 'disconnect'), { status: 'interrupted' })
+  assert.equal(a.status, 'interrupted')
+  assert.equal((await run(a, 'again')).status, 'interrupted')
+  assert.equal(trace.filter(r => r.method === 'turn/start').length, 1)
+})
+
+test('worker replacement resumes its own thread and never substitutes another on failure', bounds, async t => {
+  const { rt, member, trace, setRejectResume } = await setup(t)
+  const a = member('a')
+  await a.connect()
+  const id = a.sessionId
+  async function crash() {
+    process.kill(rt.servers()[0]!.pid!, 'SIGKILL')
+    await until(() => a.status === 'disconnected')
+  }
+  await crash()
+  assert.equal((await run(a, 'normal')).status, 'completed')
+  assert.equal(a.sessionId, id)
+  assert.equal(trace.find(r => r.method === 'thread/resume')?.threadId, id)
+  await crash()
+  setRejectResume()
+  assert.deepEqual(await run(a, 'normal'), { status: 'failed', code: 'resume_failed' })
+  assert.equal(trace.filter(r => r.method === 'thread/start').length, 1)
+})
+
+test('Codex errors are controlled and a missing turn id cannot match foreign events', bounds, async t => {
+  const { member } = await setup(t)
+  const a = member('a')
+  assert.deepEqual(await run(a, 'denied'), { status: 'failed', code: 'rejected' })
+  assert.deepEqual(await run(a, 'failed'), { status: 'failed', code: 'backend_failure' })
+  assert.deepEqual(await run(a, 'bad-id'), { status: 'interrupted' })
+})
+
+test('a missing daemon fails without creating a private server', bounds, async t => {
+  const { cwd } = await setup(t)
+  const open = codexProvider(join(cwd, 'absent.sock'))
+  await assert.rejects(open({ kind: 'codex', cwd, memberId: 'a' }, undefined, new AbortController().signal),
+    error => fields(error).code === 'unavailable')
+})

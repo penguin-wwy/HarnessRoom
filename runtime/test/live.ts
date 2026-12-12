@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createRuntime } from '../src/index.js'
 
 const kind = process.argv[2]
-if (kind !== 'kimi') throw new Error('Choose kimi')
+if (kind !== 'kimi' && kind !== 'codex') throw new Error('Choose kimi or codex')
 const cwd = await mkdtemp(join(tmpdir(), 'agent-room-live-'))
 const host = createRuntime()
 const adapter = host.adapters.register({ memberId: 'probe', kind, cwd })
@@ -51,6 +51,14 @@ try {
   if (process.argv.includes('--live')) {
     await run('Reply with only this marker: ' + marker)
     if (process.argv.includes('--cancel')) await run('Count slowly to ten.', true)
+    if (process.argv.includes('--restart-worker')) {
+      const worker = host.servers()[0]
+      assert.ok(worker?.pid)
+      process.kill(worker.pid, 'SIGKILL')
+      for (let i = 0; i < 300 && host.servers().length; i++) await delay(10)
+      assert.equal(adapter.status, 'disconnected')
+      console.log('Stopped only the runtime worker')
+    }
     await run('Repeat the marker from my first message. No additional text.')
     assert.ok(adapter.sessionId === sessionId, 'Session changed')
     assert.ok(chunks > 0, 'No streaming updates')
