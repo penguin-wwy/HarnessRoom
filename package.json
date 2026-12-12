@@ -39,7 +39,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check client.js && node --check src/store.js && node --check src/hub.js && node --check src/adapters.js && node --check src/routes.js && node --check src/tools.js && node --check src/jsonrpc.js && node --check src/member-env.js && node --check src/acp-session.js && node --check src/codex-session.js"
+    "check": "node --check index.js && node --check client.js && node --check src/store.js && node --check src/hub.js && node --check src/adapters.js && node --check src/routes.js && node --check src/tools.js && node --check src/jsonrpc.js && node --check src/member-env.js && node --check src/acp-session.js && node --check src/codex-session.js",
+    "test": "node --test test/store.test.js test/hub.test.js test/jsonrpc.test.js test/acp-session.test.js test/codex-session.test.js"
   },
   "dsh": {
     "bundle": {

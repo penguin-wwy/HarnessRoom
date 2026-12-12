@@ -125,7 +125,12 @@ home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
 
 ```sh
 npm run check   # 对入口和模块做语法检查
+npm test        # 用本地 fixture 跑 ACP 与 app-server 的 node:test 用例
 ```
+
+测试使用 Node 自带的 test runner 和本地 fixture 进程，不需要真正安装
+Codex、Kimi Code 或 MiniMax Code。GitHub Actions 会在 Node 22 和 24 上运行
+`check`、`test` 和 `npm pack --dry-run`。
 
 本地安装会链接这个目录，修改源码后在下一次 profile 重组时生效。房间存储位于
 `$DSH_HOME/dsh-harness-room/state.json`，删除该目录即可重置所有房间。

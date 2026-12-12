@@ -143,7 +143,12 @@ Plain ESM JavaScript with no build step:
 
 ```sh
 npm run check   # syntax-check the entries and modules
+npm test        # node:test suite with fake ACP and app-server backends
 ```
+
+Tests use Node's built-in test runner and local fixture processes, so they
+need no real Codex, Kimi Code or MiniMax Code installation. GitHub Actions runs
+`check`, `test` and `npm pack --dry-run` on Node 22 and 24.
 
 A local installation links this directory, so edits apply at the next profile
 recomposition. The room store uses `$DSH_HOME/dsh-harness-room/state.json`;
