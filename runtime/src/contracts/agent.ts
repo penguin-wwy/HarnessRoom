@@ -1,0 +1,78 @@
+/** Public contracts. A member owns one logical conversation across executions. */
+export type AgentKind = 'kimi' | 'codex'
+export type ServerKey = `${AgentKind}:persistent`
+
+export interface AgentSpec {
+  readonly memberId: string
+  readonly kind: AgentKind
+  readonly cwd: string
+  readonly instructions?: string
+  readonly model?: string
+}
+
+export interface ExecutionRequest {
+  readonly taskId: string
+  readonly executionId: string
+  readonly input: string
+}
+
+export type FailureCode = 'unavailable' | 'invalid_request' | 'authentication_required'
+  | 'resume_failed' | 'rejected' | 'backend_failure' | 'unsupported' | 'busy' | 'disposed'
+
+export type ExecutionResult =
+  | { status: 'completed'; text: string }
+  | { status: 'cancelled' }
+  | { status: 'interrupted' }
+  | { status: 'failed'; code: FailureCode }
+  | { status: 'truncated'; text: string; reason: 'max_tokens' | 'max_turn_requests' }
+  | { status: 'refused'; text: string }
+
+export type Activity = 'initializing' | 'generating' | 'retrying' | 'executing_tool' | 'unknown'
+export interface ExecutionSnapshot {
+  taskId: string
+  executionId: string
+  memberId: string
+  status: 'running' | 'cancelling' | 'settled'
+  activity: Activity
+  sequence: number
+  startedAt: number
+  lastActivityAt: number
+  preview: string
+}
+
+export type AgentUpdate =
+  | { name: 'task.started' }
+  | { name: 'activity.changed'; activity: Activity }
+  | { name: 'text.delta' | 'text.replace'; text: string }
+
+export type AgentEvent = AgentUpdate & {
+  memberId: string
+  taskId: string
+  executionId: string
+  sequence: number
+}
+
+export type AdapterStatus = 'created' | 'connecting' | 'ready' | 'running'
+  | 'cancelling' | 'disconnected' | 'interrupted' | 'disposed'
+
+export interface AgentAdapter {
+  readonly memberId: string
+  readonly status: AdapterStatus
+  /** Private resume reference. Never use an arbitrary user thread as input. */
+  readonly sessionId?: string
+  connect(): Promise<void>
+  execute(request: ExecutionRequest): Promise<ExecutionResult>
+  /** False if the task is no longer active. Await execute() for the terminal outcome. */
+  cancel(taskId: string): Promise<boolean>
+  snapshot(): Promise<ExecutionSnapshot | null>
+  /** Acknowledge only after committing the result in the host. */
+  ack(executionId: string): Promise<void>
+  subscribe(listener: (event: AgentEvent) => void): () => void
+  dispose(): Promise<void>
+}
+
+export type AdapterFactory = (spec: AgentSpec) => AgentAdapter
+
+export function serverKey(kind: AgentKind): ServerKey {
+  return `${kind}:persistent`
+}

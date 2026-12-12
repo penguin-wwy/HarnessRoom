@@ -1,0 +1,53 @@
+import { isAbsolute } from 'node:path'
+import type { AdapterFactory, AgentAdapter, AgentSpec } from '../../contracts/agent.js'
+
+/** The application supplies the factory. No globals, host context or implicit backend. */
+export class AdapterRegistry {
+  private readonly adapters = new Map<string, AgentAdapter>()
+  private readonly retiring = new Map<string, Promise<void>>()
+  private readonly factory: AdapterFactory
+  private shutdown?: Promise<void>
+
+  constructor(factory: AdapterFactory) {
+    this.factory = factory
+  }
+
+  register(spec: AgentSpec): AgentAdapter {
+    if (this.shutdown) throw new Error('Registry is closed')
+    const id = spec.memberId
+    if (!id.trim() || !isAbsolute(spec.cwd)) throw new Error('Member ID and absolute working directory required')
+    if (this.adapters.has(id) || this.retiring.has(id)) throw new Error('Member already registered')
+    const adapter = this.factory(Object.freeze({ ...spec }))
+    if (adapter.memberId !== id) throw new Error('Adapter member ID mismatch')
+    this.adapters.set(id, adapter)
+    return adapter
+  }
+
+  get(memberId: string): AgentAdapter {
+    const adapter = this.adapters.get(memberId)
+    if (!adapter) throw new Error('Unknown member')
+    return adapter
+  }
+
+  remove(memberId: string): Promise<void> {
+    const adapter = this.adapters.get(memberId)
+    if (!adapter) return this.retiring.get(memberId) ?? Promise.resolve()
+    this.adapters.delete(memberId)
+    const done = Promise.resolve().then(() => adapter.dispose())
+      .finally(() => this.retiring.delete(memberId))
+    this.retiring.set(memberId, done)
+    return done
+  }
+
+  dispose(): Promise<void> {
+    this.shutdown ??= this.closeAll()
+    return this.shutdown
+  }
+
+  private async closeAll(): Promise<void> {
+    const ids = [...this.adapters.keys(), ...this.retiring.keys()]
+    const results = await Promise.allSettled(ids.map(id => this.remove(id)))
+    const errors = results.filter(r => r.status === 'rejected').map(r => r.reason)
+    if (errors.length) throw new AggregateError(errors, 'Member cleanup failed')
+  }
+}
