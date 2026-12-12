@@ -7,6 +7,9 @@
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "agent-room": "dist/src/standalone/main.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/src/index.d.ts",
@@ -20,6 +23,8 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --unhandled-rejections=strict --test dist/test/*.test.js",
+    "dev:standalone": "npm run build && node --unhandled-rejections=strict dist/src/standalone/main.js",
+    "smoke:room": "npm run build && node --unhandled-rejections=strict dist/test/live-room.js",
     "smoke": "npm run build && node --unhandled-rejections=strict dist/test/live.js",
     "prepack": "npm run build"
   },

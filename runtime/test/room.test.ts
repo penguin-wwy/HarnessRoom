@@ -1,0 +1,304 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import {
+  AdapterRegistry, RoomService, createRuntime, parseMentions,
+  type AgentAdapter, type AgentEvent, type ExecutionRequest, type ExecutionResult,
+  type RoomEvent, type RoomOptions, type Snapshot,
+} from '../src/index.js'
+
+const options: RoomOptions = {
+  name: 'demo', cwd: process.cwd(),
+  members: [
+    { kind: 'kimi', handle: 'kimi' }, { kind: 'codex', handle: 'codex' },
+    { kind: 'kimi', handle: 'minimax' },
+  ],
+}
+type Invocation = ExecutionRequest & { handle: string; memberId: string }
+type Reply = (call: Invocation) => ExecutionResult | Promise<ExecutionResult>
+const success = (text: string): ExecutionResult => ({ status: 'completed', text })
+
+function setup(t: TestContext, reply: Reply = () => success('ok'), overrides: Partial<RoomOptions> = {}) {
+  const calls: Invocation[] = []
+  const events: RoomEvent[] = []
+  let index = 0
+  const registry = new AdapterRegistry(({ memberId }) => {
+    const handle = options.members[index++]!.handle
+    let listener: ((event: AgentEvent) => void) | undefined
+    const adapter: AgentAdapter = {
+      memberId, status: 'ready',
+      async connect() {},
+      async execute(request) {
+        const call = { ...request, handle, memberId }
+        calls.push(call)
+        const { taskId, executionId } = request
+        listener?.({ name: 'text.delta', memberId, taskId, executionId, sequence: 1, text: 'draft @minimax' })
+        return reply(call)
+      },
+      async cancel() { return true },
+      async ack() {},
+      async snapshot() { return null },
+      subscribe(cb) { listener = cb; return () => { listener = undefined } },
+      async dispose() {},
+    }
+    return adapter
+  })
+  const room = new RoomService({ ...options, ...overrides }, registry)
+  t.after(() => room.dispose())
+  room.subscribe(room.id, event => events.push(event))
+  async function send(text: string) {
+    await room.send(text)
+    await room.waitForIdle()
+    return room.getState(room.id)
+  }
+  return { room, send, calls, events }
+}
+
+test('explicit addressing, Chinese text, adjacent mentions and literal code', async t => {
+  const { room, send, calls } = setup(t)
+  const { members } = await room.getState(room.id)
+  const [a, b] = members
+  assert.deepEqual(parseMentions('前缀 @Kimi@codex检查代码 @kimi 再看', members), [
+    { to: [a!.id, b!.id], text: '检查代码' }, { to: [a!.id], text: '再看' },
+  ])
+  for (const line of ['hello', '@kimi', '@unknown go', 'mail@kimi.com', '`@kimi go`', '\\@codex go']) {
+    assert.throws(() => room.send(line))
+  }
+  await send('丢弃这里 @codex fix `@kimi x` user@kimi.com')
+  assert.equal(calls.length, 1)
+  assert.doesNotMatch(calls[0]!.input, /丢弃/)
+  assert.equal(calls[0]!.handle, 'codex')
+})
+
+test('structured host input is literal, atomic and isolated from consumer mutations', async t => {
+  const { room, calls } = setup(t)
+  const initial = await room.getState(room.id)
+  const to = [initial.members[0]!.id]
+  const valid = { to, text: 'literal @codex' }
+  for (const bad of [[], ['stale'], ['all', 'stale'], ['all', ...to]]) {
+    await assert.rejects(room.say({ room: room.id, segments: [valid, { to: bad, text: 'test' }] }))
+  }
+  assert.equal((await room.getState(room.id)).cursor, 0)
+  const { message } = await room.say({ room: room.id, segments: [valid] })
+  message.text = 'forged'
+  initial.members[0]!.handle = 'forged'
+  await room.waitForIdle()
+  assert.equal(calls.length, 1)
+  const state = await room.getState(room.id)
+  assert.equal(state.messages[0]?.text, '@kimi literal @codex')
+  assert.equal(state.members[0]?.handle, 'kimi')
+  assert.equal((await room.getHistory(room.id, 1)).messages.length, 1)
+  await assert.rejects(room.getState('other'), /unknown-room/)
+})
+
+test('group merges non-adjacent equivalent recipient sets, preserving order and reply sources', async t => {
+  const { send, calls } = setup(t)
+  const state = await send('@codex@kimi alpha @minimax gamma @kimi@codex@kimi beta')
+  assert.equal(calls.length, 3)
+  assert.equal(state.messages.length, 4)
+  assert.equal(new Set(state.deliveries.map(d => d.groupId)).size, 2)
+  for (const d of state.deliveries) {
+    const source = state.messages.find(m => m.id === d.replyMessageId)!.source!
+    assert.equal(source.taskId, d.id)
+    assert.deepEqual(source.segmentIds, d.segmentIds)
+    assert.equal(source.executionId, d.executionId)
+    const input = calls.find(c => c.taskId === d.id)!.input
+    if (d.handle === 'minimax') assert.doesNotMatch(input, /alpha|beta/)
+    else {
+      assert.match(input, /alpha\nbeta$/)
+      assert.doesNotMatch(input, /gamma/)
+    }
+  }
+})
+
+test('overlapping groups serialize one member without leaking sibling prompts', async t => {
+  const { send, calls } = setup(t)
+  const state = await send('@codex@kimi LLVM @codex@minimax CUDA')
+  const both = calls.filter(c => c.handle === 'codex')
+  assert.equal(both.length, 2)
+  assert.equal(calls.length, 4)
+  assert.equal(both[0]!.memberId, both[1]!.memberId)
+  assert.notEqual(both[0]!.taskId, both[1]!.taskId)
+  assert.doesNotMatch(both[0]!.input, /CUDA/)
+  assert.doesNotMatch(both[1]!.input, /LLVM/)
+  const codex = state.deliveries.filter(d => d.handle === 'codex')
+  assert.ok(codex[0]!.completedAt! <= codex[1]!.startedAt!)
+})
+
+for (const mode of ['full', 'group', 'direct'] as const) {
+  test(mode + ' filters incremental history before prompt formatting', async t => {
+    const { calls, send } = setup(t, ({ handle }) => success(handle === 'kimi' ? 'AAA' : 'BBB'), { mode })
+    await send('@kimi@codex 你们当前进度')
+    await send('@kimi 优先测试结果')
+    await send('@minimax 挂定时任务')
+    assert.equal(calls.length, 4)
+    assert.equal(calls[2]!.input.includes('BBB'), mode !== 'direct')
+    assert.doesNotMatch(calls[2]!.input, /AAA/)
+    assert.equal(calls[3]!.input.includes('你们当前进度'), mode === 'full')
+    assert.equal(calls[3]!.input.includes('优先测试结果'), mode === 'full')
+  })
+}
+
+test('a group transfer shares the result without extending earlier context or waking the parent again', async t => {
+  const { calls, send } = setup(t, c => {
+    if (c.input.endsWith('private') && c.handle === 'codex') return success('prefix @minimax请测试性能')
+    if (c.handle === 'minimax') return success('gain 15%')
+    return success('ok')
+  })
+  const first = await send('@kimi@codex private')
+  assert.equal(first.deliveries.length, 3)
+  assert.equal(calls[2]!.input, 'Current request from @codex:\n请测试性能')
+  await send('@kimi follow-up')
+  assert.match(calls.at(-1)!.input, /gain 15%/)
+  await send('@minimax next')
+  assert.doesNotMatch(calls.at(-1)!.input, /private|prefix|follow-up/)
+})
+
+test('direct transfer does not expose the original request, sibling reply or sender prefix', async t => {
+  const { send, calls } = setup(t, ({ handle }) => success(handle === 'codex'
+    ? '好的，麻烦@kimi提供一下需求文档' : '文档'), { mode: 'direct' })
+  await send('@codex 干活')
+  assert.equal(calls[1]!.input, 'Current request from @codex:\n提供一下需求文档')
+  await send('@codex next')
+  assert.doesNotMatch(calls[2]!.input, /文档/)
+})
+
+test('@all expands only the current segment and does not change group visibility', async t => {
+  const { send, calls } = setup(t)
+  await send('@codex secret')
+  await send('@all public @kimi special')
+  await send('@codex private')
+  await send('@minimax next')
+  const reads = calls.filter(c => c.handle === 'minimax')
+  assert.equal(reads.length, 2)
+  assert.match(reads[0]!.input, /public/)
+  for (const c of reads) assert.doesNotMatch(c.input, /secret|private|special/)
+})
+
+test('failure, cancellation, refusal, clipping and preview text never dispatch mentions', async t => {
+  const outcomes: ExecutionResult[] = [
+    { status: 'failed', code: 'backend_failure' }, { status: 'cancelled' },
+    { status: 'refused', text: '@kimi hi' }, { status: 'truncated', reason: 'max_tokens', text: '@kimi hi' },
+    success('@kimi ' + 'x'.repeat(17_000)),
+  ]
+  const { room, send, calls } = setup(t, () => outcomes.shift()!)
+  while (outcomes.length) await send('@codex t')
+  assert.equal(calls.length, 5)
+  assert.ok(calls.every(c => c.handle === 'codex'))
+  const state = await room.getState(room.id)
+  assert.ok(state.deliveries.every(d => !d.partial))
+  assert.equal(state.deliveries.at(-1)?.outcome, 'truncated')
+  assert.match(state.messages.at(-1)!.text, /\[truncated\]$/)
+})
+
+test('a queued task excludes later input and cancellation wins over a late backend completion', async t => {
+  let release!: (result: ExecutionResult) => void
+  const first = new Promise<ExecutionResult>(resolve => { release = resolve })
+  let initial = true
+  const { room, calls } = setup(t, () => {
+    if (initial) { initial = false; return first }
+    return success('ok')
+  })
+  await room.send('@codex one')
+  await room.send('@codex two')
+  await room.send('@codex three')
+  const [a,,c] = (await room.getState(room.id)).deliveries
+  assert.equal(await room.cancel(c!.id), true)
+  assert.equal(await room.cancel(a!.id), true)
+  release(success('@kimi late'))
+  await room.waitForIdle()
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(calls[1]!.input, /three|late/)
+  const state = await room.getState(room.id)
+  assert.deepEqual(state.deliveries.map(d => d.state), ['cancelled', 'replied', 'cancelled'])
+})
+
+test('manual retry keeps task and input, replacing execution identity', async t => {
+  const { room, send, calls } = setup(t, () => calls.length === 1 ? { status: 'failed', code: 'rejected' } : success('ok'))
+  const state = await send('@kimi original')
+  const id = state.deliveries[0]!.id
+  room.retry(id)
+  await room.waitForIdle()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0]!.input, calls[1]!.input)
+  assert.equal(calls[0]!.taskId, calls[1]!.taskId)
+  assert.notEqual(calls[0]!.executionId, calls[1]!.executionId)
+  assert.throws(() => room.retry(id))
+})
+
+test('fanout shares one additional budget and terminates despite repeated mentions', async t => {
+  const { send, calls } = setup(t, () => success('@all repeat'))
+  const state = await send('@all start')
+  assert.equal(calls.length, 27)
+  assert.equal(state.deliveries.length, 27)
+})
+
+test('room snapshots agree with replay of grouped events', async t => {
+  const { send, events } = setup(t)
+  const final = await send('@kimi@codex hello')
+  const replay: Snapshot = { ...final, messages: [], deliveries: [], cursor: 0 }
+  for (const e of events) {
+    assert.equal(e.cursor, ++replay.cursor)
+    if (e.type === 'message') replay.messages.push(e.message)
+    if (e.type === 'delivery') {
+      const index = replay.deliveries.findIndex(d => d.id === e.delivery.id)
+      if (index === -1) replay.deliveries.push(e.delivery)
+      else replay.deliveries[index] = e.delivery
+    }
+    if (e.type === 'delta') {
+      const d = replay.deliveries.find(d => d.id === e.deliveryId)!
+      d.partial += e.text
+    }
+  }
+  assert.deepEqual(replay, final)
+})
+
+test('room and CLI can run without DSH or starting real agents', async t => {
+  const runtime = createRuntime({ entry: new URL('./fixtures/worker.js', import.meta.url) })
+  const room = new RoomService({ ...options, members: options.members.slice(0, 2) }, runtime.adapters)
+  t.after(async () => { await room.dispose(); await runtime.dispose() })
+  await room.send('@kimi@codex parallel')
+  await room.waitForIdle()
+  assert.equal(runtime.servers().length, 2)
+  assert.deepEqual((await room.getState(room.id)).deliveries.map(d => d.state), ['replied', 'replied'])
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL('../src/standalone/main.js', import.meta.url))],
+    { encoding: 'utf8', input: '/sessions\n/servers\n/context direct\n/quit\n', timeout: 3000 })
+  assert.equal(cli.status, 0, cli.stderr)
+  assert.match(cli.stdout, /created/)
+  assert.match(cli.stdout, /direct/)
+  const invalid = spawnSync(process.execPath, [fileURLToPath(new URL('../src/standalone/main.js', import.meta.url))],
+    { encoding: 'utf8', input: 'hello\n', timeout: 3000 })
+  assert.equal(invalid.status, 1)
+  assert.match(invalid.stdout, /missing-address/)
+})
+
+test('interrupted work blocks only that lane and is never silently retried', async t => {
+  const { room, calls } = setup(t, c => c.handle === 'kimi' ? { status: 'interrupted' } : success('ok'))
+  await room.send('@kimi first')
+  await room.send('@kimi second @codex other')
+  await room.waitForIdle()
+  assert.equal(calls.length, 2)
+  const { deliveries } = await room.getState(room.id)
+  assert.deepEqual(deliveries.map(d => d.state), ['failed', 'accepted', 'replied'])
+  assert.throws(() => room.retry(deliveries[0]!.id), /not-retryable/)
+  assert.ok(await room.cancel(deliveries[1]!.id))
+})
+
+test('queue overflow is visible and does not discard accepted or unrelated work', async t => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const { room, calls } = setup(t, async c => {
+    if (c.handle === 'kimi') await gate
+    return success('ok')
+  }, { queueLimit: 1 })
+  await room.send('@kimi first')
+  await room.send('@kimi second')
+  await room.send('@kimi@codex third')
+  release()
+  await room.waitForIdle()
+  assert.equal(calls.length, 3)
+  const { deliveries } = await room.getState(room.id)
+  assert.equal(deliveries.filter(d => d.state === 'replied').length, 3)
+  assert.equal(deliveries.find(d => d.error === 'queue_full')?.handle, 'kimi')
+})

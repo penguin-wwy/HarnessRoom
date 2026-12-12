@@ -1,3 +1,6 @@
 export * from './contracts/agent.js'
 export { AdapterRegistry } from './agent/host/registry.js'
 export { createRuntime } from './agent/host/runtime.js'
+export * from './contracts/room.js'
+export { RoomService } from './room/service.js'
+export { parseMentions, planSegments } from './room/segments.js'

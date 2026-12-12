@@ -1,0 +1,336 @@
+import { randomUUID } from 'node:crypto'
+import { isAbsolute } from 'node:path'
+import type { AgentAdapter, AgentEvent, AgentSpec, ExecutionResult } from '../contracts/agent.js'
+import type {
+  Delivery, FeedUpdate, Member, Message, Room, RoomEvent, RoomOptions, SegmentInput, Snapshot, Source,
+} from '../contracts/room.js'
+import { buildInput, instructions } from './context.js'
+import { invalid, parseMentions, planSegments } from './segments.js'
+
+interface Adapters {
+  register(spec: AgentSpec): AgentAdapter
+  remove(memberId: string): Promise<void>
+}
+
+interface Job {
+  delivery: Delivery
+  trigger: Message
+  budget: { remaining: number }
+  cancelling: boolean
+  input?: string
+}
+
+interface Lane {
+  member: Member
+  adapter: AgentAdapter
+  unsubscribe: () => void
+  after: number
+  queue: Job[]
+  running?: Job
+  blocked: boolean
+}
+
+const timestamp = () => new Date().toISOString()
+
+/** Transient room. Only this host owns queues, visibility and result publication. */
+export class RoomService {
+  readonly id: string
+  private readonly room: Room
+  private readonly roster: Member[]
+  private readonly messages: Message[] = []
+  private readonly jobs = new Map<string, Job>()
+  private readonly lanes = new Map<string, Lane>()
+  private readonly listeners = new Set<(event: RoomEvent) => void>()
+  private readonly idle = new Set<() => void>()
+  private readonly limit: number
+  private readonly adapters: Adapters
+  private cursor = 0
+  private closing?: Promise<void>
+  private stopped = false
+
+  constructor(options: RoomOptions, adapters: Adapters) {
+    this.id = options.id ?? randomUUID()
+    this.limit = options.queueLimit ?? 20
+    if (!Number.isSafeInteger(this.limit) || this.limit < 1) invalid('invalid-queue-limit')
+    if (!options.name.trim() || !isAbsolute(options.cwd)) invalid('invalid-room')
+    const contextMode = options.mode ?? 'group'
+    if (!['full', 'group', 'direct'].includes(contextMode)) invalid('invalid-mode')
+    this.room = { id: this.id, name: options.name, cwd: options.cwd, contextMode, nextSeq: 1, createdAt: timestamp() }
+    this.adapters = adapters
+    const handles = new Set<string>()
+    this.roster = options.members.map(config => {
+      const handle = config.handle.toLowerCase()
+      if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(handle) || handle === 'all' || handles.has(handle)) {
+        invalid('invalid-handle')
+      }
+      handles.add(handle)
+      return {
+        id: randomUUID(), roomId: this.id, handle, name: config.name ?? config.handle,
+        role: config.role ?? '', brief: config.brief ?? '', createdAt: timestamp(),
+        status: 'idle', lastError: null,
+        adapter: config.kind === 'kimi' ? { kind: 'kimi', transport: 'acp' } : { kind: 'codex', transport: 'app-server' },
+      }
+    })
+    try {
+      for (const [i, member] of this.roster.entries()) {
+        const config = options.members[i]!
+        const adapter = adapters.register({
+          memberId: member.id, kind: config.kind, cwd: config.cwd ?? options.cwd, model: config.model,
+          instructions: instructions(options.name, member, this.roster),
+        })
+        const unsubscribe = adapter.subscribe(event => this.preview(event))
+        this.lanes.set(member.id, { member, adapter, unsubscribe, after: 0, queue: [], blocked: false })
+      }
+    } catch (error) {
+      void this.dispose()
+      throw error
+    }
+  }
+
+  private check(id: string): void {
+    if (id !== this.id || this.stopped) invalid('unknown-room')
+  }
+
+  subscribe(room: string, onEvent: (event: RoomEvent) => void, onConnection: (connected: boolean) => void = () => {}) {
+    this.check(room)
+    this.listeners.add(onEvent)
+    onConnection(true)
+    return () => { this.listeners.delete(onEvent) }
+  }
+
+  private emit(update: FeedUpdate): void {
+    const event: RoomEvent = { version: 2, roomId: this.id, cursor: ++this.cursor, ...update }
+    for (const listener of this.listeners) {
+      try { listener(structuredClone(event)) } catch { /* observers cannot abort a commit */ }
+    }
+  }
+
+  async getState(room: string): Promise<Snapshot> {
+    this.check(room)
+    return structuredClone({ version: 2, ok: true, cursor: this.cursor, room: this.room,
+      members: this.roster, messages: this.messages, deliveries: [...this.jobs.values()].map(j => j.delivery) })
+  }
+
+  async getHistory(room: string, since = 0) {
+    this.check(room)
+    return { version: 2, ok: true, messages: structuredClone(this.messages.filter(m => m.seq > since)) } as const
+  }
+
+  send(text: string) {
+    return this.say({ room: this.id, segments: parseMentions(text, this.roster) })
+  }
+
+  async say({ room, segments }: { room: string; segments: SegmentInput[] }) {
+    this.check(room)
+    const message = this.append(segments, null, { remaining: 24 })
+    return { version: 2, ok: true, message: structuredClone(message) } as const
+  }
+
+  private append(inputs: SegmentInput[], reply: { member: Member; source: Source; text: string; hop: number } | null,
+    budget: Job['budget']): Message {
+    const source = reply?.source ?? null
+    const { segments, groups } = planSegments(inputs, this.roster, this.room.contextMode, source, reply?.member.id)
+    const message: Message = {
+      id: randomUUID(), seq: this.room.nextSeq++, createdAt: timestamp(), kind: 'chat', source,
+      from: reply ? { kind: 'member', id: reply.member.id, name: reply.member.name, handle: reply.member.handle,
+        role: reply.member.role } : { kind: 'human', name: 'User' },
+      text: reply?.text ?? segments.map(s => s.labels.join('') + ' ' + s.text).join('\n'),
+      segments, hop: reply?.hop ?? 0,
+    }
+    this.messages.push(message)
+    this.emit({ type: 'message', message })
+    if (message.hop > 6) return message
+    for (const group of groups) {
+      for (const member of this.roster) {
+        if (!group.recipients.includes(member.id)) continue
+        if (reply && budget.remaining === 0) return message
+        const lane = this.lanes.get(member.id)!
+        const delivery: Delivery = {
+          id: randomUUID(), roomId: this.id, messageId: message.id, memberId: member.id, seq: message.seq,
+          handle: member.handle, name: member.name, role: member.role,
+          groupId: group.groupId, segmentIds: group.segmentIds, returnAudienceIds: group.returnAudienceIds,
+          executionId: null, state: 'accepted', partial: '', error: null, startedAt: null, completedAt: null,
+          replyMessageId: null,
+        }
+        const job = { delivery, trigger: message, budget, cancelling: false }
+        this.jobs.set(delivery.id, job)
+        if (lane.queue.length >= this.limit) {
+          delivery.state = 'failed'
+          delivery.error = 'queue_full'
+          delivery.completedAt = Date.now()
+        } else {
+          if (reply) budget.remaining--
+          lane.queue.push(job)
+        }
+        this.emit({ type: 'delivery', delivery })
+        this.drain(lane)
+      }
+    }
+    return message
+  }
+
+  private preview(event: AgentEvent): void {
+    const job = this.lanes.get(event.memberId)?.running
+    if (!job || job.cancelling || this.stopped) return
+    const d = job.delivery
+    if (event.taskId !== d.id || event.executionId !== d.executionId || d.state !== 'running') return
+    if (event.name === 'text.delta') {
+      d.partial = (d.partial + event.text).slice(-4000)
+      this.emit({ type: 'delta', deliveryId: d.id, executionId: event.executionId, text: event.text })
+    } else if (event.name === 'text.replace') {
+      d.partial = event.text.slice(-4000)
+      this.emit({ type: 'delivery', delivery: d })
+    }
+  }
+
+  private drain(lane: Lane): void {
+    if (lane.running || lane.blocked || this.stopped) return
+    const job = lane.queue.shift()
+    if (!job) return
+    lane.running = job
+    void this.perform(lane, job).finally(() => {
+      lane.running = undefined
+      this.drain(lane)
+      this.notifyIdle()
+    })
+  }
+
+  private async perform(lane: Lane, job: Job): Promise<void> {
+    const { member, adapter } = lane
+    const { delivery: d, trigger } = job
+    const executionId = randomUUID()
+    d.executionId = executionId
+    d.state = 'running'
+    d.startedAt = Date.now()
+    member.status = 'running'
+    member.lastError = null
+    this.emit({ type: 'member', member })
+    this.emit({ type: 'delivery', delivery: d })
+    job.input ??= buildInput(this.room.contextMode, member.id, lane.after, this.messages, trigger, d.groupId)
+    let outcome: ExecutionResult
+    try {
+      outcome = job.cancelling ? { status: 'cancelled' }
+        : await adapter.execute({ taskId: d.id, executionId, input: job.input })
+    } catch {
+      outcome = { status: 'failed', code: 'backend_failure' }
+    }
+    // The Host owns the commit decision even if a backend finishes during cancellation.
+    if (this.stopped) return
+    if (outcome.status === 'interrupted') lane.blocked = true
+    else if (job.cancelling) outcome = { status: 'cancelled' }
+    this.settle(lane, job, executionId, outcome)
+    // M1 commits in memory. Persistent ACKs require a durable store.
+    await adapter.ack(executionId).catch(() => {})
+  }
+
+  private settle(lane: Lane, job: Job, executionId: string, result: ExecutionResult): void {
+    const { member } = lane
+    const d = job.delivery
+    if (d.executionId !== executionId || d.state !== 'running') return
+    // Never route a locally clipped response or a backend's unfinished output.
+    if (result.status === 'completed' && result.text.trim().length > 16_000) {
+      result = { status: 'truncated', reason: 'max_tokens', text: result.text }
+    }
+    d.outcome = result.status
+    d.partial = ''
+    d.completedAt = Date.now()
+    member.status = 'idle'
+    if (result.status === 'failed' || result.status === 'interrupted') {
+      d.state = 'failed'
+      d.error = result.status === 'failed' ? result.code : 'interrupted'
+      member.status = 'error'
+      member.lastError = d.error
+    } else if (result.status === 'cancelled') {
+      d.state = 'cancelled'
+    } else {
+      d.state = 'replied'
+      lane.after = Math.max(lane.after, job.trigger.seq)
+      const body = result.text.trim()
+      const routable = result.status === 'completed'
+      const note = result.status === 'truncated' ? '[truncated]' : result.status === 'refused' ? '[refused]' : ''
+      const text = [body.slice(0, 16_000), note].filter(Boolean).join('\n')
+      if (text) {
+        const source: Source = { taskId: d.id, executionId, messageId: d.messageId, groupId: d.groupId,
+          segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
+        const inputs = routable ? parseMentions(text, this.roster, false) : []
+        d.replyMessageId = this.append(inputs, { member, source, text, hop: job.trigger.hop + 1 }, job.budget).id
+      }
+    }
+    this.emit({ type: 'member', member })
+    this.emit({ type: 'delivery', delivery: d })
+  }
+
+  async cancel(taskId: string): Promise<boolean> {
+    const job = this.jobs.get(taskId)
+    if (!job || this.stopped || job.cancelling) return false
+    const d = job.delivery
+    const lane = this.lanes.get(d.memberId)!
+    if (d.state === 'accepted') {
+      lane.queue = lane.queue.filter(j => j !== job)
+      d.state = 'cancelled'
+      d.outcome = 'cancelled'
+      d.completedAt = Date.now()
+      this.emit({ type: 'delivery', delivery: d })
+      this.notifyIdle()
+      return true
+    }
+    if (d.state !== 'running') return false
+    job.cancelling = true
+    await lane.adapter.cancel(taskId).catch(() => false)
+    return true
+  }
+
+  retry(taskId: string): void {
+    const job = this.jobs.get(taskId)
+    if (!job || this.stopped) invalid('unknown-task')
+    const d = job.delivery
+    const lane = this.lanes.get(d.memberId)!
+    if (!['cancelled', 'failed'].includes(d.state) || lane.blocked || lane.queue.length >= this.limit) invalid('not-retryable')
+    // A queue-full job was recorded for display but never spent its budget.
+    if (d.error === 'queue_full' && job.trigger.source) {
+      if (!job.budget.remaining) invalid('budget-exhausted')
+      job.budget.remaining--
+    }
+    job.cancelling = false
+    d.state = 'accepted'
+    d.startedAt = d.completedAt = null
+    d.executionId = d.error = null
+    delete d.outcome
+    lane.queue.push(job)
+    this.emit({ type: 'delivery', delivery: d })
+    this.drain(lane)
+  }
+
+  private hasRunnable(): boolean {
+    return [...this.lanes.values()].some(lane => lane.running || (!lane.blocked && lane.queue.length))
+  }
+
+  private notifyIdle(): void {
+    if (this.hasRunnable()) return
+    for (const resolve of this.idle) resolve()
+    this.idle.clear()
+  }
+
+  /** Quiescent also includes queued tasks fenced behind an uncertain external turn. */
+  waitForIdle(): Promise<void> {
+    if (!this.hasRunnable()) return Promise.resolve()
+    return new Promise(resolve => this.idle.add(resolve))
+  }
+
+  dispose(): Promise<void> {
+    if (this.closing) return this.closing
+    this.stopped = true
+    this.closing = this.closeAll()
+    return this.closing
+  }
+
+  private async closeAll(): Promise<void> {
+    this.listeners.clear()
+    await Promise.allSettled([...this.lanes.values()].map(lane => {
+      lane.queue.length = 0
+      lane.unsubscribe()
+      return this.adapters.remove(lane.member.id)
+    }))
+    this.notifyIdle()
+  }
+}

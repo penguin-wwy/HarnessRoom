@@ -8,11 +8,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { WebSocketServer, WebSocket } from 'ws'
-import { createRuntime, type AgentAdapter, type AgentEvent } from '../src/index.js'
+import { createRuntime, RoomService, type AgentAdapter, type AgentEvent } from '../src/index.js'
 import { codexProvider } from '../src/agent/protocol/codex.js'
 import { fields } from '../src/agent/transport/json-rpc.js'
 
-const entry = new URL('./fixtures/codex-worker.js', import.meta.url)
+const entry = new URL('./fixtures/protocol-worker.js', import.meta.url)
 const bounds = { timeout: 10_000, skip: process.platform === 'win32' }
 
 async function until(check: () => boolean) {
@@ -30,6 +30,7 @@ async function setup(t: TestContext) {
   const rt = createRuntime({ entry })
   const conversations = new Map<string, WebSocket>()
   const trace: Array<{ method: string; threadId?: string; turnId?: string }> = []
+  const prompts: string[] = []
   const approvals: string[] = []
   let delayed: (() => void) | undefined
   let rejectResume = false
@@ -65,6 +66,7 @@ async function setup(t: TestContext) {
       }
       assert.equal(method, 'turn/start')
       const input = params.input[0].text
+      prompts.push(input)
       const turnId = randomUUID()
       const start = () => reply({ turn: { id: turnId } })
       if (input === 'delay') { delayed = start; return }
@@ -101,7 +103,7 @@ async function setup(t: TestContext) {
   function member(memberId: string) {
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
-  return { member, rt, conversations, trace, approvals, http, cwd,
+  return { member, rt, conversations, trace, prompts, approvals, http, cwd,
     release() { delayed?.() }, setRejectResume() { rejectResume = true } }
 }
 
@@ -192,4 +194,23 @@ test('a missing daemon fails without creating a private server', bounds, async t
   const open = codexProvider(join(cwd, 'absent.sock'))
   await assert.rejects(open({ kind: 'codex', cwd, memberId: 'a' }, undefined, new AbortController().signal),
     error => fields(error).code === 'unavailable')
+})
+
+test('offline room uses two real workers: Kimi stdio hands off only its addressed segment over Codex UDS', bounds, async t => {
+  const { rt, cwd, prompts, conversations } = await setup(t)
+  const room = new RoomService({ name: 'handoff', cwd, mode: 'group', members: [
+    { handle: 'kimi', kind: 'kimi' }, { handle: 'codex', kind: 'codex' },
+  ] }, rt.adapters)
+  await room.send('@kimi delegate')
+  await room.waitForIdle()
+  const state = await room.getState(room.id)
+  assert.deepEqual(state.messages.map(m => m.text), [
+    '@kimi delegate', 'Private notes. @codex verify the handoff', 'done',
+  ])
+  assert.deepEqual(prompts, ['Current request from @kimi:\nverify the handoff'])
+  assert.equal(new Set(rt.servers().map(s => s.pid)).size, 2)
+  assert.equal(conversations.size, 1)
+  assert.deepEqual(state.deliveries.map(d => d.outcome), ['completed', 'completed'])
+  assert.deepEqual(state.messages[2]?.source?.returnAudienceIds, [state.members[0]?.id])
+  await room.dispose()
 })

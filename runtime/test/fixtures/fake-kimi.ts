@@ -32,6 +32,12 @@ lines.on('line', raw => {
       return
     case 'session/prompt': {
       const command = params.prompt[0].text.split('\n').at(-1)
+      if (command === 'delegate') {
+        chunk('Private notes. @codex ')
+        chunk('verify the handoff')
+        reply({ stopReason: 'end_turn' })
+        break
+      }
       if (command === 'fail') {
         process.stderr.write('PRIVATE_STDERR')
         deny()

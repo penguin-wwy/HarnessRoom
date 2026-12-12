@@ -1,0 +1,118 @@
+import type { AgentKind, ExecutionResult } from './agent.js'
+
+/** The in-memory room implements the v2 room-scoped feed, independent of any UI. */
+export type ContextMode = 'full' | 'group' | 'direct'
+
+export interface RoomOptions {
+  id?: string
+  name: string
+  cwd: string
+  mode?: ContextMode
+  members: Array<{
+    kind: AgentKind
+    handle: string
+    name?: string
+    role?: string
+    brief?: string
+    model?: string
+    cwd?: string
+  }>
+  /** Pending tasks per member, excluding the running turn. */
+  queueLimit?: number
+}
+
+export interface Member {
+  id: string
+  roomId: string
+  handle: string
+  name: string
+  role: string
+  brief: string
+  createdAt: string
+  adapter: { kind: 'kimi'; transport: 'acp' } | { kind: 'codex'; transport: 'app-server' }
+  status: 'idle' | 'running' | 'error'
+  lastError: string | null
+}
+
+export interface Room {
+  id: string
+  name: string
+  cwd: string
+  nextSeq: number
+  contextMode: ContextMode
+  createdAt: string
+}
+
+export interface SegmentInput {
+  to: string[]
+  text: string
+}
+
+export interface Segment extends SegmentInput {
+  id: string
+  groupId: string
+  recipients: string[]
+  labels: string[]
+}
+
+export interface Source {
+  taskId: string
+  messageId: string
+  executionId: string
+  groupId: string
+  segmentIds: string[]
+  returnAudienceIds: string[]
+}
+
+export interface Message {
+  id: string
+  seq: number
+  kind: 'chat' | 'system'
+  from: {kind: 'human' | 'system'; name: string}
+    | {kind: 'member'; id: string; handle: string; name: string; role: string}
+  text: string
+  segments: Segment[]
+  source: Source | null
+  hop: number
+  createdAt: string
+}
+
+export interface Delivery {
+  id: string
+  roomId: string
+  messageId: string
+  seq: number
+  memberId: string
+  handle: string
+  name: string
+  role: string
+  groupId: string
+  segmentIds: string[]
+  returnAudienceIds: string[]
+  executionId: string | null
+  state: 'accepted' | 'running' | 'replied' | 'cancelled' | 'failed'
+  outcome?: ExecutionResult['status']
+  partial: string
+  error: string | null
+  startedAt: number | null
+  completedAt: number | null
+  replyMessageId: string | null
+}
+
+export type FeedUpdate =
+  | { type: 'message'; message: Message }
+  | { type: 'delivery'; delivery: Delivery }
+  | { type: 'member'; member: Member }
+  | { type: 'delta'; deliveryId: string; executionId: string; text: string }
+
+export type RoomEvent = FeedUpdate & { version: 2; roomId: string; cursor: number }
+
+export interface Snapshot {
+  version: 2
+  ok: true
+  room: Room
+  members: Member[]
+  messages: Message[]
+  deliveries: Delivery[]
+  cursor: number
+}

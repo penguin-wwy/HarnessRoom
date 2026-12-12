@@ -72,3 +72,66 @@ an unfinished delta or commentary.
 
 - [Codex App Server protocol](https://developers.openai.com/codex/app-server/)
 - [ACP prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn)
+
+## Standalone terminal
+
+From the repository root, install only the runtime package and choose a
+trusted working directory for agent tools. Use an absolute path when
+invoking through npm.
+
+```sh
+npm --prefix runtime ci
+npm --prefix runtime run dev:standalone -- --cwd "$PWD" --context group
+```
+
+From inside `runtime/`, use `npm run dev:standalone -- --help` to list the
+commands. No login or model call takes place until a member is addressed.
+The two members use your local Kimi login and Codex daemon respectively.
+Prompts and room context go to the selected agents, which may use paid
+model quota. The runtime does not forward interactive approvals.
+
+```text
+@kimi@codex Give a short status report without mentioning anyone.
+@codex Draft a plan, then delegate its review to Kimi using its handle.
+/status
+/servers
+/sessions
+/history
+/cancel @kimi
+/quit
+```
+
+- Use `/cancel TASK-ID` for queued or running work, and `/retry TASK-ID`
+  for an explicit retry with a new execution ID. Until an uncertain turn
+  is reconciled, its member is blocked. A new room never adopts old threads.
+- `/context direct`, `/context group` or `/context full` opens a **fresh**
+  in-memory room after outstanding work finishes. Leaving a room discards
+  its local log, queues and bindings. Native history may remain at the backend.
+- Send one line at a time. Only addressed text runs. Use backticks or escape
+  an address as `\@kimi` for literal text. The terminal recognizes handles,
+  not display names or roles. Structured callers can send literal bodies
+  via `room.say({room: room.id, segments: [{to: [memberId], text}]})`.
+- Pipe input for batch use. EOF waits for runnable work. Use Ctrl+C or
+  `/quit` to close the room and release resources.
+- `npm run smoke:room` from this directory uses both **real** accounts in
+  a temporary directory. It asks Codex to delegate to Kimi, then checks
+  that Codex can read the returned marker from the shared context.
+
+### Context and routing
+
+Full mode adds recent public messages. Group mode (default) includes
+messages for co-recipients and returns a delegate's answer to the original
+group. Direct mode sends only directly addressed segments. All three reuse
+each member's own conversation across groups. This is context selection,
+not a confidentiality boundary. Separate members for independent memories.
+
+A single message can create several groups. Equal recipient sets within a
+message merge in original segment order. Different groups have distinct
+receipts even when the same member appears in both. The host schedules one
+turn per member, with a bounded FIFO (20 waiting by default). Others may
+run in parallel. Use separate working directories to avoid write conflicts.
+
+Only successful, complete answers may wake peers. Replies are limited to
+six hops and 24 additional deliveries per root message. The user-facing
+feed (`getState`, `getHistory`, `say`, `subscribe`) exposes the whole room
+to its trusted host. Do not give this feed to an agent as a history tool.

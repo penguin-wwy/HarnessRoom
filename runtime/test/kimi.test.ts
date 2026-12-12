@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createRuntime } from '../src/index.js'
 
-const entry = new URL('./fixtures/kimi-worker.js', import.meta.url)
+const entry = new URL('./fixtures/protocol-worker.js', import.meta.url)
 const bounds = { timeout: 10_000 }
 
 function setup(t: TestContext) {
