@@ -1,0 +1,71 @@
+import { z } from 'zod'
+import type { AgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode } from './agent.js'
+
+export const version = 1
+const id = z.string().min(1).max(256)
+const text = z.string().max(256_000)
+export const kind = z.enum(['kimi', 'codex'])
+export const spec = z.strictObject({
+  memberId: id, kind, cwd: z.string().min(1).max(4096),
+  instructions: z.string().max(16_000).optional(), model: id.optional(),
+}) satisfies z.ZodType<AgentSpec>
+export const request = z.strictObject({
+  taskId: id, executionId: id, input: text.min(1),
+}) satisfies z.ZodType<ExecutionRequest>
+const code = z.enum(['unavailable', 'invalid_request', 'authentication_required', 'resume_failed',
+  'rejected', 'backend_failure', 'unsupported', 'busy', 'disposed']) satisfies z.ZodType<FailureCode>
+export const result = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('completed'), text }),
+  z.strictObject({ status: z.literal('failed'), code }),
+  z.strictObject({ status: z.literal('cancelled') }),
+  z.strictObject({ status: z.literal('interrupted') }),
+  z.strictObject({ status: z.literal('truncated'), text, reason: z.enum(['max_tokens', 'max_turn_requests']) }),
+  z.strictObject({ status: z.literal('refused'), text }),
+]) satisfies z.ZodType<ExecutionResult>
+
+const activity = z.enum(['initializing', 'generating', 'retrying', 'executing_tool', 'unknown'])
+const update = z.union([
+  z.strictObject({ name: z.literal('task.started') }),
+  z.strictObject({ name: z.literal('activity.changed'), activity }),
+  z.strictObject({ name: z.enum(['text.delta', 'text.replace']), text }),
+]) satisfies z.ZodType<AgentUpdate>
+const target = { memberId: id, sessionGeneration: id }
+const run = { ...target, executionId: id }
+const snapshot = z.strictObject({
+  taskId: id, executionId: id, memberId: id, sequence: z.int().nonnegative(),
+  status: z.enum(['running', 'cancelling', 'settled']), activity,
+  startedAt: z.int(), lastActivityAt: z.int(), preview: z.string().max(4000),
+}) satisfies z.ZodType<ExecutionSnapshot>
+const binding = { spec, sessionGeneration: id, resumeId: id.optional() }
+const command = z.discriminatedUnion('method', [
+  z.strictObject({ method: z.literal('server.initialize'), kind }),
+  z.strictObject({ method: z.literal('server.ping') }),
+  z.strictObject({ method: z.literal('server.shutdown') }),
+  z.strictObject({ method: z.literal('session.ensure'), ...binding }),
+  z.strictObject({ method: z.literal('session.dispose'), ...target }),
+  z.strictObject({ method: z.literal('task.execute'), ...binding, request }),
+  z.strictObject({ method: z.literal('task.cancel'), ...run }),
+  z.strictObject({ method: z.literal('task.snapshot'), ...run }),
+  z.strictObject({ method: z.literal('task.ack'), ...run }),
+])
+const response = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('ready'), kind, pid: z.int().positive() }),
+  z.strictObject({ status: z.literal('ok') }),
+  z.strictObject({ status: z.literal('accepted') }),
+  z.strictObject({ status: z.literal('busy') }),
+  z.strictObject({ status: z.literal('rejected'), code }),
+  z.strictObject({ status: z.literal('snapshot'), snapshot: snapshot.nullable() }),
+])
+const header = { version: z.literal(version), serverGeneration: id }
+export const incoming = z.strictObject({ ...header, type: z.literal('request'), requestId: id, command })
+export const outgoing = z.discriminatedUnion('type', [
+  z.strictObject({ ...header, type: z.literal('response'), requestId: id, response }),
+  z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id }),
+  z.strictObject({ ...header, type: z.literal('event'), ...run, taskId: id, sequence: z.int().positive(), update }),
+  z.strictObject({ ...header, type: z.literal('task.result'), ...run, taskId: id, sequence: z.int().positive(), result }),
+])
+export type Command = z.infer<typeof command>
+export type Response = z.infer<typeof response>
+export type Incoming = z.infer<typeof incoming>
+export type Outgoing = z.infer<typeof outgoing>
+export type Notice = Exclude<Outgoing, {type:'response'}>

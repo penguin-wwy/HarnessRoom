@@ -1,0 +1,222 @@
+import { isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import type { AgentKind, AgentUpdate, AgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
+import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
+import { SessionError, type AgentSession, type OpenSession } from './session.js'
+
+type Binding = { spec: AgentSpec; sessionGeneration: string; resumeId?: string }
+type Execute = Extract<Command, {method:'task.execute'}>
+type Slot = {
+  spec: AgentSpec
+  generation: string
+  resumeId?: string
+  session?: AgentSession
+  opening?: Promise<AgentSession>
+  lifetime: AbortController
+  active?: Run
+}
+type Run = {
+  command: Execute
+  controller: AbortController
+  snapshot: ExecutionSnapshot
+  result?: ExecutionResult
+  done?: Promise<void>
+}
+
+function failure(error: unknown): ExecutionResult {
+  return { status: 'failed', code: error instanceof SessionError ? error.code : 'backend_failure' }
+}
+
+/** One server per kind. Capacity is admission control, never a second task queue. */
+export class AgentServer {
+  private readonly members = new Map<string, Slot>()
+  private readonly runs = new Map<string, Run>()
+  // Bounded tombstones also reject stale execute frames after an ACK.
+  private readonly retired = new Set<string>()
+  private readonly kind: AgentKind
+  private readonly generation: string
+  private readonly open: OpenSession
+  private readonly publish: (event: Notice) => void
+  private ready = false
+  private closing = false
+
+  constructor(kind: AgentKind, generation: string, open: OpenSession, publish: (event: Notice) => void) {
+    this.kind = kind
+    this.generation = generation
+    this.open = open
+    this.publish = publish
+  }
+
+  private bind({ spec, sessionGeneration, resumeId }: Binding): Slot {
+    if (spec.kind !== this.kind || !isAbsolute(spec.cwd)) throw new SessionError('invalid_request')
+    const existing = this.members.get(spec.memberId)
+    if (existing) {
+      if (existing.lifetime.signal.aborted) throw new SessionError('disposed')
+      if (existing.generation !== sessionGeneration || !isDeepStrictEqual(existing.spec, spec)) {
+        throw new SessionError('invalid_request')
+      }
+      return existing
+    }
+    const slot: Slot = { spec, generation: sessionGeneration, resumeId, lifetime: new AbortController() }
+    this.members.set(spec.memberId, slot)
+    return slot
+  }
+
+  private async ensure(slot: Slot, signal: AbortSignal): Promise<AgentSession> {
+    signal.throwIfAborted()
+    if (slot.session && !slot.session.closed) return slot.session
+    if (slot.opening) return slot.opening
+    slot.opening = this.open(slot.spec, slot.resumeId, signal).then(async session => {
+      if (signal.aborted || slot.lifetime.signal.aborted || this.closing) {
+        await session.dispose()
+        throw new SessionError('disposed')
+      }
+      slot.resumeId = session.id
+      slot.session = session
+      this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
+        memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id })
+      return session
+    }).finally(() => { slot.opening = undefined })
+    return slot.opening
+  }
+
+  private identity(run: Run) {
+    const { memberId, taskId, executionId, sequence } = run.snapshot
+    return { version, serverGeneration: this.generation, sessionGeneration: run.command.sessionGeneration,
+      memberId, taskId, executionId, sequence } as const
+  }
+
+  private update(run: Run, update: AgentUpdate): void {
+    if (run.result || run.controller.signal.aborted) return
+    const snapshot = run.snapshot
+    snapshot.lastActivityAt = Date.now()
+    snapshot.sequence++
+    if (update.name === 'activity.changed') snapshot.activity = update.activity
+    if (update.name === 'text.delta') snapshot.preview = (snapshot.preview + update.text).slice(-4000)
+    if (update.name === 'text.replace') snapshot.preview = update.text.slice(-4000)
+    this.publish({ ...this.identity(run), type: 'event', update })
+  }
+
+  private async execute(slot: Slot, run: Run): Promise<void> {
+    const { signal } = run.controller
+    let outcome: ExecutionResult
+    try {
+      this.update(run, { name: 'task.started' })
+      const session = await this.ensure(slot, signal)
+      signal.throwIfAborted()
+      const reply = await session.execute(run.command.request, signal, event => this.update(run, event))
+      outcome = result.parse(reply)
+    } catch (error) {
+      outcome = failure(error)
+    }
+    if (signal.aborted && outcome.status !== 'interrupted') outcome = { status: 'cancelled' }
+    if (slot.active === run) slot.active = undefined
+    run.result = outcome
+    run.snapshot.status = 'settled'
+    run.snapshot.sequence++
+    run.snapshot.preview = ''
+    this.publish({ ...this.identity(run), type: 'task.result', result: outcome })
+  }
+
+  private submit(command: Execute): Response {
+    const { taskId, executionId } = command.request
+    if (this.retired.has(executionId)) return { status: 'rejected', code: 'invalid_request' }
+    const prior = this.runs.get(executionId)
+    if (prior) {
+      if (!isDeepStrictEqual(prior.command, command)) return { status: 'rejected', code: 'invalid_request' }
+      if (prior.result) {
+        this.publish({ ...this.identity(prior), type: 'task.result', result: prior.result })
+      }
+      return { status: 'accepted' }
+    }
+    if (this.runs.size >= 256) return { status: 'busy' }
+    const slot = this.bind(command)
+    if (slot.active || slot.opening) return { status: 'busy' }
+    const now = Date.now()
+    const run: Run = {
+      command, controller: new AbortController(),
+      snapshot: { memberId: slot.spec.memberId, taskId, executionId, sequence: 0, status: 'running',
+        activity: 'initializing', startedAt: now, lastActivityAt: now, preview: '' },
+    }
+    this.runs.set(executionId, run)
+    slot.active = run
+    // Register before any async setup, including process startup.
+    run.done = new Promise<void>(resolve => setImmediate(resolve)).then(() => this.execute(slot, run))
+    return { status: 'accepted' }
+  }
+
+  private retire(executionId: string): void {
+    this.runs.delete(executionId)
+    this.retired.add(executionId)
+    if (this.retired.size > 2048) this.retired.delete(this.retired.values().next().value!)
+  }
+
+  private async remove(memberId: string, slot: Slot): Promise<void> {
+    slot.lifetime.abort()
+    slot.active?.controller.abort()
+    await Promise.allSettled([slot.opening, slot.active?.done])
+    await slot.session?.dispose()
+    for (const [id, run] of this.runs) {
+      if (run.snapshot.memberId === memberId && run.command.sessionGeneration === slot.generation) this.retire(id)
+    }
+    if (this.members.get(memberId) === slot) this.members.delete(memberId)
+  }
+
+  async handle(command: Command): Promise<Response> {
+    if (this.closing) return { status: 'rejected', code: 'disposed' }
+    try {
+      if (command.method === 'server.initialize' && command.kind === this.kind) {
+        this.ready = true
+        return { status: 'ready', kind: this.kind, pid: process.pid }
+      }
+      if (!this.ready) return { status: 'rejected', code: 'invalid_request' }
+      switch (command.method) {
+        case 'server.initialize': return { status: 'rejected', code: 'invalid_request' }
+        case 'server.ping': return { status: 'ok' }
+        case 'server.shutdown':
+          await this.dispose()
+          return { status: 'ok' }
+        case 'session.ensure': {
+          const slot = this.bind(command)
+          await this.ensure(slot, slot.lifetime.signal)
+          return { status: 'ok' }
+        }
+        case 'session.dispose': {
+          const slot = this.members.get(command.memberId)
+          if (slot?.generation === command.sessionGeneration) await this.remove(command.memberId, slot)
+          return { status: 'ok' }
+        }
+        case 'task.execute': return this.submit(command)
+      }
+      const run = this.runs.get(command.executionId)
+      if (!run) {
+        if (command.method === 'task.ack') return { status: 'ok' }
+        return command.method === 'task.snapshot' ? { status: 'snapshot', snapshot: null }
+          : { status: 'rejected', code: 'disposed' }
+      }
+      if (run.snapshot.memberId !== command.memberId || command.sessionGeneration !== run.command.sessionGeneration) {
+        return { status: 'rejected', code: 'invalid_request' }
+      }
+      switch (command.method) {
+        case 'task.snapshot': return { status: 'snapshot', snapshot: { ...run.snapshot } }
+        case 'task.cancel':
+          if (run.result) return { status: 'rejected', code: 'disposed' }
+          run.snapshot.status = 'cancelling'
+          run.controller.abort()
+          return { status: 'ok' }
+        case 'task.ack':
+          if (!run.result) return { status: 'rejected', code: 'busy' }
+          this.retire(command.executionId)
+          return { status: 'ok' }
+      }
+    } catch (error) {
+      return { status: 'rejected', code: error instanceof SessionError ? error.code : 'backend_failure' }
+    }
+  }
+
+  async dispose(): Promise<void> {
+    this.closing = true
+    await Promise.allSettled([...this.members].map(([id, slot]) => this.remove(id, slot)))
+    this.runs.clear()
+  }
+}
