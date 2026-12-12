@@ -52,7 +52,12 @@ test('rejects a request answered with a JSON-RPC error', async () => {
     const pending = client.rpc.request('fail', {}, { timeoutMs: 1000 })
     await waitUntil(() => client.frames.length === 1)
     client.send({ jsonrpc: '2.0', id: client.frames[0].id, error: { code: -32000, message: 'nope' } })
-    await assert.rejects(pending, /nope/)
+    await assert.rejects(pending, (error) => {
+      assert.equal(error.kind, 'rpc')
+      assert.equal(error.rpcCode, -32000)
+      assert.doesNotMatch(error.message, /nope/)
+      return true
+    })
   } finally {
     client.rpc.close()
   }
@@ -96,4 +101,40 @@ test('times out and aborts requests', async () => {
   } finally {
     client.rpc.close()
   }
+})
+
+test('notifies onClose once when a stream errors, ends and closes explicitly', async () => {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const closes = []
+  const rpc = createLineRpc({
+    input,
+    output,
+    label: 'test',
+    onClose: error => closes.push(error),
+  })
+  const first = rpc.request('one', {}, { timeoutMs: 1000 })
+  const second = rpc.request('two', {}, { timeoutMs: 1000 })
+  input.destroy(new Error('pipe boom'))
+  rpc.close()
+  await assert.rejects(first)
+  await assert.rejects(second)
+  assert.equal(closes.length, 1)
+  assert.equal(rpc.closed, true)
+})
+
+test('notifies onClose even when no request is pending', () => {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const closes = []
+  const rpc = createLineRpc({
+    input,
+    output,
+    label: 'test',
+    onClose: error => closes.push(error),
+  })
+  rpc.close()
+  rpc.close()
+  input.end()
+  assert.equal(closes.length, 1)
 })

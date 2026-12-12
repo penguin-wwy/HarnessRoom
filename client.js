@@ -46,7 +46,22 @@ window.__ModuleLoader__.load({
       'delivery.running': '运行中',
       'delivery.replied': '已回复',
       'delivery.failed': '失败',
+      'delivery.cancelled': '已取消',
       'delivery.streaming': '正在回复…',
+      'members.fieldPermission': '权限',
+      'permission.defaultDeny': '默认（拒绝工具请求）',
+      'permission.defaultSandbox': '默认（Codex 配置）',
+      'permission.defaultAppServer': '默认（workspace-write，不审批）',
+      'permission.defaultSmart': '默认（smart）',
+      'permission.allow': '自动允许工具',
+      'permission.readOnly': '只读',
+      'permission.reject': '拒绝工具',
+      'permission.workspaceWrite': 'workspace-write',
+      'permission.dangerFull': 'danger-full-access',
+      'permission.smart': 'smart',
+      'permission.full': 'full',
+      'permission.off': 'off',
+      'permission.approveForMe': '自动审批（approve-for-me）',
       'composer.placeholder': '发消息；@成员 让它回复，例如 @codex 看下这个测试',
       'composer.send': '发送',
       'composer.sending': '发送中…',
@@ -107,7 +122,22 @@ window.__ModuleLoader__.load({
       'delivery.running': 'running',
       'delivery.replied': 'replied',
       'delivery.failed': 'failed',
+      'delivery.cancelled': 'cancelled',
       'delivery.streaming': 'replying…',
+      'members.fieldPermission': 'Permission',
+      'permission.defaultDeny': 'Default (deny tool requests)',
+      'permission.defaultSandbox': 'Default (Codex config)',
+      'permission.defaultAppServer': 'Default (workspace-write, no approvals)',
+      'permission.defaultSmart': 'Default (smart)',
+      'permission.allow': 'Auto-allow tools',
+      'permission.readOnly': 'Read-only',
+      'permission.reject': 'Reject tools',
+      'permission.workspaceWrite': 'workspace-write',
+      'permission.dangerFull': 'danger-full-access',
+      'permission.smart': 'smart',
+      'permission.full': 'full',
+      'permission.off': 'off',
+      'permission.approveForMe': 'Auto-approve (approve-for-me)',
       'composer.placeholder': 'Message the room; @member wakes it, such as @codex check this test',
       'composer.send': 'Send',
       'composer.sending': 'Sending…',
@@ -217,12 +247,47 @@ window.__ModuleLoader__.load({
       mcode: [['cli', 'transport.cli'], ['acp', 'transport.acp']],
     }
 
+    /**
+     * Permission choices for one backend and transport. An empty value keeps
+     * the backend default; only an explicit choice enables auto-approval.
+     */
+    function permissionOptions(kind, transport) {
+      if (kind === 'codex') {
+        const options = [
+          ['', transport === 'app-server' ? 'permission.defaultAppServer' : 'permission.defaultSandbox'],
+          ['read-only', 'permission.readOnly'],
+          ['workspace-write', 'permission.workspaceWrite'],
+          ['danger-full-access', 'permission.dangerFull'],
+        ]
+        if (transport === 'app-server') options.push(['approve-for-me', 'permission.approveForMe'])
+        return options
+      }
+      if (kind === 'mcode' && transport !== 'acp') {
+        return [
+          ['', 'permission.defaultSmart'],
+          ['smart', 'permission.smart'],
+          ['full', 'permission.full'],
+          ['off', 'permission.off'],
+        ]
+      }
+      if ((kind === 'mcode' || kind === 'kimi') && transport === 'acp') {
+        return [
+          ['', 'permission.defaultDeny'],
+          ['allow', 'permission.allow'],
+          ['read-only', 'permission.readOnly'],
+          ['reject', 'permission.reject'],
+        ]
+      }
+      return []
+    }
+
     const EMPTY_FORM = {
       name: '',
       handle: '',
       role: '',
       kind: 'dsh',
       transport: 'cli',
+      permission: '',
       cwd: '',
       model: '',
       preset: '',
@@ -255,10 +320,14 @@ window.__ModuleLoader__.load({
       const [form, setForm] = useState(EMPTY_FORM)
       const listRef = useRef(null)
       const draftRef = useRef(null)
+      const loadRef = useRef(0)
+      const stickRef = useRef(true)
 
       const load = useCallback(async (roomId) => {
+        const requestId = ++loadRef.current
         const query = roomId === null || roomId === undefined ? '' : `?room=${encodeURIComponent(roomId)}`
         const state = await api(`/state${query}`)
+        if (requestId !== loadRef.current) return
         setRooms(state.rooms ?? [])
         setRoom(state.room ?? null)
         setSelected(state.room?.id ?? null)
@@ -308,23 +377,27 @@ window.__ModuleLoader__.load({
             })
           } else if (payload.type === 'delta') {
             setDeliveries((current) => current.map(entry => entry.id === payload.deliveryId
-              ? { ...entry, partial: `${entry.partial ?? ''}${payload.text}` }
+              ? { ...entry, partial: `${entry.partial ?? ''}${payload.text}`.slice(-4000) }
               : entry))
           } else if (payload.type === 'member') {
             setMembers((current) => current.map(entry => entry.id === payload.memberId
               ? { ...entry, status: payload.status, lastError: payload.lastError ?? null }
               : entry))
+          } else if (payload.type === 'room-removed' && payload.roomId === selected) {
+            setSelected(null)
+            stickRef.current = true
+            load(null).catch((cause) => setError(cause.message))
           }
         }
         return () => {
           source.close()
           setStreaming(false)
         }
-      }, [selected])
+      }, [selected, load])
 
       useEffect(() => {
         const element = listRef.current
-        if (element !== null) element.scrollTop = element.scrollHeight
+        if (element !== null && stickRef.current) element.scrollTop = element.scrollHeight
       }, [messages, deliveries])
 
       const createRoom = async () => {
@@ -334,6 +407,7 @@ window.__ModuleLoader__.load({
           const result = await api('/room', { method: 'POST', body: JSON.stringify({ name }) })
           setNewName('')
           setCreating(false)
+          stickRef.current = true
           await load(result.room.id)
         } catch (cause) {
           setError(cause.message)
@@ -344,6 +418,7 @@ window.__ModuleLoader__.load({
         if (room === null) return
         try {
           await api('/room/remove', { method: 'POST', body: JSON.stringify({ room: room.id }) })
+          stickRef.current = true
           await load(null)
         } catch (cause) {
           setError(cause.message)
@@ -354,7 +429,11 @@ window.__ModuleLoader__.load({
         if (room === null || form.name.trim() === '') return
         try {
           const payload = { room: room.id, ...form, name: form.name.trim() }
-          if (form.kind === 'dsh') delete payload.transport
+          if (form.kind === 'dsh') {
+            delete payload.transport
+            delete payload.permission
+          }
+          if (payload.permission === '') delete payload.permission
           await api('/member', {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -407,7 +486,7 @@ window.__ModuleLoader__.load({
       const renderMember = (member) => h('span', {
         className: 'sqr-chip',
         key: member.id,
-        title: `${member.name} · ${member.adapter?.kind ?? 'dsh'}${member.adapter?.transport === undefined ? '' : ` · ${member.adapter.transport}`}`,
+        title: `${member.name} · ${member.adapter?.kind ?? 'dsh'}${member.adapter?.transport === undefined ? '' : ` · ${member.adapter.transport}`}${member.adapter?.permission === undefined ? '' : ` · ${member.adapter.permission}`}`,
       },
         h('button', {
           type: 'button',
@@ -501,7 +580,10 @@ window.__ModuleLoader__.load({
                 key: entry.id,
                 type: 'button',
                 className: `sqr-room ${entry.id === selected ? 'sqr-room-active' : ''}`,
-                onClick: () => { load(entry.id).catch((cause) => setError(cause.message)) },
+                onClick: () => {
+                  stickRef.current = true
+                  load(entry.id).catch((cause) => setError(cause.message))
+                },
               }, entry.name)),
           ),
         ),
@@ -545,7 +627,7 @@ window.__ModuleLoader__.load({
                       onChange: (event) => {
                         const kind = event.target.value
                         const options = TRANSPORTS[kind] ?? []
-                        setForm({ ...form, kind, transport: options[0]?.[0] ?? 'cli' })
+                        setForm({ ...form, kind, transport: options[0]?.[0] ?? 'cli', permission: '' })
                       },
                     },
                     h('option', { value: 'dsh' }, t(KIND_LABEL.dsh)),
@@ -556,9 +638,16 @@ window.__ModuleLoader__.load({
                     (TRANSPORTS[form.kind] ?? []).length === 0 ? null : h(Field, { label: t('members.fieldTransport') }, h('select', {
                       className: 'sqr-input',
                       value: form.transport,
-                      onChange: (event) => setForm({ ...form, transport: event.target.value }),
+                      onChange: (event) => setForm({ ...form, transport: event.target.value, permission: '' }),
                     },
                     ...(TRANSPORTS[form.kind] ?? []).map(([value, key]) => h('option', { key: value, value }, t(key))),
+                    )),
+                    permissionOptions(form.kind, form.transport).length === 0 ? null : h(Field, { label: t('members.fieldPermission') }, h('select', {
+                      className: 'sqr-input',
+                      value: form.permission,
+                      onChange: (event) => setForm({ ...form, permission: event.target.value }),
+                    },
+                    ...permissionOptions(form.kind, form.transport).map(([value, key]) => h('option', { key, value }, t(key))),
                     )),
                     h(Field, { label: t('members.fieldHandle') }, h('input', {
                       className: 'sqr-input',
@@ -596,7 +685,16 @@ window.__ModuleLoader__.load({
                     h('button', { type: 'button', className: 'sqr-ghost-button', onClick: () => { setAdding(false); setForm(EMPTY_FORM) } }, t('rooms.cancel')),
                   ),
                 ) : null,
-                h('div', { className: 'sqr-messages', ref: listRef },
+                h('div', {
+                  className: 'sqr-messages',
+                  ref: listRef,
+                  onScroll: () => {
+                    const element = listRef.current
+                    if (element !== null) {
+                      stickRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32
+                    }
+                  },
+                },
                   messages.length === 0
                     ? h('div', { className: 'sqr-center sqr-muted' }, t('chat.empty'))
                     : messages.map(renderMessage),

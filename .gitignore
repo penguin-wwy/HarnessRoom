@@ -1,5 +1,7 @@
-# Local design notes: kept in the working copy, not in the repository.
+# Local design and review notes: kept in the working copy, not in the
+# repository.
 DESIGN.md
+REVIEW.md
 
 # Dependencies and local state
 node_modules/

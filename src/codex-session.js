@@ -7,23 +7,42 @@
 import { spawn } from 'node:child_process'
 import { createLineRpc } from './jsonrpc.js'
 import { memberEnvironment } from './member-env.js'
+import { failureLogDetail, publicFailure } from './failure.js'
 
 /** Client identity sent in the app-server handshake. */
 const CLIENT_INFO = { name: 'dsh-harness-room', title: 'DSH Harness Room', version: '0.1.0' }
 
+/** Fixed backend label used in public failures. */
+const BACKEND = 'codex app-server'
+
+/** Notifications buffered before the turn id is known. */
+const MAX_BUFFERED_NOTIFICATIONS = 200
+
 /**
- * Map the member permission setting onto thread approval and sandbox fields.
+ * Resolve one member permission into thread configuration and the approval
+ * callback policy. Thread parameters and callbacks come from this one function
+ * so they cannot disagree: only an explicit `approve-for-me` asks the server to
+ * auto-review approvals, and only that mode accepts them.
  * @param {object} member - the room member.
- * @returns {object} thread parameters shared by start and resume.
+ * @returns {{ thread: object, autoApprove: boolean }} one consistent policy.
  */
-function threadPermissions(member) {
+function codexPolicy(member) {
   const policy = member.adapter.permission
-  if (policy === 'read-only') return { approvalPolicy: 'never', sandbox: 'read-only' }
-  if (policy === 'danger-full-access') return { approvalPolicy: 'never', sandbox: 'danger-full-access' }
-  if (policy === 'on-request' || policy === 'approve-for-me') {
-    return { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' }
+  if (policy === 'approve-for-me') {
+    return {
+      thread: { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' },
+      autoApprove: true,
+    }
   }
-  return { approvalPolicy: 'never', sandbox: 'workspace-write' }
+  if (policy === 'read-only') {
+    return { thread: { approvalPolicy: 'never', sandbox: 'read-only' }, autoApprove: false }
+  }
+  if (policy === 'danger-full-access') {
+    return { thread: { approvalPolicy: 'never', sandbox: 'danger-full-access' }, autoApprove: false }
+  }
+  // Unset, unknown and `on-request` have no human approval entry point here:
+  // keep the server from asking and let the sandbox alone decide.
+  return { thread: { approvalPolicy: 'never', sandbox: 'workspace-write' }, autoApprove: false }
 }
 
 /**
@@ -56,8 +75,10 @@ export class CodexSession {
     this.starting = undefined
     this.ready = false
     this.dead = false
+    this.closing = false
+    this.generation = 0
     this.active = undefined
-    this.stderr = ''
+    this.policy = codexPolicy(member)
   }
 
   /** Ensure the app-server process and its thread exist. */
@@ -69,7 +90,7 @@ export class CodexSession {
       await this.starting
     } catch (error) {
       this.dispose()
-      throw error
+      throw publicFailure(BACKEND, '启动', error, { restage: true })
     } finally {
       this.starting = undefined
     }
@@ -77,37 +98,56 @@ export class CodexSession {
 
   /** Spawn `codex app-server`, initialize it, and start or resume the thread. */
   async start() {
+    this.closing = false
+    this.dead = false
+    this.ready = false
+    const generation = ++this.generation
     const child = spawn(this.member.adapter.command ?? 'codex', this.member.adapter.args ?? ['app-server'], {
       cwd: this.member.adapter.cwd,
       env: memberEnvironment(this.member),
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.child = child
-    child.stderr.setEncoding('utf8')
-    child.stderr.on('data', (chunk) => {
-      this.stderr = `${this.stderr}${chunk}`.slice(-4000)
+    // Keep a chatty server from blocking on a full stderr pipe without
+    // retaining or logging its raw output.
+    child.stderr.on('error', () => {})
+    child.stderr.resume()
+    child.on('error', () => {
+      if (this.generation !== generation) return
+      const failure = publicFailure(BACKEND, '执行', { kind: 'closed' })
+      this.failActive(failure)
+      this.rpc?.close(failure)
     })
-    child.on('error', (error) => {
-      this.rpc?.close(error instanceof Error ? error : new Error(String(error)))
-    })
-    child.on('exit', (code, signal) => {
+    child.on('exit', () => {
+      if (this.generation !== generation) return
       this.ready = false
       this.dead = true
-      this.rpc?.close(new Error(`codex app-server exited (${code ?? signal ?? 'unknown'})`))
+      const failure = publicFailure(BACKEND, '执行', { kind: 'closed' })
+      this.failActive(failure)
+      this.rpc?.close(failure)
     })
-    this.rpc = createLineRpc({
+    const rpc = createLineRpc({
       input: child.stdout,
       output: child.stdin,
-      label: 'codex app-server',
+      label: BACKEND,
       onRequest: (method, params) => this.handleRequest(method, params),
       onNotification: (method, params) => this.handleNotification(method, params),
+      onClose: () => {
+        this.ready = false
+        if (this.generation !== generation) return
+        // An explicit dispose already settled the turn with its own reason.
+        if (this.closing) return
+        this.failActive(publicFailure(BACKEND, '执行', { kind: 'closed' }))
+        this.dispose()
+      },
     })
+    this.rpc = rpc
     await this.rpc.request('initialize', {
       clientInfo: CLIENT_INFO,
       capabilities: { experimentalApi: false, requestAttestation: false },
     }, { timeoutMs: 30_000 })
     this.rpc.notify('initialized')
-    const permissions = threadPermissions(this.member)
+    const permissions = this.policy.thread
     const model = this.member.adapter.model
     let threadId
     if (this.threadId !== undefined) {
@@ -120,8 +160,8 @@ export class CodexSession {
         }, { timeoutMs: 60_000 })
         threadId = resumed?.thread?.id ?? this.threadId
       } catch (error) {
-        this.logger?.warn('harness-room: @%s could not resume its Codex thread; starting a new one: %s',
-          this.member.handle, String(error?.message ?? error))
+        this.logger?.warn('harness-room: codex app-server member %s could not resume its thread: %s',
+          this.member.id, failureLogDetail(error))
         this.threadId = undefined
       }
     }
@@ -132,11 +172,75 @@ export class CodexSession {
         ...permissions,
       }, { timeoutMs: 60_000 })
       threadId = started?.thread?.id
-      if (typeof threadId !== 'string' || threadId === '') throw new Error('codex app-server returned no thread id')
+      if (typeof threadId !== 'string' || threadId === '') {
+        throw publicFailure(BACKEND, '启动', { kind: 'failed' })
+      }
       this.threadId = threadId
       this.onSessionId(threadId)
     }
     this.ready = true
+  }
+
+  /**
+   * Resolve one active turn once: either with its completed turn or with one
+   * public failure. Every timeout, connection loss and notification goes
+   * through this method, so a turn cannot settle twice.
+   * @param {object} active - the active turn record.
+   * @param {{ error?: Error, turn?: object }} [outcome] - the settlement.
+   * @returns {boolean} whether this call settled the turn.
+   */
+  settleActive(active, outcome = {}) {
+    if (active === undefined || active.settled) return false
+    active.settled = true
+    if (outcome.error !== undefined) {
+      active.error = outcome.error
+      active.reject(outcome.error)
+    } else {
+      active.resolve(outcome.turn)
+    }
+    return true
+  }
+
+  /** Fail the current turn, if one is waiting. */
+  failActive(error) {
+    if (this.active === undefined) return
+    this.settleActive(this.active, { error })
+  }
+
+  /**
+   * Consume one turn notification after the turn id is known.
+   * @param {object} active - the active turn.
+   * @param {string} method - notification method.
+   * @param {object} params - notification parameters.
+   */
+  consumeNotification(active, method, params) {
+    if (active.settled) return
+    if (method === 'item/completed') {
+      if (active.turnId !== undefined && params?.turnId !== undefined && params.turnId !== active.turnId) return
+      const item = params?.item
+      if (item?.type !== 'agentMessage' && item?.type !== 'agent_message') return
+      if (typeof item.text !== 'string') return
+      if (item.phase === 'final_answer') active.final = item.text
+      else if (item.phase === 'partial_answer') active.partial = item.text
+      else if (item.phase === null || item.phase === undefined) active.plain = item.text
+      return
+    }
+    if (method !== 'turn/completed') return
+    const turn = params?.turn
+    if (active.turnId !== undefined && turn?.id !== undefined && turn.id !== active.turnId) return
+    this.settleActive(active, { turn })
+  }
+
+  /**
+   * Consume notifications buffered before the turn/start response.
+   * @param {object} active - the active turn.
+   */
+  drainNotifications(active) {
+    const buffered = active.buffered.splice(0)
+    for (const entry of buffered) {
+      if (active.settled) break
+      this.consumeNotification(active, entry.method, entry.params)
+    }
   }
 
   /**
@@ -147,43 +251,61 @@ export class CodexSession {
    */
   async prompt(text, timeoutMs) {
     await this.ensure()
-    const active = { turnId: undefined, final: '', partial: '', plain: '', settled: false }
-    let rejectTurn
+    const active = {
+      turnId: undefined,
+      final: '',
+      partial: '',
+      plain: '',
+      settled: false,
+      error: undefined,
+      buffered: [],
+    }
     let resolveTurn
+    let rejectTurn
     const completed = new Promise((resolve, reject) => {
       resolveTurn = resolve
       rejectTurn = reject
     })
     active.resolve = resolveTurn
     active.reject = rejectTurn
+    // The deadline can reject this promise before turn/start settles. Keep
+    // that rejection handled until the race below observes it.
+    completed.catch(() => {})
     this.active = active
+    const controller = new AbortController()
+    const timeoutError = publicFailure(BACKEND, '执行', { kind: 'timeout' })
     const timer = setTimeout(() => {
-      void this.interrupt(active)
-      active.reject(new Error('codex app-server turn timed out'))
+      if (!this.settleActive(active, { error: timeoutError })) return
+      controller.abort()
+      if (active.turnId !== undefined) void this.interrupt(active)
     }, timeoutMs)
     timer.unref?.()
     try {
       const started = await this.rpc.request('turn/start', {
         threadId: this.threadId,
         input: [{ type: 'text', text, text_elements: [] }],
-      }, { timeoutMs: 60_000 })
+      }, { timeoutMs: Math.min(60_000, timeoutMs), signal: controller.signal })
+      if (active.settled) throw active.error ?? publicFailure(BACKEND, '执行', { kind: 'failed' })
       active.turnId = started?.turn?.id
+      this.drainNotifications(active)
       const turn = await completed
       const status = turn?.status
       if (status === 'completed') {
         const answer = selectAnswer(active).trim()
-        if (answer === '') throw new Error('codex app-server completed the turn with no answer')
+        if (answer === '') throw publicFailure(BACKEND, '执行', { kind: 'failed' })
         return { text: answer }
       }
-      const reason = turn?.error?.message ?? `turn ended with status ${String(status)}`
-      throw new Error(`codex app-server: ${String(reason).slice(0, 600)}`)
+      throw publicFailure(BACKEND, '执行', { kind: 'failed' })
     } catch (error) {
-      this.logger?.warn('harness-room: @%s Codex turn failed: %s', this.member.handle, this.stderr.trim().slice(-600))
+      const failure = publicFailure(BACKEND, '执行', active.error ?? error)
+      this.logger?.warn('harness-room: codex app-server member %s failed: %s',
+        this.member.id, failureLogDetail(failure))
       this.dispose()
-      throw error
+      throw failure
     } finally {
       clearTimeout(timer)
-      this.active = undefined
+      controller.abort()
+      if (this.active === active) this.active = undefined
     }
   }
 
@@ -206,7 +328,8 @@ export class CodexSession {
       case 'item/commandExecution/requestApproval':
       case 'item/fileChange/requestApproval': {
         const decisions = Array.isArray(params?.availableDecisions) ? params.availableDecisions : []
-        return { decision: decisions.includes('accept') ? 'accept' : 'decline' }
+        const autoApprove = this.policy.autoApprove
+        return { decision: autoApprove && decisions.includes('accept') ? 'accept' : 'decline' }
       }
       case 'item/permissions/requestApproval':
         return { permissions: {}, scope: 'turn' }
@@ -222,33 +345,30 @@ export class CodexSession {
   /** Consume one app-server notification. */
   handleNotification(method, params) {
     const active = this.active
-    if (active === undefined || params?.threadId !== this.threadId) return
-    if (method === 'item/completed') {
-      if (active.turnId !== undefined && params.turnId !== active.turnId) return
-      const item = params.item
-      if (item?.type !== 'agentMessage' && item?.type !== 'agent_message') return
-      if (typeof item.text !== 'string') return
-      if (item.phase === 'final_answer') active.final = item.text
-      else if (item.phase === 'partial_answer') active.partial = item.text
-      else if (item.phase === null || item.phase === undefined) active.plain = item.text
+    if (active === undefined || active.settled) return
+    if (params?.threadId !== this.threadId) return
+    if (method !== 'item/completed' && method !== 'turn/completed') return
+    if (active.turnId === undefined) {
+      if (active.buffered.length < MAX_BUFFERED_NOTIFICATIONS) {
+        active.buffered.push({ method, params })
+      }
       return
     }
-    if (method !== 'turn/completed' || active.settled) return
-    const turn = params?.turn
-    if (active.turnId !== undefined && turn?.id !== undefined && turn.id !== active.turnId) return
-    active.settled = true
-    active.resolve(turn)
+    this.consumeNotification(active, method, params)
   }
 
   /** Retire the process. */
   dispose() {
-    if (this.dead) return
+    if (this.closing) return
+    this.closing = true
+    const failure = publicFailure(BACKEND, '执行', { kind: 'aborted' })
+    this.failActive(failure)
     this.dead = true
     this.ready = false
     const rpc = this.rpc
     const child = this.child
     try {
-      rpc?.close()
+      rpc?.close(failure)
     } catch {
       // Already closed.
     }
@@ -257,13 +377,15 @@ export class CodexSession {
     } catch {
       // The pipe is gone.
     }
-    const timer = setTimeout(() => {
-      try {
-        child?.kill('SIGKILL')
-      } catch {
-        // Already exited.
-      }
-    }, 800)
-    timer.unref?.()
+    if (child !== undefined && child.exitCode === null) {
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // Already exited.
+        }
+      }, 800)
+      timer.unref?.()
+    }
   }
 }

@@ -29,6 +29,10 @@ other.
 - **Live receipts and streaming** — every message shows per-member delivery
   receipts (accepted, running, replied, failed), and DSH and ACP members stream
   assistant text into the room while they answer.
+- **Bounded fan-out** — a broadcast room sends a human message to every member,
+  but member replies continue only when they mention someone; the reply tree
+  one human message starts may add at most 24 deliveries beyond its direct
+  addressees.
 
 ## Requirements
 
@@ -62,8 +66,8 @@ enable **Squad rooms**. Restart only if the installer asks for it.
 1. Open **Squad rooms** in the sidebar.
 2. Create a room.
 3. Add at least one member: name, backend (`DSH`, `Codex`, `Kimi Code` or
-   `MiniMax Code`), transport, role, and a role card. A working directory and a
-   model are optional.
+   `MiniMax Code`), transport, permission, role, and a role card. A working
+   directory and a model are optional.
 4. Message the room. Name the members that should answer:
    `@codex check the failing test`, `@kimi review the change`.
 5. Members that mention each other keep the conversation going in the same
@@ -83,6 +87,14 @@ Code also accept `transport: "acp"`, and Codex accepts
 `transport: "app-server"`; those transports start the backend once, keep the
 process and its session alive, and reattach the stored session after a restart
 (ACP `session/load`, Codex `thread/resume`).
+
+Permissions are opt-in. An ACP member (`transport: "acp"`) denies tool requests
+by default; choose **Auto-allow tools** (or `permission: "allow"`) to let it run
+tools, or **Read-only** to allow only read/search/think. A Codex app-server
+member declines approval requests unless `permission: "approve-for-me"` is set;
+the sandbox modes select its filesystem access. The CLI transports keep their
+product defaults (`mcode` smart/full/off, Codex sandbox flag, Kimi's non-
+interactive approval).
 
 CLI members inherit the environment of the DSH process. To isolate one
 backend, point its home at a separate directory in the member configuration:
@@ -123,9 +135,12 @@ The room is its own message bus, not one agent session:
   plus the backend session id that makes the next turn a continuation.
 - The `cli` transport starts one process per turn. The `acp` and `app-server`
   transports keep one long-lived process and one session per member; a member
-  that fails or times out is retired and reattached on its next turn.
-- Routing is mention-only by default. A mention wakes the named members and
-  hops are bounded, so a member-to-member exchange cannot run forever.
+  that fails or times out is retired and reattached on its next turn. Removing
+  a member or room terminates its per-turn CLI process as well.
+- Routing is mention-only by default. A mention wakes the named members;
+  broadcast applies to human messages only, and a member reply continues only
+  when it mentions someone. Hops and a per-root call budget (24 deliveries)
+  bound every reply tree, so one message cannot fan out without limit.
 - Each member runs one turn at a time; later mentions queue behind the running
   turn.
 - The panel subscribes to `/dsh-harness-room/api/events` (SSE) for messages,
@@ -137,8 +152,8 @@ The room is its own message bus, not one agent session:
 
 - The panel still polls room state as a fallback when the SSE connection is
   unavailable; delivery receipts are not persisted across a Host restart.
-- One turn per member at a time, with no per-member token budget or rate limit
-  yet.
+- One turn per member at a time, with a fixed call budget but no per-member
+  token budget or configurable rate limit yet.
 - Long-lived ACP and app-server members keep one process per member with no
   idle reaping yet; the default `cli` transport still starts a process per
   turn.

@@ -1,22 +1,22 @@
 /**
  * The room hub: append a message, route it by @mention, run each target's
  * adapter serially, and append each member reply back to the same room log.
- * Replies are routed again (bounded by a hop limit), which is what lets
- * members talk to each other with @handles.
+ * Replies are routed again (bounded by a hop limit and a per-thread call
+ * budget), which is what lets members talk to each other with @handles.
  * @module dsh-harness-room/hub
  */
 
-/** Maximum mention hops one human message may trigger. */
+/** Maximum mention hops one message may trigger. */
 const MAX_HOPS = 6
+
+/** Deliveries one human message may trigger, across its whole reply tree. */
+const MAX_CALLS_PER_ROOT = 24
 
 /** Messages of room context one member receives per turn. */
 const CONTEXT_MESSAGES = 16
 
 /** Characters of room context one member receives per turn. */
 const CONTEXT_CHARS = 14000
-
-/** One mention token in a message body, including CJK characters. */
-const MENTION = /@([A-Za-z0-9_\-\u4e00-\u9fa5.]+)/g
 
 /** Delivery receipts kept per room. */
 const MAX_DELIVERIES = 200
@@ -28,6 +28,39 @@ const DELTA_CAP = 4000
 function bounded(text, limit) {
   const value = String(text ?? '')
   return value.length <= limit ? value : `${value.slice(0, limit)}\n…（截断）`
+}
+
+/** Whether a character can continue a handle or a Latin word. */
+function wordChar(value) {
+  return value !== undefined && /[a-z0-9_-]/i.test(value)
+}
+
+/** Render one room message as model-facing context. */
+function formatMessage(entry) {
+  const who = entry.from.kind === 'human'
+    ? 'you'
+    : entry.from.kind === 'system' ? 'system' : `@${entry.from.handle}`
+  const role = entry.from.role === undefined || entry.from.role === ''
+    ? ''
+    : ` role="${entry.from.role}"`
+  return `<room seq="${entry.seq}" from="${who}"${role}>${entry.text}</room>`
+}
+
+/**
+ * Render one history entry. Older versions stored raw CLI output inside the
+ * system failure notice, so failure notices become a status-only summary for
+ * prompting while the stored history itself stays untouched.
+ * @param {object} entry - one stored room message.
+ * @returns {string} the model-facing line.
+ */
+function formatHistoryMessage(entry) {
+  if (entry.from.kind === 'system') {
+    const failure = /^(@\S+) 运行失败：/.exec(entry.text)
+    if (failure !== null) {
+      return `<room seq="${entry.seq}" from="system">${failure[1]} 运行失败（错误详情已省略）</room>`
+    }
+  }
+  return formatMessage(entry)
 }
 
 /**
@@ -78,15 +111,15 @@ export function createHub({ ctx, store, adapters, logger }) {
     }
   }
 
-  /** Bound the receipts kept for one room. */
+  /** Bound the receipts kept for one room, keeping active deliveries. */
   function trimDeliveries(roomId) {
-    const roomDeliveries = [...deliveries.values()].filter(entry => entry.roomId === roomId)
-    if (roomDeliveries.length <= MAX_DELIVERIES) return
-    let excess = roomDeliveries.length - MAX_DELIVERIES
-    for (const [id, entry] of deliveries) {
+    const entries = [...deliveries.values()].filter(delivery => delivery.roomId === roomId)
+    if (entries.length <= MAX_DELIVERIES) return
+    let excess = entries.length - MAX_DELIVERIES
+    for (const delivery of entries) {
       if (excess <= 0) break
-      if (entry.roomId !== roomId) continue
-      deliveries.delete(id)
+      if (delivery.state === 'accepted' || delivery.state === 'running') continue
+      deliveries.delete(delivery.id)
       excess -= 1
     }
   }
@@ -126,10 +159,12 @@ export function createHub({ ctx, store, adapters, logger }) {
 
   /**
    * Merge fields into one receipt and publish the new value.
+   * A receipt removed with its room is never republished.
    * @param {object} delivery - the receipt.
    * @param {object} patch - the changed fields.
    */
   function updateDelivery(delivery, patch) {
+    if (!deliveries.has(delivery.id)) return
     Object.assign(delivery, patch)
     emit(delivery.roomId, { type: 'delivery', delivery: { ...delivery } })
   }
@@ -145,7 +180,11 @@ export function createHub({ ctx, store, adapters, logger }) {
   }
 
   /**
-   * Resolve the @handles in one message against the room roster.
+   * Resolve the @mentions in one message against the room roster.
+   *
+   * A handle match wins over a name or role match, and the longest handle wins
+   * among handles. A mention may be followed by punctuation or CJK text, but a
+   * handle cannot end inside a longer ASCII word.
    * @param {string} roomId - room id.
    * @param {string} text - message body.
    * @returns {string[]} mentioned member ids.
@@ -154,13 +193,40 @@ export function createHub({ ctx, store, adapters, logger }) {
     const members = store.members(roomId)
     const found = []
     const source = String(text ?? '')
-    MENTION.lastIndex = 0
-    let match
-    while ((match = MENTION.exec(source)) !== null) {
-      const token = match[1].toLowerCase()
-      const member = members.find(entry => entry.handle === token
-        || entry.name.toLowerCase() === token
-        || (entry.role !== '' && entry.role.toLowerCase() === token))
+    const lower = source.toLowerCase()
+    let index = 0
+    while (true) {
+      const at = source.indexOf('@', index)
+      if (at < 0) break
+      index = at + 1
+      if (at > 0 && /[a-z0-9_]/i.test(source[at - 1])) continue
+      const rest = lower.slice(index)
+      if (rest === '') break
+
+      let member
+      let bestHandle
+      for (const entry of members) {
+        const handle = entry.handle
+        if (handle === '' || !rest.startsWith(handle)) continue
+        if (wordChar(rest[handle.length])) continue
+        if (bestHandle === undefined || handle.length > bestHandle.handle.length) bestHandle = entry
+      }
+      member = bestHandle
+
+      if (member === undefined) {
+        let best
+        for (const entry of members) {
+          for (const token of [entry.name, entry.role]) {
+            if (token === '') continue
+            const normalized = token.toLowerCase()
+            if (!rest.startsWith(normalized)) continue
+            if (wordChar(rest[normalized.length])) continue
+            if (best === undefined || normalized.length > best.length) best = { entry, length: normalized.length }
+          }
+        }
+        member = best?.entry
+      }
+
       if (member !== undefined && !found.includes(member.id)) found.push(member.id)
     }
     return found
@@ -183,29 +249,44 @@ export function createHub({ ctx, store, adapters, logger }) {
       hop: 0,
     })
     emit(room.id, { type: 'message', message })
-    void dispatch(room, message, 0)
+    void dispatch(room, message, 0, { remaining: MAX_CALLS_PER_ROOT })
     return message
   }
 
   /**
    * Deliver one message to every member its mentions name.
+   *
+   * Only a human message is broadcast by a broadcast room; a member reply must
+   * name its next recipients explicitly. Every delivery spends from the same
+   * per-thread budget, so one human message cannot fan out without bound.
    * @param {object} room - the room.
    * @param {object} message - the appended message.
    * @param {number} hop - mention hop count.
+   * @param {{ remaining: number }} budget - calls left in this reply tree.
    */
-  async function dispatch(room, message, hop) {
-    if (hop > MAX_HOPS) return
+  async function dispatch(room, message, hop, budget) {
+    if (hop > MAX_HOPS || budget.remaining <= 0) return
+    if (store.getRoom(room.id) === undefined) return
     const members = store.members(room.id)
     let targets = []
     if (message.mentions.length > 0) {
       targets = members.filter(member => message.mentions.includes(member.id))
-    } else if (room.policy === 'broadcast') {
+    } else if (room.policy === 'broadcast' && message.from?.kind === 'human') {
       targets = members.slice()
     }
     if (message.from?.kind === 'member') {
       targets = targets.filter(member => member.id !== message.from.id)
     }
-    for (const member of targets) enqueue(room, member, message, hop)
+    // Direct addressees of a human message are delivered without spending the
+    // reply-tree budget; the budget bounds what those replies may trigger.
+    const rootFanout = hop === 0 && message.from?.kind === 'human'
+    for (const member of targets) {
+      if (!rootFanout) {
+        if (budget.remaining <= 0) break
+        budget.remaining -= 1
+      }
+      enqueue(room, member, message, hop, budget)
+    }
   }
 
   /**
@@ -214,11 +295,12 @@ export function createHub({ ctx, store, adapters, logger }) {
    * @param {object} member - target member.
    * @param {object} message - triggering message.
    * @param {number} hop - mention hop count.
+   * @param {{ remaining: number }} budget - calls left in this reply tree.
    */
-  function enqueue(room, member, message, hop) {
+  function enqueue(room, member, message, hop, budget) {
     createDelivery(room, member, message)
     const list = queues.get(member.id) ?? []
-    list.push({ roomId: room.id, message, hop })
+    list.push({ roomId: room.id, message, hop, budget })
     queues.set(member.id, list)
     void drain(member.id)
   }
@@ -239,7 +321,11 @@ export function createHub({ ctx, store, adapters, logger }) {
         const member = store.findMember(next.roomId, memberId)
         if (room === undefined || member === undefined) continue
         if (next.hop > MAX_HOPS) continue
-        await deliver(room, member, next.message, next.hop)
+        try {
+          await deliver(room, member, next.message, next.hop, next.budget)
+        } catch (error) {
+          logger?.warn('harness-room: delivery for @%s failed: %s', member.handle, String(error?.message ?? error))
+        }
       }
     } finally {
       draining.delete(memberId)
@@ -248,13 +334,22 @@ export function createHub({ ctx, store, adapters, logger }) {
 
   /**
    * Run one member turn and append its reply to the room.
+   *
+   * The result is discarded when the room or member disappeared while the
+   * backend was running; a late reply never writes into a removed room and a
+   * late failure never throws out of the queue.
    * @param {object} room - the room.
    * @param {object} member - the target member.
    * @param {object} message - triggering message.
    * @param {number} hop - mention hop count.
+   * @param {{ remaining: number }} budget - calls left in this reply tree.
    */
-  async function deliver(room, member, message, hop) {
+  async function deliver(room, member, message, hop, budget) {
     const delivery = createDelivery(room, member, message)
+    if (store.getRoom(room.id) === undefined || store.findMember(room.id, member.id) === undefined) {
+      updateDelivery(delivery, { state: 'cancelled', completedAt: Date.now() })
+      return
+    }
     member.status = 'running'
     member.lastError = null
     store.touch()
@@ -262,38 +357,82 @@ export function createHub({ ctx, store, adapters, logger }) {
     updateDelivery(delivery, { state: 'running', startedAt: Date.now() })
     const startedAt = Date.now()
     try {
-      const context = buildContext(room, member)
+      const context = buildContext(room, member, message)
       const reply = await adapters.run({
         room,
         member,
         context,
         message,
         onDelta(text) {
+          if (delivery.state !== 'running') return
           const chunk = String(text ?? '')
           if (chunk === '') return
           delivery.partial = `${delivery.partial}${chunk}`.slice(-DELTA_CAP)
           emit(room.id, { type: 'delta', deliveryId: delivery.id, text: chunk })
         },
+        onReplace(text) {
+          if (delivery.state !== 'running') return
+          updateDelivery(delivery, { partial: String(text ?? '').slice(-DELTA_CAP) })
+        },
       })
-      member.status = 'idle'
-      member.lastSeq = message.seq
-      member.lastElapsedMs = Date.now() - startedAt
+      const liveRoom = store.getRoom(room.id)
+      const liveMember = store.findMember(room.id, member.id)
+      if (delivery.state === 'cancelled') return
+      if (liveRoom === undefined || liveMember === undefined) {
+        updateDelivery(delivery, { state: 'cancelled', completedAt: Date.now() })
+        return
+      }
+      liveMember.status = 'idle'
+      liveMember.lastSeq = message.seq
+      liveMember.lastElapsedMs = Date.now() - startedAt
       if (typeof reply?.sessionId === 'string' && reply.sessionId !== '') {
-        member.adapter.sessionId = reply.sessionId
+        liveMember.adapter.sessionId = reply.sessionId
       }
       store.touch()
-      emitMember(room.id, member)
-      const text = bounded(String(reply?.text ?? '').trim(), 8000)
+      emitMember(room.id, liveMember)
+      const status = typeof reply?.status === 'string' ? reply.status : 'ok'
+      if (status === 'cancelled') {
+        // A backend-side cancellation is a valid terminal state, not a process
+        // failure: clear the draft and never publish or route it.
+        updateDelivery(delivery, {
+          state: 'cancelled',
+          completedAt: Date.now(),
+          partial: '',
+          replyMessageId: null,
+        })
+        return
+      }
+      const note = status === 'truncated'
+        ? '…（回答达到长度上限，已截断）'
+        : status === 'limited'
+          ? '…（达到回合请求上限，回答已停止）'
+          : status === 'refused'
+            ? '…（成员拒绝了本次请求）'
+            : ''
+      const body = String(reply?.text ?? '').trim()
+      let text
+      if (note === '') {
+        text = bounded(body, 8000)
+      } else {
+        const maxBody = Math.max(8000 - note.length - (body === '' ? 0 : 1), 0)
+        const clipped = body.length <= maxBody ? body : body.slice(0, maxBody)
+        text = `${clipped}${clipped === '' ? '' : '\n'}${note}`
+      }
       let replyMessage
       if (text !== '') {
-        replyMessage = store.appendMessage(room.id, {
-          from: { kind: 'member', id: member.id, handle: member.handle, name: member.name, role: member.role },
-          text,
-          mentions: parseMentions(room.id, text),
-          hop: hop + 1,
-        })
+        try {
+          replyMessage = store.appendMessage(room.id, {
+            from: { kind: 'member', id: member.id, handle: member.handle, name: member.name, role: member.role },
+            text,
+            mentions: status === 'ok' ? parseMentions(room.id, text) : [],
+            hop: hop + 1,
+          })
+        } catch {
+          updateDelivery(delivery, { state: 'cancelled', completedAt: Date.now() })
+          return
+        }
         emit(room.id, { type: 'message', message: replyMessage })
-        void dispatch(room, replyMessage, hop + 1)
+        if (status === 'ok') void dispatch(room, replyMessage, hop + 1, budget)
       }
       updateDelivery(delivery, {
         state: 'replied',
@@ -301,57 +440,83 @@ export function createHub({ ctx, store, adapters, logger }) {
         replyMessageId: replyMessage?.id ?? null,
       })
     } catch (error) {
-      member.status = 'error'
-      member.lastError = bounded(String(error?.message ?? error), 300)
+      const liveRoom = store.getRoom(room.id)
+      const liveMember = store.findMember(room.id, member.id)
+      if (delivery.state === 'cancelled') return
+      if (liveRoom === undefined || liveMember === undefined) {
+        updateDelivery(delivery, { state: 'cancelled', completedAt: Date.now() })
+        return
+      }
+      liveMember.status = 'error'
+      liveMember.lastError = bounded(String(error?.message ?? error), 300)
       store.touch()
-      emitMember(room.id, member)
-      const systemMessage = store.appendMessage(room.id, {
-        from: { kind: 'system', name: 'system' },
-        text: `@${member.handle} 运行失败：${member.lastError}`,
-        mentions: [],
-        hop: hop + 1,
-        kind: 'system',
-      })
-      emit(room.id, { type: 'message', message: systemMessage })
+      emitMember(room.id, liveMember)
+      try {
+        const systemMessage = store.appendMessage(room.id, {
+          from: { kind: 'system', name: 'system' },
+          text: `@${member.handle} 运行失败：${liveMember.lastError}`,
+          mentions: [],
+          hop: hop + 1,
+          kind: 'system',
+        })
+        emit(room.id, { type: 'message', message: systemMessage })
+      } catch {
+        // The room disappeared between the two writes; the receipt is enough.
+      }
       updateDelivery(delivery, {
         state: 'failed',
         completedAt: Date.now(),
-        error: member.lastError,
+        error: liveMember.lastError,
       })
-      logger?.warn('harness-room: member @%s failed: %s', member.handle, member.lastError)
+      logger?.warn('harness-room: member @%s failed: %s', member.handle, liveMember.lastError)
     }
   }
 
   /**
-   * Build one member's delivery context: its role card, the roster, and the
-   * bounded tail of room messages it has not seen yet.
+   * Build one member's delivery context: its identity, role card, roster, a
+   * bounded window of earlier messages, and the triggering message kept apart.
+   *
+   * The trigger is always included and returned as its own request field; the
+   * history window never reads messages after it, and history is chosen from
+   * newest to oldest so a long backfill cannot crowd out the request.
    * @param {object} room - the room.
    * @param {object} member - the target member.
-   * @returns {{ head: string, transcript: string, room: object, unread: number }} the context.
+   * @param {object} [trigger] - the message that woke this member.
+   * @returns {{ room: object, member: object, roster: object[], history: string,
+   *   request: string, unread: number }} the context.
    */
-  function buildContext(room, member) {
+  function buildContext(room, member, trigger) {
     const roster = store.members(room.id).filter(entry => entry.id !== member.id)
-    const head = [
-      `你是 @${member.handle}（${member.name}${member.role === '' ? '' : `，角色：${member.role}`}）。`,
-      member.brief,
-      roster.length === 0
-        ? '当前没有其他队友。'
-        : `队友：${roster.map(entry => `@${entry.handle}${entry.role === '' ? '' : `（${entry.role}）`}`).join('、')}`,
-      '规则：只回复与你相关的内容；要通知队友时写 @handle；回复保持简短；不要回复自己。',
-    ].filter(line => line !== '').join('\n')
-    const unread = store.messages(room.id).filter(entry => entry.seq > (member.lastSeq ?? 0))
-    const recent = unread.slice(-CONTEXT_MESSAGES)
-    let transcript = ''
-    for (const entry of recent) {
-      const who = entry.from.kind === 'human'
-        ? 'you'
-        : entry.from.kind === 'system' ? 'system' : `@${entry.from.handle}`
-      const role = entry.from.role === undefined || entry.from.role === '' ? '' : ` role="${entry.from.role}"`
-      const line = `<room seq="${entry.seq}" from="${who}"${role}>${entry.text}</room>`
-      if (transcript.length + line.length > CONTEXT_CHARS) break
-      transcript += `${line}\n`
+
+    const upper = trigger?.seq ?? Number.MAX_SAFE_INTEGER
+    const unread = store.messages(room.id)
+      .filter(entry => entry.seq > (member.lastSeq ?? 0) && entry.seq <= upper)
+    const triggerEntry = unread.find(entry => entry.id === trigger?.id)
+      ?? (trigger === undefined ? undefined : trigger)
+    const selected = []
+    let used = 0
+    const others = unread.filter(entry => entry.id !== triggerEntry?.id)
+    for (let index = others.length - 1; index >= 0; index -= 1) {
+      if (selected.length >= CONTEXT_MESSAGES - 1) break
+      const line = formatMessage(others[index])
+      if (used + line.length > CONTEXT_CHARS) break
+      selected.push(others[index])
+      used += line.length
     }
-    return { head, transcript: transcript.trimEnd(), room: { id: room.id, name: room.name }, unread: unread.length }
+    selected.sort((left, right) => left.seq - right.seq)
+    return {
+      room: { id: room.id, name: room.name },
+      member: {
+        handle: member.handle,
+        name: member.name,
+        role: member.role,
+        brief: member.brief,
+      },
+      roster: roster.map(entry => ({ handle: entry.handle, role: entry.role })),
+      history: selected.map(formatHistoryMessage).join('\n'),
+      request: triggerEntry === undefined ? '' : formatMessage(triggerEntry),
+      unread: unread.length,
+    }
   }
 
   /**
@@ -374,23 +539,42 @@ export function createHub({ ctx, store, adapters, logger }) {
   /**
    * Current panel state for one room.
    * @param {string | undefined} roomId - the selected room.
-   * @returns {object} rooms, selected room, members and messages.
+   * @returns {object} rooms, selected room, members, messages and receipts.
    */
   function state(roomId) {
     const rooms = store.listRooms()
     const selected = roomId === undefined ? rooms[0] : store.getRoom(roomId)
-    const receipts = selected === undefined
-      ? []
-      : [...deliveries.values()]
-        .filter(delivery => delivery.roomId === selected.id)
-        .slice(-100)
+    let receipts = []
+    if (selected !== undefined) {
+      const all = [...deliveries.values()].filter(delivery => delivery.roomId === selected.id)
+      const active = all.filter(delivery => delivery.state === 'accepted' || delivery.state === 'running')
+      const activeIds = new Set(active.map(delivery => delivery.id))
+      const recent = all.filter(delivery => !activeIds.has(delivery.id)).slice(-100)
+      receipts = [...recent, ...active]
+        .sort((left, right) => left.seq - right.seq || left.id.localeCompare(right.id))
         .map(delivery => ({ ...delivery }))
+    }
     return {
       rooms,
       room: selected ?? null,
       members: selected === undefined ? [] : store.members(selected.id),
       messages: selected === undefined ? [] : store.messages(selected.id),
       deliveries: receipts,
+    }
+  }
+
+  /** Cancel active and queued deliveries of one member (or one room). */
+  function cancelDeliveries(roomId, memberId) {
+    for (const delivery of deliveries.values()) {
+      if (delivery.roomId !== roomId) continue
+      if (memberId !== undefined && delivery.memberId !== memberId) continue
+      if (delivery.state !== 'accepted' && delivery.state !== 'running') continue
+      updateDelivery(delivery, { state: 'cancelled', completedAt: Date.now() })
+    }
+    if (memberId !== undefined) {
+      queues.delete(memberId)
+    } else {
+      for (const member of store.members(roomId)) queues.delete(member.id)
     }
   }
 
@@ -403,6 +587,7 @@ export function createHub({ ctx, store, adapters, logger }) {
   function removeMember(roomId, reference) {
     const member = store.findMember(roomId, reference)
     if (member === undefined) return false
+    cancelDeliveries(roomId, member.id)
     adapters.disposeMember?.(member.id)
     return store.removeMember(roomId, reference)
   }
@@ -413,8 +598,11 @@ export function createHub({ ctx, store, adapters, logger }) {
    * @returns {boolean} whether the room existed.
    */
   function removeRoom(roomId) {
-    for (const member of store.members(roomId)) adapters.disposeMember?.(member.id)
+    const members = store.members(roomId)
+    cancelDeliveries(roomId)
+    for (const member of members) adapters.disposeMember?.(member.id)
     const removed = store.removeRoom(roomId)
+    emit(roomId, { type: 'room-removed', roomId })
     for (const [id, delivery] of deliveries) {
       if (delivery.roomId === roomId) deliveries.delete(id)
     }

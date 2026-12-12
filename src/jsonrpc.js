@@ -14,25 +14,38 @@
  *   output: import('node:stream').Writable,
  *   label: string,
  *   onRequest?: (method: string, params: unknown) => Promise<unknown>,
- *   onNotification?: (method: string, params: unknown) => void }} spec - the streams and handlers.
+ *   onNotification?: (method: string, params: unknown) => void,
+ *   onClose?: (error: Error) => void }} spec - the streams and handlers.
  * @returns {{ request: Function, notify: Function, close: Function, closed: boolean }} the connection.
  */
-export function createLineRpc({ input, output, label, onRequest, onNotification }) {
+export function createLineRpc({ input, output, label, onRequest, onNotification, onClose }) {
   /** Pending client requests by JSON-RPC id. */
   const pending = new Map()
   let nextId = 1
   let closed
   let buffer = ''
+  let closeNotified = false
 
   /** Fail every waiting call once the connection ends. */
-  function failAll(error) {
+  function failAll(error, kind = 'transport') {
     if (closed !== undefined) return
-    closed = error
+    const failure = error instanceof Error ? error : new Error(String(error))
+    if (failure.kind === undefined) failure.kind = kind
+    closed = failure
     for (const entry of pending.values()) {
       clearTimeout(entry.timer)
-      entry.reject(error)
+      entry.signal?.removeEventListener('abort', entry.abort)
+      entry.reject(failure)
     }
     pending.clear()
+    if (!closeNotified) {
+      closeNotified = true
+      try {
+        onClose?.(failure)
+      } catch {
+        // The owner callback must not break connection cleanup.
+      }
+    }
   }
 
   /** Write one frame; a write failure fails the connection. */
@@ -41,7 +54,7 @@ export function createLineRpc({ input, output, label, onRequest, onNotification 
     try {
       output.write(`${JSON.stringify(message)}\n`)
     } catch (error) {
-      failAll(error instanceof Error ? error : new Error(String(error)))
+      failAll(error, 'transport')
     }
   }
 
@@ -77,8 +90,9 @@ export function createLineRpc({ input, output, label, onRequest, onNotification 
     clearTimeout(entry.timer)
     entry.signal?.removeEventListener('abort', entry.abort)
     if (message.error !== undefined && message.error !== null) {
-      const error = new Error(`${label}: ${String(message.error.message ?? 'request failed')}`)
-      error.code = message.error.code
+      const error = new Error(`${label}: request rejected`)
+      error.kind = 'rpc'
+      if (Number.isInteger(message.error.code)) error.rpcCode = message.error.code
       entry.reject(error)
       return
     }
@@ -100,9 +114,10 @@ export function createLineRpc({ input, output, label, onRequest, onNotification 
       }
     }
   })
-  input.on('error', (error) => { failAll(error instanceof Error ? error : new Error(String(error))) })
-  input.on('close', () => { failAll(new Error(`${label}: protocol stream closed`)) })
-  output.on('error', (error) => { failAll(error instanceof Error ? error : new Error(String(error))) })
+  input.on('error', (error) => { failAll(error, 'transport') })
+  input.on('end', () => { failAll(new Error(`${label}: protocol stream ended`), 'closed') })
+  input.on('close', () => { failAll(new Error(`${label}: protocol stream closed`), 'closed') })
+  output.on('error', (error) => { failAll(error, 'transport') })
 
   return {
     /**
@@ -118,7 +133,9 @@ export function createLineRpc({ input, output, label, onRequest, onNotification 
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id)
-          reject(new Error(`${label}: ${method} timed out`))
+          const error = new Error(`${label}: ${method} timed out`)
+          error.kind = 'timeout'
+          reject(error)
         }, options.timeoutMs ?? 120_000)
         timer.unref?.()
         const entry = { resolve, reject, timer, signal: options.signal, abort: undefined }
@@ -126,7 +143,9 @@ export function createLineRpc({ input, output, label, onRequest, onNotification 
           entry.abort = () => {
             pending.delete(id)
             clearTimeout(timer)
-            reject(new Error(`${label}: ${method} aborted`))
+            const error = new Error(`${label}: ${method} aborted`)
+            error.kind = 'aborted'
+            reject(error)
           }
           if (options.signal.aborted) {
             entry.abort()
@@ -144,7 +163,7 @@ export function createLineRpc({ input, output, label, onRequest, onNotification 
     },
     /** Close the connection and fail every waiting call. */
     close(error = new Error(`${label}: connection closed`)) {
-      failAll(error)
+      failAll(error, 'closed')
     },
     get closed() {
       return closed !== undefined

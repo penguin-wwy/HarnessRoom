@@ -24,6 +24,8 @@ agent 后端作为成员协作——可以是 DSH 会话、Codex、Kimi Code 或
 - **持久日志**：房间、成员、消息和后端会话 id 在重启后保留。
 - **实时回执与流式输出**：每条消息显示每个成员的投递状态（已受理、运行中、
   已回复、失败），DSH 和 ACP 成员在回答过程中把文本增量流进房间。
+- **有界扇出**：广播房间只把人类消息发给所有成员；成员回复必须显式点名才会
+  继续投递，一条人类消息的回复树在直接收件人之外最多再触发 24 次投递。
 
 ## 要求
 
@@ -54,7 +56,7 @@ dsh plugin --profile web add <path-to-this-repository>
 1. 在侧边栏打开 **小队群聊**。
 2. 新建一个房间。
 3. 添加至少一个成员：名字、后端（`DSH`、`Codex`、`Kimi Code`、`MiniMax Code`）、
-   连接方式、角色和角色说明。工作目录和模型可选。
+   连接方式、权限、角色和角色说明。工作目录和模型可选。
 4. 在输入框里发消息，点名应该回复的成员：
    `@codex 看下这个失败的测试`、`@kimi 复核这次改动`。
 5. 成员之间用 `@` 提到对方时，对话会在同一个房间里继续。
@@ -72,6 +74,13 @@ dsh plugin --profile web add <path-to-this-repository>
 `transport: "acp"`，Codex 支持 `transport: "app-server"`；这两种方式只启动
 一次后端，保持进程和会话存活，并在重启后重新接上已保存的会话（ACP
 `session/load`、Codex `thread/resume`）。
+
+权限是显式开启的。ACP 成员（`transport: "acp"`）默认拒绝工具请求；选择
+**自动允许工具**（或 `permission: "allow"`）才会放行工具，**只读**只放行
+read/search/think。Codex app-server 成员默认拒绝审批请求，设置
+`permission: "approve-for-me"` 才由 Codex 自动审批；沙箱模式控制文件访问。
+CLI 连接方式保留各产品默认值（mcode 的 smart/full/off、Codex 沙箱参数、Kimi
+的非交互审批）。
 
 CLI 成员继承 DSH 进程的环境变量。要隔离某个后端，在成员配置里给它单独指定
 home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
@@ -109,8 +118,11 @@ home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
 - 成员是"角色卡 + 后端适配器"。适配器把有界的房间上下文变成一条提示词，运行
   后端，返回回复和后端会话 id，用于下一轮续聊。
 - `cli` 连接方式每轮启动一个进程；`acp` 和 `app-server` 为每个成员保持一个
-  长连接进程和一个会话。成员失败或超时后会被回收，并在下一轮重新接上。
-- 路由默认只投递给被 @ 的成员，并限制 @ 的跳数，成员互发不会无限循环。
+  长连接进程和一个会话。成员失败或超时后会被回收，并在下一轮重新接上；
+  移除成员或房间时也会终止该成员每轮启动的 CLI 进程。
+- 路由默认只投递给被 @ 的成员；广播只作用于人类消息，成员回复必须显式点名
+  才会继续投递。跳数和每条根消息 24 次投递的调用预算共同限制回复树，一条
+  消息不会无限放大。
 - 每个成员同一时间只跑一轮，后面的 @ 会排队。
 - 面板订阅 `/dsh-harness-room/api/events`（SSE），接收消息、投递回执、成员
   状态和助手文本增量。DSH 和 ACP 成员会流式输出；Codex 和 CLI 成员只发布
@@ -120,7 +132,8 @@ home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
 ## 已知限制
 
 - SSE 不可用时面板仍会轮询房间状态；投递回执不跨 Host 重启持久化。
-- 每个成员同时只跑一轮，暂不支持成员级 token 预算和速率限制。
+- 每个成员同时只跑一轮；有固定的调用预算，但暂不支持成员级 token 预算和可配置
+  的速率限制。
 - ACP 和 app-server 成员每个保持一个长连接进程，暂时没有空闲回收；`cli`
   仍然是每轮一个进程。
 - 删除房间目前只在面板提供，没有对应的模型工具。

@@ -30,7 +30,10 @@ const MEMBER_FIELDS = {
   preset: { type: 'string', description: 'DSH agent preset id for kind=dsh. Defaults to standard.' },
   provider: { type: 'string', description: 'Model provider route for kind=dsh, paired with model.' },
   model: { type: 'string', description: 'Model override: provider/model for dsh, a model id for CLI members.' },
-  permission: { type: 'string', description: 'Backend permission mode: codex sandbox (read-only/workspace-write/danger-full-access) or mcode policy (smart/full/off).' },
+  permission: {
+    type: 'string',
+    description: 'Backend permission mode. ACP (kimi/mcode): allow, read-only or reject; unset denies tool requests. Codex app-server: approve-for-me lets Codex answer its own approval requests, otherwise requests are declined; read-only, workspace-write and danger-full-access select the sandbox. Codex CLI has no approval channel and uses the sandbox only. mcode CLI: smart, full or off. kimi CLI ignores it.',
+  },
   command: { type: 'string', description: 'Executable override for a CLI member, such as an absolute path.' },
   home: { type: 'string', description: 'Isolated home for a CLI member: sets CODEX_HOME, KIMI_CODE_HOME or MINIMAX_DATA_DIR for that backend.' },
   transport: {
