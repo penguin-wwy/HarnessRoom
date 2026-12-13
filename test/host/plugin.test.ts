@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveDataDirectory } from '../../src/integrations/dsh/directory.js'
@@ -21,6 +21,39 @@ function fakeContext(failTool = -1) {
   const events: string[] = []
   const routes: Array<{ handler(req: unknown, res: unknown): unknown }> = []
   const tools: Array<{ name: string; execute(args: unknown, exec?: unknown): unknown }> = []
+  const handlers = new Map<string, Set<(...args: unknown[]) => void>>()
+  const emit = (event: string, ...args: unknown[]): void => { for (const listener of handlers.get(event) ?? []) listener(...args) }
+  const dsh = { creates: 0, resumes: 0, followups: 0, disposes: 0 }
+  let turn = 0
+  const makeAgent = (id: string) => {
+    const agent = {
+      session: { id, events: [] as unknown[], snapshotEvents() { return this.events } },
+      followup() {
+        dsh.followups += 1
+        setImmediate(() => {
+          turn += 1
+          agent.session.events.push({ type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text: 'native reply' }] } } })
+          emit('session/event', agent.session, { type: 'turn/end', data: { turn, reason: { kind: 'completed' } } })
+        })
+      },
+      cancel() {},
+      model: { current: () => ({ model: 'native-model', reasoningEffort: null }) },
+    }
+    return agent
+  }
+  const agents = {
+    async create(options: { sessionId: string }) {
+      dsh.creates += 1
+      const agent = makeAgent(options.sessionId)
+      return { agent, dispose: async () => { dsh.disposes += 1; emit('agent/disposed', { agent }) } }
+    },
+    async resume(options: { resumeSessionId: string }) {
+      dsh.resumes += 1
+      const agent = makeAgent(options.resumeSessionId)
+      return { agent, dispose: async () => { dsh.disposes += 1; emit('agent/disposed', { agent }) } }
+    },
+    async withoutInitiator<T>(callback: () => Promise<T>): Promise<T> { return callback() },
+  }
   let calls = 0
   const ctx: PluginContext = {
     logger: { info: () => {}, warn: () => {} },
@@ -42,10 +75,19 @@ function fakeContext(failTool = -1) {
         return () => { tools.splice(tools.indexOf(entry), 1); events.push(`tool-${entry.name}`) }
       },
     },
-    on: () => () => {},
-    get: () => undefined,
+    on(event, listener) {
+      const set = handlers.get(event) ?? new Set<(...args: unknown[]) => void>()
+      set.add(listener as (...args: unknown[]) => void)
+      handlers.set(event, set)
+      return () => { set.delete(listener as (...args: unknown[]) => void) }
+    },
+    get(name) {
+      if (name === 'agents') return agents
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'default-provider', model: 'default-model' }) }
+      return undefined
+    },
   }
-  return { ctx, routes, tools, events }
+  return { ctx, routes, tools, events, dsh }
 }
 
 function fakeRuntime() {
@@ -55,6 +97,7 @@ function fakeRuntime() {
   const sessions = new Set<string>()
   let unavailable: string | null = null
   let disposed = 0
+  let native: ((spec: AgentSpec) => AgentAdapter) | undefined
   const adapter = (spec: AgentSpec): AgentAdapter => {
     const listeners = new Set<(event: AgentEvent) => void>()
     const sessionId = `session-${spec.memberId}`
@@ -83,11 +126,12 @@ function fakeRuntime() {
         if (unavailable !== null) throw new Error(unavailable)
         specs.push(spec)
         workers.add(spec.kind)
-        return adapter(spec)
+        return spec.kind === 'dsh' && native !== undefined ? native(spec) : adapter(spec)
       },
       async remove() {},
       async dispose() {},
     },
+    useNative(factory) { native = factory },
     async dispose() { disposed += 1 },
   }
   return {
@@ -255,7 +299,7 @@ test('each execution takes exactly one path, and a refusal never falls back', as
     dispose() {},
   }
   const runtime = fakeRuntime()
-  const routing = createRoutingAdapters({ legacy, runtime: runtime.runtime })
+  const routing = createRoutingAdapters({ legacy, runtime: runtime.runtime, native: () => {} })
   const member = (kind: string, transport?: string) => ({ id: `${kind}:${transport ?? ''}`, handle: 'h', adapter: { kind, transport } })
 
   assert.equal(routeFor(member('kimi', 'acp')), 'runtime')
@@ -278,5 +322,33 @@ test('each execution takes exactly one path, and a refusal never falls back', as
   await assert.rejects(routing.run({ member: member('gemini'), context: {} }), /后端不可用/)
   assert.equal(legacyCalls.length, 2, 'a refusal on one path never enters the other')
   assert.deepEqual(routing.counts(), { runtime: 3, compat: 2, unavailable: 1 })
+
+  // Without the native factory a DSH member is refused, never run on the legacy path.
+  const unwired = createRoutingAdapters({ legacy, runtime: runtime.runtime })
+  await assert.rejects(unwired.run({ member: member('dsh'), context: {} }), /DSH Native is not wired/)
+  assert.equal(legacyCalls.length, 2)
   await routing.dispose()
+  await unwired.dispose()
+})
+
+test('a DSH Native member runs through the injected factory and keeps its binding', async t => {
+  const dir = workspace(t)
+  const fake = fakeContext()
+  const runtime = fakeRuntime()
+  const mounted = await mountRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, runtime: runtime.runtime })
+  const tool = (name: string) => fake.tools.find(entry => entry.name === name)!
+  const created = await tool('harness_room_create').execute({ name: 'N' }) as { room: { id: string } }
+  await tool('harness_room_add_member').execute({ room: created.room.id, name: 'Native', kind: 'dsh', provider: 'p', model: 'm' })
+  await tool('harness_room_say').execute({ room: created.room.id, text: '@native hi' })
+  await waitUntil(async () => (await tool('harness_room_history').execute({ room: created.room.id }) as { messages: unknown[] }).messages.length === 2)
+  const history = await tool('harness_room_history').execute({ room: created.room.id }) as { messages: Array<{ text: string }> }
+  assert.equal(history.messages[1]?.text, 'native reply')
+  assert.equal(fake.dsh.creates, 1, 'the agent is created by the first execution only')
+  assert.equal(fake.dsh.followups, 1)
+  assert.deepEqual(runtime.specs.map(spec => spec.kind), ['dsh'])
+
+  await mounted.dispose()
+  assert.equal(fake.dsh.disposes, 1, 'the plugin releases only its own handle')
+  const saved = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as { members: Record<string, Array<{ adapter: { sessionId?: string } }>> }
+  assert.match(saved.members[created.room.id]?.[0]?.adapter.sessionId ?? '', /^harness-/)
 })

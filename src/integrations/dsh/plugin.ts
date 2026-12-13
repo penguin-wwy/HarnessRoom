@@ -6,6 +6,7 @@ import { createStore } from '../../store.js'
 import { createRoomTools } from '../../tools.js'
 import { resolveDataDirectory } from './directory.js'
 import { Disposers } from './lifecycle.js'
+import { createNativeAdapter, type BindingStore, type NativeMember } from './native-adapter.js'
 import { createRoutingAdapters, type LegacyAdapters } from './routing.js'
 import { unavailableRuntime, type RuntimePort } from './runtime-port.js'
 
@@ -18,9 +19,9 @@ export interface PluginContext {
   logger: PluginLogger
   webServer: { register(route: unknown): () => void }
   tools: { register(tool: unknown): () => void }
-  /** DSH services the legacy adapters read. */
-  on?(event: string, listener: unknown): () => void
-  get?(name: string): unknown
+  /** DSH services the native adapter and the legacy adapters read. */
+  on(event: string, listener: (...args: any[]) => void): () => void
+  get(name: string): unknown
 }
 
 export interface PluginConfig {
@@ -44,6 +45,8 @@ export interface MountedPlugin {
 /** The legacy modules are plain JavaScript; these are the members this assembly uses. */
 interface LegacyStore {
   close(): void
+  findMember(roomId: string, reference: string): { adapter: { sessionId?: string } } | undefined
+  touch(): void
 }
 
 interface LegacyRoute {
@@ -70,8 +73,46 @@ export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlu
     disposers.add('runtime', () => runtime.dispose())
     const store = createStore(directory, ctx.logger) as unknown as LegacyStore
     disposers.add('store', () => store.close())
+    // The Runtime asks for a native adapter by member id; the room store keeps the resume reference.
+    const nativeConfigs = new Map<string, NativeMember>()
+    const bindings: BindingStore = {
+      get(memberId) {
+        const config = nativeConfigs.get(memberId)
+        return config === undefined ? undefined : store.findMember(config.roomId, memberId)?.adapter.sessionId
+      },
+      set(memberId, sessionId) {
+        const config = nativeConfigs.get(memberId)
+        const stored = config === undefined ? undefined : store.findMember(config.roomId, memberId)
+        if (stored !== undefined) {
+          stored.adapter.sessionId = sessionId
+          store.touch()
+        }
+      },
+      clear(memberId) {
+        const config = nativeConfigs.get(memberId)
+        const stored = config === undefined ? undefined : store.findMember(config.roomId, memberId)
+        if (stored !== undefined) {
+          delete stored.adapter.sessionId
+          store.touch()
+        }
+      },
+    }
+    runtime.useNative?.(spec => createNativeAdapter({ ctx, logger: ctx.logger, bindings }, nativeConfigs.get(spec.memberId) ?? {
+      memberId: spec.memberId, roomId: '', cwd: spec.cwd, ...(spec.model === undefined ? {} : { model: spec.model }),
+    }))
     const legacy = createAdapters({ ctx, logger: ctx.logger }) as unknown as LegacyAdapters
-    const adapters = createRoutingAdapters({ legacy, runtime })
+    const adapters = createRoutingAdapters({
+      legacy,
+      runtime,
+      native: member => {
+        nativeConfigs.set(member.id, {
+          memberId: member.id, roomId: member.roomId ?? '', cwd: member.adapter.cwd ?? process.cwd(),
+          ...(member.adapter.preset === undefined ? {} : { preset: member.adapter.preset }),
+          ...(member.adapter.provider === undefined ? {} : { provider: member.adapter.provider }),
+          ...(member.adapter.model === undefined ? {} : { model: member.adapter.model }),
+        })
+      },
+    })
     disposers.add('adapters', () => adapters.dispose())
     const hub = createHub({ ctx, store, adapters, logger: ctx.logger }) as unknown as { dispose(): void }
     disposers.add('hub', () => hub.dispose())

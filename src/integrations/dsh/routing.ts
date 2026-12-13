@@ -11,7 +11,8 @@ export type Route = 'runtime' | 'compat' | 'unavailable'
 interface MemberLike {
   id: string
   handle: string
-  adapter: { kind: string; transport?: string; cwd?: string; model?: string }
+  roomId?: string
+  adapter: { kind: string; transport?: string; cwd?: string; model?: string; preset?: string; provider?: string }
 }
 
 export interface LegacyRunSpec {
@@ -60,12 +61,21 @@ function label(member: MemberLike): string {
   return kind
 }
 
-export function createRoutingAdapters(options: { legacy: LegacyAdapters; runtime: RuntimePort }): RoutingAdapters {
+export function createRoutingAdapters(options: {
+  legacy: LegacyAdapters
+  runtime: RuntimePort
+  /** Called before a DSH Native member is registered, so its host configuration is known. */
+  native?: (member: MemberLike) => void
+}): RoutingAdapters {
   const { legacy, runtime } = options
   const adapters = new Map<string, AgentAdapter>()
   const counts: Record<Route, number> = { runtime: 0, compat: 0, unavailable: 0 }
 
   const register = (member: MemberLike): AgentAdapter => {
+    if (member.adapter.kind === 'dsh') {
+      if (options.native === undefined) throw new Error('DSH Native is not wired to the Runtime')
+      options.native(member)
+    }
     const spec: AgentSpec = {
       memberId: member.id,
       kind: member.adapter.kind as AgentSpec['kind'],
@@ -91,6 +101,7 @@ export function createRoutingAdapters(options: { legacy: LegacyAdapters; runtime
       if (event.executionId !== executionId) return
       if (event.name === 'text.delta') spec.onDelta?.(event.text)
       else if (event.name === 'text.replace') spec.onReplace?.(event.text)
+      else if (event.name === 'model.reported') spec.onModel?.({ model: event.model, reasoningEffort: event.reasoningEffort })
     })
     let result: DispatchResult
     try {
