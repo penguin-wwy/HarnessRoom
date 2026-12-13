@@ -69,6 +69,7 @@ function withRoom(t: TestContext, execute: (req: ExecutionRequest) => Promise<Di
   const registry = new AdapterRegistry(({ memberId }): AgentAdapter => ({
     memberId, status: 'ready', execute, ack, async cancel() { return false },
     async connect() {}, async dispose() {}, async snapshot() { return null }, subscribe() { return () => {} },
+    async recover() { return false },
   }))
   const room = new RoomService({ name: 'room', cwd: spec.cwd, members: [
     { handle: 'alpha', kind: 'kimi' }, { handle: 'beta', kind: 'codex' },

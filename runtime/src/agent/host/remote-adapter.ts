@@ -11,6 +11,8 @@ interface Active {
   submitted: boolean
   cancelling: boolean
   sequence: number
+  missingThrough?: number
+  repairing?: Promise<void>
   resolve: (result: DispatchResult) => void
 }
 
@@ -27,6 +29,9 @@ export class RemoteAdapter implements AgentAdapter {
   private active?: Active
   private phase: AdapterStatus = 'created'
   private resumeId?: string
+  private uncertain?: string
+  private recovering?: Promise<boolean>
+  private latest?: ExecutionSnapshot
 
   constructor(spec: AgentSpec, supervisor: Supervisor) {
     this.spec = specSchema.parse(spec)
@@ -36,6 +41,7 @@ export class RemoteAdapter implements AgentAdapter {
 
   get status(): AdapterStatus { return this.phase }
   get sessionId(): string | undefined { return this.resumeId }
+  get lastSnapshot(): ExecutionSnapshot | undefined { return this.latest && { ...this.latest } }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
     this.listeners.add(listener)
@@ -54,6 +60,12 @@ export class RemoteAdapter implements AgentAdapter {
     if (this.active !== active) return
     this.active = undefined
     if (this.phase !== 'disposed') {
+      if (result.status === 'interrupted') {
+        this.uncertain = active.request.executionId
+        // A local control timeout can precede the worker's eventual result.
+        // The room ACK will then get busy until that result is available.
+        if (active.submitted && this.connection?.connected) this.unacked.add(this.uncertain)
+      } else this.latest = undefined
       this.phase = result.status === 'interrupted' ? 'interrupted'
         : this.connection?.connected ? 'ready' : 'disconnected'
     }
@@ -76,20 +88,49 @@ export class RemoteAdapter implements AgentAdapter {
     const active = this.active
     if (!active || frame.executionId !== active.request.executionId ||
         frame.taskId !== active.request.taskId || frame.sequence <= active.sequence) return
-    active.sequence = frame.sequence
     if (frame.type === 'task.result') {
       this.unacked.add(frame.executionId)
       this.finish(active, frame.result)
     } else if (!active.cancelling) {
-      for (const listener of this.listeners) {
-        try {
-          listener({ memberId: this.memberId, taskId: frame.taskId, executionId: frame.executionId,
-            sequence: frame.sequence, ...frame.update })
-        } catch {
-          // A UI subscriber cannot take down a shared worker connection.
-        }
+      if (frame.sequence !== active.sequence + 1) {
+        this.repair(active, frame.sequence)
+        return
+      }
+      active.sequence = frame.sequence
+      const now = Date.now()
+      const current = this.latest ??= { memberId: this.memberId, taskId: frame.taskId, executionId: frame.executionId,
+        status: 'running', sequence: 0, activity: 'initializing', startedAt: now, lastActivityAt: now, preview: '' }
+      current.sequence = frame.sequence
+      current.lastActivityAt = now
+      const update = frame.update
+      if (update.name === 'activity.changed') current.activity = update.activity
+      if (update.name === 'text.delta') current.preview = (current.preview + update.text).slice(-4000)
+      if (update.name === 'text.replace') current.preview = update.text.slice(-4000)
+      this.emit({ memberId: this.memberId, taskId: frame.taskId, executionId: frame.executionId,
+        sequence: frame.sequence, ...update })
+    }
+  }
+
+  private emit(event: AgentEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener({ ...event })
+      } catch {
+        // A UI subscriber cannot take down a shared worker connection.
       }
     }
+  }
+
+  private repair(active: Active, sequence: number): void {
+    // Coalesce gaps into a high water mark, never an unbounded delta buffer.
+    active.missingThrough = Math.max(active.missingThrough ?? 0, sequence)
+    if (active.repairing) return
+    const requested = active.missingThrough
+    active.repairing = this.snapshot().then(() => {}, () => {}).finally(() => {
+      active.repairing = undefined
+      const latest = active.missingThrough ?? 0
+      if (this.active === active && latest > requested && latest > active.sequence) this.repair(active, latest)
+    })
   }
 
   private async acquire(): Promise<ServerConnection> {
@@ -97,7 +138,9 @@ export class RemoteAdapter implements AgentAdapter {
     if (this.phase === 'disposed') throw new Error('Member disposed')
     if (this.connection !== connection) {
       this.unsubscribe?.()
-      this.unsubscribe = connection.subscribe(frame => this.observe(frame))
+      this.unsubscribe = connection.subscribe(frame => {
+        if (connection === this.connection) this.observe(frame)
+      })
       this.connection = connection
     }
     return connection
@@ -110,7 +153,7 @@ export class RemoteAdapter implements AgentAdapter {
     this.phase = 'connecting'
     this.connecting = this.acquire().then(async connection => {
       const response = await connection.call({ method: 'session.ensure', ...this.binding }, 60_000)
-      if (response.status === 'rejected') throw new Error(response.code)
+      if (response.status !== 'ok') throw new Error(response.status === 'rejected' ? response.code : 'unavailable')
       if (!connection.connected || this.phase === 'disposed') throw new Error('Disconnected')
       this.phase = 'ready'
     }).catch(error => {
@@ -118,6 +161,23 @@ export class RemoteAdapter implements AgentAdapter {
       throw error
     }).finally(() => { this.connecting = undefined })
     return this.connecting
+  }
+
+  recover(): Promise<boolean> {
+    if (this.recovering) return this.recovering
+    const executionId = this.uncertain
+    const resumeId = this.resumeId
+    if (this.phase !== 'interrupted' || !executionId || !resumeId) return Promise.resolve(false)
+    this.recovering = this.acquire().then(async connection => {
+      const response = await connection.call({ method: 'session.recover', ...this.binding, resumeId, executionId }, 60_000)
+      if (response.status !== 'ok' || !connection.connected || this.phase !== 'interrupted' ||
+          this.uncertain !== executionId || this.resumeId !== resumeId) return false
+      this.phase = 'ready'
+      this.uncertain = undefined
+      this.latest = undefined
+      return true
+    }).catch(() => false).finally(() => { this.recovering = undefined })
+    return this.recovering
   }
 
   async execute(input: ExecutionRequest): Promise<DispatchResult> {
@@ -156,10 +216,25 @@ export class RemoteAdapter implements AgentAdapter {
   }
 
   async snapshot(): Promise<ExecutionSnapshot | null> {
-    const executionId = this.active?.request.executionId
-    if (!executionId || !this.connection?.connected) return null
+    const active = this.active
+    if (!active || !this.connection?.connected) return null
+    const { taskId, executionId } = active.request
     const response = await this.connection.call({ method: 'task.snapshot', ...this.target, executionId })
-    return response.status === 'snapshot' ? response.snapshot : null
+    if (this.active !== active || response.status !== 'snapshot' || !response.snapshot) return null
+    const snapshot = response.snapshot
+    if (snapshot.taskId !== taskId || snapshot.executionId !== executionId || snapshot.memberId !== this.memberId) return null
+    // A settled snapshot causes the worker to resend the authoritative result.
+    // Do not advance past that result if the two frames arrive out of order.
+    if (snapshot.status !== 'settled' && snapshot.sequence >= active.sequence) {
+      const changed = snapshot.sequence > active.sequence
+      active.sequence = snapshot.sequence
+      this.latest = { ...snapshot }
+      if (changed && !active.cancelling) {
+        this.emit({ name: 'text.replace', memberId: this.memberId, taskId, executionId,
+          sequence: snapshot.sequence, text: snapshot.preview })
+      }
+    }
+    return snapshot
   }
 
   async cancel(taskId: string): Promise<boolean> {
@@ -170,6 +245,7 @@ export class RemoteAdapter implements AgentAdapter {
       return true
     }
     active.cancelling = true
+    if (this.latest) this.latest.status = 'cancelling'
     this.phase = 'cancelling'
     try {
       const response = await this.connection?.call({ method: 'task.cancel', ...this.target,

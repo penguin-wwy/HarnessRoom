@@ -14,6 +14,7 @@ type Slot = {
   opening?: Promise<AgentSession>
   lifetime: AbortController
   active?: Run
+  uncertain?: string
 }
 type Run = {
   command: Execute
@@ -74,6 +75,10 @@ export class AgentServer {
         await session.dispose()
         throw new SessionError('disposed')
       }
+      if (slot.resumeId && session.id !== slot.resumeId) {
+        await session.dispose()
+        throw new SessionError('resume_failed')
+      }
       slot.resumeId = session.id
       slot.session = session
       this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
@@ -113,6 +118,12 @@ export class AgentServer {
       outcome = failure(error)
     }
     if (signal.aborted && outcome.status !== 'interrupted') outcome = { status: 'cancelled' }
+    if (outcome.status === 'interrupted') {
+      slot.uncertain = run.snapshot.executionId
+      // Never reuse a wire that cannot prove the turn stopped.
+      await slot.session?.dispose().catch(() => {})
+      slot.session = undefined
+    }
     if (slot.active === run) slot.active = undefined
     run.result = outcome
     run.snapshot.status = 'settled'
@@ -143,6 +154,7 @@ export class AgentServer {
     }
     if (this.runs.size >= 256) return { status: 'busy' }
     const slot = this.bind(command)
+    if (slot.uncertain) return { status: 'rejected', code: 'resume_failed' }
     if (slot.active || slot.opening) return { status: 'busy' }
     const now = Date.now()
     const run: Run = {
@@ -191,7 +203,20 @@ export class AgentServer {
           return { status: 'ok' }
         case 'session.ensure': {
           const slot = this.bind(command)
+          if (slot.uncertain) throw new SessionError('resume_failed')
           await this.ensure(slot, slot.lifetime.signal)
+          return { status: 'ok' }
+        }
+        case 'session.recover': {
+          const slot = this.bind(command)
+          if (slot.active || slot.opening) return { status: 'busy' }
+          if (slot.resumeId !== command.resumeId || (slot.uncertain && slot.uncertain !== command.executionId)) {
+            throw new SessionError('resume_failed')
+          }
+          // Loading a dedicated conversation or observing an idle owned
+          // thread is the only way to lift the fence. No prompt is sent.
+          await this.ensure(slot, slot.lifetime.signal)
+          slot.uncertain = undefined
           return { status: 'ok' }
         }
         case 'session.dispose': {

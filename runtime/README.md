@@ -151,3 +151,21 @@ member has at most 256 pending ACKs. A full set pauses new admissions for
 that member. Acknowledged execution IDs have a bounded in-memory rejection
 window of 2,048 entries per worker. These guarantees are local to the
 running processes. A Host restart does not restore its in-memory queue.
+
+## Worker health and reconciliation
+
+`runtime.health()` reports each backend's last generation, PID, heartbeat
+state, consecutive misses, failure count and earliest restart time. The
+default heartbeat runs every 15 seconds with a five-second control wait.
+A stalled worker is marked `unresponsive`. Silent tasks and model retries
+continue. A lost worker is replaced on demand with shared exponential
+backoff from 100 ms to 10 seconds. A minute of stability clears the penalty.
+The host can adjust these intervals via `createRuntime({ supervision })`.
+
+`adapter.lastSnapshot` is a local observation and may be stale. Use
+`await adapter.snapshot()` for a live check. Missing preview events trigger
+a bounded replacement from the original execution's snapshot. An interrupted
+member remains isolated until `await adapter.recover()` verifies the original
+conversation. A running or unrecognized Codex thread, a missing binding or
+a failed load leaves the fence in place. Recovery never replays the prompt
+or publishes a late answer. The interrupted outcome remains in history.

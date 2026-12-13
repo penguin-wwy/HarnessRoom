@@ -34,6 +34,7 @@ async function setup(t: TestContext) {
   const approvals: string[] = []
   let delayed: (() => void) | undefined
   let rejectResume = false
+  let resumeStatus = 'idle'
   daemon.on('connection', socket => {
     const send = (message: object) => socket.send(JSON.stringify(message))
     const complete = (threadId: string, id: string, status: string) =>
@@ -56,7 +57,8 @@ async function setup(t: TestContext) {
         }
         const threadId = params.threadId ?? randomUUID()
         conversations.set(threadId, socket)
-        return reply({ thread: { id: threadId, status: { type: 'idle' } }, sandbox: { type: 'readOnly' } })
+        const type = method === 'thread/resume' ? resumeStatus : 'idle'
+        return reply({ thread: { id: threadId, status: { type } }, sandbox: { type: 'readOnly' } })
       }
       const threadId = params.threadId
       assert.equal(conversations.get(threadId), socket)
@@ -104,6 +106,7 @@ async function setup(t: TestContext) {
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
   return { member, rt, conversations, trace, prompts, approvals, http, cwd,
+    setResumeStatus(status: string) { resumeStatus = status },
     release() { delayed?.() }, setRejectResume() { rejectResume = true } }
 }
 
@@ -154,12 +157,26 @@ test('cancel before the start response waits for the owned turn ID', bounds, asy
 })
 
 test('disconnect while executing quarantines the member without replay', bounds, async t => {
-  const { member, trace } = await setup(t)
+  const { member, trace, setResumeStatus, prompts } = await setup(t)
   const a = member('a')
   assert.deepEqual(await run(a, 'disconnect'), { status: 'interrupted' })
   assert.equal(a.status, 'interrupted')
   assert.equal((await run(a, 'again')).status, 'interrupted')
   assert.equal(trace.filter(r => r.method === 'turn/start').length, 1)
+  const id = a.sessionId
+  for (const state of ['active', 'unknown', 'systemError']) {
+    setResumeStatus(state)
+    assert.equal(await a.recover(), false)
+    assert.equal(a.status, 'interrupted')
+    assert.equal(a.sessionId, id)
+  }
+  setResumeStatus('idle')
+  assert.equal(await a.recover(), true)
+  assert.equal(a.status, 'ready')
+  assert.equal(a.sessionId, id)
+  assert.deepEqual(prompts, ['disconnect'])
+  assert.equal((await run(a, 'explicit')).status, 'completed')
+  assert.deepEqual(prompts, ['disconnect', 'explicit'])
 })
 
 test('worker replacement resumes its own thread and never substitutes another on failure', bounds, async t => {

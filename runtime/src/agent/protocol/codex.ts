@@ -42,6 +42,7 @@ export function codexProvider(path = defaultSocket()): OpenSession {
         throw new SessionError(resumeId ? 'resume_failed' : 'backend_failure')
       }
       if (fields(thread.status).type === 'active') throw new SessionError('busy')
+      if (resumeId && fields(thread.status).type !== 'idle') throw new SessionError('resume_failed')
       if (opened.sandbox && fields(opened.sandbox).type !== 'readOnly') throw new SessionError('unsupported')
       return {
         id,

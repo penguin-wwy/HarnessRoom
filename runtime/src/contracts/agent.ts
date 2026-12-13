@@ -2,6 +2,17 @@
 export type AgentKind = 'kimi' | 'codex'
 export type ServerKey = `${AgentKind}:persistent`
 
+export interface ServerHealth {
+  key: ServerKey
+  state: 'starting' | 'healthy' | 'unresponsive' | 'disconnected'
+  generation?: string
+  pid?: number
+  lastResponseAt?: number
+  misses: number
+  failures: number
+  retryAt?: number
+}
+
 export interface AgentSpec {
   readonly memberId: string
   readonly kind: AgentKind
@@ -64,7 +75,11 @@ export interface AgentAdapter {
   readonly status: AdapterStatus
   /** Private resume reference. Never use an arbitrary user thread as input. */
   readonly sessionId?: string
+  /** Most recent local observation, potentially stale if communication stops. */
+  readonly lastSnapshot?: ExecutionSnapshot
   connect(): Promise<void>
+  /** Verify that an interrupted member's own conversation is safe to reuse. Never resends input. */
+  recover(): Promise<boolean>
   execute(request: ExecutionRequest): Promise<DispatchResult>
   /** False if the task is no longer active. Await execute() for the terminal outcome. */
   cancel(taskId: string): Promise<boolean>

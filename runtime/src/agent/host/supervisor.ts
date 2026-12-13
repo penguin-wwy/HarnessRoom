@@ -1,60 +1,149 @@
-import { serverKey, type AgentKind, type ServerKey } from '../../contracts/agent.js'
+import { setTimeout as wait } from 'node:timers/promises'
+import { serverKey, type AgentKind, type ServerKey, type ServerHealth } from '../../contracts/agent.js'
 import { ServerConnection } from '../transport/node-ipc.js'
 
-interface Instance {
-  connection: ServerConnection
-  ready: Promise<ServerConnection>
+export interface SupervisionOptions {
+  controlMs?: number
+  heartbeatMs?: number
+  heartbeatTimeoutMs?: number
+  restartMs?: number
+  maxRestartMs?: number
+  stableMs?: number
 }
 
+interface Slot {
+  health: ServerHealth
+  connection?: ServerConnection
+  ready?: Promise<ServerConnection>
+  heartbeat?: NodeJS.Timeout
+  startedAt?: number
+}
+
+const defaults = {
+  controlMs: 5000, heartbeatMs: 15_000, heartbeatTimeoutMs: 5000,
+  restartMs: 100, maxRestartMs: 10_000, stableMs: 60_000,
+}
+
+/** Health is per worker generation. A missed ping is never a task deadline. */
 export class Supervisor {
-  private readonly instances = new Map<ServerKey, Instance>()
+  private readonly slots = new Map<ServerKey, Slot>()
   private readonly workers = new Set<ServerConnection>()
   private readonly entry: URL
-  private readonly controlMs: number
-  private closed = false
+  private readonly policy: Required<SupervisionOptions>
+  private readonly lifetime = new AbortController()
 
-  constructor(entry = new URL('../server/entry.js', import.meta.url), controlMs = 5000) {
+  constructor(entry = new URL('../server/entry.js', import.meta.url), options: SupervisionOptions = {}) {
     this.entry = entry
-    this.controlMs = controlMs
+    this.policy = { ...defaults, ...options }
+    for (const ms of Object.values(this.policy)) {
+      if (!Number.isInteger(ms) || ms < 1 || ms > 2_147_483_647) throw new Error('Invalid supervision interval')
+    }
   }
 
   acquire(kind: AgentKind): Promise<ServerConnection> {
-    if (this.closed) return Promise.reject(new Error('Runtime closed'))
+    if (this.lifetime.signal.aborted) return Promise.reject(new Error('Runtime closed'))
     const key = serverKey(kind)
-    const existing = this.instances.get(key)
-    if (existing?.connection.connected) return existing.ready
+    let slot = this.slots.get(key)
+    if (!slot) {
+      slot = { health: { key, state: 'starting', misses: 0, failures: 0 } }
+      this.slots.set(key, slot)
+    }
+    // Cache the promise before the delay so all members share one restart.
+    slot.ready ??= this.start(kind, slot)
+    return slot.ready
+  }
 
-    const connection = new ServerConnection(this.entry, kind, this.controlMs)
+  private async start(kind: AgentKind, slot: Slot): Promise<ServerConnection> {
+    const { signal } = this.lifetime
+    const remaining = (slot.health.retryAt ?? 0) - Date.now()
+    if (remaining > 0) await wait(Math.min(remaining, this.policy.maxRestartMs), undefined, { signal })
+    signal.throwIfAborted()
+    const { key, failures } = slot.health
+    slot.health = { key, state: 'starting', misses: 0, failures }
+    let connection: ServerConnection
+    try {
+      connection = new ServerConnection(this.entry, kind, this.policy.controlMs)
+    } catch (error) {
+      // Allow acquire() to finish installing the failed promise.
+      await Promise.resolve()
+      this.lost(slot)
+      throw error
+    }
     this.workers.add(connection)
-    connection.child.once('exit', () => this.workers.delete(connection))
-    connection.subscribe(event => {
-      if (event) return
-      if (this.instances.get(key)?.connection === connection) this.instances.delete(key)
-      void connection.shutdown()
-    })
-    const ready = connection.call({ method: 'server.initialize', kind }).then(response => {
-      if (response.status !== 'ready' || response.kind !== kind || response.pid !== connection.child.pid) {
-        throw new Error('Invalid server handshake')
-      }
+    connection.child.once('close', () => this.workers.delete(connection))
+    slot.connection = connection
+    slot.health.pid = connection.child.pid
+    slot.health.generation = connection.generation
+    try {
+      connection.subscribe(event => {
+        if (event || slot.connection !== connection) return
+        this.lost(slot)
+        void connection.shutdown()
+      })
+      const response = await connection.call({ method: 'server.initialize', kind })
+      if (response.status !== 'ready' || response.kind !== kind || response.pid !== connection.child.pid ||
+          !connection.connected || signal.aborted) throw new Error('Invalid server handshake')
+      slot.startedAt = Date.now()
+      slot.health.state = 'healthy'
+      slot.health.lastResponseAt = slot.startedAt
+      this.monitor(slot, connection)
       return connection
-    }).catch(async error => {
-      if (this.instances.get(key)?.connection === connection) this.instances.delete(key)
+    } catch (error) {
+      if (slot.connection === connection) this.lost(slot)
       await connection.shutdown()
       throw error
-    })
-    this.instances.set(key, { connection, ready })
-    return ready
+    }
+  }
+
+  private lost(slot: Slot): void {
+    clearTimeout(slot.heartbeat)
+    slot.ready = undefined
+    slot.connection = undefined
+    const health = slot.health
+    const now = Date.now()
+    const stable = slot.startedAt && now - slot.startedAt >= this.policy.stableMs
+    slot.startedAt = undefined
+    health.failures = stable ? 1 : health.failures + 1
+    const delay = this.policy.restartMs * 2 ** Math.min(health.failures - 1, 30)
+    health.retryAt = now + Math.min(delay, this.policy.maxRestartMs)
+    health.state = 'disconnected'
+  }
+
+  private monitor(slot: Slot, connection: ServerConnection): void {
+    // Chain timers instead of overlapping pings when a worker is stalled.
+    slot.heartbeat = setTimeout(async () => {
+      const response = await connection.call({ method: 'server.ping' }, this.policy.heartbeatTimeoutMs)
+        .catch(() => null)
+      if (slot.connection !== connection || this.lifetime.signal.aborted) return
+      const health = slot.health
+      if (response?.status === 'ok') {
+        health.state = 'healthy'
+        health.lastResponseAt = Date.now()
+        health.misses = 0
+        if (slot.startedAt && Date.now() - slot.startedAt >= this.policy.stableMs) health.failures = 0
+      } else {
+        health.state = 'unresponsive'
+        health.misses++
+      }
+      this.monitor(slot, connection)
+    }, this.policy.heartbeatMs)
+    slot.heartbeat.unref()
+  }
+
+  health(): ServerHealth[] {
+    return [...this.slots.values()].map(({ health }) => ({ ...health }))
   }
 
   list() {
-    return [...this.instances].map(([key, { connection }]) => ({
+    return [...this.slots].flatMap(([key, { connection }]) => connection ? [{
       key, pid: connection.child.pid, generation: connection.generation, connected: connection.connected,
-    }))
+    }] : [])
   }
 
   async dispose(): Promise<void> {
-    this.closed = true
+    this.lifetime.abort()
+    for (const slot of this.slots.values()) clearTimeout(slot.heartbeat)
     await Promise.all([...this.workers].map(worker => worker.shutdown()))
-    this.instances.clear()
+    this.slots.clear()
   }
 }

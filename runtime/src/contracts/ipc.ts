@@ -42,6 +42,7 @@ const command = z.discriminatedUnion('method', [
   z.strictObject({ method: z.literal('server.ping') }),
   z.strictObject({ method: z.literal('server.shutdown') }),
   z.strictObject({ method: z.literal('session.ensure'), ...binding }),
+  z.strictObject({ method: z.literal('session.recover'), ...binding, resumeId: id, executionId: id }),
   z.strictObject({ method: z.literal('session.dispose'), ...target }),
   z.strictObject({ method: z.literal('task.execute'), ...binding, request }),
   z.strictObject({ method: z.literal('task.cancel'), ...run }),

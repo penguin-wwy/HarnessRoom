@@ -10,8 +10,12 @@ serve(kind.parse(process.argv[2]), process.argv[3]!, async (spec, resume, signal
     closed: false,
     async execute({ input }, abort, emit) {
       if (input === 'crash') process.exit(23)
+      if (input === 'gap') {
+        emit({ name: 'text.delta', text: 'missed-' })
+        emit({ name: 'activity.changed', activity: 'retrying' })
+      }
       emit({ name: 'text.delta', text: input })
-      if (input === 'hold') await wait(10_000, undefined, { signal: abort })
+      if (input === 'hold' || input === 'gap') await wait(10_000, undefined, { signal: abort })
       return { status: 'completed', text: input }
     },
     async dispose() {},

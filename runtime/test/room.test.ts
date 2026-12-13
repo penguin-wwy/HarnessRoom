@@ -29,6 +29,7 @@ function setup(t: TestContext, reply: Reply = () => success('ok'), overrides: Pa
     const adapter: AgentAdapter = {
       memberId, status: 'ready',
       async connect() {},
+      async recover() { return false },
       async execute(request) {
         const call = { ...request, handle, memberId }
         calls.push(call)
