@@ -1,0 +1,60 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+
+test('an offline tarball install runs the CLI and both production worker entry points outside the checkout',
+  { timeout: 90_000, skip: process.platform === 'win32' }, t => {
+    // Keep the path within the system limit for Unix domain sockets.
+    const dir = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'room-pkg-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const consumer = join(dir, 'consumer')
+    const bin = join(dir, 'bin')
+    mkdirSync(consumer)
+    mkdirSync(bin)
+    writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
+    const environment = { ...process.env, npm_config_cache: join(dir, 'cache'), npm_config_offline: 'true',
+      npm_config_audit: 'false', npm_config_fund: 'false', npm_config_ignore_scripts: 'true' }
+    const npm = (cwd: string, ...args: string[]) => execFileSync('npm', args, {
+      cwd, encoding: 'utf8', env: environment, timeout: 40_000, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    function pack(source: string) {
+      const out = npm(root, 'pack', source, '--ignore-scripts', '--pack-destination', dir, '--json')
+      const [archive] = JSON.parse(out) as Array<{ filename: string; files: Array<{ path: string }> }>
+      assert.ok(archive)
+      return { path: join(dir, archive.filename), files: archive.files.map(f => f.path) }
+    }
+    const runtime = pack('.')
+    for (const file of ['index.js', 'index.d.ts', 'agent/server/entry.js', 'standalone/main.js']) {
+      assert.ok(runtime.files.includes('dist/src/' + file), 'Missing ' + file)
+    }
+    assert.ok(runtime.files.every(f => f.startsWith('dist/src/') || f === 'package.json' || f === 'README.md'))
+    const modules = ['ws', 'zod'].map(name => pack('./node_modules/' + name).path)
+    npm(consumer, 'install', '--offline', '--no-audit', '--ignore-scripts', '--legacy-peer-deps', runtime.path, ...modules)
+
+    const fake = readFileSync(new URL('./fixtures/fake-kimi.js', import.meta.url), 'utf8')
+    writeFileSync(join(bin, 'kimi'), '#!/usr/bin/env node\n' + fake, { mode: 0o700 })
+    const env = { PATH: bin + ':' + dirname(process.execPath), HOME: dir,
+      CODEX_HOME: join(dir, 'c'), KIMI_CODE_HOME: join(dir, 'k') }
+    const fixture = join(consumer, 'host.js')
+    copyFileSync(new URL('./fixtures/package-host.js', import.meta.url), fixture)
+    const id = execFileSync(process.execPath, [fixture], { cwd: consumer, env, encoding: 'utf8', timeout: 30_000 }).trim()
+    assert.match(id, /^[a-f0-9-]{36}$/)
+    const executable = resolve(consumer, 'node_modules/.bin/agent-room')
+    const cli = (input: string, ...args: string[]) => execFileSync(executable, args, {
+      cwd: consumer, env, input, encoding: 'utf8', timeout: 10_000,
+    })
+    assert.match(cli('', '--help'), /--data-dir/)
+    const listing = JSON.parse(cli('', '--data-dir', 'saved', '--list'))
+    assert.equal(listing.length, 1)
+    assert.equal(listing[0].id, id)
+    const output = cli('/servers\n/history\n/servers\n', '--data-dir', 'saved', '--room', id)
+    assert.equal(output.split('\n').filter(line => line === '[]').length, 2)
+    assert.match(output, /fixture-backend · off/)
+    assert.doesNotMatch(output, /fixture-thread/)
+  })

@@ -1,0 +1,170 @@
+import type { AdapterBinding, AgentAdapter, AgentEvent, AgentSpec, ModelInfo } from '../contracts/agent.js'
+import type { Delivery, Member, MemberControl, MemberOptions, MemberSession, Message, Room, TaskAttempt } from '../contracts/room.js'
+import type { StoredMember } from '../contracts/storage.js'
+import { configuredModel, projectModel } from '../contracts/model.js'
+import { bindingOwner } from '../storage/records.js'
+import { Acknowledgements } from './acknowledgements.js'
+import { instructions } from './context.js'
+import { invalid } from './segments.js'
+
+export interface RoomAdapters {
+  register(spec: AgentSpec, binding?: AdapterBinding): AgentAdapter
+  remove(memberId: string): Promise<void>
+}
+
+export interface Job {
+  sequence?: number
+  historical?: boolean
+  peerIds?: string[]
+  delivery: Delivery
+  trigger: Message
+  budget: { remaining: number; rootMessageId?: string }
+  cancelling: boolean
+  input?: string
+  busyDelay?: number
+  attempts: TaskAttempt[]
+  uncertain?: boolean
+  selection?: ModelInfo
+}
+
+interface LaneOptions {
+  room: Room
+  roster: readonly Member[]
+  member: Member
+  config: MemberOptions
+  prior?: StoredMember
+  identityRef?: string
+  adapters: RoomAdapters
+  current: (lane: MemberLane) => boolean
+  preview: (event: AgentEvent) => void
+  model: (lane: MemberLane) => void
+  checkpoint: () => void
+  wake: (lane: MemberLane) => void
+}
+
+/** One member's transport, binding, resume fence and queue share a lifetime. */
+export class MemberLane {
+  readonly member: Member
+  readonly adapter: AgentAdapter
+  readonly options: MemberOptions
+  readonly instructionPeers: string[]
+  readonly configured?: ModelInfo
+  readonly acks: Acknowledgements
+  readonly queue: Job[] = []
+  private readonly owner: string
+  private readonly cwd: string
+  private readonly adapters: RoomAdapters
+  private readonly stops: Array<() => void> = []
+  private closing?: Promise<void>
+  selected?: ModelInfo
+  priorSession?: string
+  firstTurnPending: boolean
+  peerIds: string[]
+  after: number
+  running?: Job
+  blocked?: Job
+  paused: boolean
+  retired = false
+  control?: MemberControl
+  wake?: NodeJS.Timeout
+
+  constructor(hooks: LaneOptions) {
+    const { member, config, prior, room, roster, adapters } = hooks
+    this.member = member
+    this.options = config
+    this.adapters = adapters
+    this.cwd = config.cwd ?? room.cwd
+    this.owner = bindingOwner(config, hooks.identityRef)
+    if (prior?.binding && (prior.binding.owner !== this.owner || prior.binding.roomId !== room.id)) {
+      invalid('binding-owner-mismatch')
+    }
+    this.instructionPeers = roster.filter(m => m.id !== member.id).map(m => m.id)
+    this.peerIds = prior?.peerIds ?? this.instructionPeers
+    this.after = prior?.lastSeq ?? 0
+    this.paused = prior?.paused ?? false
+    this.priorSession = prior?.binding?.sessionId
+    this.firstTurnPending = prior?.binding?.firstTurnPending ?? true
+    const common = { memberId: member.id, cwd: this.cwd, model: config.model || undefined,
+      instructions: instructions(room.name, member, roster) }
+    const spec: AgentSpec = config.kind === 'dsh'
+      ? { ...common, kind: config.kind, roomId: room.id, provider: config.provider,
+          preset: config.preset, permission: config.permission }
+      : { ...common, kind: config.kind }
+    const adapter = this.adapter = adapters.register(spec, prior?.binding)
+    this.acks = new Acknowledgements(adapter, () => hooks.wake(this))
+    this.configured = configuredModel(config.model)
+    try {
+      if (adapter.unavailable) {
+        member.status = 'error'
+        member.lastError = adapter.unavailable
+      }
+      this.selected = projectModel(adapter.modelInfo)
+      member.modelInfo = this.selected ?? this.configured ?? null
+      if (this.configured) member.adapter.model = this.configured.model
+      this.stops.push(adapter.subscribe(event => {
+        if (event.memberId === member.id && hooks.current(this)) hooks.preview(event)
+      }))
+      if (adapter.subscribeModel) this.stops.push(adapter.subscribeModel(info => {
+        if (!hooks.current(this)) return
+        this.selected = projectModel(info)
+        if (!this.running?.selection) hooks.model(this)
+      }))
+      if (adapter.subscribeBinding) this.stops.push(adapter.subscribeBinding(() => {
+        if (!hooks.current(this)) return
+        if (!this.priorSession || this.control === 'reset') this.priorSession = adapter.sessionId
+        hooks.checkpoint()
+      }))
+    } catch {
+      void this.release().catch(() => {})
+      invalid('member-initialization-failed')
+    }
+  }
+
+  record(): StoredMember {
+    const pending = this.blocked?.delivery ?? (this.running?.delivery.state === 'running' ? this.running.delivery : undefined)
+    const binding: StoredMember['binding'] = {
+      roomId: this.member.roomId, owner: this.owner, memberId: this.member.id, kind: this.options.kind, cwd: this.cwd,
+      sessionId: this.priorSession ?? this.adapter.sessionId,
+      firstTurnPending: this.firstTurnPending && (this.adapter.firstPromptPending ?? !this.adapter.sessionId),
+      interruptedExecutionId: pending?.executionId ?? undefined,
+    }
+    return { id: this.member.id, createdAt: this.member.createdAt, options: this.options, lastSeq: this.after,
+      peerIds: this.peerIds, paused: this.paused, binding, pending: pending && { ...pending, partial: '' } }
+  }
+
+  session(): MemberSession {
+    return {
+      memberId: this.member.id, handle: this.member.handle, status: this.adapter.status,
+      bound: !!(this.adapter.sessionId ?? this.priorSession), paused: this.paused, control: this.control,
+      interruptedTaskId: this.blocked?.delivery.id, runningTaskId: this.running?.delivery.id,
+      queued: this.queue.length, pendingAcks: this.acks.size,
+    }
+  }
+
+  /** A lazy driver must confirm the saved conversation before receiving input. */
+  async verifyNative(): Promise<boolean> {
+    const expected = this.priorSession
+    if (this.options.kind !== 'dsh' || !expected || this.adapter.unavailable) return true
+    if (this.adapter.sessionId === undefined) {
+      try { await this.adapter.connect() } catch { return false }
+    }
+    return this.adapter.sessionId === expected
+  }
+
+  release(): Promise<void> {
+    if (this.closing) return this.closing
+    this.retired = true
+    clearTimeout(this.wake)
+    this.acks.dispose()
+    this.queue.length = 0
+    this.closing = Promise.resolve().then(async () => {
+      let failed = false
+      for (const stop of this.stops.splice(0).reverse()) {
+        try { stop() } catch { failed = true }
+      }
+      await this.adapters.remove(this.member.id)
+      if (failed) throw new Error('Member unsubscribe failed')
+    })
+    return this.closing
+  }
+}

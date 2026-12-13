@@ -154,3 +154,53 @@ test('repeated two-worker startup, concurrent shutdown and room disposal release
   t.diagnostic(JSON.stringify({ cycles, workers: cycles * 2, unreleasedWorkers: 0,
     forcedGC: !!globalThis.gc, hostHeapChangeBytes: growth }))
 })
+
+test('two managed rooms recover one shared worker without replaying either in-flight task', bounds, async t => {
+  const runtime = createRuntime({ entry, supervision: { restartMs: 20 } })
+  t.after(() => runtime.dispose())
+  const rooms = ['red', 'blue'].map(name => runtime.rooms.create({
+    name, cwd: process.cwd(), queueLimit: 80, members: [
+      { kind: 'kimi', handle: 'review', model: 'hold-room' },
+      { kind: 'codex', handle: 'dev', model: 'stress' },
+    ],
+  }))
+  const reviewers = rooms.map(room => runtime.adapters.get(room.getSessions()[0]!.memberId))
+  await Promise.all(rooms.map(room => room.send('@review pause')))
+  await until(() => reviewers.every(adapter => adapter.lastSnapshot?.preview.endsWith('pause') === true))
+  const references = reviewers.map(adapter => adapter.sessionId)
+  assert.equal(new Set(references).size, 2)
+  for (const room of rooms) {
+    await room.send('@review queued')
+    for (let i = 0; i < 50; i++) await room.send('@dev item-' + i)
+  }
+  const killed = runtime.servers().find(server => server.key === 'kimi:persistent')!
+  const surviving = runtime.servers().find(server => server.key === 'codex:persistent')!
+  process.kill(killed.pid!, 'SIGKILL')
+  await Promise.all(rooms.map(room => room.waitForIdle()))
+  for (const room of rooms) {
+    assert.deepEqual(room.getTasks().slice(0, 2).map(task => task.state), ['interrupted', 'queued'])
+    assert.equal(room.getTasks().filter(task => task.state === 'completed').length, 50)
+  }
+  await Promise.all(rooms.map((room, i) => room.control(reviewers[i]!.memberId, 'recover')))
+  await Promise.all(rooms.map(room => room.waitForIdle()))
+  assert.deepEqual(reviewers.map(adapter => adapter.sessionId), references)
+  const workers = await runtime.inspect()
+  assert.equal(workers.length, 2)
+  assert.equal(workers.find(s => s.key === surviving.key)?.generation, surviving.generation)
+  const replacement = workers.find(s => s.key === killed.key)!
+  assert.notEqual(replacement.generation, killed.generation)
+  assert.equal(replacement.worker?.retiredExecutions, 2)
+  assert.equal(replacement.worker?.sessions, 2)
+  for (const room of rooms) {
+    assert.equal(room.getTasks().filter(task => task.state === 'interrupted').length, 1)
+    assert.equal(room.getTasks().filter(task => task.state === 'completed').length, 51)
+    const { messages } = await room.getState(room.id)
+    assert.equal(messages.filter(m => m.from.kind === 'member').length, 51)
+    await room.dispose()
+  }
+  for (const worker of await runtime.inspect()) {
+    assert.equal(worker.worker?.sessions, 0)
+    assert.equal(worker.worker?.awaitingAck, 0)
+    assert.equal(worker.subscribers, 1)
+  }
+})

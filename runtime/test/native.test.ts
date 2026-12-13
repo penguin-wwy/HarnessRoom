@@ -155,3 +155,57 @@ test('native initialization and cleanup failures do not leak host details or ski
   assert.equal(stub.released.length, 2)
   assert.equal(runtime.servers().length, 0)
 })
+
+test('native restore refuses a replacement session before sending and retains the verified reference', async t => {
+  const stub = fixture()
+  const saved: Array<string | undefined> = []
+  const host = createRuntime({ entry, nativeFactory(spec, binding) {
+    saved.push(binding?.sessionId)
+    const adapter = stub.native(spec, binding)
+    if (saved.length === 2) {
+      let id: string | undefined
+      return { ...adapter, get sessionId() { return id }, async connect() { id = 'wrong' } }
+    }
+    return adapter
+  } })
+  t.after(() => host.dispose())
+  const room = host.rooms.create({ name: 'verify', cwd, members: [config] })
+  await room.send('@review original')
+  await room.waitForIdle()
+  const original = host.adapters.get(room.getSessions()[0]!.memberId).sessionId
+  assert.ok(original)
+  await room.dispose()
+  const wrong = host.rooms.open(room.id)
+  await wrong.send('@review private')
+  await wrong.waitForIdle()
+  assert.equal(wrong.getTasks()[0]!.error, 'resume_failed')
+  assert.equal(host.rooms.sessionMember('wrong'), undefined)
+  assert.equal(stub.inputs.length, 1)
+  await wrong.dispose()
+  const recovered = host.rooms.open(room.id)
+  assert.deepEqual(saved, [undefined, original, original])
+  assert.equal(host.adapters.get(recovered.getSessions()[0]!.memberId).sessionId, original)
+})
+
+test('partial native subscription failure tears down prior listeners and leaves other lanes usable', async t => {
+  const stub = fixture()
+  let listening = 0
+  const host = createRuntime({ nativeFactory(spec, binding) {
+    const adapter = stub.native(spec, binding)
+    if (spec.preset !== 'broken') return adapter
+    return {
+      ...adapter,
+      subscribe() { listening++; return () => { listening-- } },
+      subscribeBinding() { throw new Error('PRIVATE') },
+    }
+  } })
+  t.after(() => host.dispose())
+  const room = host.rooms.create({ name: 'partial', cwd, members: [config] })
+  assert.throws(() => room.addMember({ ...config, handle: 'bad', preset: 'broken' }), /member-initialization-failed/)
+  await room.send('@review after')
+  await room.waitForIdle()
+  assert.equal(listening, 0)
+  assert.equal(stub.released.length, 1)
+  assert.equal(room.getTasks()[0]!.state, 'completed')
+  assert.equal(room.getSessions().length, 1)
+})

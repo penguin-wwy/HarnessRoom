@@ -18,6 +18,26 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
 
 /** Only used with a detached child we started or a verified claim from that child's parent. */
 export async function terminateGroup(pid: number): Promise<void> {
+  try {
+    await stopGroup(pid)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+    // On macOS the last group member can be exiting when the owner is
+    // lost. Never send another termination signal after a permission
+    // error. Only an explicit ESRCH on a subsequent probe proves absence.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await wait(25)
+      try {
+        if (!signalGroup(pid, 0)) return
+      } catch (probe) {
+        if ((probe as NodeJS.ErrnoException).code !== 'EPERM') throw probe
+      }
+    }
+    throw error
+  }
+}
+
+async function stopGroup(pid: number): Promise<void> {
   if (!signalGroup(pid, 'SIGTERM')) return
   for (let i = 0; i < 10; i++) {
     await wait(50)

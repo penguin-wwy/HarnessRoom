@@ -259,3 +259,23 @@ test('dynamic peers update the next admitted input once, without changing an exi
   assert.doesNotMatch(inputs[2]!, /Updated peers/)
   assert.match(inputs[3]!, /Updated peers: \(none\)/)
 })
+
+test('direct room disposal and directory close retire precisely the same instance', bounds, async t => {
+  const { dataDir, start } = directory(t)
+  const runtime = start()
+  const room = runtime.rooms.create({ name: 'direct', cwd: dataDir, members: [reviewer] })
+  await room.send('@a before')
+  await room.waitForIdle()
+  const closing = room.dispose()
+  assert.equal(closing, room.dispose())
+  assert.equal(closing, runtime.rooms.close(room.id))
+  assert.throws(() => runtime.rooms.open(room.id), /room-closing/)
+  await closing
+  const reopened = runtime.rooms.open(room.id)
+  assert.notEqual(reopened, room)
+  assert.equal((await reopened.getHistory(room.id)).messages.length, 2)
+  await assert.rejects(room.send('@a stale'), /unknown-room/)
+  await reopened.send('@a after')
+  await reopened.waitForIdle()
+  assert.deepEqual(runtime.rooms.history(room.id).map(m => m.seq), [1, 2, 3, 4])
+})

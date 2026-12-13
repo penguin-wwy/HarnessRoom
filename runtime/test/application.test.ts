@@ -221,3 +221,30 @@ test('a stale control cannot target a replacement execution of the same task', b
   await finish(a, 'ok')
   assert.equal(room.getTasks()[0]?.state, 'completed')
 })
+
+test('reentrant sends preserve FIFO and every observer receives increasing independent cursors', bounds, async t => {
+  const { room, calls, finish, a } = setup(t)
+  const cursors: number[] = []
+  const deliveries: string[] = []
+  let nested: Promise<unknown> | undefined
+  room.subscribe(room.id, event => {
+    if (event.type === 'message' && event.message.seq === 1) {
+      event.message.text = 'changed by first observer'
+      nested = room.send('@a second')
+    }
+  })
+  room.subscribe(room.id, event => {
+    cursors.push(event.cursor)
+    if (event.type === 'delivery') deliveries.push(event.delivery.state)
+  })
+  await room.send('@a first')
+  await nested
+  assert.match(calls[0]!.input, /first$/)
+  assert.deepEqual(deliveries, ['accepted', 'running', 'accepted'])
+  await finish(a, 'done')
+  assert.match(calls[1]!.input, /second$/)
+  await finish(a, 'done')
+  const state = await room.getState(room.id)
+  assert.deepEqual(cursors, Array.from({ length: state.cursor }, (_, i) => i + 1))
+  assert.equal(state.messages[0]?.text, '@a first')
+})

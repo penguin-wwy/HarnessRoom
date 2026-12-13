@@ -3,11 +3,13 @@ import { createInterface, clearLine, cursorTo } from 'node:readline'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createRuntime, RoomService, type ContextMode, type RoomEvent } from '../index.js'
-import { controlCommand } from './controls.js'
+import { createRuntime, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
+import { controlCommand, formatMessage } from './controls.js'
 
 const help = `Agent Room · standalone
 Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
+       agent-room --data-dir DIR [--list | --room ROOM-ID]
+Without --data-dir the room is temporary. A stored room resumes only by explicit ID.
 Sending a message uses your existing Kimi and/or Codex account and may consume quota.
 Use a trusted workspace. Server processes start lazily.
 
@@ -38,12 +40,29 @@ function safe(text: string) {
 async function main() {
   const { values } = parseArgs({ options: {
     help: { type: 'boolean', short: 'h' }, cwd: { type: 'string' }, context: { type: 'string' },
+    'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
-  const cwd = resolve(process.env.INIT_CWD || process.cwd(), values.cwd ?? '.')
+  const base = process.env.INIT_CWD || process.cwd()
+  const cwd = resolve(base, values.cwd ?? '.')
   if (!statSync(cwd).isDirectory()) throw new Error('Invalid directory')
   const initialMode = context(values.context ?? 'group')
-  const runtime = createRuntime()
+  const directory = values['data-dir']
+  if (directory !== undefined && !directory.trim()) throw new Error('Invalid data directory')
+  if (values.room !== undefined || values.list) {
+    if (!directory) throw new Error('Use --data-dir with --room or --list')
+    if (values.room !== undefined && (!values.room || values.list)) throw new Error('Choose one room or --list')
+    if (values.context !== undefined || values.cwd !== undefined) throw new Error('Only new rooms accept --context and --cwd')
+  }
+  const runtime = createRuntime({ dataDir: directory ? resolve(base, directory) : undefined })
+  if (values.list) {
+    try { console.log(safe(JSON.stringify(runtime.rooms.list()))) } finally { await runtime.dispose() }
+    return
+  }
+  if (values.room && !runtime.rooms.protocolOf(values.room)) {
+    await runtime.dispose()
+    throw new Error('Unknown room')
+  }
   const interactive = !!(process.stdin.isTTY && process.stdout.isTTY)
   const input = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive })
   let exiting = false
@@ -57,8 +76,7 @@ async function main() {
   }
   function observe(event: RoomEvent) {
     if (event.type === 'message') {
-      const message = event.message
-      print('#' + message.seq + ' ' + message.from.name + ' > ' + message.text)
+      print(formatMessage(event.message))
     }
     if (event.type === 'delivery') {
       const d = event.delivery
@@ -68,27 +86,36 @@ async function main() {
     }
     if (event.type === 'delta') print('[' + event.deliveryId.slice(0, 8) + '] Δ ' + event.text)
   }
-  async function makeRoom(mode: ContextMode) {
-    const room = new RoomService({
+  async function makeRoom(mode: ContextMode, id?: string) {
+    const room = id ? runtime.rooms.open(id) : runtime.rooms.create({
       name: 'standalone', cwd, mode, members: [
         { handle: 'kimi', kind: 'kimi', name: 'Kimi', role: 'Reviewer' },
         { handle: 'codex', kind: 'codex', name: 'Codex', role: 'Developer' },
       ],
-    }, runtime.adapters)
+    })
     room.subscribe(room.id, observe)
-    for (const member of (await room.getState(room.id)).members) {
+    const state = await room.getState(room.id)
+    for (const member of state.members) {
       runtime.adapters.get(member.id).subscribe(event => {
         if (event.name === 'activity.changed') print('[' + member.handle + '] ' + event.activity)
       })
     }
-    print('Room ' + room.id + ' · ' + mode + ' · @kimi @codex · ' + cwd)
+    print('Room ' + room.id + ' · ' + state.room.contextMode + ' · ' +
+      state.members.map(m => '@' + m.handle).join(' ') + ' · ' + state.room.cwd)
     return room
   }
-  let room = await makeRoom(initialMode)
+  let room: RoomService
+  try {
+    room = await makeRoom(initialMode, values.room)
+  } catch (error) {
+    input.close()
+    await runtime.dispose()
+    throw error
+  }
   const quit = () => {
     exiting = true
     input.close()
-    void room.dispose()
+    void runtime.rooms.close(room.id).catch(() => { process.exitCode = 1 })
   }
   input.on('SIGINT', quit)
   process.on('SIGINT', quit)
@@ -113,7 +140,7 @@ async function main() {
           print('Finish or cancel outstanding tasks before opening a fresh room')
           return
         }
-        await room.dispose()
+        await runtime.rooms.close(room.id)
         if (!exiting) room = await makeRoom(mode)
         break
       }
@@ -140,7 +167,6 @@ async function main() {
   } finally {
     exiting = true
     input.close()
-    await room.dispose()
     await runtime.dispose()
     process.off('SIGINT', quit)
     process.off('SIGTERM', quit)

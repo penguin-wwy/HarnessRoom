@@ -24,6 +24,7 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --unhandled-rejections=strict --test dist/test/*.test.js",
     "test:stress": "npm run build && node --expose-gc --unhandled-rejections=strict --test dist/test/stress.test.js dist/test/faults.test.js",
+    "test:package": "npm run build && node --unhandled-rejections=strict --test dist/test/package.test.js",
     "dev:standalone": "npm run build && node --unhandled-rejections=strict dist/src/standalone/main.js",
     "smoke:room": "npm run build && node --unhandled-rejections=strict dist/test/live-room.js",
     "smoke": "npm run build && node --unhandled-rejections=strict dist/test/live.js",

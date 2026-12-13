@@ -2,7 +2,8 @@ import type { Member, MemberOptions, RoomOptions } from '../contracts/room.js'
 import type { RoomRecord, RoomRef, RoomStore } from '../contracts/storage.js'
 import { readLegacyRoom, type LegacyImport } from '../storage/legacy.js'
 import { validateRecord } from '../storage/records.js'
-import { RoomService, type RoomAdapters } from './service.js'
+import type { RoomAdapters } from './lane.js'
+import { RoomService } from './service.js'
 import { invalid } from './segments.js'
 import { RoomFeed } from './feed.js'
 
@@ -106,6 +107,15 @@ export class RoomManager {
         this.records.set(record.room.id, record)
       },
       rosterChanged: () => this.notify('roster', service.id),
+      closing: (room, done) => {
+        const id = room.id
+        if (this.active.get(id) !== room) return
+        this.active.delete(id)
+        this.retiring.set(id, done)
+        const release = () => { this.retiring.delete(id) }
+        void done.then(release, release)
+        this.notify('closed', id)
+      },
     })
     this.active.set(service.id, service)
     return service
@@ -129,7 +139,7 @@ export class RoomManager {
       this.store?.save(structuredClone(record))
       this.records.set(id, record)
     } catch (error) {
-      void this.close(id)
+      void this.close(id).catch(() => {})
       throw error
     }
     this.notify('created', id)
@@ -153,13 +163,7 @@ export class RoomManager {
   }
 
   close(id: string): Promise<void> {
-    const service = this.active.get(id)
-    if (!service) return this.retiring.get(id) ?? Promise.resolve()
-    this.active.delete(id)
-    const done = service.dispose().finally(() => this.retiring.delete(id))
-    this.retiring.set(id, done)
-    this.notify('closed', id)
-    return done
+    return this.active.get(id)?.dispose() ?? this.retiring.get(id) ?? Promise.resolve()
   }
 
   async archive(id: string): Promise<boolean> {

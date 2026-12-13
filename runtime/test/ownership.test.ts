@@ -5,12 +5,30 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BackendLease } from '../src/agent/server/backend.js'
-import { ProcessManager } from '../src/agent/transport/process-manager.js'
+import { ProcessManager, terminateGroup } from '../src/agent/transport/process-manager.js'
 import { OwnedGroups } from '../src/agent/host/owned-groups.js'
 import { Supervisor } from '../src/agent/host/supervisor.js'
 import { RemoteAdapter } from '../src/agent/host/remote-adapter.js'
 
 const posix = { timeout: 8000, skip: process.platform === 'win32' }
+
+for (const gone of [true, false]) {
+  test('permission error on a retiring group requires verified absence: ' + gone, posix, async t => {
+    const signals: Array<number | string | undefined> = []
+    const id = 2_000_000_000
+    t.mock.method(process, 'kill', (pid: number, signal?: number | string) => {
+      assert.equal(pid, -id)
+      signals.push(signal)
+      if (gone && signals.length === 3) throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+      throw Object.assign(new Error('unconfirmed'), { code: 'EPERM' })
+    })
+    if (gone) await terminateGroup(id)
+    else await assert.rejects(terminateGroup(id), { code: 'EPERM' })
+    assert.equal(signals[0], 'SIGTERM')
+    assert.ok(signals.length >= 3)
+    assert.ok(signals.slice(1).every(sig => sig === 0))
+  })
+}
 
 test('release and invalidation close each wire once and forbid reattachment', async () => {
   for (const ownership of ['external', 'dedicated'] as const) {

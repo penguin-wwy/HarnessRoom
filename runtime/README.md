@@ -87,6 +87,21 @@ npm --prefix runtime ci
 npm --prefix runtime run dev:standalone -- --cwd "$PWD" --context group
 ```
 
+By default, rooms are temporary. To keep the room log and member
+bindings between runs, choose a private directory. Use only one writer
+per directory. The second and third invocations below assume you have
+closed the preceding session. Replace ROOM-ID with an ID from the list.
+
+```sh
+npm --prefix runtime run dev:standalone -- --data-dir "$HOME/.agent-room" --cwd "$PWD"
+npm --prefix runtime run dev:standalone -- --data-dir "$HOME/.agent-room" --list
+npm --prefix runtime run dev:standalone -- --data-dir "$HOME/.agent-room" --room ROOM-ID
+```
+
+Opening a saved room uses its stored working directories and context
+mode. Listing rooms and reading history do not start an agent. A room
+from another host identity may require that host to reopen it.
+
 From inside `runtime/`, use `npm run dev:standalone -- --help` to list the
 commands. Sending a message or explicitly opening a connection uses the
 local backend. Session controls on their own do not send model prompts.
@@ -119,15 +134,17 @@ model quota. The runtime does not forward interactive approvals.
   A failed reconnect leaves the queue paused. Cancel any running task
   and wait for its outcome before switching connections.
 - `/recover @codex` checks an interrupted conversation. Success unblocks
-  queued work and permits a separate, explicit retry. Review possible
-  external side effects before retrying. No old input is sent by recovery.
+  queued work. An interrupted attempt from this running room can then
+  be retried explicitly. A historical interruption restored from disk
+  remains ineligible. Review possible external side effects before
+  retrying. No old input is sent by recovery.
 - `/reset @codex` abandons the previous binding and opens a new conversation.
   Queued requests remain, with a fresh room history boundary. This does
   not stop unknown work in the shared daemon or permit retry of that
   unverified task. Native records and the local room log remain intact.
 - `/context direct`, `/context group` or `/context full` opens a **fresh**
-  in-memory room after outstanding work finishes. Leaving a room discards
-  its local log, queues and bindings. Native history may remain at the backend.
+  room after outstanding work finishes. With `--data-dir`, the previous
+  room remains available by ID. Native history may remain at the backend.
 - Send one line at a time. Only addressed text runs. Use backticks or escape
   an address as `\@kimi` for literal text. The terminal recognizes handles,
   not display names or roles. Structured callers can send literal bodies
@@ -230,6 +247,13 @@ These checks measure the local runtime without using a model account.
 The full suite adds simulated ACP stdio and Unix socket daemon tests,
 including simultaneous turns, process loss and resistant descendants.
 
+On macOS and Linux, `npm run test:package` builds a real tarball and
+installs it with its production dependencies from local archives into a
+temporary consumer directory. It launches the packaged Worker entry
+points against isolated fixture backends, checks delegation, reopens the
+same room and exercises the installed CLI. No DSH checkout, account or
+network connection is required.
+
 ## Model labels
 
 A room member's optional `modelInfo` contains only `model`, `reasoningEffort`
@@ -253,6 +277,8 @@ Removing and re-adding a handle allocates a new ID. Directory subscribers
 can refresh their roster on a `roster` event.
 
 ```ts
+import { createRuntime } from 'agent-room-runtime'
+
 const runtime = createRuntime({ dataDir, identityRef: 'work-profile' })
 const room = runtime.rooms.create({ name: 'Review', cwd, mode: 'group' })
 const member = room.addMember({ kind: 'kimi', handle: 'reviewer' })
@@ -260,6 +286,7 @@ await room.say({ room: room.id, segments: [{ to: [member.id], text: 'Review the 
 await room.waitForIdle()
 await runtime.rooms.close(room.id)
 const reopened = runtime.rooms.open(room.id)
+console.log((await reopened.getHistory(room.id)).messages.length)
 await runtime.dispose()
 ```
 
@@ -302,7 +329,9 @@ room prefixes the first native turn. Preserve prior session references,
 notify binding changes, report the active model and return one terminal
 result. A thrown error after dispatch is treated as uncertain. The room
 confirms results through `ack` after settlement. Direct adapter callers
-must do the same. Use `await runtime.dispose()` for complete teardown.
+must do the same. If a saved binding exists, the adapter must report
+that session ID on connect before it receives further member input.
+Use `await runtime.dispose()` for complete teardown.
 
 ## Application and feed ports
 

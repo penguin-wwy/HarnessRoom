@@ -1,8 +1,15 @@
-import type { createRuntime, MemberControl, RoomService } from '../index.js'
+import type { createRuntime, MemberControl, Message, RoomService } from '../index.js'
 
 type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'>
 
 const encode = (data: unknown) => JSON.stringify(data)
+
+export function formatMessage(message: Message): string {
+  const info = message.from.kind === 'member' ? message.from.modelInfo : undefined
+  const label = info ? ' [' + [info.model, info.reasoningEffort, info.source === 'configured' ? 'unconfirmed' : '']
+    .filter(Boolean).join(' · ') + ']' : ''
+  return '#' + message.seq + ' ' + message.from.name + label + ' > ' + message.text
+}
 
 /** Host commands never parse agent output, take session IDs or select a worker executable. */
 export async function controlCommand(
@@ -25,8 +32,7 @@ export async function controlCommand(
     case '/tasks':
       return encode(arg ? await room.getTask(arg) : room.getTasks())
     case '/history':
-      return (await room.getHistory(room.id)).messages.map(m =>
-        '#' + m.seq + ' ' + m.from.name + ' > ' + m.text).join('\n') || 'No messages'
+      return (await room.getHistory(room.id)).messages.map(formatMessage).join('\n') || 'No messages'
     case '/cancel': {
       let task: string | undefined = arg
       if (arg.startsWith('@')) {
