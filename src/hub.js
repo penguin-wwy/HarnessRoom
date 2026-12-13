@@ -30,6 +30,20 @@ function bounded(text, limit) {
   return value.length <= limit ? value : `${value.slice(0, limit)}\n…（截断）`
 }
 
+// Only the two display values cross the room boundary. Do not substitute the
+// requested model for an ACP selection the backend never confirmed.
+function modelInfo(member, selection) {
+  const value = field => typeof field === 'string' ? field.trim() : ''
+  const reported = value(selection?.model)
+  const configured = member.adapter.transport === 'acp' ? '' : value(member.adapter.model)
+  if (!reported && !configured) return null
+  return {
+    model: reported || configured,
+    reasoningEffort: reported ? value(selection.reasoningEffort) || null : null,
+    source: reported ? 'reported' : 'configured',
+  }
+}
+
 /** Whether a character can continue a handle or a Latin word. */
 function wordChar(value) {
   return value !== undefined && /[a-z0-9_-]/i.test(value)
@@ -176,6 +190,7 @@ export function createHub({ ctx, store, adapters, logger }) {
       memberId: member.id,
       status: member.status,
       lastError: member.lastError ?? null,
+      modelInfo: member.modelInfo ?? null,
     })
   }
 
@@ -351,6 +366,7 @@ export function createHub({ ctx, store, adapters, logger }) {
       return
     }
     member.status = 'running'
+    member.modelInfo = modelInfo(member)
     member.lastError = null
     store.touch()
     emitMember(room.id, member)
@@ -363,6 +379,11 @@ export function createHub({ ctx, store, adapters, logger }) {
         member,
         context,
         message,
+        onModel(selection) {
+          if (delivery.state !== 'running' || !deliveries.has(delivery.id)) return
+          member.modelInfo = modelInfo(member, selection)
+          emitMember(room.id, member)
+        },
         onDelta(text) {
           if (delivery.state !== 'running') return
           const chunk = String(text ?? '')
@@ -422,7 +443,10 @@ export function createHub({ ctx, store, adapters, logger }) {
       if (text !== '') {
         try {
           replyMessage = store.appendMessage(room.id, {
-            from: { kind: 'member', id: member.id, handle: member.handle, name: member.name, role: member.role },
+            from: {
+              kind: 'member', id: member.id, handle: member.handle, name: member.name, role: member.role,
+              ...(member.modelInfo ? { modelInfo: member.modelInfo } : {}),
+            },
             text,
             mentions: status === 'ok' ? parseMentions(room.id, text) : [],
             hop: hop + 1,

@@ -30,6 +30,10 @@ window.__ModuleLoader__.load({
       'members.placeholderRole': '角色，例如 实现 / 评审',
       'members.placeholderCwd': '工作目录（可空，默认用房间目录）',
       'members.placeholderModel': '模型（可空）',
+      'members.codexModel': '模型 ID（可自定义）',
+      'members.codexModelHint': '可填私有模型 ID，留空继承 Codex 默认值',
+      'model.configured': '已配置，后端未确认',
+      'model.reasoning': '推理强度',
       'members.placeholderBrief': '角色说明：职责、边界、输出要求',
       'members.save': '加入房间',
       'members.fieldName': '名字',
@@ -114,6 +118,10 @@ window.__ModuleLoader__.load({
       'members.fieldRole': 'Role',
       'members.fieldCwd': 'Working directory',
       'members.fieldModel': 'Model',
+      'members.codexModel': 'Model ID (custom allowed)',
+      'members.codexModelHint': 'Enter any model ID or leave blank for the Codex default',
+      'model.configured': 'Configured, unconfirmed',
+      'model.reasoning': 'Reasoning effort',
       'members.fieldTransport': 'Transport',
       'transport.cli': 'CLI (per turn)',
       'transport.acp': 'ACP (long-lived)',
@@ -404,7 +412,7 @@ window.__ModuleLoader__.load({
               : entry))
           } else if (payload.type === 'member') {
             setMembers((current) => current.map(entry => entry.id === payload.memberId
-              ? { ...entry, status: payload.status, lastError: payload.lastError ?? null }
+              ? { ...entry, status: payload.status, lastError: payload.lastError ?? null, modelInfo: payload.modelInfo ?? null }
               : entry))
           } else if (payload.type === 'room-removed' && payload.roomId === selected) {
             setSelected(null)
@@ -508,6 +516,22 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const modelTags = info => {
+        if (!info?.model) return null
+        const configured = info.source === 'configured'
+        const title = configured ? `${info.model} · ${t('model.configured')}` : info.model
+        return h('span', { className: 'sqr-tags' },
+          h('span', { className: 'sqr-model' + (configured ? ' sqr-configured' : ''), title }, info.model),
+          info.reasoningEffort ? h('span', {
+            className: 'sqr-effort',
+            title: `${t('model.reasoning')} · ${info.reasoningEffort}`,
+          }, info.reasoningEffort) : null,
+        )
+      }
+
+      const memberLabel = ({ name, handle }) => name && name.toLowerCase() !== handle
+        ? `${name} @${handle}` : `@${handle}`
+
       const renderMember = (member) => h('span', {
         className: 'sqr-chip',
         key: member.id,
@@ -520,7 +544,8 @@ window.__ModuleLoader__.load({
           title: `@${member.handle}`,
         },
         h('span', { className: `sqr-dot sqr-dot-${member.status ?? 'idle'}` }),
-        h('span', null, `@${member.handle}`),
+        h('span', null, memberLabel(member)),
+        modelTags(member.modelInfo),
         member.role === '' ? null : h('span', { className: 'sqr-chip-role' }, member.role),
         ),
         h('button', {
@@ -535,13 +560,14 @@ window.__ModuleLoader__.load({
       const renderMessage = (message) => {
         const system = message.from?.kind === 'system'
         const mine = message.from?.kind === 'human'
-        const label = mine ? t('chat.you') : system ? t('chat.system') : `@${message.from?.handle ?? 'member'}`
+        const label = mine ? t('chat.you') : system ? t('chat.system') : memberLabel(message.from)
         return h('div', {
           key: message.id,
           className: `sqr-message ${mine ? 'sqr-mine' : ''} ${system ? 'sqr-system' : ''}`,
         },
         h('div', { className: 'sqr-message-meta' },
           h('span', { className: 'sqr-message-from' }, label),
+          modelTags(message.from?.modelInfo),
           message.from?.role ? h('span', { className: 'sqr-message-role' }, message.from.role) : null,
           h('span', { className: 'sqr-message-time' }, new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
         ),
@@ -566,7 +592,8 @@ window.__ModuleLoader__.load({
 
       const renderStream = (entry) => h('div', { key: `stream-${entry.id}`, className: 'sqr-message sqr-stream' },
         h('div', { className: 'sqr-message-meta' },
-          h('span', { className: 'sqr-message-from' }, `@${entry.handle}`),
+          h('span', { className: 'sqr-message-from' }, memberLabel(entry)),
+          modelTags(members.find(member => member.id === entry.memberId)?.modelInfo),
           entry.role ? h('span', { className: 'sqr-message-role' }, entry.role) : null,
           h('span', { className: 'sqr-message-time' }, t('delivery.streaming')),
         ),
@@ -652,7 +679,7 @@ window.__ModuleLoader__.load({
                       onChange: (event) => {
                         const kind = event.target.value
                         const options = TRANSPORTS[kind] ?? []
-                        setForm({ ...form, kind, transport: options[0]?.[0] ?? 'cli', permission: '' })
+                        setForm({ ...form, kind, model: '', transport: options[0]?.[0] ?? 'cli', permission: '' })
                       },
                     },
                     h('option', { value: 'dsh' }, t(KIND_LABEL.dsh)),
@@ -692,10 +719,13 @@ window.__ModuleLoader__.load({
                       placeholder: t('members.placeholderCwd'),
                       onChange: (event) => setForm({ ...form, cwd: event.target.value }),
                     })),
-                    h(Field, { label: t('members.fieldModel') }, h('input', {
+                    h(Field, { label: t(form.kind === 'codex' ? 'members.codexModel' : 'members.fieldModel') }, h('input', {
                       className: 'sqr-input',
                       value: form.model,
-                      placeholder: t('members.placeholderModel'),
+                      spellCheck: false,
+                      autoCapitalize: 'none',
+                      autoComplete: 'off',
+                      placeholder: t(form.kind === 'codex' ? 'members.codexModelHint' : 'members.placeholderModel'),
                       onChange: (event) => setForm({ ...form, model: event.target.value }),
                     })),
                   ),
@@ -772,6 +802,13 @@ window.__ModuleLoader__.load({
     .sqr-members-title { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 2px; }
     .sqr-chip { display: inline-flex; align-items: center; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
     .sqr-chip-name { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 4px 4px 8px; cursor: pointer; }
+    .sqr-chip { max-width: 100%; }
+    .sqr-chip-name { min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
+    .sqr-tags { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: 4px; vertical-align: middle; }
+    .sqr-model, .sqr-effort { border-radius: 5px; font-size: 11px; font-weight: 500; padding: 2px 6px; line-height: 1.35; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .sqr-model { max-width: 21ch; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, currentColor 9%, transparent); }
+    .sqr-effort { max-width: 13ch; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); }
+    .sqr-configured { color: var(--dsw-alias-label-secondary); outline: 1px dashed currentColor; outline-offset: -1px; }
     .sqr-chip-role { color: var(--dsw-alias-label-secondary); font-size: 11px; }
     .sqr-chip-remove { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; padding: 2px 8px 2px 4px; cursor: pointer; }
     .sqr-chip-remove:hover { color: var(--dsw-alias-state-error-primary); }
@@ -794,7 +831,7 @@ window.__ModuleLoader__.load({
     .sqr-message { max-width: 78%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 8px 10px; align-self: flex-start; }
     .sqr-mine { align-self: flex-end; background: var(--dsw-alias-bg-layer-2); }
     .sqr-system { align-self: center; max-width: 92%; background: transparent; border-style: dashed; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-    .sqr-message-meta { display: flex; align-items: baseline; gap: 6px; margin-bottom: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+    .sqr-message-meta { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: baseline; gap: 6px; margin-bottom: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
     .sqr-message-from { font-weight: 600; color: var(--dsw-alias-label-primary); }
     .sqr-message-role { opacity: .8; }
     .sqr-message-time { margin-left: auto; }

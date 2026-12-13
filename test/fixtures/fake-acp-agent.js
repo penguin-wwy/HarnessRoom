@@ -101,7 +101,10 @@ rl.on('line', (line) => {
         }
         counter += 1
         sessionId = `sess-${counter}`
-        reply(message.id, { sessionId })
+        reply(message.id, { sessionId, configOptions: [
+          { id: 'model', category: 'model', currentValue: 'fixture-kimi' },
+          { id: 'thinking', category: 'thought_level', currentValue: 'medium' },
+        ] })
         break
       case 'session/load':
         if (rpcError === 'session-load') {
@@ -110,7 +113,8 @@ rl.on('line', (line) => {
         }
         sessionId = message.params.sessionId
         loaded = true
-        reply(message.id, {})
+        reply(message.id, { models: { currentModelId: 'provider/fixture-resumed' },
+          configOptions: [{ id: 'thinkingEffort', category: 'thought_level', currentValue: 'high' }] })
         break
       case 'session/prompt':
         if (rpcError === 'session-prompt') {

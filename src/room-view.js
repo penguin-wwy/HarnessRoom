@@ -7,7 +7,7 @@ export function memberView(member) {
   for (const key of ['kind', 'transport', 'model', 'provider', 'preset', 'permission']) {
     if (member.adapter[key] !== undefined) adapter[key] = member.adapter[key]
   }
-  return { id, roomId, name, handle, role, brief, status, lastError, createdAt, adapter }
+  return { id, roomId, name, handle, role, brief, status, lastError, createdAt, adapter, modelInfo: member.modelInfo ?? null }
 }
 
 export function snapshotView(state) {

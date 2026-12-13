@@ -29,7 +29,16 @@ export type MemberInput = Backend & {
   permission?: string
 }
 
+// Reported by this session, or the explicitly requested model when a CLI
+// does not expose runtime metadata. Null effort means unknown, never 'off'.
+export interface ModelInfo {
+  model: string
+  reasoningEffort: string | null
+  source: 'reported' | 'configured'
+}
+
 export interface Member {
+  modelInfo?: ModelInfo | null
   id: string
   roomId: string
   name: string
@@ -49,7 +58,7 @@ export interface Message {
   seq: number
   kind: 'chat' | 'system'
   from: {kind: 'human' | 'system', name?: string}
-    | {kind: 'member', id: string, handle: string, name: string, role: string }
+    | {kind: 'member', id: string, handle: string, name: string, role: string, modelInfo?: ModelInfo }
   text: string
   /** Member IDs, not handles. Never infer routing from rendered text. */
   mentions: string[]
@@ -88,7 +97,7 @@ export type RoomEvent = { version: 1, roomId: string } & (
   | { type: 'message', message: Message }
   | { type: 'delivery', delivery: Delivery }
   | { type: 'delta', deliveryId: string, text: string }
-  | { type: 'member', memberId: string, status: Member['status'], lastError: string | null }
+  | { type: 'member', memberId: string, status: Member['status'], lastError: string | null, modelInfo?: ModelInfo | null }
   | { type: 'room-removed' }
 )
 

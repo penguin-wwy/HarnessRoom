@@ -179,6 +179,11 @@ async function paint(focus) {
     const line = element('div', '', 'line')
     const name = message.from.kind === 'human' ? '用户' : message.from.name
     line.append(element('b', '#' + message.seq + '　' + name))
+    const info = message.from.modelInfo
+    if (info) {
+      line.append(' ', element('span', info.model, 'badge'))
+      if (info.reasoningEffort) line.append(element('span', info.reasoningEffort, 'badge replied'))
+    }
     if (message.source) line.append(element('small', '　回复 ' + origins.get(message.source.groupId)))
     line.append('\n' + message.text)
     $('log').append(line)

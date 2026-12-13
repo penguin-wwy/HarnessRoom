@@ -88,6 +88,12 @@ Code also accept `transport: "acp"`, and Codex accepts
 process and its session alive, and reattach the stored session after a restart
 (ACP `session/load`, Codex `thread/resume`).
 
+For Codex, enter any model ID, including an unlisted gateway alias, or leave
+the field blank to use the Codex default. After the first mention, tags next
+to the member name show the model and reasoning effort reported by the backend.
+A dashed model tag indicates a configured but unconfirmed value. Unknown
+effort is hidden. Replies retain the tags from their own turn.
+
 Permissions are opt-in. An ACP member (`transport: "acp"`) denies tool requests
 by default; choose **Auto-allow tools** (or `permission: "allow"`) to let it run
 tools, or **Read-only** to allow only read/search/think. A Codex app-server

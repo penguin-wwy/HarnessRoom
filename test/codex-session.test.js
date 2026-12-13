@@ -575,3 +575,57 @@ test('falls back to a new Codex thread without logging the raw resume error', as
     await disposeAndWait(session)
   }
 })
+
+test('passes arbitrary model IDs on start and resume while reporting the resolved selection', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'room-codex-model-'))
+  const capture = join(dir, 'capture.jsonl')
+  const custom = 'private/team.Model-v3:fast'
+  try {
+    for (const sessionId of [undefined, 'existing']) {
+      const target = member({ sessionId, model: custom, env: { CAPTURE_FILE: capture, FAKE_RESOLVED_MODEL: 'actual-model' } })
+      const session = new CodexSession({ member: target, logger: silentLogger, onSessionId() {} })
+      const reported = []
+      try {
+        await session.prompt('hi', 5000, undefined, selection => reported.push(selection))
+        assert.deepEqual(reported, [{ model: 'actual-model', reasoningEffort: 'high' }])
+      } finally {
+        await disposeAndWait(session)
+      }
+    }
+    const requests = readFileSync(capture, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(requests.map(e => [e.method, e.params.model]), [
+      ['thread/start', custom], ['thread/resume', custom],
+    ])
+    const { events } = await runPolicy('read-only')
+    assert.equal('model' in events.find(e => e.method === 'thread/start').params, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('updates the model tag for this thread and ignores other threads and turns', async () => {
+  const session = new CodexSession({ member: member({ env: { FAKE_CODEX_TURN_NEVER: '1' } }),
+    logger: silentLogger, onSessionId() {} })
+  const reported = []
+  try {
+    const pending = session.prompt('hi', 5000, undefined, selection => reported.push(selection))
+    await waitUntil(() => session.active?.turnId !== undefined)
+    const threadId = session.threadId
+    const turnId = session.active.turnId
+    const threadSettings = { model: 'new-model', effort: 'medium', cwd: 'PRIVATE' }
+    session.handleNotification('thread/settings/updated', { threadId: 'other', threadSettings })
+    session.handleNotification('model/rerouted', { threadId, turnId: 'old', toModel: 'old' })
+    session.handleNotification('thread/settings/updated', { threadId, threadSettings })
+    session.handleNotification('model/rerouted', { threadId, turnId, toModel: 'routed' })
+    session.handleNotification('item/completed', { threadId, turnId, item: { type: 'agentMessage', text: 'yes' } })
+    session.handleNotification('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } })
+    await pending
+    assert.deepEqual(reported, [
+      { model: 'fixture-default', reasoningEffort: 'high' },
+      { model: 'new-model', reasoningEffort: 'medium' },
+      { model: 'routed' },
+    ])
+  } finally {
+    await disposeAndWait(session)
+  }
+})

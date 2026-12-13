@@ -802,7 +802,7 @@ export function createAdapters({ ctx, logger }) {
    * @param {object} spec - room, member and context.
    * @returns {Promise<{ text: string, sessionId: string }>} the reply.
    */
-  async function runDsh({ member, context, onDelta, onReplace }) {
+  async function runDsh({ member, context, onDelta, onReplace, onModel }) {
     const task = {
       memberId: member.id,
       cancelled: false,
@@ -818,6 +818,8 @@ export function createAdapters({ ctx, logger }) {
     try {
       agent = await ensureDshAgent(member, task)
       if (task.cancelled) throw new Error(task.error)
+      const selection = agent.model?.current?.() ?? agent.options
+      onModel?.({ model: selection?.model, reasoningEffort: selection?.reasoningEffort })
       const snapshot = typeof agent.session.snapshotEvents === 'function'
         ? agent.session.snapshotEvents()
         : agent.session.events ?? []
@@ -1000,7 +1002,7 @@ export function createAdapters({ ctx, logger }) {
    * @param {string} prompt - the turn prompt.
    * @returns {Promise<{ text: string, sessionId: string }>} the reply.
    */
-  async function runAcp(member, prompt, onDelta) {
+  async function runAcp(member, prompt, onDelta, onModel) {
     let session = acpSessions.get(member.id)
     if (session === undefined || session.dead) {
       session = new AcpSession({
@@ -1013,7 +1015,7 @@ export function createAdapters({ ctx, logger }) {
       acpSessions.set(member.id, session)
     }
     try {
-      const result = await session.prompt(prompt, member.adapter.timeoutMs, onDelta)
+      const result = await session.prompt(prompt, member.adapter.timeoutMs, onDelta, onModel)
       const stopReason = result?.stopReason
       const status = stopReason === undefined || stopReason === 'end_turn'
         ? 'ok'
@@ -1047,7 +1049,7 @@ export function createAdapters({ ctx, logger }) {
    * @param {string} prompt - the turn prompt.
    * @returns {Promise<{ text: string, sessionId: string }>} the reply.
    */
-  async function runCodexApp(member, prompt) {
+  async function runCodexApp(member, prompt, onModel) {
     let session = codexSessions.get(member.id)
     if (session === undefined || session.dead) {
       session = new CodexSession({
@@ -1060,7 +1062,7 @@ export function createAdapters({ ctx, logger }) {
       codexSessions.set(member.id, session)
     }
     try {
-      const result = await session.prompt(prompt, member.adapter.timeoutMs)
+      const result = await session.prompt(prompt, member.adapter.timeoutMs, undefined, onModel)
       return { text: result.text, sessionId: session.threadId ?? '' }
     } catch (error) {
       if (session.dead) codexSessions.delete(member.id)
@@ -1080,20 +1082,20 @@ export function createAdapters({ ctx, logger }) {
      * is always the `run()` return value.
      * @param {{ room: object, member: object, context: object,
      *   onDelta?: (text: string) => void,
-     *   onReplace?: (text: string) => void }} spec - turn input and preview callbacks.
+     *   onReplace?: (text: string) => void, onModel?: Function }} spec - turn input and preview callbacks.
      * @returns {Promise<{ text: string, sessionId: string }>} the reply.
      */
-    async run({ member, context, onDelta, onReplace }) {
+    async run({ member, context, onDelta, onReplace, onModel }) {
       const prompt = promptText(context)
       const kind = member.adapter.kind
-      if (kind === 'dsh') return runDsh({ member, context, onDelta, onReplace })
+      if (kind === 'dsh') return runDsh({ member, context, onDelta, onReplace, onModel })
       if (kind === 'codex') {
         return member.adapter.transport === 'app-server'
-          ? runCodexApp(member, prompt)
+          ? runCodexApp(member, prompt, onModel)
           : runCodex(member, prompt)
       }
       if (kind === 'kimi' || kind === 'mcode') {
-        if (member.adapter.transport === 'acp') return runAcp(member, prompt, onDelta)
+        if (member.adapter.transport === 'acp') return runAcp(member, prompt, onDelta, onModel)
         return kind === 'kimi' ? runKimi(member, prompt) : runMc(member, prompt)
       }
       throw new Error(`unknown member kind ${kind}`)

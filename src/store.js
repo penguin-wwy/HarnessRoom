@@ -51,6 +51,7 @@ export function createStore(dir, logger) {
   for (const list of Object.values(state.members)) {
     for (const member of list) {
       member.status = 'idle'
+      delete member.modelInfo
       member.lastError = null
     }
   }

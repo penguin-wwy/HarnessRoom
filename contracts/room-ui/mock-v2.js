@@ -94,6 +94,11 @@ export function createMockRoomHostV2({ mode = 'group', reply = () => ({ text: 'ä
       task.startedAt = ++clock
       task.executionId = 'exec-' + task.id
       member.status = 'running'
+      member.modelInfo = {
+        model: member.adapter.model || 'demo-' + member.handle,
+        reasoningEffort: member.handle === 'codex' ? 'high' : 'medium',
+        source: 'reported',
+      }
       member.lastError = null
       const input = context(message, task)
       inputs.push(input)
@@ -120,8 +125,8 @@ export function createMockRoomHostV2({ mode = 'group', reply = () => ({ text: 'ä
         if (task.state === 'replied' && (answer.text || answer.segments?.length)) {
           const source = { taskId: task.id, executionId: String(task.executionId), messageId: message.id,
             groupId: task.groupId, segmentIds: task.segmentIds, returnAudienceIds: task.returnAudienceIds }
-          const { id, handle, name, role } = member
-          const result = append({ kind: 'member', id, handle, name, role }, answer.segments ?? [],
+          const { id, handle, name, role, modelInfo } = member
+          const result = append({ kind: 'member', id, handle, name, role, modelInfo: modelInfo ?? undefined }, answer.segments ?? [],
             answer.text, source, message.hop + 1, budget)
           task.replyMessageId = result.id
         }

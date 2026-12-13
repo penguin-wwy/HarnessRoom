@@ -27,6 +27,10 @@ const bothApprovals = process.env.FAKE_CODEX_APPROVALS === 'both'
 if (process.env.FAKE_CODEX_STARTED_FILE) writeFileSync(process.env.FAKE_CODEX_STARTED_FILE, 'started')
 if (process.env.FAKE_CODEX_STDERR) process.stderr.write(process.env.FAKE_CODEX_STDERR)
 
+const selection = params => ({
+  model: process.env.FAKE_RESOLVED_MODEL ?? params.model ?? 'fixture-default',
+  reasoningEffort: 'high',
+})
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const reply = (id, result) => write({ jsonrpc: '2.0', id, result })
 const rejectRpc = (id) => write({ jsonrpc: '2.0', id, error: { code: -32001, message: rpcMessage } })
@@ -112,7 +116,7 @@ rl.on('line', (line) => {
         }
         capture('thread/start', message.params)
         threadId = `thread-${turns + 1}`
-        reply(message.id, { thread: { id: threadId, ephemeral: false } })
+        reply(message.id, { thread: { id: threadId, ephemeral: false }, ...selection(message.params) })
         break
       case 'thread/resume':
         if (rpcError === 'thread-resume') {
@@ -122,7 +126,7 @@ rl.on('line', (line) => {
         capture('thread/resume', message.params)
         threadId = message.params.threadId
         resumed = true
-        reply(message.id, { thread: { id: threadId } })
+        reply(message.id, { thread: { id: threadId }, ...selection(message.params) })
         break
       case 'turn/start':
         if (rpcError === 'turn-start') {

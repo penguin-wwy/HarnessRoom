@@ -111,11 +111,12 @@ export class AcpSession {
     const canLoad = initialized?.agentCapabilities?.loadSession === true
     if (this.sessionId !== undefined && canLoad) {
       try {
-        await this.rpc.request('session/load', {
+        const loaded = await this.rpc.request('session/load', {
           sessionId: this.sessionId,
           cwd: this.member.adapter.cwd,
           mcpServers: [],
         }, { timeoutMs: 60_000 })
+        this.readSelection(loaded)
         this.ready = true
         return
       } catch (error) {
@@ -131,9 +132,22 @@ export class AcpSession {
     if (typeof created?.sessionId !== 'string' || created.sessionId === '') {
       throw publicFailure(this.backend, '启动', { kind: 'failed' })
     }
+    this.readSelection(created)
     this.sessionId = created.sessionId
     this.onSessionId(created.sessionId)
     this.ready = true
+  }
+
+  /** Use the current values only, never forward option lists or backend metadata. */
+  readSelection(result) {
+    const options = Array.isArray(result?.configOptions) ? result.configOptions : []
+    const model = options.find(o => o?.id === 'model' || o?.category === 'model')
+    const effort = options.find(o => o?.category === 'thought_level' || ['thinking', 'thinkingEffort'].includes(o?.id))
+    this.selection = {
+      model: model?.currentValue ?? result?.models?.currentModelId,
+      reasoningEffort: effort?.currentValue,
+    }
+    this.onModel?.(this.selection)
   }
 
   /**
@@ -141,10 +155,13 @@ export class AcpSession {
    * @param {string} text - the prompt.
    * @param {number} timeoutMs - turn bound.
    * @param {(text: string) => void} [onDelta] - live assistant text chunks.
+   * @param {Function} [onModel] - selected model and reasoning effort.
    * @returns {Promise<{ text: string, stopReason?: string }>} the reply.
    */
-  async prompt(text, timeoutMs, onDelta) {
+  async prompt(text, timeoutMs, onDelta, onModel) {
     await this.ensure()
+    onModel?.(this.selection)
+    this.onModel = onModel
     this.text = ''
     this.collecting = true
     this.cancelled = false
@@ -171,6 +188,7 @@ export class AcpSession {
     } finally {
       this.collecting = false
       this.onDelta = undefined
+      this.onModel = undefined
     }
   }
 
@@ -205,9 +223,13 @@ export class AcpSession {
 
   /** Consume one ACP notification. */
   handleNotification(method, params) {
-    if (method !== 'session/update' || !this.collecting || params?.sessionId !== this.sessionId) return
+    if (method !== 'session/update' || this.dead || params?.sessionId !== this.sessionId) return
     const update = params?.update
-    if (update?.sessionUpdate === 'agent_message_chunk') {
+    if (update?.sessionUpdate === 'config_option_update') {
+      this.readSelection(update)
+      return
+    }
+    if (this.collecting && update?.sessionUpdate === 'agent_message_chunk') {
       const chunk = contentText(update.content)
       if (chunk === '') return
       this.text += chunk

@@ -149,16 +149,20 @@ export class CodexSession {
     this.rpc.notify('initialized')
     const permissions = this.policy.thread
     const model = this.member.adapter.model
+    const selection = model === undefined ? {} : { model }
     let threadId
+    let settings
     if (this.threadId !== undefined) {
       try {
         const resumed = await this.rpc.request('thread/resume', {
           threadId: this.threadId,
           cwd: this.member.adapter.cwd,
           excludeTurns: true,
+          ...selection,
           ...permissions,
         }, { timeoutMs: 60_000 })
         threadId = resumed?.thread?.id ?? this.threadId
+        settings = resumed
       } catch (error) {
         this.logger?.warn('harness-room: codex app-server member %s could not resume its thread: %s',
           this.member.id, failureLogDetail(error))
@@ -168,9 +172,10 @@ export class CodexSession {
     if (threadId === undefined) {
       const started = await this.rpc.request('thread/start', {
         cwd: this.member.adapter.cwd,
-        ...(model === undefined ? {} : { model }),
+        ...selection,
         ...permissions,
       }, { timeoutMs: 60_000 })
+      settings = started
       threadId = started?.thread?.id
       if (typeof threadId !== 'string' || threadId === '') {
         throw publicFailure(BACKEND, '启动', { kind: 'failed' })
@@ -178,6 +183,7 @@ export class CodexSession {
       this.threadId = threadId
       this.onSessionId(threadId)
     }
+    this.selection = { model: settings?.model, reasoningEffort: settings?.reasoningEffort }
     this.ready = true
   }
 
@@ -215,6 +221,12 @@ export class CodexSession {
    */
   consumeNotification(active, method, params) {
     if (active.settled) return
+    if (method === 'model/rerouted') {
+      if (!active.turnId || params?.turnId !== active.turnId || typeof params.toModel !== 'string') return
+      // Rerouting applies to this turn, not to the configured thread default.
+      active.onModel?.({ model: params.toModel })
+      return
+    }
     if (method === 'item/completed') {
       if (active.turnId !== undefined && params?.turnId !== undefined && params.turnId !== active.turnId) return
       const item = params?.item
@@ -247,11 +259,15 @@ export class CodexSession {
    * Run one turn on the member's thread.
    * @param {string} text - the prompt.
    * @param {number} timeoutMs - turn bound.
+   * @param {Function} [_onDelta] - reserved for text streaming, as in AcpSession.
+   * @param {Function} [onModel] - selected model and reasoning effort.
    * @returns {Promise<{ text: string }>} the reply.
    */
-  async prompt(text, timeoutMs) {
+  async prompt(text, timeoutMs, _onDelta, onModel) {
     await this.ensure()
+    onModel?.(this.selection)
     const active = {
+      onModel,
       turnId: undefined,
       final: '',
       partial: '',
@@ -344,10 +360,16 @@ export class CodexSession {
 
   /** Consume one app-server notification. */
   handleNotification(method, params) {
+    if (!this.threadId || params?.threadId !== this.threadId) return
     const active = this.active
+    if (method === 'thread/settings/updated' && params.threadSettings?.model) {
+      const { model, effort } = params.threadSettings
+      this.selection = { model, reasoningEffort: effort }
+      if (active && !active.settled) active.onModel?.(this.selection)
+      return
+    }
     if (active === undefined || active.settled) return
-    if (params?.threadId !== this.threadId) return
-    if (method !== 'item/completed' && method !== 'turn/completed') return
+    if (!['item/completed', 'turn/completed', 'model/rerouted'].includes(method)) return
     if (active.turnId === undefined) {
       if (active.buffered.length < MAX_BUFFERED_NOTIFICATIONS) {
         active.buffered.push({ method, params })

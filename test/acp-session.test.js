@@ -242,3 +242,24 @@ test('rejects an unknown ACP stop reason as a controlled failure', async () => {
     adapters.dispose()
   }
 })
+
+test('reports model and reasoning from ACP config options or a restored model catalog', async () => {
+  for (const sessionId of [undefined, 'previous']) {
+    const session = new AcpSession({ member: member({ sessionId }), logger: silentLogger, onSessionId() {} })
+    const reports = []
+    try {
+      await session.prompt('hi', 5000, undefined, value => reports.push(value))
+      assert.deepEqual(reports, [sessionId
+        ? { model: 'provider/fixture-resumed', reasoningEffort: 'high' }
+        : { model: 'fixture-kimi', reasoningEffort: 'medium' }])
+      session.handleNotification('session/update', { sessionId: session.sessionId, update: {
+        sessionUpdate: 'config_option_update',
+        configOptions: [{ id: 'model', currentValue: 'next-model' }, { id: 'thinking', currentValue: 'off' }],
+      } })
+      await session.prompt('again', 5000, undefined, value => reports.push(value))
+      assert.deepEqual(reports[1], { model: 'next-model', reasoningEffort: 'off' })
+    } finally {
+      await disposeAndWait(session)
+    }
+  }
+})

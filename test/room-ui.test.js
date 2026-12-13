@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -166,4 +166,39 @@ test('real HTTP and SSE conform to the same room view and omit private adapter s
   assert.equal((await call('/member/remove', { room, member: added.member.id })).removed, true)
   assert.equal((await call('/room/remove', { room })).removed, true)
   assert.deepEqual(events.at(-1), { version: 1, type: 'room-removed', roomId: room })
+})
+
+test('the member event announces the active model before the reply and historical tags stay fixed', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'room-model-tag-'))
+  const store = createStore(dir)
+  let n = 0
+  const hub = createHub({ store, adapters: {
+    async run({ onModel, context }) {
+      assert.doesNotMatch(JSON.stringify(context), /reported-model|PRIVATE/)
+      onModel({ model: 'reported-model-' + ++n, reasoningEffort: n === 1 ? 'high' : null, token: 'PRIVATE' })
+      return { text: 'OK' }
+    },
+  } })
+  t.after(() => {
+    hub.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const roomId = store.createRoom({ name: 'models' }).id
+  const member = store.addMember(roomId, { name: 'Codex', kind: 'codex', transport: 'app-server', model: 'alias' })
+  const events = []
+  hub.subscribe(roomId, e => events.push(e))
+  for (let i = 1; i <= 2; i++) {
+    hub.post({ roomId, from: { kind: 'human' }, text: '@codex hello' })
+    await waitUntil(() => store.messages(roomId).length === 2 * i)
+  }
+  const first = { model: 'reported-model-1', reasoningEffort: 'high', source: 'reported' }
+  assert.deepEqual(events.find(e => e.type === 'member' && e.status === 'running' && e.modelInfo?.source === 'reported').modelInfo, first)
+  assert.deepEqual(store.messages(roomId)[1].from.modelInfo, first)
+  assert.deepEqual(member.modelInfo, { model: 'reported-model-2', reasoningEffort: null, source: 'reported' })
+  assert.equal(member.adapter.model, 'alias')
+  assert.doesNotMatch(JSON.stringify(events), /PRIVATE/)
+  await waitUntil(() => existsSync(join(dir, 'state.json')))
+  const reopened = createStore(dir)
+  assert.equal(reopened.members(roomId)[0].modelInfo, undefined)
+  assert.deepEqual(reopened.messages(roomId)[1].from.modelInfo, first)
 })

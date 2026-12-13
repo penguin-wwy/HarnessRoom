@@ -645,3 +645,19 @@ test('cancels an initializing DSH task when its room is removed', async () => {
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('projects only the active DSH selection when the agent is ready', async () => {
+  const { ctx, agent, emit, state } = createFakeContext()
+  agent.model = { current: () => ({ model: 'MiniMax-M4', reasoningEffort: 'max', secret: 'PRIVATE' }) }
+  const adapters = createAdapters({ ctx, logger: silentLogger })
+  const reports = []
+  try {
+    const pending = adapters.run({ member: member(), context: context(), onModel: info => reports.push(info) })
+    await waitUntil(() => state.followups === 1)
+    completeTurn(createStream(emit, agent), { turn: 1, attemptId: 'first', text: 'OK' })
+    await pending
+    assert.deepEqual(reports, [{ model: 'MiniMax-M4', reasoningEffort: 'max' }])
+  } finally {
+    adapters.dispose()
+  }
+})

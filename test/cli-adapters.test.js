@@ -530,3 +530,22 @@ test('treats a permission error as an unconfirmed cleanup', async () => {
   assert.equal(record.verifyTimer, undefined)
   assert.equal(logger.warnings.length, 1)
 })
+
+test('Codex CLI forwards a custom model ID for new and resumed sessions', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'room-cli-model-'))
+  const capture = join(directory, 'capture.json')
+  const adapters = createAdapters({ ctx: fakeContext(), logger: silentLogger })
+  try {
+    for (const sessionId of [undefined, 'thread-existing']) {
+      const model = 'private/team.Model-v3:fast'
+      const member = codexMember(directory, capture, { model, sessionId })
+      await adapters.run({ member, context: context() })
+      const { args } = JSON.parse(readFileSync(capture, 'utf8'))
+      assert.deepEqual(args.slice(0, 3), ['exec', '-m', model])
+      assert.equal(args.includes('resume'), sessionId !== undefined)
+    }
+  } finally {
+    adapters.dispose()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

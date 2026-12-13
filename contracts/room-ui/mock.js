@@ -84,7 +84,7 @@ export function createMockRoomHost({ empty = false } = {}) {
     }
     requireRoom(roomId).deliveries.push(delivery)
     const receipt = () => emit({ version: 1, roomId, type: 'delivery', delivery })
-    const status = () => emit({ version: 1, roomId, type: 'member', memberId, status: member.status, lastError: member.lastError })
+    const status = () => emit({ version: 1, roomId, type: 'member', memberId, status: member.status, lastError: member.lastError, modelInfo: member.modelInfo })
     receipt()
     const stream = member.adapter.transport === 'acp' || member.adapter.kind === 'dsh'
     const reply = name + ' completed the review.'
@@ -94,6 +94,14 @@ export function createMockRoomHost({ empty = false } = {}) {
         delivery.state = 'running'
         delivery.startedAt = ++time
         member.status = 'running'
+        const reports = member.adapter.transport === 'app-server' || stream
+        member.modelInfo = reports ? {
+          model: member.adapter.model || 'demo-' + member.adapter.kind,
+          reasoningEffort: member.adapter.kind === 'codex' ? 'high' : 'medium',
+          source: 'reported',
+        } : member.adapter.model ? {
+          model: member.adapter.model, reasoningEffort: null, source: 'configured',
+        } : null
         member.lastError = null
         status()
         receipt()
@@ -118,7 +126,7 @@ export function createMockRoomHost({ empty = false } = {}) {
           append(roomId, { kind: 'system', name: 'system' }, delivery.error, [])
         } else {
           delivery.state = 'replied'
-          delivery.replyMessageId = append(roomId, { kind: 'member', id: memberId, handle, name, role }, reply, []).id
+          delivery.replyMessageId = append(roomId, { kind: 'member', id: memberId, handle, name, role, modelInfo: member.modelInfo ?? undefined }, reply, []).id
         }
         status()
         receipt()

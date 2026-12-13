@@ -75,6 +75,10 @@ dsh plugin --profile web add <path-to-this-repository>
 一次后端，保持进程和会话存活，并在重启后重新接上已保存的会话（ACP
 `session/load`、Codex `thread/resume`）。
 
+Codex 的「模型 ID」支持手动输入，包括模型列表中没有的私有网关别名。留空时由
+Codex 选择。首次点名启动后，成员名旁会显示后端报告的模型和推理强度。
+虚线标签只表示已配置的模型，未获确认。未报告的推理强度不显示，历史回复保留当轮标签。
+
 权限是显式开启的。ACP 成员（`transport: "acp"`）默认拒绝工具请求；选择
 **自动允许工具**（或 `permission: "allow"`）才会放行工具，**只读**只放行
 read/search/think。Codex app-server 成员默认拒绝审批请求，设置
