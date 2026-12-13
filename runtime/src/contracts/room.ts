@@ -49,20 +49,22 @@ export interface TaskDetails extends TaskSummary {
   snapshot?: ExecutionSnapshot
 }
 
+export interface MemberOptions {
+  kind: AgentKind
+  handle: string
+  name?: string
+  role?: string
+  brief?: string
+  model?: string
+  cwd?: string
+}
+
 export interface RoomOptions {
   id?: string
   name: string
   cwd: string
   mode?: ContextMode
-  members: Array<{
-    kind: AgentKind
-    handle: string
-    name?: string
-    role?: string
-    brief?: string
-    model?: string
-    cwd?: string
-  }>
+  members: MemberOptions[]
   /** Pending tasks per member, excluding the running turn. */
   queueLimit?: number
 }
@@ -115,6 +117,8 @@ export interface Message {
   id: string
   seq: number
   kind: 'chat' | 'system'
+  /** Earlier, unsegmented messages are display-only. */
+  legacy?: true
   from: {kind: 'human' | 'system'; name: string}
     | {kind: 'member'; id: string; handle: string; name: string; role: string; modelInfo?: ModelInfo}
   text: string

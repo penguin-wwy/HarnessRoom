@@ -1,0 +1,38 @@
+import type { AdapterBinding } from './agent.js'
+import type { Delivery, MemberOptions, Message, Room } from './room.js'
+
+export interface StoredMember {
+  id: string
+  createdAt: string
+  options: MemberOptions
+  lastSeq: number
+  peerIds?: string[]
+  paused: boolean
+  binding?: AdapterBinding & { roomId: string; owner: string }
+  /** An in-flight marker is a fence, never a replay request. */
+  pending?: Delivery
+}
+
+export interface RoomRecord {
+  room: Room
+  members: StoredMember[]
+  messages: Message[]
+  cursor: number
+  queueLimit: number
+  archivedAt?: string
+}
+
+/** Trusted, single-writer host port. Public room state never exposes these records. */
+export interface RoomStore {
+  load(): RoomRecord[]
+  save(record: RoomRecord): void
+  close(): void
+}
+
+export interface RoomRef {
+  id: string
+  name: string
+  protocol: 2
+  contextMode: Room['contextMode']
+  archivedAt?: string
+}

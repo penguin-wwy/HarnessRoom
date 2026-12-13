@@ -26,7 +26,9 @@ serve(kind.parse(process.argv[2]), process.argv[3]!, () => async (spec, resume, 
         emit({ name: 'activity.changed', activity: 'retrying' })
       }
       emit({ name: 'text.delta', text: input })
-      if (input === 'hold' || input === 'gap') await wait(10_000, undefined, { signal: abort })
+      if (input === 'hold' || input === 'gap' || (spec.model === 'hold-room' && input.endsWith('pause'))) {
+        await wait(10_000, undefined, { signal: abort })
+      }
       return { status: 'completed', text: input }
     },
     async dispose() {},

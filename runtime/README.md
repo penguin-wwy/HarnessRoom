@@ -243,3 +243,44 @@ Adapters may emit `model.reported` with the two display values. A scope of
 `turn` overrides only the current execution. The room captures the label
 on each member reply in `from.modelInfo` and uses the session selection for
 the next turn. Labels never enter incremental prompt history.
+
+## Shared room directory and storage
+
+A host can manage many rooms with one runtime. Creating or reopening a
+room registers its members without starting a model. Member removal
+cancels waiting deliveries, isolates late replies and retires the binding.
+Removing and re-adding a handle allocates a new ID. Directory subscribers
+can refresh their roster on a `roster` event.
+
+```ts
+const runtime = createRuntime({ dataDir, identityRef: 'work-profile' })
+const room = runtime.rooms.create({ name: 'Review', cwd, mode: 'group' })
+const member = room.addMember({ kind: 'kimi', handle: 'reviewer' })
+await room.say({ room: room.id, segments: [{ to: [member.id], text: 'Review the plan' }] })
+await room.waitForIdle()
+await runtime.rooms.close(room.id)
+const reopened = runtime.rooms.open(room.id)
+await runtime.dispose()
+```
+
+Omit `dataDir` for memory-only operation, or supply a single-writer
+`RoomStore` as `store`. The JSON implementation replaces `runtime-v2.json`
+atomically and saves IDs, ordered formal messages, role configuration,
+per-member read positions and private resume bindings. Use a private
+directory and a stable non-secret `identityRef` that changes when the
+account changes. The host must verify the actual identity before reuse.
+A binding mismatch prevents reopening. `archive(id)` revokes active
+bindings. `history(id, since)` reads the log without opening the room.
+
+`runtime.rooms.importLegacy(directory, id, { contextMode: 'group' })`
+explicitly copies one room from the previous `state.json`. The original
+file is never modified. Old messages have no reliable segment boundaries
+and remain display-only. Old session IDs are never adopted. Routes with
+additional configuration need a trusted `mapMember` mapping. Stop the
+old dispatcher for that room before directing new work to the copy.
+
+An in-flight marker is written before dispatch. On restart this becomes
+an interrupted receipt that must be reconciled or reset. No historical
+prompt is replayed. Waiting queues, full attempt journals and ACK state
+remain process-local. The synchronous store suits small local rooms and
+does not provide transactional recovery across a host crash.

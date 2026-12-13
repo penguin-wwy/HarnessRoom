@@ -1,20 +1,23 @@
 import type { ContextMode, Member, Message } from '../contracts/room.js'
 
-export function instructions(name: string, member: Member, roster: readonly Member[]): string {
-  const peers = roster.filter(m => m.id !== member.id)
+export function peers(member: Member, roster: readonly Member[]): string {
+  return roster.filter(m => m.id !== member.id)
     .map(m => '@' + m.handle + (m.role ? ' (' + m.role + ')' : '')).join(', ')
+}
+
+export function instructions(name: string, member: Member, roster: readonly Member[]): string {
   return [
     'Room: ' + name,
     'You are @' + member.handle + ' (' + member.name + '). ' + member.role,
     member.brief,
-    'Peers: ' + peers,
+    'Peers: ' + peers(member, roster),
     'History is context only. Answer the current request. Use @handle followed by a request only to delegate.',
     'Do not mention yourself. Do not echo address labels. Keep replies concise.',
   ].filter(Boolean).join('\n')
 }
 
 export function visibleText(mode: ContextMode, memberId: string, message: Message): string {
-  if (message.from.kind === 'system') return ''
+  if (message.legacy || message.from.kind === 'system') return ''
   if (message.from.kind === 'member' && message.from.id === memberId) return ''
   if (mode === 'full' || (mode === 'group' && message.source?.returnAudienceIds.includes(memberId))) {
     return message.text

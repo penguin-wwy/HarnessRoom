@@ -102,6 +102,8 @@ export interface AgentAdapter {
   readonly status: AdapterStatus
   /** Private resume reference. Never use an arbitrary user thread as input. */
   readonly sessionId?: string
+  readonly firstPromptPending?: boolean
+  subscribeBinding?(listener: () => void): () => void
   /** Current session selection. A per-turn reroute never changes this default. */
   readonly modelInfo?: ModelInfo
   subscribeModel?(listener: (model: ModelInfo | undefined) => void): () => void
@@ -124,7 +126,17 @@ export interface AgentAdapter {
   dispose(): Promise<void>
 }
 
-export type AdapterFactory = (spec: AgentSpec) => AgentAdapter
+/** Only a trusted host store can supply a prior member's private binding. */
+export interface AdapterBinding {
+  readonly memberId: string
+  readonly kind: AgentKind
+  readonly cwd: string
+  readonly sessionId?: string
+  readonly firstTurnPending: boolean
+  readonly interruptedExecutionId?: string
+}
+
+export type AdapterFactory = (spec: AgentSpec, binding?: AdapterBinding) => AgentAdapter
 
 export function serverKey(kind: AgentKind): ServerKey {
   return `${kind}:persistent`

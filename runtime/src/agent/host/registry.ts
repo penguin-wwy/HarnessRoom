@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import type { AdapterFactory, AgentAdapter, AgentSpec } from '../../contracts/agent.js'
+import type { AdapterBinding, AdapterFactory, AgentAdapter, AgentSpec } from '../../contracts/agent.js'
 
 /** The application supplies the factory. No globals, host context or implicit backend. */
 export class AdapterRegistry {
@@ -12,12 +12,15 @@ export class AdapterRegistry {
     this.factory = factory
   }
 
-  register(spec: AgentSpec): AgentAdapter {
+  register(spec: AgentSpec, binding?: AdapterBinding): AgentAdapter {
     if (this.shutdown) throw new Error('Registry is closed')
     const id = spec.memberId
     if (!id.trim() || !isAbsolute(spec.cwd)) throw new Error('Member ID and absolute working directory required')
     if (this.adapters.has(id) || this.retiring.has(id)) throw new Error('Member already registered')
-    const adapter = this.factory(Object.freeze({ ...spec }))
+    if (binding && (binding.memberId !== id || binding.kind !== spec.kind || binding.cwd !== spec.cwd)) {
+      throw new Error('Member binding mismatch')
+    }
+    const adapter = this.factory(Object.freeze({ ...spec }), binding && Object.freeze({ ...binding }))
     if (adapter.memberId !== id) throw new Error('Adapter member ID mismatch')
     this.adapters.set(id, adapter)
     return adapter

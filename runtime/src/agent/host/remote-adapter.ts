@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
-  AdapterStatus, AgentAdapter, AgentEvent, AgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
+  AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, AgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
 } from '../../contracts/agent.js'
 import { request as requestSchema, spec as specSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
@@ -26,6 +26,7 @@ export class RemoteAdapter implements AgentAdapter {
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
   private readonly modelListeners = new Set<(model: ModelInfo | undefined) => void>()
+  private readonly bindingListeners = new Set<() => void>()
   private selected?: ModelInfo
   private readonly unacked = new Set<string>()
   private readonly retired = new RetiredIds()
@@ -41,14 +42,38 @@ export class RemoteAdapter implements AgentAdapter {
   private recovering?: Promise<boolean>
   private latest?: ExecutionSnapshot
 
-  constructor(spec: AgentSpec, supervisor: Supervisor) {
+  constructor(spec: AgentSpec, supervisor: Supervisor, prior?: AdapterBinding) {
     this.spec = specSchema.parse(spec)
     this.memberId = spec.memberId
     this.supervisor = supervisor
+    if (prior) {
+      if (prior.memberId !== this.memberId || prior.kind !== spec.kind || prior.cwd !== spec.cwd) {
+        throw new Error('Member binding mismatch')
+      }
+      this.resumeId = prior.sessionId
+      this.firstTurnPending = prior.firstTurnPending
+      this.uncertain = prior.interruptedExecutionId
+      if (this.uncertain) {
+        this.retired.add(this.uncertain)
+        this.phase = 'interrupted'
+      }
+    }
   }
 
   get status(): AdapterStatus { return this.phase }
   get sessionId(): string | undefined { return this.resumeId }
+  get firstPromptPending(): boolean { return this.firstTurnPending }
+
+  subscribeBinding(listener: () => void): () => void {
+    this.bindingListeners.add(listener)
+    return () => this.bindingListeners.delete(listener)
+  }
+
+  private bindingChanged(): void {
+    for (const listener of this.bindingListeners) {
+      try { listener() } catch { /* Observers cannot disrupt shared worker IPC. */ }
+    }
+  }
   get lastSnapshot(): ExecutionSnapshot | undefined { return this.latest && structuredClone(this.latest) }
   get modelInfo(): ModelInfo | undefined { return this.selected && { ...this.selected } }
 
@@ -114,10 +139,14 @@ export class RemoteAdapter implements AgentAdapter {
     if (frame.memberId !== this.memberId || frame.sessionGeneration !== this.generation) return
     if (frame.type === 'session.bound') {
       this.resumeId ??= frame.sessionId
+      this.bindingChanged()
       return
     }
     if (frame.type === 'session.prompted') {
-      if (frame.sessionId === this.resumeId) this.firstTurnPending = false
+      if (frame.sessionId === this.resumeId) {
+        this.firstTurnPending = false
+        this.bindingChanged()
+      }
       return
     }
     if (frame.type === 'session.model') {
@@ -222,6 +251,7 @@ export class RemoteAdapter implements AgentAdapter {
         this.firstTurnPending = true
         this.uncertain = undefined
         this.latest = undefined
+        this.bindingChanged()
       }
       this.phase = 'disconnected'
       if (operation === 'disconnect') return
@@ -351,6 +381,7 @@ export class RemoteAdapter implements AgentAdapter {
     this.unsubscribe = undefined
     this.listeners.clear()
     this.modelListeners.clear()
+    this.bindingListeners.clear()
     this.selected = undefined
     this.unacked.clear()
     if (this.active) this.finish(this.active, { status: 'cancelled' })

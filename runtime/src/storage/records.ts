@@ -1,0 +1,92 @@
+import { isAbsolute } from 'node:path'
+import { createHash } from 'node:crypto'
+import { homedir } from 'node:os'
+import { z } from 'zod'
+import type { MemberOptions, Message } from '../contracts/room.js'
+import type { RoomRecord } from '../contracts/storage.js'
+
+const id = z.string().min(1).max(256)
+const kind = z.enum(['codex', 'kimi'])
+const cwd = z.string().min(1).max(4096).refine(isAbsolute)
+const handle = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).refine(h => h !== 'all')
+const stamp = z.string().min(1)
+const seq = z.int().nonnegative()
+const selection = z.object({ model: id, reasoningEffort: id.nullable(), source: z.enum(['configured', 'reported']) })
+
+export const memberOptions = z.strictObject({
+  kind, handle, name: z.string().trim().min(1).max(256).optional(), role: z.string().max(256).optional(),
+  brief: z.string().max(4000).optional(), model: z.string().trim().max(256).optional(), cwd: cwd.optional(),
+}) satisfies z.ZodType<MemberOptions>
+
+const from = z.union([
+  z.object({ kind: z.enum(['human', 'system']), name: z.string() }),
+  z.object({ kind: z.literal('member'), id, handle: id, name: z.string(), role: z.string(), modelInfo: selection.optional() }),
+])
+const message = z.object({
+  id, seq: seq.positive(), kind: z.enum(['chat', 'system']), legacy: z.literal(true).optional(), from, text: z.string(),
+  segments: z.array(z.object({
+    id, groupId: id, recipients: z.array(id), labels: z.array(z.string()), to: z.array(id), text: z.string(),
+  })),
+  source: z.object({
+    messageId: id, groupId: id, taskId: id, executionId: id, segmentIds: z.array(id), returnAudienceIds: z.array(id),
+  }).nullable(),
+  hop: seq, createdAt: stamp,
+}) satisfies z.ZodType<Message>
+
+const pending = z.object({
+  id, roomId: id, memberId: id, messageId: id, seq: seq.positive(), handle, name: z.string(), role: z.string(),
+  groupId: id, segmentIds: z.array(id), returnAudienceIds: z.array(id), executionId: id,
+  state: z.enum(['running', 'failed']), outcome: z.literal('interrupted').optional(), partial: z.literal(''),
+  error: z.literal('interrupted').nullable(), startedAt: seq.nullable(), completedAt: seq.nullable(), replyMessageId: z.null(),
+})
+const binding = z.strictObject({
+  roomId: id, owner: id,
+  memberId: id, kind, cwd, sessionId: id.optional(), firstTurnPending: z.boolean(), interruptedExecutionId: id.optional(),
+})
+const record = z.strictObject({
+  room: z.strictObject({ id, name: z.string().trim().min(1), cwd, nextSeq: seq.positive(),
+    contextMode: z.enum(['full', 'group', 'direct']), createdAt: stamp }),
+  members: z.array(z.strictObject({
+    id, createdAt: stamp, options: memberOptions, lastSeq: seq, peerIds: z.array(id).optional(), paused: z.boolean(),
+    binding: binding.optional(), pending: pending.optional(),
+  })),
+  messages: z.array(message), cursor: seq, queueLimit: seq.positive(), archivedAt: stamp.optional(),
+}) satisfies z.ZodType<RoomRecord>
+
+export function validateRecord(input: unknown): RoomRecord {
+  const checked = record.safeParse(input)
+  if (!checked.success) throw new Error('Invalid room record')
+  const data = checked.data
+  let previous = 0
+  const ids = new Map<string, number>()
+  for (const m of data.messages) {
+    if (m.seq <= previous || m.seq >= data.room.nextSeq || ids.has(m.id)) throw new Error('Invalid message order')
+    previous = m.seq
+    ids.set(m.id, m.seq)
+  }
+  const members = new Set<string>()
+  const handles = new Set<string>()
+  for (const member of data.members) {
+    const { binding, pending, options } = member
+    if (members.has(member.id) || handles.has(options.handle) || member.lastSeq >= data.room.nextSeq) {
+      throw new Error('Invalid member record')
+    }
+    members.add(member.id)
+    handles.add(options.handle)
+    if (binding && (binding.roomId !== data.room.id || binding.memberId !== member.id || binding.cwd !== (options.cwd ?? data.room.cwd)
+        || binding.kind !== options.kind || data.archivedAt)) throw new Error('Invalid member binding')
+    if (binding?.interruptedExecutionId !== pending?.executionId || (pending &&
+        (pending.memberId !== member.id || pending.roomId !== data.room.id || ids.get(pending.messageId) !== pending.seq))) {
+      throw new Error('Invalid execution fence')
+    }
+  }
+  return data
+}
+
+/** Detect a changed host/profile without writing environment values or credentials. */
+export function bindingOwner(options: MemberOptions, identityRef = ''): string {
+  const home = options.kind === 'codex' ? process.env.CODEX_HOME : process.env.KIMI_CODE_HOME
+  return createHash('sha256').update(JSON.stringify([
+    identityRef, process.getuid?.(), homedir(), home, options.kind,
+  ])).digest('hex')
+}
