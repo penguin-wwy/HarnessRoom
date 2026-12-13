@@ -1,23 +1,33 @@
 import { randomUUID } from 'node:crypto'
 import { fork, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { version, incoming, outgoing, type Command, type Notice, type Response } from '../../contracts/ipc.js'
+import { version, incoming, outgoing, processGrant, type Command, type Notice, type Response } from '../../contracts/ipc.js'
 import type { AgentKind } from '../../contracts/agent.js'
 import { AgentServer } from '../server/agent-server.js'
 import type { OpenSession } from '../server/session.js'
+import { ProcessManager } from './process-manager.js'
+import { OwnedGroups } from '../host/owned-groups.js'
 
 /** The endpoint runs inside a forked child. Only a local, compiled entry point chooses drivers. */
-export function serve(kind: AgentKind, generation: string, open: OpenSession): void {
+export function serve(kind: AgentKind, generation: string, build: (processes: ProcessManager) => OpenSession): void {
   if (!process.send) throw new Error('Node IPC required')
-  const server = new AgentServer(kind, generation, open, event => send(event))
+  const processes = new ProcessManager(generation, event => send(event))
+  const server = new AgentServer(kind, generation, build(processes), event => send(event))
   function send(message: unknown, shutdown = false): void {
     if (!process.connected) return
     process.send!(message, (error: Error | null) => {
       if ((error || shutdown) && process.connected) process.disconnect()
     })
   }
-  process.once('disconnect', () => { void server.dispose() })
+  process.once('disconnect', () => { void Promise.allSettled([server.dispose(), processes.dispose()]) })
   process.on('message', raw => {
+    if (raw && typeof raw === 'object' && 'type' in raw && raw.type === 'process.grant') {
+      const grant = processGrant.safeParse(raw)
+      if (grant.success && grant.data.serverGeneration === generation) {
+        processes.grant(grant.data.leaseId, grant.data.allowed)
+      }
+      return
+    }
     const parsed = incoming.safeParse(raw)
     if (!parsed.success || parsed.data.serverGeneration !== generation) return
     const { requestId, command } = parsed.data
@@ -40,6 +50,7 @@ export class ServerConnection {
   private readonly controlMs: number
   private closed = false
   private stopping?: Promise<void>
+  private readonly groups = new OwnedGroups()
 
   constructor(entry: URL, kind: AgentKind, controlMs: number) {
     this.controlMs = controlMs
@@ -56,7 +67,16 @@ export class ServerConnection {
       }
       const frame = parsed.data
       if (frame.serverGeneration !== this.generation) return
-      if (frame.type === 'response') {
+      if (frame.type === 'process.claim' || frame.type === 'process.release') {
+        if (kind !== 'kimi' || !this.child.pid) return this.disconnect()
+        if (frame.type === 'process.release') return this.groups.release(frame.leaseId)
+        const { leaseId, pid } = frame
+        void this.groups.claim(this.child.pid, leaseId, pid).then(allowed => {
+          if (!this.connected) return
+          const grant = { version, serverGeneration: this.generation, type: 'process.grant', leaseId, allowed }
+          this.child.send(grant, error => { if (error) this.disconnect() })
+        }).catch(() => this.disconnect())
+      } else if (frame.type === 'response') {
         this.waiting.get(frame.requestId)?.settle(frame.response)
       } else {
         for (const listener of this.listeners) listener(frame)
@@ -70,6 +90,8 @@ export class ServerConnection {
   get connected(): boolean {
     return !this.closed && this.child.connected
   }
+
+  get ownedGroups(): number { return this.groups.size }
 
   subscribe(listener: Listener): () => void {
     if (!this.connected) throw new Error('Disconnected')
@@ -112,7 +134,7 @@ export class ServerConnection {
   }
 
   shutdown(): Promise<void> {
-    this.stopping ??= this.stop()
+    this.stopping ??= this.stop().finally(() => this.groups.reap())
     return this.stopping
   }
 

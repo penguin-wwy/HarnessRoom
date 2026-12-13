@@ -3,7 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { kind } from '../../src/contracts/ipc.js'
 import { serve } from '../../src/agent/transport/node-ipc.js'
 
-serve(kind.parse(process.argv[2]), process.argv[3]!, async (spec, resume, signal) => {
+serve(kind.parse(process.argv[2]), process.argv[3]!, () => async (spec, resume, signal) => {
   if (spec.model === 'slow-open') await wait(10_000, undefined, { signal })
   return {
     id: resume ?? randomUUID(),

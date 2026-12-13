@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { AgentUpdate, ExecutionResult } from '../../contracts/agent.js'
 import { SessionError, type OpenSession } from '../server/session.js'
 import { fields, RpcPeer, type Fields } from '../transport/json-rpc.js'
-import { unixWebSocket } from '../transport/unix-websocket.js'
+import { ExternalProvider } from '../server/backend.js'
 
 function defaultSocket(): string {
   return join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'app-server-control', 'app-server-control.sock')
@@ -22,8 +22,10 @@ function decline(method: string): unknown {
 
 /** There is no public thread selector. Only a binding returned to this adapter is resumed. */
 export function codexProvider(path = defaultSocket()): OpenSession {
+  const provider = new ExternalProvider(path)
   return async (spec, resumeId, signal) => {
-    const rpc = new RpcPeer(await unixWebSocket(path, signal), false)
+    const lease = await provider.acquire(spec, signal)
+    const rpc = lease.connect(false)
     const setup = { signal, timeoutMs: 30_000 }
     rpc.onRequest = decline
     try {
@@ -46,15 +48,16 @@ export function codexProvider(path = defaultSocket()): OpenSession {
       if (opened.sandbox && fields(opened.sandbox).type !== 'readOnly') throw new SessionError('unsupported')
       return {
         id,
-        get closed() { return rpc.closed },
-        execute: (request, abort, emit) => turn(rpc, id, request.input, abort, emit),
-        async dispose() {
-          // Disconnecting the dedicated client detaches only this subscription.
-          await rpc.close()
+        get closed() { return lease.closed },
+        async execute(request, abort, emit) {
+          const outcome = await turn(rpc, id, request.input, abort, emit)
+          if (outcome.status === 'interrupted') await lease.invalidate()
+          return outcome
         },
+        dispose: () => lease.release(),
       }
     } catch (error) {
-      await rpc.close()
+      await lease.invalidate()
       if (resumeId && error instanceof SessionError && error.code === 'rejected') throw new SessionError('resume_failed')
       throw error
     }
@@ -151,9 +154,7 @@ async function turn(
       if (error instanceof SessionError && error.code === 'rejected') finish({ status: 'failed', code: 'rejected' })
       else interrupted()
     })
-    const outcome = await completed
-    if (outcome.status === 'interrupted') await rpc.close()
-    return outcome
+    return await completed
   } finally {
     clearTimeout(cancelTimer)
     signal.removeEventListener('abort', cancel)

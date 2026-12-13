@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -126,3 +126,31 @@ test('server crash between turns starts a new process with the same ACP session'
   assert.equal(adapter.sessionId, old)
   assert.equal(trace().find(e => e.method === 'session/load').params.sessionId, old)
 })
+
+for (const fault of ['worker', 'leader', 'member'] as const) {
+  test(`owned process group exits after losing the ${fault}, including resistant descendants`,
+    { ...bounds, skip: process.platform === 'win32' }, async t => {
+      const { run, rt, adapter, cwd, trace } = setup(t)
+      const work = run('tree')
+      const marker = join(cwd, 'child.pid')
+      for (let i = 0; !existsSync(marker) && i < 400; i++) await delay(10)
+      assert.ok(existsSync(marker))
+      const leader: number = trace()[0].pid
+      const descendant = Number(readFileSync(marker, 'utf8'))
+      assert.ok(leader > 1 && descendant > 1)
+      assert.equal(rt.servers()[0]?.ownedGroups, 1)
+      const original = adapter.sessionId
+      if (fault === 'member') await rt.adapters.remove('a')
+      else process.kill(fault === 'worker' ? rt.servers()[0]!.pid! : leader, 'SIGKILL')
+      assert.equal((await work).status, fault === 'member' ? 'cancelled' : 'interrupted')
+      if (fault !== 'member') {
+        assert.equal(await adapter.recover(), true)
+        assert.equal(adapter.sessionId, original)
+        assert.equal(trace().filter(r => r.method === 'session/prompt').length, 1)
+      }
+      for (const pid of [leader, descendant, -leader]) {
+        assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+      }
+      assert.equal(rt.servers()[0]?.ownedGroups, fault === 'member' ? 0 : 1)
+    })
+}

@@ -156,6 +156,26 @@ test('cancel before the start response waits for the owned turn ID', bounds, asy
   assert.equal((await run(a, 'normal')).status, 'completed')
 })
 
+test('losing a Codex worker never interrupts or disconnects an independent client', bounds, async t => {
+  const { member, rt, cwd, trace, http } = await setup(t)
+  const client = await codexProvider(join(cwd, 'mock.sock'))(
+    { kind: 'codex', memberId: 'external', cwd }, undefined, new AbortController().signal)
+  t.after(() => client.dispose())
+  const a = member('a')
+  const pending = run(a, 'hold')
+  await until(() => trace.some(e => e.method === 'turn/start'))
+  const worker = rt.servers()[0]!
+  assert.equal(worker.ownedGroups, 0)
+  process.kill(worker.pid!, 'SIGKILL')
+  assert.deepEqual(await pending, { status: 'interrupted' })
+  await rt.dispose()
+  assert.ok(http.listening && !client.closed)
+  assert.equal(trace.some(e => e.method === 'turn/interrupt'), false)
+  const response = await client.execute({ input: 'normal', taskId: 'other', executionId: 'outside' },
+    new AbortController().signal, () => {})
+  assert.deepEqual(response, { status: 'completed', text: 'done' })
+})
+
 test('disconnect while executing quarantines the member without replay', bounds, async t => {
   const { member, trace, setResumeStatus, prompts } = await setup(t)
   const a = member('a')

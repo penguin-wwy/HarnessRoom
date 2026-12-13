@@ -58,8 +58,12 @@ const response = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('snapshot'), snapshot: snapshot.nullable() }),
 ])
 const header = { version: z.literal(version), serverGeneration: id }
+const lease = { ...header, leaseId: z.uuid() }
+export const processGrant = z.strictObject({ ...lease, type: z.literal('process.grant'), allowed: z.boolean() })
 export const incoming = z.strictObject({ ...header, type: z.literal('request'), requestId: id, command })
 export const outgoing = z.discriminatedUnion('type', [
+  z.strictObject({ ...lease, type: z.literal('process.claim'), pid: z.int().min(2).max(2_147_483_647) }),
+  z.strictObject({ ...lease, type: z.literal('process.release') }),
   z.strictObject({ ...header, type: z.literal('response'), requestId: id, response }),
   z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id }),
   z.strictObject({ ...header, type: z.literal('event'), ...run, taskId: id, sequence: z.int().positive(), update }),
@@ -69,4 +73,5 @@ export type Command = z.infer<typeof command>
 export type Response = z.infer<typeof response>
 export type Incoming = z.infer<typeof incoming>
 export type Outgoing = z.infer<typeof outgoing>
-export type Notice = Exclude<Outgoing, {type:'response'}>
+export type ProcessNotice = Extract<Outgoing, { type: 'process.claim' | 'process.release' }>
+export type Notice = Exclude<Outgoing, ProcessNotice | { type: 'response' }>

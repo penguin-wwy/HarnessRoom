@@ -1,8 +1,11 @@
 import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 let sessionId: string = randomUUID()
+let stubborn = false
 const lines = createInterface({ input: process.stdin })
 const send = (frame: object) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
 function chunk(text: string, session = sessionId) {
@@ -32,6 +35,14 @@ lines.on('line', raw => {
       return
     case 'session/prompt': {
       const command = params.prompt[0].text.split('\n').at(-1)
+      if (command === 'tree') {
+        stubborn = true
+        process.on('SIGTERM', () => {})
+        const script = fileURLToPath(new URL('./stubborn-descendant.js', import.meta.url))
+        spawn(process.execPath, [script], { stdio: 'ignore' })
+        chunk('started')
+        break
+      }
       if (command === 'delegate') {
         chunk('Private notes. @codex ')
         chunk('verify the handoff')
@@ -77,6 +88,7 @@ lines.on('line', raw => {
   }
 })
 lines.on('close', () => {
+  if (stubborn) return
   if (!existsSync('ignore-eof')) process.exit(0)
   setTimeout(() => process.exit(0), 1800)
 })

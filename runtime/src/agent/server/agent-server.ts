@@ -15,6 +15,7 @@ type Slot = {
   lifetime: AbortController
   active?: Run
   uncertain?: string
+  removing?: Promise<void>
 }
 type Run = {
   command: Execute
@@ -70,7 +71,7 @@ export class AgentServer {
     signal.throwIfAborted()
     if (slot.session && !slot.session.closed) return slot.session
     if (slot.opening) return slot.opening
-    slot.opening = this.open(slot.spec, slot.resumeId, signal).then(async session => {
+    slot.opening = this.reopen(slot, signal).then(async session => {
       if (signal.aborted || slot.lifetime.signal.aborted || this.closing) {
         await session.dispose()
         throw new SessionError('disposed')
@@ -86,6 +87,14 @@ export class AgentServer {
       return session
     }).finally(() => { slot.opening = undefined })
     return slot.opening
+  }
+
+  private async reopen(slot: Slot, signal: AbortSignal): Promise<AgentSession> {
+    // A lost stream can begin closing before the next task gets here.
+    // Never start a second writer while the previous lease is retiring.
+    if (slot.session) await slot.session.dispose()
+    signal.throwIfAborted()
+    return this.open(slot.spec, slot.resumeId, signal)
   }
 
   private identity(run: Run) {
@@ -121,8 +130,12 @@ export class AgentServer {
     if (outcome.status === 'interrupted') {
       slot.uncertain = run.snapshot.executionId
       // Never reuse a wire that cannot prove the turn stopped.
-      await slot.session?.dispose().catch(() => {})
-      slot.session = undefined
+      try {
+        await slot.session?.dispose()
+        slot.session = undefined
+      } catch {
+        // Keep the failed lease. Reopening must also await its cleanup.
+      }
     }
     if (slot.active === run) slot.active = undefined
     run.result = outcome
@@ -176,7 +189,11 @@ export class AgentServer {
     if (this.retired.size > 2048) this.retired.delete(this.retired.values().next().value!)
   }
 
-  private async remove(memberId: string, slot: Slot): Promise<void> {
+  private remove(memberId: string, slot: Slot): Promise<void> {
+    return slot.removing ??= this.release(memberId, slot)
+  }
+
+  private async release(memberId: string, slot: Slot): Promise<void> {
     slot.lifetime.abort()
     slot.active?.controller.abort()
     await Promise.allSettled([slot.opening, slot.active?.done])

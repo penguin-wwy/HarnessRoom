@@ -169,3 +169,22 @@ member remains isolated until `await adapter.recover()` verifies the original
 conversation. A running or unrecognized Codex thread, a missing binding or
 a failed load leaves the fence in place. Recovery never replays the prompt
 or publishes a late answer. The interrupted outcome remains in history.
+
+## Resource ownership
+
+Each protocol session holds a `BackendLease`. Releasing or invalidating a
+lease closes its transport once. A dedicated Kimi lease owns a child process
+and its process group. An external Codex lease owns only its client socket.
+The worker cannot claim a Codex daemon process. Other clients can continue
+using the same daemon after this runtime exits.
+
+On macOS and Linux the worker starts a detached group behind a startup
+gate. The host uses `/bin/ps` to verify the worker's direct child and group
+leader before `/bin/sh` executes the configured program with literal
+arguments. A failed check prevents startup. On worker loss the host cleans
+up registered groups, waits for exit, then allows a replacement worker.
+Normal release also checks descendants after the group leader exits.
+The fallback covers processes that remain in the original group. It cannot
+reclaim tools that deliberately start a separate session or survive both
+host and worker being forcibly killed together. Windows uses best-effort
+`taskkill /T` on normal release and lacks POSIX crash cleanup.

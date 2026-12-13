@@ -17,6 +17,7 @@ interface Slot {
   ready?: Promise<ServerConnection>
   heartbeat?: NodeJS.Timeout
   startedAt?: number
+  cleanup?: Promise<boolean>
 }
 
 const defaults = {
@@ -57,6 +58,10 @@ export class Supervisor {
     const { signal } = this.lifetime
     const remaining = (slot.health.retryAt ?? 0) - Date.now()
     if (remaining > 0) await wait(Math.min(remaining, this.policy.maxRestartMs), undefined, { signal })
+    if (slot.cleanup && !await slot.cleanup) {
+      slot.ready = undefined
+      throw new Error('Previous worker cleanup unconfirmed')
+    }
     signal.throwIfAborted()
     const { key, failures } = slot.health
     slot.health = { key, state: 'starting', misses: 0, failures }
@@ -78,7 +83,6 @@ export class Supervisor {
       connection.subscribe(event => {
         if (event || slot.connection !== connection) return
         this.lost(slot)
-        void connection.shutdown()
       })
       const response = await connection.call({ method: 'server.initialize', kind })
       if (response.status !== 'ready' || response.kind !== kind || response.pid !== connection.child.pid ||
@@ -97,6 +101,7 @@ export class Supervisor {
 
   private lost(slot: Slot): void {
     clearTimeout(slot.heartbeat)
+    if (slot.connection) slot.cleanup = slot.connection.shutdown().then(() => true, () => false)
     slot.ready = undefined
     slot.connection = undefined
     const health = slot.health
@@ -137,6 +142,7 @@ export class Supervisor {
   list() {
     return [...this.slots].flatMap(([key, { connection }]) => connection ? [{
       key, pid: connection.child.pid, generation: connection.generation, connected: connection.connected,
+      ownedGroups: connection.ownedGroups,
     }] : [])
   }
 
@@ -144,6 +150,8 @@ export class Supervisor {
     this.lifetime.abort()
     for (const slot of this.slots.values()) clearTimeout(slot.heartbeat)
     await Promise.all([...this.workers].map(worker => worker.shutdown()))
+    const clean = await Promise.all([...this.slots.values()].map(slot => slot.cleanup))
     this.slots.clear()
+    if (clean.includes(false)) throw new Error('Worker cleanup unconfirmed')
   }
 }

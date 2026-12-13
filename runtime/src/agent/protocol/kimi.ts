@@ -1,10 +1,7 @@
-import type { AgentSpec, ExecutionResult } from '../../contracts/agent.js'
+import type { ExecutionResult } from '../../contracts/agent.js'
 import { SessionError, type OpenSession } from '../server/session.js'
-import { fields, RpcPeer, type Wire } from '../transport/json-rpc.js'
-import { stdio } from '../transport/stdio.js'
-
-type ConnectionFactory = (spec: AgentSpec) => Wire
-const startKimi: ConnectionFactory = spec => stdio('kimi', ['acp'], spec.cwd)
+import { fields } from '../transport/json-rpc.js'
+import type { BackendProvider } from '../server/backend.js'
 
 function classify(stopReason: unknown, text: string): ExecutionResult {
   switch (stopReason) {
@@ -24,9 +21,11 @@ function contentText(content: unknown): string {
 }
 
 /** A retired connection can never collect updates for another execution. */
-export function kimiProvider(connect: ConnectionFactory = startKimi): OpenSession {
+export function kimiProvider(provider: BackendProvider): OpenSession {
+  if (provider.ownership !== 'dedicated') throw new SessionError('unsupported')
   return async (spec, resumeId, signal) => {
-    const rpc = new RpcPeer(connect(spec))
+    const lease = await provider.acquire(spec, signal)
+    const rpc = lease.connect(true)
     const setup = { signal, timeoutMs: 30_000 }
     // No capability to act on behalf of the user in this minimal runtime.
     rpc.onRequest = method => method === 'session/request_permission'
@@ -59,8 +58,8 @@ export function kimiProvider(connect: ConnectionFactory = startKimi): OpenSessio
       let needsInstructions = !resumeId && !!spec.instructions
       return {
         id,
-        get closed() { return rpc.closed },
-        dispose: () => rpc.close(),
+        get closed() { return lease.closed },
+        dispose: () => lease.release(),
         async execute(request, abort, emit) {
           let draft = ''
           let overflow = false
@@ -89,7 +88,7 @@ export function kimiProvider(connect: ConnectionFactory = startKimi): OpenSessio
             const outcome = classify(response.stopReason, draft.trim())
             if (abort.aborted || outcome.status === 'cancelled' || outcome.status === 'failed') {
               // ACP session/update identifies only the session, not the turn.
-              await rpc.close()
+              await lease.invalidate()
               return abort.aborted ? { status: 'cancelled' } : outcome
             }
             if (overflow && outcome.status === 'completed') {
@@ -97,7 +96,11 @@ export function kimiProvider(connect: ConnectionFactory = startKimi): OpenSessio
             }
             return outcome
           } catch (error) {
-            await rpc.close()
+            try {
+              await lease.invalidate()
+            } catch {
+              return { status: 'interrupted' }
+            }
             if (abort.aborted) return { status: 'cancelled' }
             if (error instanceof SessionError && error.code === 'unavailable') return { status: 'interrupted' }
             throw error
@@ -108,7 +111,7 @@ export function kimiProvider(connect: ConnectionFactory = startKimi): OpenSessio
         },
       }
     } catch (error) {
-      await rpc.close()
+      await lease.invalidate()
       throw error
     }
   }

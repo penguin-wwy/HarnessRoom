@@ -29,7 +29,7 @@ export class RpcPeer {
   constructor(wire: Wire, includeVersion = true) {
     this.wire = wire
     this.includeVersion = includeVersion
-    wire.subscribe(raw => this.receive(raw), () => { void this.close() })
+    wire.subscribe(raw => this.receive(raw), () => { void this.close().catch(() => {}) })
   }
 
   private send(frame: Fields): void {
@@ -37,7 +37,7 @@ export class RpcPeer {
     try {
       this.wire.send(JSON.stringify(this.includeVersion ? { jsonrpc: '2.0', ...frame } : frame))
     } catch {
-      void this.close()
+      void this.close().catch(() => {})
     }
   }
 
