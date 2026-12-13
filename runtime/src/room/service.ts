@@ -7,6 +7,8 @@ import type {
   SegmentInput, Snapshot, Source, TaskAttempt, TaskDetails, TaskSummary,
 } from '../contracts/room.js'
 import type { RoomRecord, StoredMember } from '../contracts/storage.js'
+import type { ActiveExecution, ExecutionRef, ReadableMessage } from '../contracts/application.js'
+import { readable, RoomWaiters, validateRange } from './reads.js'
 import { bindingOwner, memberOptions } from '../storage/records.js'
 import { Acknowledgements } from './acknowledgements.js'
 import { buildInput, instructions, peers } from './context.js'
@@ -30,7 +32,7 @@ interface Job {
   peerIds?: string[]
   delivery: Delivery
   trigger: Message
-  budget: { remaining: number }
+  budget: { remaining: number; rootMessageId?: string }
   cancelling: boolean
   input?: string
   busyDelay?: number
@@ -71,6 +73,7 @@ export class RoomService {
   private readonly roster: Member[]
   private readonly messages: Message[]
   private readonly jobs = new Map<string, Job>()
+  private readonly waiters = new RoomWaiters()
   private readonly lanes = new Map<string, Lane>()
   private readonly listeners = new Map<(event: RoomEvent) => void, (connected: boolean) => void>()
   private readonly idle = new Set<() => void>()
@@ -212,6 +215,7 @@ export class RoomService {
         cursor: this.cursor, queueLimit: this.limit })
     } catch {
       this.storageFailed = true
+      this.waiters.close()
       this.notifyIdle()
       invalid('storage-failed')
     }
@@ -246,6 +250,7 @@ export class RoomService {
     const lane = this.lanes.get(memberId)
     if (!lane) return false
     lane.retired = true
+    this.waiters.close(memberId)
     this.lanes.delete(memberId)
     this.roster.splice(this.roster.indexOf(lane.member), 1)
     clearTimeout(lane.wake)
@@ -296,7 +301,84 @@ export class RoomService {
 
   async getHistory(room: string, since = 0) {
     this.check(room)
+    validateRange(since, 1)
     return { version: 2, ok: true, messages: structuredClone(this.messages.filter(m => m.seq > since)) } as const
+  }
+
+  private memberLane(memberId: string): Lane {
+    this.check(this.id)
+    const lane = this.lanes.get(memberId)
+    if (!lane) invalid('unknown-member')
+    return lane
+  }
+
+  parse(text: string): SegmentInput[] {
+    this.check(this.id)
+    if (typeof text !== 'string') invalid('invalid-message')
+    return parseMentions(text, this.roster)
+  }
+
+  /** Host-only lookup. A session ID alone is never a public room credential. */
+  sessionMember(sessionId: string): string | undefined {
+    if (this.stopped || !sessionId) return
+    const matches = [...this.lanes.values()].filter(lane => lane.member.adapter.kind === 'dsh' &&
+      lane.adapter.sessionId === sessionId && !lane.adapter.unavailable)
+    if (matches.length > 1) invalid('ambiguous-session')
+    return matches[0]?.member.id
+  }
+
+  active(memberId: string): ActiveExecution | undefined {
+    const job = this.lanes.get(memberId)?.running
+    if (this.stopped || this.storageFailed || !job || job.cancelling ||
+        job.delivery.state !== 'running' || !job.delivery.executionId) return
+    return {
+      taskId: job.delivery.id, executionId: job.delivery.executionId,
+      remaining: job.trigger.hop >= 6 ? 0 : job.budget.remaining, hop: job.trigger.hop,
+      rootMessageId: job.budget.rootMessageId ?? job.trigger.id,
+    }
+  }
+
+  async rosterFor(memberId: string) {
+    this.memberLane(memberId)
+    const members = this.roster.map(({ id, roomId, name, handle, role, status, createdAt, adapter }) => ({
+      id, roomId, name, handle, role, status, createdAt, brief: '', lastError: null,
+      adapter: { kind: adapter.kind, transport: adapter.transport },
+    }))
+    return { members }
+  }
+
+  /** Tool reads filter before the limit, and omit source and display metadata. */
+  read(memberId: string | undefined, since = 0, limit = 50): ReadableMessage[] {
+    this.check(this.id)
+    validateRange(since, limit)
+    const running = memberId === undefined ? undefined : this.memberLane(memberId).running
+    const messages: ReadableMessage[] = []
+    for (let i = this.messages.length - 1; i >= 0 && messages.length < limit; i--) {
+      const message = this.messages[i]!
+      if (message.seq <= since) break
+      const view = readable(message, this.room.contextMode, memberId, running?.delivery)
+      if (view) messages.push(view)
+    }
+    return messages.reverse()
+  }
+
+  async historyFor(memberId: string, since = 0, limit = 50) {
+    this.memberLane(memberId)
+    return { messages: this.read(memberId, since, limit) }
+  }
+
+  async waitFor(memberId: string | undefined, since = 0, timeoutMs = 60_000, signal?: AbortSignal, limit = 50,
+    executionId?: string) {
+    if (executionId && (!memberId || this.active(memberId)?.executionId !== executionId)) invalid('stale-execution')
+    const initial = this.read(memberId, since, limit)
+    if (signal?.aborted) return { messages: [] }
+    if (initial.length) return { messages: initial }
+    const messages = await this.waiters.wait(memberId, timeoutMs, signal, message => {
+      if (message.seq <= since) return
+      const active = memberId === undefined ? undefined : this.lanes.get(memberId)?.running
+      return readable(message, this.room.contextMode, memberId, active?.delivery)
+    }, executionId)
+    return { messages }
   }
 
   private session(lane: Lane): MemberSession {
@@ -407,19 +489,41 @@ export class RoomService {
   }
 
   send(text: string) {
+    // Keep syntax errors synchronous. Room/storage failures belong to the
+    // asynchronous submission, just like a structured say() request.
     return this.say({ room: this.id, segments: parseMentions(text, this.roster) })
   }
 
-  async say({ room, segments }: { room: string; segments: SegmentInput[] }) {
-    this.check(room)
-    const message = this.append(segments, null, { remaining: 24 })
+  async say(input: { room: string; segments: SegmentInput[] }) {
+    this.check(input?.room)
+    if (Object.keys(input).some(key => key !== 'room' && key !== 'segments')) invalid('invalid-message')
+    const message = this.append(input.segments, null, { remaining: 24 })
     return { version: 2, ok: true, message: structuredClone(message) } as const
   }
 
-  private append(inputs: SegmentInput[], reply: { member: Member; source: Source; text: string; hop: number } | null,
+  async sayAs(memberId: string, segments: SegmentInput[], binding: ExecutionRef) {
+    const lane = this.memberLane(memberId)
+    const active = this.active(memberId)
+    const job = lane.running
+    if (!active || !job || active.taskId !== binding?.taskId || active.executionId !== binding.executionId) {
+      invalid('stale-execution')
+    }
+    if (!active.remaining) invalid('budget-exhausted')
+    const d = job.delivery
+    const source: Source = { taskId: d.id, executionId: active.executionId, messageId: d.messageId,
+      groupId: d.groupId, segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
+    const message = this.append(segments, { member: lane.member, source, hop: job.trigger.hop + 1 }, job.budget)
+    return { message: { id: message.id, seq: message.seq } }
+  }
+
+  private append(inputs: SegmentInput[], reply: { member: Member; source: Source; text?: string; hop: number } | null,
     budget: Job['budget']): Message {
     const source = reply?.source ?? null
     const { segments, groups } = planSegments(inputs, this.roster, this.room.contextMode, source, reply?.member.id)
+    if (reply && reply.text === undefined) {
+      if (!groups.length) invalid('missing-recipient')
+      if (groups.reduce((n, g) => n + g.recipients.length, 0) > budget.remaining) invalid('budget-exhausted')
+    }
     const modelInfo = reply?.member.modelInfo
     const message: Message = {
       id: randomUUID(), seq: this.room.nextSeq++, createdAt: timestamp(), kind: 'chat', source,
@@ -429,7 +533,9 @@ export class RoomService {
       segments, hop: reply?.hop ?? 0,
     }
     this.messages.push(message)
+    budget.rootMessageId ??= message.id
     this.checkpoint()
+    this.waiters.send(message)
     this.emit({ type: 'message', message })
     if (message.hop > 6) return message
     for (const group of groups) {
@@ -578,6 +684,7 @@ export class RoomService {
     const { member } = lane
     const d = job.delivery
     if (d.executionId !== executionId || d.state !== 'running') return
+    this.waiters.close(member.id, executionId)
     if ('text' in result && result.modelInfo) member.modelInfo = projectModel(result.modelInfo) ?? member.modelInfo
     // Never route a locally clipped response or a backend's unfinished output.
     if (result.status === 'completed' && result.text.trim().length > 16_000) {
@@ -639,6 +746,7 @@ export class RoomService {
     }
     if (d.state !== 'running') return false
     job.cancelling = true
+    if (d.executionId) this.waiters.close(d.memberId, d.executionId)
     await lane.adapter.cancel(taskId).catch(() => false)
     return true
   }
@@ -690,6 +798,7 @@ export class RoomService {
   }
 
   private async closeAll(): Promise<void> {
+    this.waiters.close()
     for (const disconnect of this.listeners.values()) {
       try { disconnect(false) } catch { /* Keep releasing the other clients. */ }
     }

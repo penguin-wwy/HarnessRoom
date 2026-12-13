@@ -1,0 +1,162 @@
+import type { ExecutionRef, HistoryQuery, RoomCaller, SayCommand, WaitQuery } from '../contracts/application.js'
+import type { ContextMode, MemberControl, MemberOptions, RoomEvent, SegmentInput } from '../contracts/room.js'
+import type { RoomManager } from './manager.js'
+import type { RoomService } from './service.js'
+import { invalid } from './segments.js'
+
+type Permission = 'manage' | 'read' | 'say' | 'control'
+
+function human(caller: RoomCaller, action: Permission, room?: string): void {
+  if (caller?.kind !== 'human' || (caller.permissions && !caller.permissions.includes(action)) ||
+      (caller.roomIds && (!room || !caller.roomIds.includes(room)))) invalid('forbidden')
+}
+
+function binding(caller: Extract<RoomCaller, { kind: 'member' }>, room: RoomService): ExecutionRef {
+  const current = room.active(caller.memberId)
+  if (!current || current.taskId !== caller.taskId || current.executionId !== caller.executionId) {
+    invalid('stale-execution')
+  }
+  return { taskId: current.taskId, executionId: current.executionId }
+}
+
+function inputFor(room: RoomService, input: SayCommand): SegmentInput[] {
+  if (Object.keys(input).some(k => !['room', 'segments', 'text'].includes(k)) ||
+      ('text' in input) === ('segments' in input)) invalid('invalid-message')
+  if (typeof input.text === 'string') return room.parse(input.text)
+  if (!Array.isArray(input.segments)) invalid('invalid-message')
+  return input.segments
+}
+
+export interface CreateRoomCommand {
+  name: string
+  cwd: string
+  contextMode?: ContextMode
+  protocol?: 2
+}
+
+/**
+ * The trusted host authenticates a caller before invoking this application.
+ * Neither request payloads nor assistant text can create a caller identity.
+ */
+export class RoomApplication {
+  private readonly rooms: RoomManager
+
+  constructor(rooms: RoomManager) { this.rooms = rooms }
+
+  /** Bind a tool call to the execution observed when it started. */
+  callerFor(sessionId?: string): RoomCaller {
+    if (!sessionId) return { kind: 'unknown' }
+    const member = this.rooms.sessionMember(sessionId)
+    if (!member) return { kind: 'external-agent' }
+    const active = this.rooms.activeExecution(member.memberId)
+    return { kind: 'member', ...member,
+      ...(active && { taskId: active.taskId, executionId: active.executionId }) }
+  }
+
+  private viewer(caller: RoomCaller, id: string, action: 'history' | 'wait' | 'roster') {
+    let memberId: string | undefined
+    if (caller?.kind === 'member') {
+      if (caller.roomId !== id || !caller.memberId) invalid('forbidden')
+      memberId = caller.memberId
+    } else if (caller?.kind === 'external-agent') {
+      const grant = caller.grant
+      if (!grant || grant.roomId !== id || !grant.viewerId || !grant.actions.includes(action)) invalid('forbidden')
+      memberId = grant.viewerId
+    } else human(caller, 'read', id)
+    const room = this.rooms.open(id)
+    if (caller.kind === 'member' && (caller.taskId !== undefined || caller.executionId !== undefined)) {
+      binding(caller, room)
+    }
+    return { room, memberId }
+  }
+
+  async createRoom(caller: RoomCaller, input: CreateRoomCommand) {
+    human(caller, 'manage')
+    if (input.protocol !== undefined && input.protocol !== 2) invalid('unsupported-protocol')
+    const room = this.rooms.create({ name: input.name, cwd: input.cwd, mode: input.contextMode })
+    return { room: (await room.getState(room.id)).room }
+  }
+
+  async addMember(caller: RoomCaller, input: MemberOptions & { room: string }) {
+    human(caller, 'manage', input.room)
+    const { room, ...config } = input
+    return { member: this.rooms.addMember(room, config) }
+  }
+
+  async removeMember(caller: RoomCaller, input: { room: string; member: string }) {
+    human(caller, 'manage', input.room)
+    const room = this.rooms.open(input.room)
+    const members = (await room.getState(room.id)).members
+    const ref = input.member.trim()
+    const exact = members.find(m => m.id === ref)
+    const matches = exact ? [exact] : members.filter(m => m.handle === ref.replace(/^@/, '').toLowerCase() ||
+      m.name.toLowerCase() === ref.toLowerCase())
+    if (!matches.length) invalid('unknown-member')
+    if (matches.length > 1) invalid('ambiguous-member')
+    return { removed: await room.removeMember(matches[0]!.id) }
+  }
+
+  async archive(caller: RoomCaller, id: string) {
+    human(caller, 'manage', id)
+    return { removed: await this.rooms.archive(id) }
+  }
+
+  async roster(caller: RoomCaller, id: string) {
+    const { room, memberId } = this.viewer(caller, id, 'roster')
+    if (memberId) return room.rosterFor(memberId)
+    return { members: (await room.getState(id)).members }
+  }
+
+  async history(caller: RoomCaller, query: HistoryQuery) {
+    const { room, memberId } = this.viewer(caller, query.room, 'history')
+    return { messages: room.read(memberId, query.sinceSeq, query.limit) }
+  }
+
+  async wait(caller: RoomCaller, query: WaitQuery, signal?: AbortSignal) {
+    const { room, memberId } = this.viewer(caller, query.room, 'wait')
+    return room.waitFor(memberId, query.sinceSeq, query.timeoutMs, signal, query.limit,
+      caller.kind === 'member' ? caller.executionId : undefined)
+  }
+
+  async say(caller: RoomCaller, input: SayCommand) {
+    if (caller?.kind === 'member') {
+      if (caller.roomId !== input.room) invalid('forbidden')
+      const room = this.rooms.open(input.room)
+      const current = binding(caller, room)
+      return room.sayAs(caller.memberId, inputFor(room, input), current)
+    }
+    human(caller, 'say', input.room)
+    const room = this.rooms.open(input.room)
+    const { message } = await room.say({ room: room.id, segments: inputFor(room, input) })
+    return { message: { id: message.id, seq: message.seq } }
+  }
+
+  /** Only the approved human panel can obtain the unfiltered room feed. */
+  getState(caller: RoomCaller, room: string) {
+    human(caller, 'read', room)
+    return this.rooms.open(room).getState(room)
+  }
+
+  subscribe(caller: RoomCaller, id: string, listener: (event: RoomEvent) => void, connection?: (up: boolean) => void) {
+    human(caller, 'read', id)
+    return this.rooms.open(id).subscribe(id, listener, connection)
+  }
+
+  async cancel(caller: RoomCaller, input: { room: string; taskId: string; executionId: string | null }) {
+    human(caller, 'control', input.room)
+    const room = this.rooms.open(input.room)
+    const task = room.getTasks().find(t => t.taskId === input.taskId)
+    if (!task || task.executionId !== input.executionId) invalid('stale-execution')
+    return room.cancel(input.taskId)
+  }
+
+  retry(caller: RoomCaller, input: { room: string; taskId: string }) {
+    human(caller, 'control', input.room)
+    this.rooms.open(input.room).retry(input.taskId)
+  }
+
+  control(caller: RoomCaller, id: string, memberId: string, operation: MemberControl) {
+    human(caller, 'control', id)
+    return this.rooms.open(id).control(memberId, operation)
+  }
+}

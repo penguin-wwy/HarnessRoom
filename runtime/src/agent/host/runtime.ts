@@ -3,6 +3,7 @@ import { RemoteAdapter } from './remote-adapter.js'
 import { Supervisor, type SupervisionOptions } from './supervisor.js'
 import { JsonRoomStore } from '../../storage/json.js'
 import { RoomManager } from '../../room/manager.js'
+import { RoomApplication } from '../../room/application.js'
 import type { RoomStore } from '../../contracts/storage.js'
 import type { NativeFactory } from '../../contracts/agent.js'
 import { unavailable } from './unavailable.js'
@@ -54,7 +55,8 @@ export function createRuntime(options: RuntimeOptions = {}) {
     }
   }
   return {
-    adapters, rooms,
+    adapters, rooms, application: new RoomApplication(rooms),
+    ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },
     useNative(factory: NativeFactory) {
       if (closing) throw new Error('Runtime closed')
       if (native && native !== factory) throw new Error('Native factory already registered')

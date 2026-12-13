@@ -4,6 +4,7 @@ import { readLegacyRoom, type LegacyImport } from '../storage/legacy.js'
 import { validateRecord } from '../storage/records.js'
 import { RoomService, type RoomAdapters } from './service.js'
 import { invalid } from './segments.js'
+import { RoomFeed } from './feed.js'
 
 export type DirectoryEvent = { roomId: string; type: 'created' | 'roster' | 'archived' | 'closed' }
 export type CreateRoomOptions = Omit<RoomOptions, 'members'> & { members?: MemberOptions[] }
@@ -60,6 +61,41 @@ export class RoomManager {
       .sort((a, b) => b.room.createdAt.localeCompare(a.room.createdAt))
       .map(({ room, archivedAt }) => ({ id: room.id, name: room.name, protocol: 2,
         contextMode: room.contextMode, ...(archivedAt && { archivedAt }) }))
+  }
+
+  /** Room-scoped host feed. Omitted for v1 rooms and inactive archives. */
+  protocolOf(id: string): 2 | undefined {
+    this.check()
+    const record = this.records.get(id)
+    return record && !record.archivedAt ? 2 : undefined
+  }
+
+  get(id: string): RoomFeed | undefined {
+    return this.protocolOf(id) === 2 ? new RoomFeed(this.open(id)) : undefined
+  }
+
+  parse(id: string, text: string) { return this.open(id).parse(text) }
+
+  /** Host-owned identity lookup. Never load a dormant room to resolve an agent. */
+  sessionMember(sessionId: string): { roomId: string; memberId: string } | undefined {
+    this.check()
+    let match: { roomId: string; memberId: string } | undefined
+    for (const [roomId, room] of this.active) {
+      const memberId = room.sessionMember(sessionId)
+      if (!memberId) continue
+      if (match) invalid('ambiguous-session')
+      match = { roomId, memberId }
+    }
+    return match
+  }
+
+  activeExecution(memberId: string) {
+    this.check()
+    for (const room of this.active.values()) {
+      const binding = room.active(memberId)
+      if (binding) return binding
+    }
+    return undefined
   }
 
   private mount(options: RoomOptions, restored?: RoomRecord): RoomService {

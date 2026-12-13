@@ -60,7 +60,8 @@ export function planSegments(
   const segments: Segment[] = []
   let length = 0
   for (const part of inputs) {
-    if (!Array.isArray(part?.to) || !part.to.length || typeof part.text !== 'string' || !part.text.trim()) {
+    if (!Array.isArray(part?.to) || !part.to.length || typeof part.text !== 'string' || !part.text.trim() ||
+        Object.keys(part).some(key => key !== 'text' && key !== 'to')) {
       invalid('invalid-segment')
     }
     const to = [...new Set<string>(part.to)]

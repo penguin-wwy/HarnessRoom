@@ -303,3 +303,37 @@ notify binding changes, report the active model and return one terminal
 result. A thrown error after dispatch is treated as uncertain. The room
 confirms results through `ack` after settlement. Direct adapter callers
 must do the same. Use `await runtime.dispose()` for complete teardown.
+
+## Application and feed ports
+
+Use `runtime.application` for calls made on behalf of an authenticated
+identity. The host constructs a `RoomCaller` outside the request body.
+`callerFor(sessionId)` looks up live native bindings and captures the
+current task and execution IDs. An absent identity is unknown. Unbound
+agents have no default access. An explicit external read grant is
+limited to one room, one member's visible view and the listed operations.
+
+- `createRoom`, `addMember`, `removeMember` and `archive` require host
+  management authority. The host supplies an absolute working directory.
+- `say` accepts exactly one of `text` and `segments`. Text uses the shared
+  mention parser. Structured bodies are literal. A member needs its live
+  execution binding. Its transfers share the root message's hop and
+  delivery budget, including any subsequent final reply.
+- `roster`, `history` and `wait` select a view using the caller's identity.
+  Member history is filtered before the limit. The current trigger is
+  further limited to that task's segments. The result omits raw segments,
+  reply ancestry and model labels. An abort or wait timeout returns an
+  empty list, without stopping the model.
+- `cancel` verifies the expected execution ID (or null for waiting work).
+  `retry` and `control` also require a human with task control authority.
+
+For a trusted HTTP host, `runtime.rooms.protocolOf(id)` identifies active
+v2 rooms and `runtime.rooms.get(id)` returns the room-bound feed with
+`getState()`, `getHistory(since)`, `say(segments)` and `subscribe(listener)`.
+These full-room methods require authorization by the caller's host.
+The port also provides `rosterFor`, `historyFor`, `sayAs` and `parse(text)`.
+Use the target room's parser since handles can repeat across rooms.
+`runtime.ledger.active(memberId)` returns the current execution reference
+and remaining budget. Treat that lookup and the private binding table as
+host-only. Do not forward an entire feed to an agent or use HTTP fields
+to select its identity.
