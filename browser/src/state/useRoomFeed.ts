@@ -36,16 +36,22 @@ export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): Ro
     let live = true
     let request = 0
     let requested = false
-    const loadSnapshot = (): void => {
+    let loading = false
+    const loadSnapshot = (force = false): void => {
       requested = true
+      // Gap reconciliations merge into the request already in flight.
+      if (loading && !force) return
+      loading = true
       const id = ++request
       host.getState(roomId).then(snapshot => {
+        loading = false
         // A late answer for an earlier request or room is discarded.
         if (!live || id !== request) return
         dispatch({ type: 'snapshot', snapshot })
         setStatus({ loading: false, error: null })
       }).catch((cause: unknown) => {
-        if (live) setStatus({ loading: false, error: errorText(cause) })
+        loading = false
+        if (live && id === request) setStatus({ loading: false, error: errorText(cause) })
       })
     }
     load.current = loadSnapshot
@@ -55,7 +61,7 @@ export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): Ro
       if (!live) return
       dispatch({ type: 'connection', connected: online })
       // The first notification accompanies subscribe(); only a later reconnect reloads.
-      if (online && requested) loadSnapshot()
+      if (online && requested) loadSnapshot(true)
     })
     loadSnapshot()
     return () => {

@@ -562,7 +562,9 @@
     if (!isV2(event)) return { ...state, feed: applyEvent(state.feed, event) };
     if (!state.ready) return hold(state, event);
     if (event.cursor <= state.feed.cursor) return state;
-    if (event.cursor !== state.feed.cursor + 1) return hold({ ...state, resync: state.resync + 1 }, event);
+    if (event.cursor !== state.feed.cursor + 1) {
+      return hold(state.pending.length === 0 ? { ...state, resync: state.resync + 1 } : state, event);
+    }
     const feed = applyEvent(state.feed, event);
     const { applied, rest } = drain(state.pending, feed.cursor);
     let next = feed;
@@ -582,7 +584,7 @@
         if (state.ready && action.event.roomId !== state.feed.roomId) return state;
         return receive(state, action.event);
       case "connection":
-        return { ...state, feed: { ...state.feed, connected: action.connected } };
+        return action.connected ? { ...state, feed: { ...state.feed, connected: true }, ready: false, pending: [] } : { ...state, feed: { ...state.feed, connected: false } };
     }
   }
 
@@ -613,15 +615,20 @@
       let live = true;
       let request = 0;
       let requested = false;
-      const loadSnapshot = () => {
+      let loading = false;
+      const loadSnapshot = (force = false) => {
         requested = true;
+        if (loading && !force) return;
+        loading = true;
         const id = ++request;
         host.getState(roomId).then((snapshot) => {
+          loading = false;
           if (!live || id !== request) return;
           dispatch({ type: "snapshot", snapshot });
           setStatus({ loading: false, error: null });
         }).catch((cause) => {
-          if (live) setStatus({ loading: false, error: errorText(cause) });
+          loading = false;
+          if (live && id === request) setStatus({ loading: false, error: errorText(cause) });
         });
       };
       load.current = loadSnapshot;
@@ -630,7 +637,7 @@
       }, (online) => {
         if (!live) return;
         dispatch({ type: "connection", connected: online });
-        if (online && requested) loadSnapshot();
+        if (online && requested) loadSnapshot(true);
       });
       loadSnapshot();
       return () => {

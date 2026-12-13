@@ -78,7 +78,10 @@ function receive(state: StreamState, event: FeedEvent): StreamState {
   if (!isV2(event)) return { ...state, feed: applyEvent(state.feed, event) }
   if (!state.ready) return hold(state, event)
   if (event.cursor <= state.feed.cursor) return state
-  if (event.cursor !== state.feed.cursor + 1) return hold({ ...state, resync: state.resync + 1 }, event)
+  if (event.cursor !== state.feed.cursor + 1) {
+    // One recheck covers a run of held events; a hole that survives it asks again.
+    return hold(state.pending.length === 0 ? { ...state, resync: state.resync + 1 } : state, event)
+  }
   const feed = applyEvent(state.feed, event)
   const { applied, rest } = drain(state.pending, feed.cursor)
   let next = feed
@@ -101,6 +104,10 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
       if (state.ready && action.event.roomId !== state.feed.roomId) return state
       return receive(state, action.event)
     case 'connection':
-      return { ...state, feed: { ...state.feed, connected: action.connected } }
+      // A reconnect may face a restarted host whose cursor starts over. The next
+      // snapshot is then the authoritative baseline, so events are buffered again.
+      return action.connected
+        ? { ...state, feed: { ...state.feed, connected: true }, ready: false, pending: [] }
+        : { ...state, feed: { ...state.feed, connected: false } }
   }
 }
