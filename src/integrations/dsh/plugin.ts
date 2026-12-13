@@ -5,6 +5,7 @@ import { createRoomRoute } from '../../routes.js'
 import { createStore } from '../../store.js'
 import { createRoomTools } from '../../tools.js'
 import { resolveDataDirectory } from './directory.js'
+import { createRoomHttp, type V2Rooms } from './http.js'
 import { Disposers } from './lifecycle.js'
 import { createNativeAdapter, type BindingStore, type NativeMember } from './native-adapter.js'
 import { createRoutingAdapters, type LegacyAdapters } from './routing.js'
@@ -33,6 +34,8 @@ export interface MountOptions {
   config?: PluginConfig
   /** 待联调: the packaged Runtime. Without it every migrated member reports a clear refusal. */
   runtime?: RuntimePort
+  /** 待联调: v2 rooms exposed over `/v2/*`. Without them only the v1 routes answer. */
+  rooms?: V2Rooms
   env?: NodeJS.ProcessEnv
 }
 
@@ -118,15 +121,20 @@ export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlu
     disposers.add('hub', () => hub.dispose())
 
     let accepting = true
-    const route = createRoomRoute(hub, store) as unknown as LegacyRoute
+    const v1Route = createRoomRoute(hub, store) as unknown as LegacyRoute
+    const http = createRoomHttp({
+      v1: { handler: (req, res) => v1Route.handler(req, res) },
+      rooms: options.rooms ?? { protocolOf: () => undefined, get: () => undefined },
+      logger: ctx.logger,
+    })
     disposers.add('route', ctx.webServer.register({
-      ...route,
+      ...http.route,
       handler: (req: unknown, res: Parameters<typeof refuse>[0]) => {
         if (!accepting) {
           refuse(res)
           return undefined
         }
-        return route.handler(req, res)
+        return http.route.handler(req, res)
       },
     }))
     for (const tool of createRoomTools(hub, store) as unknown as LegacyTool[]) {
@@ -142,6 +150,8 @@ export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlu
       directory,
       dispose() {
         accepting = false
+        // Open streams end before the route is unregistered.
+        http.close()
         return disposers.dispose()
       },
     }

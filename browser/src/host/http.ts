@@ -1,5 +1,5 @@
 /** v1 host over HTTP + SSE. Management and the v1 message stream share one entry. */
-import type { MemberInput, RoomHostV1 } from '../types.js'
+import type { MemberInput, RoomHostV1, RoomHostV2, SegmentInput } from '../types.js'
 
 export const API = 'dsh-harness-room/api'
 
@@ -62,3 +62,37 @@ export function createHttpHost(options: HttpHostOptions = {}): RoomHostV1 {
 }
 
 export const httpHost: RoomHostV1 = createHttpHost()
+
+export interface HttpHostV2Options {
+  base?: string
+  fetch?: typeof globalThis.fetch
+  eventSource?: typeof EventSource
+}
+
+/** RoomHost v2 over `/v2/*`. It never falls back to the v1 text endpoint. */
+export function createHttpHostV2(options: HttpHostV2Options = {}): RoomHostV2 {
+  const base = options.base ?? API
+  const doFetch: typeof globalThis.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+  return {
+    getState: room => call(base, doFetch, `/v2/state?room=${encodeURIComponent(room)}`),
+    getHistory: (room, since = 0) => call(base, doFetch, `/v2/history?room=${encodeURIComponent(room)}&since=${since}`),
+    say: (input: { room: string; segments: SegmentInput[] }) => call(base, doFetch, '/v2/say', { method: 'POST', body: JSON.stringify(input) }),
+    subscribe(room, onEvent, onConnection) {
+      const Source = options.eventSource ?? globalThis.EventSource
+      if (typeof Source === 'undefined') return () => {}
+      const source = new Source(`${base}/v2/events?room=${encodeURIComponent(room)}`)
+      source.onopen = () => onConnection(true)
+      source.onerror = () => onConnection(false)
+      source.onmessage = (event: MessageEvent<string>) => {
+        let payload: unknown
+        try {
+          payload = JSON.parse(event.data)
+        } catch {
+          return
+        }
+        onEvent(payload as Parameters<typeof onEvent>[0])
+      }
+      return () => source.close()
+    },
+  }
+}

@@ -1,7 +1,7 @@
 /** The room page. It owns the selected room and its data sources; every child takes props. */
 import { el, Fragment, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
-import { httpHost } from '../host/http.js'
+import { createHttpHostV2, httpHost } from '../host/http.js'
 import { defaultSources } from '../host/sources.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
 import {
@@ -35,7 +35,7 @@ export interface RoomPageProps {
 
 export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): ReactElement {
   const { useCallback, useEffect, useMemo, useRef, useState } = hooks
-  const resolved = useMemo(() => sources ?? defaultSources(roomHost), [roomHost, sources])
+  const resolved = useMemo(() => sources ?? defaultSources(roomHost, createHttpHostV2()), [roomHost, sources])
   const [rooms, setRooms] = useState<RoomRef[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)

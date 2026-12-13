@@ -422,19 +422,50 @@
     };
   }
   var httpHost = createHttpHost();
+  function createHttpHostV2(options = {}) {
+    const base = options.base ?? API;
+    const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    return {
+      getState: (room) => call(base, doFetch, `/v2/state?room=${encodeURIComponent(room)}`),
+      getHistory: (room, since = 0) => call(base, doFetch, `/v2/history?room=${encodeURIComponent(room)}&since=${since}`),
+      say: (input) => call(base, doFetch, "/v2/say", { method: "POST", body: JSON.stringify(input) }),
+      subscribe(room, onEvent, onConnection) {
+        const Source = options.eventSource ?? globalThis.EventSource;
+        if (typeof Source === "undefined") return () => {
+        };
+        const source = new Source(`${base}/v2/events?room=${encodeURIComponent(room)}`);
+        source.onopen = () => onConnection(true);
+        source.onerror = () => onConnection(false);
+        source.onmessage = (event) => {
+          let payload;
+          try {
+            payload = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          onEvent(payload);
+        };
+        return () => source.close();
+      }
+    };
+  }
 
   // browser/src/host/sources.ts
-  function defaultSources(roomHost) {
+  function defaultSources(roomHost, v2) {
     const host = roomHost;
     return {
       directory: {
         async list() {
           const state = await host.getState(null);
-          return state.rooms.map((room) => ({ id: room.id, name: room.name, protocol: 1 }));
+          return state.rooms.map((room) => ({
+            id: room.id,
+            name: room.name,
+            protocol: room.protocol === 2 ? 2 : 1
+          }));
         }
       },
       admin: roomHost,
-      stream: { v1: host }
+      stream: { v1: host, ...v2 === void 0 ? {} : { v2 } }
     };
   }
 
@@ -1744,7 +1775,7 @@
   var EMPTY_DRAFT = { text: "", tokens: [] };
   function RoomPage({ roomHost = httpHost, sources } = {}) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
-    const resolved = useMemo(() => sources ?? defaultSources(roomHost), [roomHost, sources]);
+    const resolved = useMemo(() => sources ?? defaultSources(roomHost, createHttpHostV2()), [roomHost, sources]);
     const [rooms, setRooms] = useState([]);
     const [selectedId, setSelectedId] = useState(null);
     const [loading, setLoading] = useState(true);
