@@ -12,6 +12,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "verbatimModuleSyntax": true,
+    "allowJs": true,
     "declaration": true,
     "rootDir": ".",
     "outDir": "dist"

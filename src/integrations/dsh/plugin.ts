@@ -1,0 +1,112 @@
+/** Plugin assembly: one Runtime per instance, one route, seven tools, released newest first. */
+import { createAdapters } from '../../adapters.js'
+import { createHub } from '../../hub.js'
+import { createRoomRoute } from '../../routes.js'
+import { createStore } from '../../store.js'
+import { createRoomTools } from '../../tools.js'
+import { resolveDataDirectory } from './directory.js'
+import { Disposers } from './lifecycle.js'
+import { createRoutingAdapters, type LegacyAdapters } from './routing.js'
+import { unavailableRuntime, type RuntimePort } from './runtime-port.js'
+
+export interface PluginLogger {
+  info(...args: unknown[]): void
+  warn(...args: unknown[]): void
+}
+
+export interface PluginContext {
+  logger: PluginLogger
+  webServer: { register(route: unknown): () => void }
+  tools: { register(tool: unknown): () => void }
+  /** DSH services the legacy adapters read. */
+  on?(event: string, listener: unknown): () => void
+  get?(name: string): unknown
+}
+
+export interface PluginConfig {
+  dataDir?: string
+}
+
+export interface MountOptions {
+  ctx: PluginContext
+  config?: PluginConfig
+  /** 待联调: the packaged Runtime. Without it every migrated member reports a clear refusal. */
+  runtime?: RuntimePort
+  env?: NodeJS.ProcessEnv
+}
+
+export interface MountedPlugin {
+  directory: string
+  /** Stops accepting work, then releases subscriptions, in-flight work, rooms, storage and the Runtime. */
+  dispose(): Promise<void>
+}
+
+/** The legacy modules are plain JavaScript; these are the members this assembly uses. */
+interface LegacyStore {
+  close(): void
+}
+
+interface LegacyRoute {
+  handler(req: unknown, res: unknown): unknown
+}
+
+interface LegacyTool {
+  name: string
+  execute(args: unknown, exec: unknown): unknown
+}
+
+function refuse(res: { writeHead(status: number, headers: Record<string, string>): void; end(body: string): void }): void {
+  res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify({ version: 1, ok: false, code: 'unloading', error: 'harness-room is unloading' }))
+}
+
+export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlugin> {
+  const { ctx } = options
+  const disposers = new Disposers()
+  try {
+    const directory = resolveDataDirectory(options.config?.dataDir, options.env)
+    // Registration order is the reverse of release order: the Runtime goes last.
+    const runtime = options.runtime ?? unavailableRuntime()
+    disposers.add('runtime', () => runtime.dispose())
+    const store = createStore(directory, ctx.logger) as unknown as LegacyStore
+    disposers.add('store', () => store.close())
+    const legacy = createAdapters({ ctx, logger: ctx.logger }) as unknown as LegacyAdapters
+    const adapters = createRoutingAdapters({ legacy, runtime })
+    disposers.add('adapters', () => adapters.dispose())
+    const hub = createHub({ ctx, store, adapters, logger: ctx.logger }) as unknown as { dispose(): void }
+    disposers.add('hub', () => hub.dispose())
+
+    let accepting = true
+    const route = createRoomRoute(hub, store) as unknown as LegacyRoute
+    disposers.add('route', ctx.webServer.register({
+      ...route,
+      handler: (req: unknown, res: Parameters<typeof refuse>[0]) => {
+        if (!accepting) {
+          refuse(res)
+          return undefined
+        }
+        return route.handler(req, res)
+      },
+    }))
+    for (const tool of createRoomTools(hub, store) as unknown as LegacyTool[]) {
+      disposers.add(`tool:${tool.name}`, ctx.tools.register({
+        ...tool,
+        execute: async (args: unknown, exec: unknown) => {
+          if (!accepting) throw new Error('harness-room is unloading')
+          return tool.execute(args, exec)
+        },
+      }))
+    }
+    return {
+      directory,
+      dispose() {
+        accepting = false
+        return disposers.dispose()
+      },
+    }
+  } catch (error) {
+    // A failed mount leaves nothing behind; a cleanup failure must not hide the cause.
+    await disposers.rollback().catch(() => {})
+    throw error
+  }
+}

@@ -1071,6 +1071,8 @@ export function createAdapters({ ctx, logger }) {
   }
 
   return {
+    /** Render one hub context as the prompt a backend receives. */
+    prompt: promptText,
     /**
      * Run one member turn with the adapter its definition selects.
      *

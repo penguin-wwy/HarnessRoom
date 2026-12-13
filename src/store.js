@@ -57,18 +57,23 @@ export function createStore(dir, logger) {
   }
 
   let timer = null
+  let closed = false
+  /** Write the whole state atomically. */
+  function write() {
+    try {
+      const temporary = `${file}.tmp`
+      writeFileSync(temporary, JSON.stringify(state))
+      renameSync(temporary, file)
+    } catch (error) {
+      logger?.warn('harness-room: could not write %s: %s', file, error?.message ?? error)
+    }
+  }
   /** Schedule one atomic write of the whole state. */
   function save() {
-    if (timer !== null) return
+    if (timer !== null || closed) return
     timer = setTimeout(() => {
       timer = null
-      try {
-        const temporary = `${file}.tmp`
-        writeFileSync(temporary, JSON.stringify(state))
-        renameSync(temporary, file)
-      } catch (error) {
-        logger?.warn('harness-room: could not write %s: %s', file, error?.message ?? error)
-      }
+      write()
     }, 120)
     timer.unref?.()
   }
@@ -234,6 +239,16 @@ export function createStore(dir, logger) {
     /** Persist a member's live fields (status, lastSeq, adapter session id). */
     touch() {
       save()
+    },
+    /** Write pending state now and accept no further writes. Idempotent. */
+    close() {
+      if (closed) return
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      closed = true
+      write()
     },
   }
 }
