@@ -39,7 +39,7 @@ test('v1 rooms: create, add a member, send text and read receipts without networ
     assert.equal(page.intervals(), 1, 'one poller while a v1 room is open')
 
     await run(() => { while ((host as MockV1).advance()) { /* play every frame */ } })
-    assert.equal(page.container.querySelector('.sqr-receipt')?.textContent, '@kimi 已回复')
+    assert.equal(page.container.querySelector('.sqr-receipt')?.childNodes[0]?.textContent, '@kimi 已回复')
     const reply = page.container.querySelectorAll('.sqr-message')[1]
     assert.equal(reply?.querySelector('.sqr-message-text')?.textContent, 'Kimi completed the review.')
     assert.equal(reply?.querySelector('.sqr-model')?.textContent, 'demo-kimi')
@@ -110,7 +110,7 @@ test('v2 rooms: explicit segments reach the declared room and never fall back to
     assert.equal(page.container.querySelector('.sqr-mine .sqr-message-text')?.textContent?.includes('查日志'), true)
 
     await run(() => { while (v2.advance()) { /* play every frame */ } })
-    const receipts = Array.from(page.container.querySelectorAll('.sqr-receipt')).map(node => node.textContent)
+    const receipts = Array.from(page.container.querySelectorAll('.sqr-receipt')).map(node => node.childNodes[0]?.textContent)
     assert.deepEqual(receipts, ['@kimi 已回复', '@codex 已回复', '@codex 已回复'])
     assert.equal(page.container.querySelectorAll('.sqr-mine .sqr-receipt').length, 3)
     assert.equal(page.network(), 0)

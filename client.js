@@ -80,6 +80,8 @@
     "delivery.failed": "失败",
     "delivery.cancelled": "已取消",
     "delivery.streaming": "正在回复…",
+    "delivery.cancelling": "正在取消",
+    "delivery.uncertain": "结果不明，需先恢复",
     "members.fieldPermission": "权限",
     "permission.defaultDeny": "默认（拒绝工具请求）",
     "permission.defaultSandbox": "默认（Codex 配置）",
@@ -105,6 +107,13 @@
     "composer.candidates": "收件人候选",
     "composer.staleRecipient": "有收件人已不在房间，删除该标签后才能发送。",
     "composer.empty": "没有可发送的正文。",
+    "action.cancel": "取消",
+    "action.retry": "重试",
+    "action.recover": "恢复",
+    "action.reset": "重置",
+    "action.resetConfirm": "重置会放弃旧对话绑定",
+    "action.confirm": "确认",
+    "reply.to": "回复",
     "banner.error": "出错了",
     "banner.dismiss": "知道了",
     "chat.empty": "房间还没有消息。发一条 @成员 的消息开始。",
@@ -170,6 +179,8 @@
     "delivery.failed": "failed",
     "delivery.cancelled": "cancelled",
     "delivery.streaming": "replying…",
+    "delivery.cancelling": "cancelling",
+    "delivery.uncertain": "outcome unknown; recover first",
     "members.fieldPermission": "Permission",
     "permission.defaultDeny": "Default (deny tool requests)",
     "permission.defaultSandbox": "Default (Codex config)",
@@ -195,6 +206,13 @@
     "composer.candidates": "Recipient candidates",
     "composer.staleRecipient": "A recipient left the room; remove its tag before sending.",
     "composer.empty": "Nothing addressed to send.",
+    "action.cancel": "Cancel",
+    "action.retry": "Retry",
+    "action.recover": "Recover",
+    "action.reset": "Reset",
+    "action.resetConfirm": "Reset abandons the old conversation",
+    "action.confirm": "Confirm",
+    "reply.to": "reply to",
     "banner.error": "Something went wrong",
     "banner.dismiss": "Dismiss",
     "chat.empty": "No messages yet. Mention a member to start.",
@@ -374,6 +392,16 @@
   }
 
   // browser/src/types.ts
+  var TASK_ACTIONS = ["cancel", "retry", "recover", "reset"];
+  function permitted(controls, action) {
+    return controls !== void 0 && controls.allowed.includes(action) && typeof controls[action] === "function";
+  }
+  function isUncertain(delivery) {
+    return delivery.state === "failed" && delivery.error === "interrupted";
+  }
+  function isInterruptedMember(member) {
+    return member.status === "error" && member.lastError === "interrupted";
+  }
   function errorText(cause) {
     return cause instanceof Error ? cause.message : String(cause);
   }
@@ -493,9 +521,11 @@
         return initialStream(action.protocol);
       case "snapshot": {
         if (state.ready && "cursor" in action.snapshot && action.snapshot.cursor < state.feed.cursor) return state;
+        if (state.ready && action.snapshot.room?.id !== state.feed.roomId) return state;
         return adopt(state, action.snapshot);
       }
       case "event":
+        if (state.ready && action.event.roomId !== state.feed.roomId) return state;
         return receive(state, action.event);
       case "connection":
         return { ...state, feed: { ...state.feed, connected: action.connected } };
@@ -635,7 +665,10 @@
   }
 
   // browser/src/components/MemberBar.ts
-  function MemberBar({ members, canRemove, onPick, onRemove }) {
+  function MemberBar(props) {
+    const { members, canRemove, onPick, onRemove, actions = [], pending = {}, onRecover, onReset } = props;
+    const { useState } = hooks;
+    const [confirming, setConfirming] = useState(null);
     return el(
       "div",
       { className: "sqr-members" },
@@ -645,6 +678,7 @@
         {
           className: "sqr-chip",
           key: member.id,
+          "data-member": member.id,
           title: `${member.name} · ${member.adapter?.kind ?? "dsh"}${member.adapter?.transport === void 0 ? "" : ` · ${member.adapter.transport}`}${member.adapter?.permission === void 0 ? "" : ` · ${member.adapter.permission}`}`
         },
         el(
@@ -666,7 +700,41 @@
           onClick: () => onRemove(member),
           title: t("members.remove"),
           "aria-label": `${t("members.remove")} @${member.handle}`
-        }, "×") : null
+        }, "×") : null,
+        actions.includes("recover") && isInterruptedMember(member) ? el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "recover",
+          disabled: pending[member.id] !== void 0,
+          onClick: () => onRecover?.(member)
+        }, t("action.recover")) : null,
+        actions.includes("reset") ? confirming === member.id ? el(
+          "span",
+          { className: "sqr-confirm" },
+          el("span", null, t("action.resetConfirm")),
+          el("button", {
+            type: "button",
+            className: "sqr-action",
+            "data-action": "confirm-reset",
+            disabled: pending[member.id] !== void 0,
+            onClick: () => {
+              setConfirming(null);
+              onReset?.(member);
+            }
+          }, t("action.confirm")),
+          el("button", {
+            type: "button",
+            className: "sqr-action",
+            "data-action": "cancel-reset",
+            onClick: () => setConfirming(null)
+          }, t("action.cancel"))
+        ) : el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "reset",
+          disabled: pending[member.id] !== void 0,
+          onClick: () => setConfirming(member.id)
+        }, t("action.reset")) : null
       ))
     );
   }
@@ -825,52 +893,135 @@
   }
 
   // browser/src/components/MessageList.ts
+  function executionOf(delivery) {
+    return "executionId" in delivery ? delivery.executionId : null;
+  }
+  function groupReceipts(message, deliveries) {
+    const own = deliveries.filter((entry) => entry.messageId === message.id);
+    if (!("segments" in message)) return own.length === 0 ? [] : [{ groupId: null, label: "", receipts: own }];
+    const order = [];
+    const byGroup = /* @__PURE__ */ new Map();
+    for (const entry of own) {
+      if (!("groupId" in entry)) continue;
+      const group = byGroup.get(entry.groupId);
+      if (group === void 0) {
+        byGroup.set(entry.groupId, [entry]);
+        order.push(entry.groupId);
+      } else {
+        group.push(entry);
+      }
+    }
+    return order.map((groupId, index) => {
+      const receipts = byGroup.get(groupId) ?? [];
+      const refs = [];
+      for (const receipt of receipts) {
+        if (!("segmentIds" in receipt)) continue;
+        for (const id of receipt.segmentIds) {
+          const label = "S" + (message.segments.findIndex((segment) => segment.id === id) + 1);
+          if (!refs.includes(label)) refs.push(label);
+        }
+      }
+      return { groupId, label: `G${index + 1}${refs.length === 0 ? "" : ` · ${refs.join(" + ")}`}`, receipts };
+    });
+  }
   function time(createdAt) {
     return new Date(createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
-  function Receipts({ message, deliveries }) {
-    const receipts = deliveries.filter((entry) => entry.messageId === message.id);
-    if (receipts.length === 0) return null;
+  function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }) {
+    const active = entry.state === "running" || entry.state === "accepted";
+    const cancelling = pending?.action === "cancel" && active;
+    const uncertain = isUncertain(entry);
+    const executionId = executionOf(entry);
+    const retryable = (entry.state === "failed" || entry.state === "cancelled") && !uncertain;
+    return el(
+      "span",
+      {
+        className: `sqr-receipt sqr-receipt-${entry.state}${cancelling ? " sqr-receipt-cancelling" : ""}`,
+        title: entry.error ?? "",
+        "data-task": entry.id
+      },
+      `@${entry.handle} ${cancelling ? t("delivery.cancelling") : t(`delivery.${entry.state}`)}`,
+      entry.error ? ` · ${entry.error}` : null,
+      executionId === null ? null : el("span", { className: "sqr-receipt-exec", title: executionId }, executionId.slice(0, 8)),
+      uncertain ? el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
+      canCancel && active ? el("button", {
+        type: "button",
+        className: "sqr-action",
+        "data-action": "cancel",
+        disabled: pending !== void 0,
+        onClick: () => onCancel?.()
+      }, t("action.cancel")) : null,
+      canRetry && retryable ? el("button", {
+        type: "button",
+        className: "sqr-action",
+        "data-action": "retry",
+        disabled: pending !== void 0,
+        onClick: () => onRetry?.()
+      }, t("action.retry")) : null
+    );
+  }
+  function Receipts({ message, deliveries, pending, canCancel, canRetry, onCancel, onRetry }) {
+    const groups = groupReceipts(message, deliveries);
+    if (groups.length === 0) return null;
+    const receipt = (entry) => h(Receipt, {
+      key: entry.id,
+      entry,
+      pending: pending[entry.id],
+      canCancel,
+      canRetry,
+      onCancel: () => onCancel?.(entry),
+      onRetry: () => onRetry?.(entry)
+    });
+    if (groups.length === 1 && groups[0]?.groupId === null) {
+      return el("div", { className: "sqr-receipts" }, groups[0].receipts.map(receipt));
+    }
     return el(
       "div",
-      { className: "sqr-receipts" },
-      receipts.map((entry) => el(
-        "span",
-        {
-          key: entry.id,
-          className: `sqr-receipt sqr-receipt-${entry.state}`,
-          title: entry.error ?? ""
-        },
-        `@${entry.handle} ${t(`delivery.${entry.state}`)}`,
-        entry.error ? ` · ${entry.error}` : null
+      { className: "sqr-groups" },
+      groups.map((group) => el(
+        "div",
+        { className: "sqr-group", key: group.groupId ?? "group", "data-group": group.groupId ?? void 0 },
+        el("div", { className: "sqr-group-head" }, group.label),
+        el("div", { className: "sqr-receipts" }, group.receipts.map(receipt))
       ))
     );
   }
-  function MessageItem({ message, deliveries }) {
+  function ReplyLink({ message, messages, deliveries }) {
+    if (!("source" in message) || message.source === null) return null;
+    const source = message.source;
+    const trigger = messages.find((entry) => entry.id === source.messageId);
+    if (trigger === void 0) return null;
+    const group = groupReceipts(trigger, deliveries).findIndex((entry) => entry.groupId === source.groupId) + 1;
+    return el("span", { className: "sqr-reply" }, `${t("reply.to")} #${trigger.seq}${group === 0 ? "" : ` · G${group}`}`);
+  }
+  function MessageItem({ message, messages, deliveries, pending, canCancel, canRetry, onCancel, onRetry }) {
     const system = message.from.kind === "system";
     const mine = message.from.kind === "human";
     const label = mine ? t("chat.you") : system ? t("chat.system") : memberLabel(message.from);
     return el(
       "div",
       {
-        className: `sqr-message ${mine ? "sqr-mine" : ""} ${system ? "sqr-system" : ""}`
+        className: `sqr-message ${mine ? "sqr-mine" : ""} ${system ? "sqr-system" : ""}`,
+        "data-message": message.id
       },
       el(
         "div",
         { className: "sqr-message-meta" },
         el("span", { className: "sqr-message-from" }, label),
+        // Historical labels come from the message itself, so a removed member still shows its own.
         message.from.kind === "member" ? h(ModelTags, { info: message.from.modelInfo }) : null,
         message.from.kind === "member" && message.from.role ? el("span", { className: "sqr-message-role" }, message.from.role) : null,
+        h(ReplyLink, { message, messages, deliveries }),
         el("span", { className: "sqr-message-time" }, time(message.createdAt))
       ),
       el("div", { className: "sqr-message-text" }, message.text),
-      h(Receipts, { message, deliveries })
+      h(Receipts, { message, deliveries, pending, canCancel, canRetry, onCancel, onRetry })
     );
   }
   function Draft({ entry, members }) {
     return el(
       "div",
-      { className: "sqr-message sqr-stream" },
+      { className: "sqr-message sqr-stream", "data-task": entry.id },
       el(
         "div",
         { className: "sqr-message-meta" },
@@ -882,11 +1033,23 @@
       el("div", { className: "sqr-message-text" }, entry.partial || t("delivery.streaming"))
     );
   }
-  function MessageList({ messages, deliveries, members, listRef, onScroll }) {
+  function MessageList(props) {
+    const { messages, deliveries, members, listRef, onScroll, actions = [], pending = {}, onCancel, onRetry } = props;
     return el(
       "div",
       { className: "sqr-messages", ref: listRef, onScroll },
-      messages.length === 0 ? el("div", { className: "sqr-center sqr-muted" }, t("chat.empty")) : messages.map((message) => h(MessageItem, { key: message.id, message, deliveries })),
+      messages.length === 0 ? el("div", { className: "sqr-center sqr-muted" }, t("chat.empty")) : messages.map((message) => h(MessageItem, {
+        key: message.id,
+        message,
+        messages,
+        deliveries,
+        pending,
+        canCancel: actions.includes("cancel"),
+        canRetry: actions.includes("retry"),
+        onCancel,
+        onRetry
+      })),
+      // Only a running task has a draft; a terminal state leaves none behind.
       deliveries.filter((entry) => entry.state === "running").map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
     );
   }
@@ -1380,6 +1543,17 @@
 .sqr-receipts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .sqr-receipt { font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
 .sqr-receipt-running { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+.sqr-groups { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.sqr-group { border-left: 2px solid var(--dsw-alias-border-l1); padding-left: 6px; }
+.sqr-group-head { font-size: 10px; color: var(--dsw-alias-label-secondary); margin-bottom: 2px; }
+.sqr-receipt { display: inline-flex; align-items: center; gap: 4px; }
+.sqr-receipt-exec { opacity: .7; font-family: ui-monospace, monospace; }
+.sqr-receipt-cancelling { border-style: dashed; }
+.sqr-uncertain { color: var(--dsw-alias-state-error-primary); }
+.sqr-action { border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: inherit; border-radius: 999px; font: inherit; font-size: 10px; line-height: 1; padding: 2px 6px; cursor: pointer; }
+.sqr-action:disabled { opacity: .5; cursor: default; }
+.sqr-confirm { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.sqr-reply { color: var(--dsw-alias-label-secondary); }
 .sqr-receipt-replied { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
 .sqr-receipt-failed { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
 .sqr-stream { border-style: dashed; }
@@ -1421,14 +1595,18 @@
     const [form, setForm] = useState(EMPTY_FORM);
     const [drafts, setDrafts] = useState({});
     const [clearSignal, setClearSignal] = useState(0);
+    const [pendingTasks, setPendingTasks] = useState({});
+    const [pendingMembers, setPendingMembers] = useState({});
     const listRef = useRef(null);
     const inputRef = useRef(null);
     const editor = useRef(null);
     const stick = useRef(true);
     const sending = useRef(false);
     const directoryRequest = useRef(0);
+    const inFlight = useRef(/* @__PURE__ */ new Set());
     const selected = rooms.find((room2) => room2.id === selectedId) ?? null;
     const feed = useRoomFeed(resolved, selected);
+    const actions = useMemo(() => TASK_ACTIONS.filter((action) => permitted(resolved.controls, action)), [resolved]);
     const protocol = selected?.protocol ?? 1;
     const canManage = protocol === 1;
     const state = feed.state;
@@ -1460,6 +1638,19 @@
       const element = listRef.current;
       if (element !== null && stick.current) element.scrollTop = element.scrollHeight;
     }, [state.messages, state.deliveries]);
+    useEffect(() => {
+      setPendingTasks((current2) => {
+        let changed = false;
+        const next = {};
+        for (const [taskId, mark] of Object.entries(current2)) {
+          const delivery = state.deliveries.find((entry) => entry.id === taskId);
+          const executionId = delivery !== void 0 && "executionId" in delivery ? delivery.executionId : null;
+          if (delivery !== void 0 && delivery.state === mark.state && executionId === mark.executionId) next[taskId] = mark;
+          else changed = true;
+        }
+        return changed ? next : current2;
+      });
+    }, [state.deliveries]);
     const fail = (cause) => setError(errorText(cause));
     const createRoom = (name) => {
       resolved.admin.createRoom({ name }).then((result) => refreshDirectory(result.room.id)).catch(fail);
@@ -1506,6 +1697,45 @@
         setBusy(false);
         feed.reload();
       }
+    };
+    const taskAction = (delivery, action) => {
+      const controls = resolved.controls;
+      if (selected === null || controls === void 0 || inFlight.current.has(delivery.id)) return;
+      const mark = {
+        action,
+        state: delivery.state,
+        executionId: "executionId" in delivery ? delivery.executionId : null
+      };
+      const request = action === "cancel" ? controls.cancel?.({ room: selected.id, taskId: delivery.id, executionId: mark.executionId }) : controls.retry?.({ room: selected.id, taskId: delivery.id });
+      if (request === void 0) return;
+      inFlight.current.add(delivery.id);
+      setPendingTasks((current2) => ({ ...current2, [delivery.id]: mark }));
+      request.catch((cause) => {
+        setError(errorText(cause));
+        setPendingTasks((current2) => {
+          const next = { ...current2 };
+          delete next[delivery.id];
+          return next;
+        });
+      }).finally(() => {
+        inFlight.current.delete(delivery.id);
+      });
+    };
+    const memberAction = (member, action) => {
+      const controls = resolved.controls;
+      if (selected === null || controls === void 0 || inFlight.current.has(member.id)) return;
+      const call2 = action === "recover" ? controls.recover : controls.reset;
+      if (call2 === void 0) return;
+      inFlight.current.add(member.id);
+      setPendingMembers((current2) => ({ ...current2, [member.id]: action }));
+      call2.call(controls, { room: selected.id, memberId: member.id }).catch((cause) => setError(errorText(cause))).finally(() => {
+        inFlight.current.delete(member.id);
+        setPendingMembers((current2) => {
+          const next = { ...current2 };
+          delete next[member.id];
+          return next;
+        });
+      });
     };
     const pick = (member) => {
       if (protocol === 2) {
@@ -1563,7 +1793,16 @@
               el("button", { type: "button", className: "sqr-ghost-button", onClick: removeRoom }, t("rooms.remove"))
             ) : null
           ),
-          h(MemberBar, { members: state.members, canRemove: canManage, onPick: pick, onRemove: removeMember }),
+          h(MemberBar, {
+            members: state.members,
+            canRemove: canManage,
+            onPick: pick,
+            onRemove: removeMember,
+            actions,
+            pending: pendingMembers,
+            onRecover: (member) => memberAction(member, "recover"),
+            onReset: (member) => memberAction(member, "reset")
+          }),
           adding && canManage ? h(MemberForm, {
             form,
             onChange: setForm,
@@ -1579,6 +1818,10 @@
             deliveries: state.deliveries,
             members: state.members,
             listRef,
+            actions,
+            pending: pendingTasks,
+            onCancel: (delivery) => taskAction(delivery, "cancel"),
+            onRetry: (delivery) => taskAction(delivery, "retry"),
             onScroll: () => {
               const element = listRef.current;
               if (element !== null) {

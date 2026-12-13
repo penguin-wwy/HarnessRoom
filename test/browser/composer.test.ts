@@ -42,7 +42,8 @@ async function open() {
     tokens: () => Array.from(editor().querySelectorAll<HTMLElement>('.sqr-token')).map(node => node.dataset.memberId),
     send: () => container.querySelector<HTMLButtonElement>('.sqr-composer .sqr-button')!,
     hint: () => container.querySelector('.sqr-hint')?.textContent,
-    receipts: () => Array.from(container.querySelectorAll('.sqr-receipt')).map(node => node.textContent),
+    // The receipt label is its first text node; the execution ID follows in its own element.
+    receipts: () => Array.from(container.querySelectorAll('.sqr-receipt')).map(node => node.childNodes[0]?.textContent),
     banner: () => container.querySelector('.sqr-banner')?.textContent ?? null,
   }
 }

@@ -4,12 +4,15 @@ import { t } from '../locale.js'
 import { httpHost } from '../host/http.js'
 import { defaultSources } from '../host/sources.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
-import { errorText, type Member, type PanelSources, type RoomHostV1, type RoomRef, type SegmentInput } from '../types.js'
+import {
+  errorText, permitted, TASK_ACTIONS,
+  type FeedDelivery, type Member, type PanelSources, type RoomHostV1, type RoomRef, type SegmentInput,
+} from '../types.js'
 import { Banner } from './primitives.js'
 import { RoomSidebar } from './RoomSidebar.js'
 import { MemberBar } from './MemberBar.js'
 import { EMPTY_FORM, MemberForm, toMemberInput, type MemberFormState } from './MemberForm.js'
-import { MessageList } from './MessageList.js'
+import { MessageList, type PendingTask } from './MessageList.js'
 import { TextComposer } from '../composer/TextComposer.js'
 import { SegmentEditor, type SegmentEditorHandle } from '../composer/SegmentEditor.js'
 import type { EditorToken } from '../composer/tokens.js'
@@ -41,15 +44,20 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
   const [form, setForm] = useState<MemberFormState>(EMPTY_FORM)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [clearSignal, setClearSignal] = useState(0)
+  const [pendingTasks, setPendingTasks] = useState<Record<string, PendingTask>>({})
+  const [pendingMembers, setPendingMembers] = useState<Record<string, 'recover' | 'reset'>>({})
   const listRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const editor = useRef<SegmentEditorHandle | null>(null)
   const stick = useRef(true)
   const sending = useRef(false)
   const directoryRequest = useRef(0)
+  const inFlight = useRef(new Set<string>())
 
   const selected = rooms.find(room => room.id === selectedId) ?? null
   const feed = useRoomFeed(resolved, selected)
+  // An action is offered only when the host declares it and allows it for this user.
+  const actions = useMemo(() => TASK_ACTIONS.filter(action => permitted(resolved.controls, action)), [resolved])
   const protocol = selected?.protocol ?? 1
   // v2 declares no management methods; the panel never offers an action the host lacks.
   const canManage = protocol === 1
@@ -87,6 +95,21 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
     const element = listRef.current
     if (element !== null && stick.current) element.scrollTop = element.scrollHeight
   }, [state.messages, state.deliveries])
+
+  // A requested action stays marked until the host reflects a change for that task.
+  useEffect(() => {
+    setPendingTasks(current => {
+      let changed = false
+      const next: Record<string, PendingTask> = {}
+      for (const [taskId, mark] of Object.entries(current)) {
+        const delivery = state.deliveries.find(entry => entry.id === taskId)
+        const executionId = delivery !== undefined && 'executionId' in delivery ? delivery.executionId : null
+        if (delivery !== undefined && delivery.state === mark.state && executionId === mark.executionId) next[taskId] = mark
+        else changed = true
+      }
+      return changed ? next : current
+    })
+  }, [state.deliveries])
 
   const fail = (cause: unknown): void => setError(errorText(cause))
 
@@ -146,6 +169,50 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
     }
   }
 
+  const taskAction = (delivery: FeedDelivery, action: 'cancel' | 'retry'): void => {
+    const controls = resolved.controls
+    if (selected === null || controls === undefined || inFlight.current.has(delivery.id)) return
+    const mark: PendingTask = {
+      action,
+      state: delivery.state,
+      executionId: 'executionId' in delivery ? delivery.executionId : null,
+    }
+    // The request is accepted or refused; the outcome itself only arrives as an event.
+    const request = action === 'cancel'
+      ? controls.cancel?.({ room: selected.id, taskId: delivery.id, executionId: mark.executionId })
+      : controls.retry?.({ room: selected.id, taskId: delivery.id })
+    if (request === undefined) return
+    inFlight.current.add(delivery.id)
+    setPendingTasks(current => ({ ...current, [delivery.id]: mark }))
+    request.catch((cause: unknown) => {
+      setError(errorText(cause))
+      setPendingTasks(current => {
+        const next = { ...current }
+        delete next[delivery.id]
+        return next
+      })
+    }).finally(() => { inFlight.current.delete(delivery.id) })
+  }
+
+  const memberAction = (member: Member, action: 'recover' | 'reset'): void => {
+    const controls = resolved.controls
+    if (selected === null || controls === undefined || inFlight.current.has(member.id)) return
+    const call = action === 'recover' ? controls.recover : controls.reset
+    if (call === undefined) return
+    inFlight.current.add(member.id)
+    setPendingMembers(current => ({ ...current, [member.id]: action }))
+    call.call(controls, { room: selected.id, memberId: member.id })
+      .catch((cause: unknown) => setError(errorText(cause)))
+      .finally(() => {
+        inFlight.current.delete(member.id)
+        setPendingMembers(current => {
+          const next = { ...current }
+          delete next[member.id]
+          return next
+        })
+      })
+  }
+
   const pick = (member: Member): void => {
     if (protocol === 2) {
       editor.current?.insertMember(member)
@@ -199,7 +266,16 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
                 )
                 : null,
             ),
-            h(MemberBar, { members: state.members, canRemove: canManage, onPick: pick, onRemove: removeMember }),
+            h(MemberBar, {
+              members: state.members,
+              canRemove: canManage,
+              onPick: pick,
+              onRemove: removeMember,
+              actions,
+              pending: pendingMembers,
+              onRecover: member => memberAction(member, 'recover'),
+              onReset: member => memberAction(member, 'reset'),
+            }),
             adding && canManage
               ? h(MemberForm, {
                 form,
@@ -214,6 +290,10 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
               deliveries: state.deliveries,
               members: state.members,
               listRef,
+              actions,
+              pending: pendingTasks,
+              onCancel: delivery => taskAction(delivery, 'cancel'),
+              onRetry: delivery => taskAction(delivery, 'retry'),
               onScroll: () => {
                 const element = listRef.current
                 if (element !== null) {

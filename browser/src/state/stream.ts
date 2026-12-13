@@ -93,9 +93,12 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
     case 'snapshot': {
       // An older snapshot of the same stream never rolls the feed back.
       if (state.ready && 'cursor' in action.snapshot && action.snapshot.cursor < state.feed.cursor) return state
+      // A snapshot or event for another room never enters this stream.
+      if (state.ready && action.snapshot.room?.id !== state.feed.roomId) return state
       return adopt(state, action.snapshot)
     }
     case 'event':
+      if (state.ready && action.event.roomId !== state.feed.roomId) return state
       return receive(state, action.event)
     case 'connection':
       return { ...state, feed: { ...state.feed, connected: action.connected } }

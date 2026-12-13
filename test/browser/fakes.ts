@@ -1,7 +1,7 @@
 /** Controlled v2 hosts for panel tests: roster changes, refusals and held responses. */
 import { planMessage } from '../../contracts/room-ui/segments.js'
 import type {
-  DeliveryV2, Member, MessageV2, RoomEventV2, RoomHostV2, SegmentInput,
+  DeliveryV2, Member, MessageV2, RoomEventV2, RoomHostV2, SegmentInput, TaskAction, TaskControls,
 } from '../../browser/src/types.js'
 
 export interface ControlledV2 {
@@ -128,6 +128,143 @@ export function controlled(mock: Mock): ControlledV2 {
       const reject = rejectHeld
       rejectHeld = null
       reject?.(error)
+    },
+  }
+}
+
+export type ScriptEvent =
+  | { type: 'message'; message: MessageV2 }
+  | { type: 'delivery'; delivery: DeliveryV2 }
+  | { type: 'member'; member: Member }
+  | { type: 'delta'; deliveryId: string; executionId: string; text: string }
+
+export interface ScriptedV2 {
+  host: RoomHostV2
+  roomId: string
+  members: Member[]
+  messages: MessageV2[]
+  deliveries: DeliveryV2[]
+  sent: Array<{ room: string; segments: SegmentInput[] }>
+  snapshots(): number
+  /** Push one event with the next cursor. The host state follows, so a later snapshot agrees. */
+  emit(event: ScriptEvent): void
+}
+
+function upsert<T extends { id: string }>(list: T[], item: T): void {
+  const index = list.findIndex(entry => entry.id === item.id)
+  if (index < 0) list.push(item)
+  else list[index] = item
+}
+
+export function member(id: string, extra: Partial<Member> = {}): Member {
+  return {
+    id, roomId: 'room-1', handle: id, name: id, role: '', brief: '', status: 'idle', lastError: null,
+    createdAt: new Date(0).toISOString(), adapter: { kind: 'kimi', transport: 'acp' }, ...extra,
+  }
+}
+
+/** A v2 host whose events the test writes by hand, to control their order. */
+export function scripted(): ScriptedV2 {
+  const roomId = 'room-1'
+  const members: Member[] = [
+    member('m1', { handle: 'kimi', name: 'Kimi', role: '评审员' }),
+    member('m2', { handle: 'codex', name: 'Codex', role: '开发者', adapter: { kind: 'codex', transport: 'app-server' } }),
+    member('m3', { handle: 'minimax', name: 'MiniMax', role: '测试员', adapter: { kind: 'mcode', transport: 'acp' } }),
+  ]
+  const messages: MessageV2[] = []
+  const deliveries: DeliveryV2[] = []
+  const listeners = new Set<Listener>()
+  const sent: ScriptedV2['sent'] = []
+  let cursor = 0
+  let snapshots = 0
+  const host: RoomHostV2 = {
+    async getState(room) {
+      if (room !== roomId) throw coded('unknown-room')
+      snapshots += 1
+      return {
+        version: 2, ok: true, cursor,
+        room: { id: roomId, name: 'Compiler', contextMode: 'group', cwd: '/example', nextSeq: messages.length + 1, createdAt: new Date(0).toISOString() },
+        members: structuredClone(members), messages: structuredClone(messages), deliveries: structuredClone(deliveries),
+      }
+    },
+    async getHistory(room, since = 0) {
+      if (room !== roomId) throw coded('unknown-room')
+      return { version: 2, ok: true, messages: structuredClone(messages.filter(message => message.seq > since)) }
+    },
+    subscribe(room, onEvent, onConnection) {
+      if (room !== roomId) throw coded('unknown-room')
+      listeners.add(onEvent)
+      onConnection(true)
+      return () => { listeners.delete(onEvent) }
+    },
+    async say(input) {
+      // Tests emit the resulting events themselves.
+      sent.push(structuredClone(input))
+      throw coded('scripted')
+    },
+  }
+  return {
+    host, roomId, members, messages, deliveries, sent,
+    snapshots: () => snapshots,
+    emit(event) {
+      const full = { ...event, version: 2, roomId, cursor: ++cursor } as RoomEventV2
+      if (event.type === 'message') upsert(messages, event.message)
+      else if (event.type === 'delivery') upsert(deliveries, event.delivery)
+      else if (event.type === 'member') upsert(members, event.member)
+      else {
+        const delivery = deliveries.find(entry => entry.id === event.deliveryId)
+        if (delivery !== undefined && delivery.state === 'running' && delivery.executionId === event.executionId) {
+          delivery.partial = `${delivery.partial}${event.text}`.slice(-4000)
+        }
+      }
+      for (const listener of listeners) listener(structuredClone(full))
+    },
+  }
+}
+
+export function delivery(id: string, extra: Partial<DeliveryV2> = {}): DeliveryV2 {
+  return {
+    id, roomId: 'room-1', messageId: 'msg-1', seq: 1, memberId: 'm1', handle: 'kimi', name: 'Kimi', role: '',
+    groupId: 'msg-1-g1', segmentIds: ['msg-1-s1'], returnAudienceIds: ['m1'], executionId: null,
+    state: 'accepted', partial: '', error: null, startedAt: null, completedAt: null, replyMessageId: null, ...extra,
+  }
+}
+
+export function message(id: string, seq: number, extra: Partial<MessageV2> = {}): MessageV2 {
+  return {
+    id, seq, kind: 'chat', from: { kind: 'human', name: 'User' }, text: id, segments: [], source: null, hop: 0,
+    createdAt: new Date(0).toISOString(), ...extra,
+  }
+}
+
+export interface RecordingControls {
+  controls: TaskControls
+  calls: Array<{ action: TaskAction; input: unknown }>
+  hold(): void
+  release(error?: Error): void
+}
+
+/** Task controls that record calls and can hold a response open. */
+export function recordingControls(allowed: readonly TaskAction[]): RecordingControls {
+  const calls: RecordingControls['calls'] = []
+  let held: { resolve(): void; reject(error: Error): void } | null = null
+  const make = (action: TaskAction) => (input: unknown): Promise<void> => {
+    calls.push({ action, input: structuredClone(input) })
+    if (held === null) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => { held = { resolve, reject } })
+  }
+  const controls: TaskControls = { allowed: [...allowed] }
+  for (const action of allowed) controls[action] = make(action)
+  return {
+    controls,
+    calls,
+    hold() { held = { resolve() {}, reject() {} } },
+    release(error) {
+      const gate = held
+      held = null
+      if (gate === null) return
+      if (error === undefined) gate.resolve()
+      else gate.reject(error)
     },
   }
 }

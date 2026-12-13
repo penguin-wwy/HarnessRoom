@@ -27,12 +27,44 @@ export interface RoomDirectory {
   list(): Promise<RoomRef[]>
 }
 
+export type TaskAction = 'cancel' | 'retry' | 'recover' | 'reset'
+
+/**
+ * Optional task and session controls. An action is offered only when the host
+ * declares its method and lists it as allowed for the current user.
+ */
+export interface TaskControls {
+  allowed: readonly TaskAction[]
+  cancel?(input: { room: string; taskId: string; executionId: string | null }): Promise<void>
+  retry?(input: { room: string; taskId: string }): Promise<void>
+  recover?(input: { room: string; memberId: string }): Promise<void>
+  reset?(input: { room: string; memberId: string }): Promise<void>
+}
+
+export const TASK_ACTIONS: readonly TaskAction[] = ['cancel', 'retry', 'recover', 'reset']
+
+export function permitted(controls: TaskControls | undefined, action: TaskAction): boolean {
+  return controls !== undefined && controls.allowed.includes(action) && typeof controls[action] === 'function'
+}
+
+/** A delivery whose backend outcome is unknown. It must not be retried with one click. */
+export function isUncertain(delivery: { state: string; error: string | null }): boolean {
+  return delivery.state === 'failed' && delivery.error === 'interrupted'
+}
+
+/** A member whose conversation is fenced after an unconfirmed interruption. */
+export function isInterruptedMember(member: { status: string; lastError: string | null }): boolean {
+  return member.status === 'error' && member.lastError === 'interrupted'
+}
+
 /** Management and message streams are separate entries. A stream is bound per room protocol. */
 export interface PanelSources {
   directory: RoomDirectory
   /** Room and member management. v2 has no management methods. */
   admin: RoomHostV1
   stream: { v1: RoomHostV1; v2?: RoomHostV2 }
+  /** Omitted when the host exposes no task or session controls. */
+  controls?: TaskControls
 }
 
 export type FeedMessage = MessageV1 | MessageV2
