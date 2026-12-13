@@ -179,6 +179,20 @@ npm run preview:ui  # 生成预览并打印本地 HTML 路径
 试用收件人标签并查看分组回执。导出的 v2 数据中 `mockInputs` 仅供测试。
 实际 HTTP 接口和 DSH 面板仍使用 v1。
 
+### 构建与检查
+
+浏览器面板是 `browser/src` 下的严格 TypeScript，`client.js` 由它生成。
+Node 集成位于 `src/integrations/dsh`，编译到随包发布的 `dist/`。
+
+```sh
+npm ci               # 安装开发工具链
+npm run build        # 编译宿主集成与浏览器测试
+npm run build:client # 修改 browser/src 后重新生成 client.js
+npm run check        # 严格类型检查与语法检查
+npm test             # 先构建，再运行全部测试
+npm pack --dry-run   # 查看可安装的包内容
+```
+
 ## 许可证
 
 MIT，见 [LICENSE](LICENSE)。

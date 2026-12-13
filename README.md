@@ -205,6 +205,21 @@ Open the second preview (`v2.html`) to compare full, group and direct context,
 try address chips, and inspect grouped receipts. The exported v2 examples
 include `mockInputs` for testing only. Live HTTP and the DSH panel still use v1.
 
+### Build and checks
+
+The browser panel is strict TypeScript under `browser/src`; `client.js` is generated
+from it. The Node integration is strict TypeScript under `src/integrations/dsh` and
+is compiled to `dist/`, which the published package ships.
+
+```sh
+npm ci               # install the development toolchain
+npm run build        # compile the host integration and the browser tests
+npm run build:client # regenerate client.js after editing browser/src
+npm run check        # strict type checks and syntax checks
+npm test             # build, then run every suite
+npm pack --dry-run   # inspect the installable package
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

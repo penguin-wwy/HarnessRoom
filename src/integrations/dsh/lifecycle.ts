@@ -33,7 +33,9 @@ export class Disposers {
     const errors: unknown[] = []
     for (const step of this.steps.splice(0).reverse()) {
       try {
-        await step.dispose()
+        // Synchronous disposers run without yielding, so a failed mount is clean before it rethrows.
+        const result = step.dispose()
+        if (typeof (result as { then?: unknown })?.then === 'function') await result
       } catch (error) {
         errors.push(error)
       }

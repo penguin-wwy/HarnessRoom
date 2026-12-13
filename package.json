@@ -29,6 +29,8 @@
     "index.js",
     "client.js",
     "src/**/*.js",
+    "dist/src/**/*.js",
+    "dist/src/**/*.d.ts",
     "contracts/room-ui/v1.d.ts",
     "contracts/room-ui/v2.d.ts",
     "cordis.patch.yml",
@@ -54,7 +56,8 @@
     "preview:ui": "node scripts/room-preview/build.js",
     "mock:ui": "node scripts/export-room-mocks.js",
     "test:ui": "node --test test/room-ui.test.js test/room-ui-v2.test.js",
-    "test:dual-server": "node --test test/dual-server/smoke.test.js"
+    "test:dual-server": "node --test test/dual-server/smoke.test.js",
+    "prepack": "npm run build:host"
   },
   "dsh": {
     "bundle": {

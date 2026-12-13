@@ -5,13 +5,7 @@
  * room router delivers each message to the members its @mentions name.
  * @module dsh-harness-room
  */
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { createStore } from './src/store.js'
-import { createAdapters } from './src/adapters.js'
-import { createHub } from './src/hub.js'
-import { createRoomRoute } from './src/routes.js'
-import { createRoomTools } from './src/tools.js'
+import { assembleRoomPlugin } from './dist/src/integrations/dsh/plugin.js'
 
 /** Services the row needs before it mounts. */
 export const inject = ['webServer', 'tools']
@@ -20,43 +14,15 @@ export const inject = ['webServer', 'tools']
 export const name = 'harness-room'
 
 /**
- * Resolve the plugin-owned data directory: `$DSH_HOME/dsh-harness-room`.
- * @param {string | undefined} configured - an explicit directory from the row config.
- * @returns {string} the absolute directory.
- */
-function dataDirectory(configured) {
-  if (typeof configured === 'string' && configured.trim() !== '') return configured.trim()
-  const home = process.env.DSH_HOME
-  const base = home !== undefined && home.trim() !== '' ? home.trim() : join(homedir(), '.dsh')
-  return join(base, 'dsh-harness-room')
-}
-
-/**
  * Mount the harness-room service, its HTTP route and its tools.
+ *
+ * The published package ships the compiled integration under `dist/`. From a source
+ * checkout, run `npm run build:host` once before loading the plugin.
  * @param {import('@deepseek-ai/cordis').Context} ctx - the Host context.
  * @param {{ dataDir?: string }} [config] - the row configuration.
+ * @returns {() => Promise<void>} the disposer for this plugin instance.
  */
 export function apply(ctx, config = {}) {
-  const dir = dataDirectory(config.dataDir)
-  const store = createStore(dir, ctx.logger)
-  const adapters = createAdapters({ ctx, logger: ctx.logger })
-  const hub = createHub({ ctx, store, adapters, logger: ctx.logger })
-
-  ctx.effect(() => {
-    const disposers = [ctx.webServer.register(createRoomRoute(hub, store))]
-    for (const tool of createRoomTools(hub, store)) disposers.push(ctx.tools.register(tool))
-    return () => {
-      for (const dispose of disposers.splice(0)) {
-        try {
-          dispose()
-        } catch {
-          // A row already unloaded; unregistering twice is not a failure.
-        }
-      }
-      hub.dispose()
-      adapters.dispose()
-    }
-  })
-
-  ctx.logger.info('harness-room: %d room(s) in %s', store.listRooms().length, dir)
+  const plugin = assembleRoomPlugin({ ctx, config })
+  return () => plugin.dispose()
 }

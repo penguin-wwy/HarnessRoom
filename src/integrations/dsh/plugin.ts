@@ -72,6 +72,14 @@ function refuse(res: { writeHead(status: number, headers: Record<string, string>
 }
 
 export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlugin> {
+  return assembleRoomPlugin(options)
+}
+
+/**
+ * Mount synchronously: every registration happens before this returns, and a failure
+ * releases what was already registered before it rethrows.
+ */
+export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
   const { ctx } = options
   const disposers = new Disposers()
   try {
@@ -156,6 +164,7 @@ export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlu
         },
       }))
     }
+    ctx.logger.info('harness-room: mounted in %s', directory)
     return {
       directory,
       dispose() {
@@ -167,7 +176,7 @@ export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlu
     }
   } catch (error) {
     // A failed mount leaves nothing behind; a cleanup failure must not hide the cause.
-    await disposers.rollback().catch(() => {})
+    void disposers.rollback().catch(() => {})
     throw error
   }
 }
