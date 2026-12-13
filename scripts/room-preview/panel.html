@@ -1,21 +1,27 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RoomHost v1 · 本地预览</title>
+<title>RoomHost 面板 · 本地预览</title>
 <style>
-:root{--dsw-alias-bg-base:#fff;--dsw-alias-label-primary:#142b41;--dsw-alias-label-secondary:#566477;--dsw-alias-border-l1:#d6e0ed;--dsw-alias-bg-layer-1:#f3f6fb;--dsw-alias-bg-layer-2:#e2edff;--dsw-alias-brand-primary:#1a61c2;--dsw-alias-state-success-primary:green;--dsw-alias-state-error-primary:#ba293b}
-body{font:14px system-ui;margin:0;color:#142b41}
-header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:#eff5fa;padding:12px}
-header button{cursor:pointer;background:white;border:1px solid #aec6dd;padding:6px 10px;border-radius:5px}
-#root{height:calc(100vh - 80px)}
+ :root{--dsw-alias-bg-base:#fff;--dsw-alias-label-primary:#142b41;--dsw-alias-label-secondary:#566477;--dsw-alias-border-l1:#d6e0ed;--dsw-alias-bg-layer-1:#f3f6fb;--dsw-alias-bg-layer-2:#e2edff;--dsw-alias-brand-primary:#1a61c2;--dsw-alias-state-success-primary:green;--dsw-alias-state-error-primary:#ba293b;--dsw-alias-state-idle-primary:#9aa7b8}
+ :root[data-theme="dark"]{--dsw-alias-bg-base:#10151c;--dsw-alias-label-primary:#e6edf5;--dsw-alias-label-secondary:#9fb0c3;--dsw-alias-border-l1:#2a3542;--dsw-alias-bg-layer-1:#18202a;--dsw-alias-bg-layer-2:#1f2b3a;--dsw-alias-brand-primary:#6ea8ff;--dsw-alias-state-success-primary:#5fd38d;--dsw-alias-state-error-primary:#ff8a8a;--dsw-alias-state-idle-primary:#6b7a8c}
+ body{font:14px system-ui;margin:0;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);display:flex;flex-direction:column;height:100vh}
+ header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--dsw-alias-bg-layer-1);padding:12px}
+ header button{cursor:pointer;background:var(--dsw-alias-bg-base);color:inherit;border:1px solid var(--dsw-alias-border-l1);padding:6px 10px;border-radius:5px}
+ header button[aria-pressed="true"]{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
+ header a{color:var(--dsw-alias-brand-primary)}
+ #root{flex:1;min-height:0}
 </style>
-<header><b>RoomHost v1 · 本地模拟</b>
-  <a href="v2.html">v2 上下文与分组</a>
+<header><b>RoomHost 面板 · 本地模拟</b>
+  <button data-version="v1" aria-pressed="false">v1 房间</button>
+  <button data-version="v2" aria-pressed="true">v2 房间</button>
+  <a href="v2.html">v2 分组诊断页</a>
   <button id="advance">下一帧</button>
   <button id="finish">播放到结束</button>
   <button id="reset">重置</button>
-  <span>发送 @kimi hello、@kimi /fail 或 @kimi /cancel 后点下一帧</span>
+  <button id="theme">深浅主题</button>
+  <span>v1：发送 @kimi hello、@kimi /fail 或 @kimi /cancel 后点下一帧</span>
 </header>
 <div id="root"></div>
 <script src="panel.js"></script>

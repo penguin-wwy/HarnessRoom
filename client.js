@@ -1,888 +1,1500 @@
-window.__ModuleLoader__.load({
-  id: 'dsh-harness-room',
-  factory(require) {
-    const React = require('react')
-    const h = React.createElement
-    const { useCallback, useEffect, useRef, useState } = React
+// Generated from browser/src by scripts/build-client.js. Do not edit.
+"use strict";
+(() => {
+  // browser/src/react.ts
+  function unbound() {
+    throw new Error("dsh-harness-room: React is not bound; call bindReact() inside the module factory");
+  }
+  var current;
+  var h = unbound;
+  var Fragment = unbound;
+  var hooks = {
+    useCallback: unbound,
+    useEffect: unbound,
+    useMemo: unbound,
+    useReducer: unbound,
+    useRef: unbound,
+    useState: unbound
+  };
+  function el(type, props, ...children) {
+    if (current === void 0) unbound();
+    return current.createElement(type, props, ...children);
+  }
+  function bindReact(value) {
+    current = value;
+    h = value.createElement;
+    Fragment = value.Fragment;
+    hooks = {
+      useCallback: value.useCallback,
+      useEffect: value.useEffect,
+      useMemo: value.useMemo,
+      useReducer: value.useReducer,
+      useRef: value.useRef,
+      useState: value.useState
+    };
+  }
 
-    const NAMESPACE = 'dsh-harness-room'
-    const API = 'dsh-harness-room/api'
-
-    const ZH = {
-      'entry.label': '小队群聊',
-      'page.title': '小队群聊',
-      'page.subtitle': '把不同后端放进同一个房间，用 @ 点名让谁回复',
-      'rooms.title': '房间',
-      'rooms.empty': '还没有房间',
-      'rooms.emptyHint': '建一个房间，再加入 DSH、Codex、Kimi 或 MiniMax 成员。',
-      'rooms.new': '新建房间',
-      'rooms.namePlaceholder': '房间名字，例如 发布评审',
-      'rooms.create': '创建',
-      'rooms.cancel': '取消',
-      'rooms.remove': '删除房间',
-      'members.title': '成员',
-      'members.add': '添加成员',
-      'members.empty': '还没有成员',
-      'members.emptyHint': '先加一个成员，它才能真正回复。',
-      'members.remove': '移除',
-      'members.placeholderName': '名字，例如 Codex',
-      'members.placeholderHandle': 'handle（可空，默认取名字）',
-      'members.placeholderRole': '角色，例如 实现 / 评审',
-      'members.placeholderCwd': '工作目录（可空，默认用房间目录）',
-      'members.placeholderModel': '模型（可空）',
-      'members.codexModel': '模型 ID（可自定义）',
-      'members.codexModelHint': '可填私有模型 ID，留空继承 Codex 默认值',
-      'model.configured': '已配置，后端未确认',
-      'model.reasoning': '推理强度',
-      'members.placeholderBrief': '角色说明：职责、边界、输出要求',
-      'members.save': '加入房间',
-      'members.fieldName': '名字',
-      'members.fieldKind': '后端',
-      'members.fieldHandle': 'Handle',
-      'members.fieldRole': '角色',
-      'members.fieldCwd': '工作目录',
-      'members.fieldModel': '模型',
-      'members.fieldTransport': '连接方式',
-      'transport.cli': 'CLI（每轮一次）',
-      'transport.acp': 'ACP（长连接）',
-      'transport.appserver': 'App server（持久线程）',
-      'delivery.accepted': '已受理',
-      'delivery.running': '运行中',
-      'delivery.replied': '已回复',
-      'delivery.failed': '失败',
-      'delivery.cancelled': '已取消',
-      'delivery.streaming': '正在回复…',
-      'members.fieldPermission': '权限',
-      'permission.defaultDeny': '默认（拒绝工具请求）',
-      'permission.defaultSandbox': '默认（Codex 配置）',
-      'permission.defaultAppServer': '默认（workspace-write，不审批）',
-      'permission.defaultSmart': '默认（smart）',
-      'permission.allow': '自动允许工具',
-      'permission.readOnly': '只读',
-      'permission.reject': '拒绝工具',
-      'permission.workspaceWrite': 'workspace-write',
-      'permission.dangerFull': 'danger-full-access',
-      'permission.smart': 'smart',
-      'permission.full': 'full',
-      'permission.off': 'off',
-      'permission.approveForMe': '自动审批（approve-for-me）',
-      'composer.placeholder': '发消息；@成员 让它回复，例如 @codex 看下这个测试',
-      'composer.send': '发送',
-      'composer.sending': '发送中…',
-      'composer.hint': 'Enter 发送，Shift+Enter 换行。点击成员名可以插入 @handle。',
-      'banner.error': '出错了',
-      'banner.dismiss': '知道了',
-      'chat.empty': '房间还没有消息。发一条 @成员 的消息开始。',
-      'chat.you': '我',
-      'chat.system': '系统',
-      'chat.memberFailed': '运行失败',
-      'loading': '正在读取房间…',
-      'retry': '重试',
-      'noRoom': '先选一个房间，或新建一个。',
-      'kind.dsh': 'DSH',
-      'kind.codex': 'Codex',
-      'kind.kimi': 'Kimi Code',
-      'kind.mcode': 'MiniMax Code',
-      'status.idle': '空闲',
-      'status.running': '运行中',
-      'status.error': '失败',
-    }
-
-    const EN = {
-      'entry.label': 'Squad rooms',
-      'page.title': 'Squad rooms',
-      'page.subtitle': 'One room for different backends; @-mention the members that should answer',
-      'rooms.title': 'Rooms',
-      'rooms.empty': 'No rooms yet',
-      'rooms.emptyHint': 'Create a room, then add DSH, Codex, Kimi or MiniMax members.',
-      'rooms.new': 'New room',
-      'rooms.namePlaceholder': 'Room name, such as release review',
-      'rooms.create': 'Create',
-      'rooms.cancel': 'Cancel',
-      'rooms.remove': 'Delete room',
-      'members.title': 'Members',
-      'members.add': 'Add member',
-      'members.empty': 'No members yet',
-      'members.emptyHint': 'Add at least one member before chatting.',
-      'members.remove': 'Remove',
-      'members.placeholderName': 'Name, such as Codex',
-      'members.placeholderHandle': 'Handle (optional, defaults to the name)',
-      'members.placeholderRole': 'Role, such as implementer or reviewer',
-      'members.placeholderCwd': 'Working directory (optional)',
-      'members.placeholderModel': 'Model (optional)',
-      'members.placeholderBrief': 'Role card: responsibilities, boundaries, output expectations',
-      'members.save': 'Join room',
-      'members.fieldName': 'Name',
-      'members.fieldKind': 'Backend',
-      'members.fieldHandle': 'Handle',
-      'members.fieldRole': 'Role',
-      'members.fieldCwd': 'Working directory',
-      'members.fieldModel': 'Model',
-      'members.codexModel': 'Model ID (custom allowed)',
-      'members.codexModelHint': 'Enter any model ID or leave blank for the Codex default',
-      'model.configured': 'Configured, unconfirmed',
-      'model.reasoning': 'Reasoning effort',
-      'members.fieldTransport': 'Transport',
-      'transport.cli': 'CLI (per turn)',
-      'transport.acp': 'ACP (long-lived)',
-      'transport.appserver': 'App server (persistent thread)',
-      'delivery.accepted': 'accepted',
-      'delivery.running': 'running',
-      'delivery.replied': 'replied',
-      'delivery.failed': 'failed',
-      'delivery.cancelled': 'cancelled',
-      'delivery.streaming': 'replying…',
-      'members.fieldPermission': 'Permission',
-      'permission.defaultDeny': 'Default (deny tool requests)',
-      'permission.defaultSandbox': 'Default (Codex config)',
-      'permission.defaultAppServer': 'Default (workspace-write, no approvals)',
-      'permission.defaultSmart': 'Default (smart)',
-      'permission.allow': 'Auto-allow tools',
-      'permission.readOnly': 'Read-only',
-      'permission.reject': 'Reject tools',
-      'permission.workspaceWrite': 'workspace-write',
-      'permission.dangerFull': 'danger-full-access',
-      'permission.smart': 'smart',
-      'permission.full': 'full',
-      'permission.off': 'off',
-      'permission.approveForMe': 'Auto-approve (approve-for-me)',
-      'composer.placeholder': 'Message the room; @member wakes it, such as @codex check this test',
-      'composer.send': 'Send',
-      'composer.sending': 'Sending…',
-      'composer.hint': 'Enter sends, Shift+Enter adds a line. Click a member name to insert @handle.',
-      'banner.error': 'Something went wrong',
-      'banner.dismiss': 'Dismiss',
-      'chat.empty': 'No messages yet. Mention a member to start.',
-      'chat.you': 'You',
-      'chat.system': 'System',
-      'chat.memberFailed': 'Run failed',
-      'loading': 'Loading rooms…',
-      'retry': 'Retry',
-      'noRoom': 'Select a room, or create one.',
-      'kind.dsh': 'DSH',
-      'kind.codex': 'Codex',
-      'kind.kimi': 'Kimi Code',
-      'kind.mcode': 'MiniMax Code',
-      'status.idle': 'idle',
-      'status.running': 'running',
-      'status.error': 'failed',
-    }
-
-    let translate = (key) => ZH[key] ?? key
-
-    /** Register this plugin's dictionaries and bind the active one. */
-    function useLocale(ctx) {
+  // browser/src/locale.ts
+  var NAMESPACE = "dsh-harness-room";
+  var ZH = {
+    "entry.label": "小队群聊",
+    "page.title": "小队群聊",
+    "page.subtitle": "把不同后端放进同一个房间，用 @ 点名让谁回复",
+    "rooms.title": "房间",
+    "rooms.empty": "还没有房间",
+    "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi 或 MiniMax 成员。",
+    "rooms.new": "新建房间",
+    "rooms.namePlaceholder": "房间名字，例如 发布评审",
+    "rooms.create": "创建",
+    "rooms.cancel": "取消",
+    "rooms.remove": "删除房间",
+    "members.title": "成员",
+    "members.add": "添加成员",
+    "members.empty": "还没有成员",
+    "members.emptyHint": "先加一个成员，它才能真正回复。",
+    "members.remove": "移除",
+    "members.placeholderName": "名字，例如 Codex",
+    "members.placeholderHandle": "handle（可空，默认取名字）",
+    "members.placeholderRole": "角色，例如 实现 / 评审",
+    "members.placeholderCwd": "工作目录（可空，默认用房间目录）",
+    "members.placeholderModel": "模型（可空）",
+    "members.codexModel": "模型 ID（可自定义）",
+    "members.codexModelHint": "可填私有模型 ID，留空继承 Codex 默认值",
+    "model.configured": "已配置，后端未确认",
+    "model.reasoning": "推理强度",
+    "members.placeholderBrief": "角色说明：职责、边界、输出要求",
+    "members.save": "加入房间",
+    "members.fieldName": "名字",
+    "members.fieldKind": "后端",
+    "members.fieldHandle": "Handle",
+    "members.fieldRole": "角色",
+    "members.fieldCwd": "工作目录",
+    "members.fieldModel": "模型",
+    "members.fieldTransport": "连接方式",
+    "transport.cli": "CLI（每轮一次）",
+    "transport.acp": "ACP（长连接）",
+    "transport.appserver": "App server（持久线程）",
+    "delivery.accepted": "已受理",
+    "delivery.running": "运行中",
+    "delivery.replied": "已回复",
+    "delivery.failed": "失败",
+    "delivery.cancelled": "已取消",
+    "delivery.streaming": "正在回复…",
+    "members.fieldPermission": "权限",
+    "permission.defaultDeny": "默认（拒绝工具请求）",
+    "permission.defaultSandbox": "默认（Codex 配置）",
+    "permission.defaultAppServer": "默认（workspace-write，不审批）",
+    "permission.defaultSmart": "默认（smart）",
+    "permission.allow": "自动允许工具",
+    "permission.readOnly": "只读",
+    "permission.reject": "拒绝工具",
+    "permission.workspaceWrite": "workspace-write",
+    "permission.dangerFull": "danger-full-access",
+    "permission.smart": "smart",
+    "permission.full": "full",
+    "permission.off": "off",
+    "permission.approveForMe": "自动审批（approve-for-me）",
+    "composer.placeholder": "发消息；@成员 让它回复，例如 @codex 看下这个测试",
+    "composer.send": "发送",
+    "composer.sending": "发送中…",
+    "composer.hint": "Enter 发送，Shift+Enter 换行。点击成员名可以插入 @handle。",
+    "composer.segmentsPlaceholder": "先选收件人，再写正文；只有蓝色标签可以寻址。",
+    "composer.segmentsHint": "Enter 发送，Shift+Enter 换行。点击成员名可以加入收件人。",
+    "composer.ignoredPrefix": "首个收件人之前的文字不会发送。",
+    "composer.staleRecipient": "有收件人已不在房间，删除该标签后才能发送。",
+    "composer.empty": "没有可发送的正文。",
+    "banner.error": "出错了",
+    "banner.dismiss": "知道了",
+    "chat.empty": "房间还没有消息。发一条 @成员 的消息开始。",
+    "chat.you": "我",
+    "chat.system": "系统",
+    "chat.memberFailed": "运行失败",
+    "loading": "正在读取房间…",
+    "retry": "重试",
+    "noRoom": "先选一个房间，或新建一个。",
+    "kind.dsh": "DSH",
+    "kind.codex": "Codex",
+    "kind.kimi": "Kimi Code",
+    "kind.mcode": "MiniMax Code",
+    "status.idle": "空闲",
+    "status.running": "运行中",
+    "status.error": "失败",
+    "context.full": "全量",
+    "context.group": "聚合",
+    "context.direct": "独立",
+    "connection.offline": "连接已断开，显示的是最近一次快照。"
+  };
+  var EN = {
+    "entry.label": "Squad rooms",
+    "page.title": "Squad rooms",
+    "page.subtitle": "One room for different backends; @-mention the members that should answer",
+    "rooms.title": "Rooms",
+    "rooms.empty": "No rooms yet",
+    "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi or MiniMax members.",
+    "rooms.new": "New room",
+    "rooms.namePlaceholder": "Room name, such as release review",
+    "rooms.create": "Create",
+    "rooms.cancel": "Cancel",
+    "rooms.remove": "Delete room",
+    "members.title": "Members",
+    "members.add": "Add member",
+    "members.empty": "No members yet",
+    "members.emptyHint": "Add at least one member before chatting.",
+    "members.remove": "Remove",
+    "members.placeholderName": "Name, such as Codex",
+    "members.placeholderHandle": "Handle (optional, defaults to the name)",
+    "members.placeholderRole": "Role, such as implementer or reviewer",
+    "members.placeholderCwd": "Working directory (optional)",
+    "members.placeholderModel": "Model (optional)",
+    "members.placeholderBrief": "Role card: responsibilities, boundaries, output expectations",
+    "members.save": "Join room",
+    "members.fieldName": "Name",
+    "members.fieldKind": "Backend",
+    "members.fieldHandle": "Handle",
+    "members.fieldRole": "Role",
+    "members.fieldCwd": "Working directory",
+    "members.fieldModel": "Model",
+    "members.codexModel": "Model ID (custom allowed)",
+    "members.codexModelHint": "Enter any model ID or leave blank for the Codex default",
+    "model.configured": "Configured, unconfirmed",
+    "model.reasoning": "Reasoning effort",
+    "members.fieldTransport": "Transport",
+    "transport.cli": "CLI (per turn)",
+    "transport.acp": "ACP (long-lived)",
+    "transport.appserver": "App server (persistent thread)",
+    "delivery.accepted": "accepted",
+    "delivery.running": "running",
+    "delivery.replied": "replied",
+    "delivery.failed": "failed",
+    "delivery.cancelled": "cancelled",
+    "delivery.streaming": "replying…",
+    "members.fieldPermission": "Permission",
+    "permission.defaultDeny": "Default (deny tool requests)",
+    "permission.defaultSandbox": "Default (Codex config)",
+    "permission.defaultAppServer": "Default (workspace-write, no approvals)",
+    "permission.defaultSmart": "Default (smart)",
+    "permission.allow": "Auto-allow tools",
+    "permission.readOnly": "Read-only",
+    "permission.reject": "Reject tools",
+    "permission.workspaceWrite": "workspace-write",
+    "permission.dangerFull": "danger-full-access",
+    "permission.smart": "smart",
+    "permission.full": "full",
+    "permission.off": "off",
+    "permission.approveForMe": "Auto-approve (approve-for-me)",
+    "composer.placeholder": "Message the room; @member wakes it, such as @codex check this test",
+    "composer.send": "Send",
+    "composer.sending": "Sending…",
+    "composer.hint": "Enter sends, Shift+Enter adds a line. Click a member name to insert @handle.",
+    "composer.segmentsPlaceholder": "Pick recipients first, then write; only blue tags address.",
+    "composer.segmentsHint": "Enter sends, Shift+Enter adds a line. Click a member name to add a recipient.",
+    "composer.ignoredPrefix": "Text before the first recipient is not sent.",
+    "composer.staleRecipient": "A recipient left the room; remove its tag before sending.",
+    "composer.empty": "Nothing addressed to send.",
+    "banner.error": "Something went wrong",
+    "banner.dismiss": "Dismiss",
+    "chat.empty": "No messages yet. Mention a member to start.",
+    "chat.you": "You",
+    "chat.system": "System",
+    "chat.memberFailed": "Run failed",
+    "loading": "Loading rooms…",
+    "retry": "Retry",
+    "noRoom": "Select a room, or create one.",
+    "kind.dsh": "DSH",
+    "kind.codex": "Codex",
+    "kind.kimi": "Kimi Code",
+    "kind.mcode": "MiniMax Code",
+    "status.idle": "idle",
+    "status.running": "running",
+    "status.error": "failed",
+    "context.full": "full",
+    "context.group": "group",
+    "context.direct": "direct",
+    "connection.offline": "Disconnected; showing the last snapshot."
+  };
+  var translate = (key) => ZH[key] ?? key;
+  var t = (key) => translate(key);
+  function useLocale(ctx) {
+    try {
+      const locale = ctx.locale;
+      if (locale === void 0) return () => {
+      };
+      const dispose = locale.register(NAMESPACE, { zh: ZH, en: EN });
       try {
-        const locale = ctx.locale
-        if (locale === undefined) return () => {}
-        const dispose = locale.register(NAMESPACE, { zh: ZH, en: EN })
-        try {
-          const bound = locale.bind(NAMESPACE)
-          translate = (key) => {
-            try {
-              return bound(key) ?? ZH[key] ?? key
-            } catch {
-              return ZH[key] ?? key
-            }
-          }
-        } catch {
-          translate = (key) => ZH[key] ?? key
-        }
-        return () => {
-          translate = (key) => ZH[key] ?? key
-          dispose()
-        }
-      } catch {
-        return () => {}
-      }
-    }
-
-    const t = (key) => translate(key)
-
-    /** One JSON API call; a refusal throws its bounded sentence. */
-    async function api(path, init) {
-      const response = await fetch(`${API}${path}`, {
-        headers: { accept: 'application/json', 'content-type': 'application/json' },
-        ...init,
-      })
-      let body
-      try {
-        body = await response.json()
-      } catch {
-        throw new Error(`HTTP ${response.status}`)
-      }
-      if (!response.ok || body?.ok === false) {
-        throw Object.assign(new Error(body?.error ?? `HTTP ${response.status}`), { code: body?.code })
-      }
-      return body
-    }
-
-    const post = (path, input) => api(path, { method: 'POST', body: JSON.stringify(input) })
-
-    /** @type {import('./contracts/room-ui/v1.js').RoomHost} */
-    const httpHost = {
-      getState: room => api(room == null ? '/state' : `/state?room=${encodeURIComponent(room)}`),
-      getHistory: (room, since = 0) => api(`/history?room=${encodeURIComponent(room)}&since=${since}`),
-      createRoom: input => post('/room', input),
-      removeRoom: input => post('/room/remove', input),
-      addMember: input => post('/member', input),
-      removeMember: input => post('/member/remove', input),
-      say: input => post('/say', input),
-      subscribe(room, onEvent, onConnection) {
-        if (typeof EventSource === 'undefined') return () => {}
-        const source = new EventSource(`${API}/events?room=${encodeURIComponent(room)}`)
-        source.onopen = () => onConnection(true)
-        source.onerror = () => onConnection(false)
-        source.onmessage = (event) => {
-          let payload
+        const bound = locale.bind(NAMESPACE);
+        translate = (key) => {
           try {
-            payload = JSON.parse(event.data)
+            return bound(key) ?? ZH[key] ?? key;
           } catch {
-            return
+            return ZH[key] ?? key;
           }
-          onEvent(payload)
-        }
-        return () => source.close()
-      },
+        };
+      } catch {
+        translate = (key) => ZH[key] ?? key;
+      }
+      return () => {
+        translate = (key) => ZH[key] ?? key;
+        dispose();
+      };
+    } catch {
+      return () => {
+      };
     }
+  }
 
-    /** The sidebar glyph: two speech bubbles with member dots. */
-    function RoomIcon({ size }) {
-      return h('svg', {
-        viewBox: '0 0 36 36',
+  // browser/src/components/primitives.ts
+  function Field({ label, children }) {
+    return el(
+      "label",
+      { className: "sqr-field" },
+      el("span", { className: "sqr-field-label" }, label),
+      children
+    );
+  }
+  function ModelTags({ info }) {
+    if (!info?.model) return null;
+    const configured = info.source === "configured";
+    const title = configured ? `${info.model} · ${t("model.configured")}` : info.model;
+    return el(
+      "span",
+      { className: "sqr-tags" },
+      el("span", { className: "sqr-model" + (configured ? " sqr-configured" : ""), title }, info.model),
+      info.reasoningEffort ? el("span", { className: "sqr-effort", title: `${t("model.reasoning")} · ${info.reasoningEffort}` }, info.reasoningEffort) : null
+    );
+  }
+  function memberLabel(from) {
+    const { name, handle } = from;
+    return name !== void 0 && handle !== void 0 && name.toLowerCase() !== handle ? `${name} @${handle}` : `@${handle ?? name ?? ""}`;
+  }
+  function RoomIcon({ size }) {
+    return el(
+      "svg",
+      {
+        viewBox: "0 0 36 36",
         width: size,
         height: size,
-        fill: 'none',
-        'aria-hidden': true,
-        style: { display: 'block' },
+        fill: "none",
+        "aria-hidden": true,
+        style: { display: "block" }
       },
-      h('path', {
-        d: 'M5.5 13.2a4 4 0 0 1 4-4h10.2a4 4 0 0 1 4 4v4.4a4 4 0 0 1-4 4h-5.1l-4.4 3v-3h-.7a4 4 0 0 1-4-4v-4.4Z',
-        fill: 'currentColor',
-        opacity: 0.92,
+      el("path", {
+        d: "M5.5 13.2a4 4 0 0 1 4-4h10.2a4 4 0 0 1 4 4v4.4a4 4 0 0 1-4 4h-5.1l-4.4 3v-3h-.7a4 4 0 0 1-4-4v-4.4Z",
+        fill: "currentColor",
+        opacity: 0.92
       }),
-      h('path', {
-        d: 'M21.5 21.6a3.4 3.4 0 0 1 3.4-3.4h2.4a3.4 3.4 0 0 1 3.4 3.4v3a3.4 3.4 0 0 1-3.4 3.4h-.6v2.6l-3.6-2.6h-1.2a3.4 3.4 0 0 1-3.4-3.4v-3Z',
-        fill: 'currentColor',
-        opacity: 0.45,
+      el("path", {
+        d: "M21.5 21.6a3.4 3.4 0 0 1 3.4-3.4h2.4a3.4 3.4 0 0 1 3.4 3.4v3a3.4 3.4 0 0 1-3.4 3.4h-.6v2.6l-3.6-2.6h-1.2a3.4 3.4 0 0 1-3.4-3.4v-3Z",
+        fill: "currentColor",
+        opacity: 0.45
       }),
-      h('circle', { cx: 12, cy: 15.4, r: 1.35, fill: 'var(--dsw-alias-bg-base)' }),
-      h('circle', { cx: 16.6, cy: 15.4, r: 1.35, fill: 'var(--dsw-alias-bg-base)' }),
-      h('circle', { cx: 21.2, cy: 15.4, r: 1.35, fill: 'var(--dsw-alias-bg-base)' }),
-      )
+      el("circle", { cx: 12, cy: 15.4, r: 1.35, fill: "var(--dsw-alias-bg-base)" }),
+      el("circle", { cx: 16.6, cy: 15.4, r: 1.35, fill: "var(--dsw-alias-bg-base)" }),
+      el("circle", { cx: 21.2, cy: 15.4, r: 1.35, fill: "var(--dsw-alias-bg-base)" })
+    );
+  }
+  function Banner({ message, onDismiss }) {
+    return el(
+      "div",
+      { className: "sqr-banner", role: "alert" },
+      el("span", null, `${t("banner.error")}: ${message}`),
+      el("button", { type: "button", className: "sqr-banner-close", onClick: onDismiss }, t("banner.dismiss"))
+    );
+  }
+
+  // browser/src/host/http.ts
+  var API = "dsh-harness-room/api";
+  async function call(base, doFetch, path, init) {
+    const response = await doFetch(`${base}${path}`, {
+      headers: { accept: "application/json", "content-type": "application/json" },
+      ...init
+    });
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error(`HTTP ${response.status}`);
     }
-
-    const KIND_LABEL = {
-      dsh: 'kind.dsh',
-      codex: 'kind.codex',
-      kimi: 'kind.kimi',
-      mcode: 'kind.mcode',
+    const payload = body;
+    if (!response.ok || payload?.ok === false) {
+      const message = typeof payload?.error === "string" ? payload.error : `HTTP ${response.status}`;
+      throw Object.assign(new Error(message), typeof payload?.code === "string" ? { code: payload.code } : {});
     }
-
-    /** Transport choices offered for each backend kind. */
-    const TRANSPORTS = {
-      codex: [['cli', 'transport.cli'], ['app-server', 'transport.appserver']],
-      kimi: [['cli', 'transport.cli'], ['acp', 'transport.acp']],
-      mcode: [['cli', 'transport.cli'], ['acp', 'transport.acp']],
-    }
-
-    /**
-     * Permission choices for one backend and transport. An empty value keeps
-     * the backend default; only an explicit choice enables auto-approval.
-     */
-    function permissionOptions(kind, transport) {
-      if (kind === 'codex') {
-        const options = [
-          ['', transport === 'app-server' ? 'permission.defaultAppServer' : 'permission.defaultSandbox'],
-          ['read-only', 'permission.readOnly'],
-          ['workspace-write', 'permission.workspaceWrite'],
-          ['danger-full-access', 'permission.dangerFull'],
-        ]
-        if (transport === 'app-server') options.push(['approve-for-me', 'permission.approveForMe'])
-        return options
-      }
-      if (kind === 'mcode' && transport !== 'acp') {
-        return [
-          ['', 'permission.defaultSmart'],
-          ['smart', 'permission.smart'],
-          ['full', 'permission.full'],
-          ['off', 'permission.off'],
-        ]
-      }
-      if ((kind === 'mcode' || kind === 'kimi') && transport === 'acp') {
-        return [
-          ['', 'permission.defaultDeny'],
-          ['allow', 'permission.allow'],
-          ['read-only', 'permission.readOnly'],
-          ['reject', 'permission.reject'],
-        ]
-      }
-      return []
-    }
-
-    const EMPTY_FORM = {
-      name: '',
-      handle: '',
-      role: '',
-      kind: 'dsh',
-      transport: 'cli',
-      permission: '',
-      cwd: '',
-      model: '',
-      preset: '',
-      brief: '',
-    }
-
-    /** One small labelled input. */
-    function Field({ label, children }) {
-      return h('label', { className: 'sqr-field' },
-        h('span', { className: 'sqr-field-label' }, label),
-        children)
-    }
-
-    /** The room page. */
-    function RoomPage({ roomHost = httpHost } = {}) {
-      const [rooms, setRooms] = useState([])
-      const [selected, setSelected] = useState(null)
-      const [room, setRoom] = useState(null)
-      const [members, setMembers] = useState([])
-      const [messages, setMessages] = useState([])
-      const [deliveries, setDeliveries] = useState([])
-      const [streaming, setStreaming] = useState(false)
-      const [draft, setDraft] = useState('')
-      const [error, setError] = useState(null)
-      const [loading, setLoading] = useState(true)
-      const [busy, setBusy] = useState(false)
-      const [creating, setCreating] = useState(false)
-      const [newName, setNewName] = useState('')
-      const [adding, setAdding] = useState(false)
-      const [form, setForm] = useState(EMPTY_FORM)
-      const listRef = useRef(null)
-      const draftRef = useRef(null)
-      const loadRef = useRef(0)
-      const stickRef = useRef(true)
-
-      const load = useCallback(async (roomId) => {
-        const requestId = ++loadRef.current
-        const state = await roomHost.getState(roomId)
-        if (requestId !== loadRef.current) return
-        setRooms(state.rooms ?? [])
-        setRoom(state.room ?? null)
-        setSelected(state.room?.id ?? null)
-        setMembers(state.members ?? [])
-        setMessages(state.messages ?? [])
-        setDeliveries(state.deliveries ?? [])
-        setLoading(false)
-      }, [roomHost])
-
-      useEffect(() => {
-        load(null).catch((cause) => {
-          setLoading(false)
-          setError(cause.message)
-        })
-      }, [load])
-
-      useEffect(() => {
-        if (selected === null) return undefined
-        const period = streaming ? 15000 : 2500
-        const timer = setInterval(() => {
-          load(selected).catch(() => {})
-        }, period)
-        return () => clearInterval(timer)
-      }, [selected, load, streaming])
-
-      useEffect(() => {
-        if (selected === null) return undefined
-        let active = true
-        const unsubscribe = roomHost.subscribe(selected, payload => {
-          if (!active || (payload.roomId != null && payload.roomId !== selected)) return
-          if (payload.type === 'message') {
-            const incoming = payload.message
-            setMessages((current) => current.some(entry => entry.id === incoming.id) ? current : [...current, incoming])
-          } else if (payload.type === 'delivery') {
-            const incoming = payload.delivery
-            setDeliveries((current) => {
-              const next = current.filter(entry => entry.id !== incoming.id)
-              next.push(incoming)
-              return next
-            })
-          } else if (payload.type === 'delta') {
-            setDeliveries((current) => current.map(entry => entry.id === payload.deliveryId && entry.state === 'running'
-              ? { ...entry, partial: `${entry.partial ?? ''}${payload.text}`.slice(-4000) }
-              : entry))
-          } else if (payload.type === 'member') {
-            setMembers((current) => current.map(entry => entry.id === payload.memberId
-              ? { ...entry, status: payload.status, lastError: payload.lastError ?? null, modelInfo: payload.modelInfo ?? null }
-              : entry))
-          } else if (payload.type === 'room-removed' && payload.roomId === selected) {
-            setSelected(null)
-            stickRef.current = true
-            load(null).catch((cause) => setError(cause.message))
-          }
-        }, connected => {
-          if (!active) return
-          setStreaming(connected)
-          if (connected) load(selected).catch(() => {})
-        })
-        return () => {
-          active = false
-          unsubscribe()
-          setStreaming(false)
-        }
-      }, [selected, load, roomHost])
-
-      useEffect(() => {
-        const element = listRef.current
-        if (element !== null && stickRef.current) element.scrollTop = element.scrollHeight
-      }, [messages, deliveries])
-
-      const createRoom = async () => {
-        const name = newName.trim()
-        if (name === '') return
-        try {
-          const result = await roomHost.createRoom({ name })
-          setNewName('')
-          setCreating(false)
-          stickRef.current = true
-          await load(result.room.id)
-        } catch (cause) {
-          setError(cause.message)
-        }
-      }
-
-      const removeRoom = async () => {
-        if (room === null) return
-        try {
-          await roomHost.removeRoom({ room: room.id })
-          stickRef.current = true
-          await load(null)
-        } catch (cause) {
-          setError(cause.message)
-        }
-      }
-
-      const addMember = async () => {
-        if (room === null || form.name.trim() === '') return
-        try {
-          const payload = { room: room.id, ...form, name: form.name.trim() }
-          if (form.kind === 'dsh') {
-            delete payload.transport
-            delete payload.permission
-          }
-          if (payload.permission === '') delete payload.permission
-          await roomHost.addMember(payload)
-          setForm(EMPTY_FORM)
-          setAdding(false)
-          await load(room.id)
-        } catch (cause) {
-          setError(cause.message)
-        }
-      }
-
-      const removeMember = async (member) => {
-        if (room === null) return
-        try {
-          await roomHost.removeMember({ room: room.id, member: member.id })
-          await load(room.id)
-        } catch (cause) {
-          setError(cause.message)
-        }
-      }
-
-      const send = async () => {
-        const text = draft.trim()
-        if (text === '' || room === null || busy) return
-        setBusy(true)
-        try {
-          await roomHost.say({ room: room.id, text })
-          setDraft('')
-          await load(room.id)
-        } catch (cause) {
-          setError(cause.message)
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      const insertMention = (member) => {
-        setDraft((current) => `${current}${current === '' || current.endsWith(' ') ? '' : ' '}@${member.handle} `)
-        if (draftRef.current !== null) draftRef.current.focus()
-      }
-
-      const onComposerKeyDown = (event) => {
-        if (event.key === 'Enter' && !event.shiftKey) {
-          event.preventDefault()
-          void send()
-        }
-      }
-
-      const modelTags = info => {
-        if (!info?.model) return null
-        const configured = info.source === 'configured'
-        const title = configured ? `${info.model} · ${t('model.configured')}` : info.model
-        return h('span', { className: 'sqr-tags' },
-          h('span', { className: 'sqr-model' + (configured ? ' sqr-configured' : ''), title }, info.model),
-          info.reasoningEffort ? h('span', {
-            className: 'sqr-effort',
-            title: `${t('model.reasoning')} · ${info.reasoningEffort}`,
-          }, info.reasoningEffort) : null,
-        )
-      }
-
-      const memberLabel = ({ name, handle }) => name && name.toLowerCase() !== handle
-        ? `${name} @${handle}` : `@${handle}`
-
-      const renderMember = (member) => h('span', {
-        className: 'sqr-chip',
-        key: member.id,
-        title: `${member.name} · ${member.adapter?.kind ?? 'dsh'}${member.adapter?.transport === undefined ? '' : ` · ${member.adapter.transport}`}${member.adapter?.permission === undefined ? '' : ` · ${member.adapter.permission}`}`,
-      },
-        h('button', {
-          type: 'button',
-          className: 'sqr-chip-name',
-          onClick: () => insertMention(member),
-          title: `@${member.handle}`,
-        },
-        h('span', { className: `sqr-dot sqr-dot-${member.status ?? 'idle'}` }),
-        h('span', null, memberLabel(member)),
-        modelTags(member.modelInfo),
-        member.role === '' ? null : h('span', { className: 'sqr-chip-role' }, member.role),
-        ),
-        h('button', {
-          type: 'button',
-          className: 'sqr-chip-remove',
-          onClick: () => { void removeMember(member) },
-          title: t('members.remove'),
-          'aria-label': `${t('members.remove')} @${member.handle}`,
-        }, '×'),
-      )
-
-      const renderMessage = (message) => {
-        const system = message.from?.kind === 'system'
-        const mine = message.from?.kind === 'human'
-        const label = mine ? t('chat.you') : system ? t('chat.system') : memberLabel(message.from)
-        return h('div', {
-          key: message.id,
-          className: `sqr-message ${mine ? 'sqr-mine' : ''} ${system ? 'sqr-system' : ''}`,
-        },
-        h('div', { className: 'sqr-message-meta' },
-          h('span', { className: 'sqr-message-from' }, label),
-          modelTags(message.from?.modelInfo),
-          message.from?.role ? h('span', { className: 'sqr-message-role' }, message.from.role) : null,
-          h('span', { className: 'sqr-message-time' }, new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
-        ),
-        h('div', { className: 'sqr-message-text' }, message.text),
-        renderReceipts(message),
-        )
-      }
-
-      const renderReceipts = (message) => {
-        const receipts = deliveries.filter(entry => entry.messageId === message.id)
-        if (receipts.length === 0) return null
-        return h('div', { className: 'sqr-receipts' },
-          receipts.map(entry => h('span', {
-            key: entry.id,
-            className: `sqr-receipt sqr-receipt-${entry.state}`,
-            title: entry.error ?? '',
-          },
-          `@${entry.handle} ${t(`delivery.${entry.state}`)}`,
-          entry.error ? ` · ${entry.error}` : null,
-          )))
-      }
-
-      const renderStream = (entry) => h('div', { key: `stream-${entry.id}`, className: 'sqr-message sqr-stream' },
-        h('div', { className: 'sqr-message-meta' },
-          h('span', { className: 'sqr-message-from' }, memberLabel(entry)),
-          modelTags(members.find(member => member.id === entry.memberId)?.modelInfo),
-          entry.role ? h('span', { className: 'sqr-message-role' }, entry.role) : null,
-          h('span', { className: 'sqr-message-time' }, t('delivery.streaming')),
-        ),
-        h('div', { className: 'sqr-message-text' }, (entry.partial ?? '') || t('delivery.streaming')),
-      )
-
-      return h('div', { className: 'sqr-root' },
-        h('style', null, CSS),
-        h('aside', { className: 'sqr-sidebar' },
-          h('div', { className: 'sqr-sidebar-head' },
-            h('span', { className: 'sqr-sidebar-title' }, t('rooms.title')),
-            h('button', {
-              type: 'button',
-              className: 'sqr-ghost-button',
-              onClick: () => setCreating((value) => !value),
-            }, `＋ ${t('rooms.new')}`),
-          ),
-          creating ? h('div', { className: 'sqr-create' },
-            h('input', {
-              className: 'sqr-input',
-              value: newName,
-              placeholder: t('rooms.namePlaceholder'),
-              onChange: (event) => setNewName(event.target.value),
-              onKeyDown: (event) => { if (event.key === 'Enter') void createRoom() },
-              autoFocus: true,
-            }),
-            h('div', { className: 'sqr-create-actions' },
-              h('button', { type: 'button', className: 'sqr-button', onClick: () => { void createRoom() } }, t('rooms.create')),
-              h('button', { type: 'button', className: 'sqr-ghost-button', onClick: () => { setCreating(false); setNewName('') } }, t('rooms.cancel')),
-            ),
-          ) : null,
-          h('div', { className: 'sqr-room-list' },
-            rooms.length === 0
-              ? h('div', { className: 'sqr-empty' }, t('rooms.empty'), h('br'), h('span', { className: 'sqr-muted' }, t('rooms.emptyHint')))
-              : rooms.map((entry) => h('button', {
-                key: entry.id,
-                type: 'button',
-                className: `sqr-room ${entry.id === selected ? 'sqr-room-active' : ''}`,
-                onClick: () => {
-                  stickRef.current = true
-                  load(entry.id).catch((cause) => setError(cause.message))
-                },
-              }, entry.name)),
-          ),
-        ),
-        h('main', { className: 'sqr-main' },
-          error !== null ? h('div', { className: 'sqr-banner' },
-            h('span', null, `${t('banner.error')}: ${error}`),
-            h('button', { type: 'button', className: 'sqr-banner-close', onClick: () => setError(null) }, t('banner.dismiss')),
-          ) : null,
-          loading
-            ? h('div', { className: 'sqr-center' }, t('loading'))
-            : room === null
-              ? h('div', { className: 'sqr-center' }, t('noRoom'))
-              : h(React.Fragment, null,
-                h('header', { className: 'sqr-header' },
-                  h('div', { className: 'sqr-header-title' },
-                    h('h1', { className: 'sqr-title' }, room.name),
-                    h('span', { className: 'sqr-subtitle' }, t('page.subtitle')),
-                  ),
-                  h('div', { className: 'sqr-header-actions' },
-                    h('button', { type: 'button', className: 'sqr-ghost-button', onClick: () => setAdding((value) => !value) }, `＋ ${t('members.add')}`),
-                    h('button', { type: 'button', className: 'sqr-ghost-button', onClick: () => { void removeRoom() } }, t('rooms.remove')),
-                  ),
-                ),
-                h('div', { className: 'sqr-members' },
-                  h('span', { className: 'sqr-members-title' }, t('members.title')),
-                  members.length === 0
-                    ? h('span', { className: 'sqr-muted' }, `${t('members.empty')} — ${t('members.emptyHint')}`)
-                    : members.map(renderMember),
-                ),
-                adding ? h('div', { className: 'sqr-add' },
-                  h('div', { className: 'sqr-add-grid' },
-                    h(Field, { label: t('members.fieldName') }, h('input', {
-                      className: 'sqr-input',
-                      value: form.name,
-                      placeholder: t('members.placeholderName'),
-                      onChange: (event) => setForm({ ...form, name: event.target.value }),
-                    })),
-                    h(Field, { label: t('members.fieldKind') }, h('select', {
-                      className: 'sqr-input',
-                      value: form.kind,
-                      onChange: (event) => {
-                        const kind = event.target.value
-                        const options = TRANSPORTS[kind] ?? []
-                        setForm({ ...form, kind, model: '', transport: options[0]?.[0] ?? 'cli', permission: '' })
-                      },
-                    },
-                    h('option', { value: 'dsh' }, t(KIND_LABEL.dsh)),
-                    h('option', { value: 'codex' }, t(KIND_LABEL.codex)),
-                    h('option', { value: 'kimi' }, t(KIND_LABEL.kimi)),
-                    h('option', { value: 'mcode' }, t(KIND_LABEL.mcode)),
-                    )),
-                    (TRANSPORTS[form.kind] ?? []).length === 0 ? null : h(Field, { label: t('members.fieldTransport') }, h('select', {
-                      className: 'sqr-input',
-                      value: form.transport,
-                      onChange: (event) => setForm({ ...form, transport: event.target.value, permission: '' }),
-                    },
-                    ...(TRANSPORTS[form.kind] ?? []).map(([value, key]) => h('option', { key: value, value }, t(key))),
-                    )),
-                    permissionOptions(form.kind, form.transport).length === 0 ? null : h(Field, { label: t('members.fieldPermission') }, h('select', {
-                      className: 'sqr-input',
-                      value: form.permission,
-                      onChange: (event) => setForm({ ...form, permission: event.target.value }),
-                    },
-                    ...permissionOptions(form.kind, form.transport).map(([value, key]) => h('option', { key, value }, t(key))),
-                    )),
-                    h(Field, { label: t('members.fieldHandle') }, h('input', {
-                      className: 'sqr-input',
-                      value: form.handle,
-                      placeholder: t('members.placeholderHandle'),
-                      onChange: (event) => setForm({ ...form, handle: event.target.value }),
-                    })),
-                    h(Field, { label: t('members.fieldRole') }, h('input', {
-                      className: 'sqr-input',
-                      value: form.role,
-                      placeholder: t('members.placeholderRole'),
-                      onChange: (event) => setForm({ ...form, role: event.target.value }),
-                    })),
-                    h(Field, { label: t('members.fieldCwd') }, h('input', {
-                      className: 'sqr-input',
-                      value: form.cwd,
-                      placeholder: t('members.placeholderCwd'),
-                      onChange: (event) => setForm({ ...form, cwd: event.target.value }),
-                    })),
-                    h(Field, { label: t(form.kind === 'codex' ? 'members.codexModel' : 'members.fieldModel') }, h('input', {
-                      className: 'sqr-input',
-                      value: form.model,
-                      spellCheck: false,
-                      autoCapitalize: 'none',
-                      autoComplete: 'off',
-                      placeholder: t(form.kind === 'codex' ? 'members.codexModelHint' : 'members.placeholderModel'),
-                      onChange: (event) => setForm({ ...form, model: event.target.value }),
-                    })),
-                  ),
-                  h('textarea', {
-                    className: 'sqr-textarea sqr-brief',
-                    value: form.brief,
-                    placeholder: t('members.placeholderBrief'),
-                    onChange: (event) => setForm({ ...form, brief: event.target.value }),
-                  }),
-                  h('div', { className: 'sqr-create-actions' },
-                    h('button', { type: 'button', className: 'sqr-button', onClick: () => { void addMember() } }, t('members.save')),
-                    h('button', { type: 'button', className: 'sqr-ghost-button', onClick: () => { setAdding(false); setForm(EMPTY_FORM) } }, t('rooms.cancel')),
-                  ),
-                ) : null,
-                h('div', {
-                  className: 'sqr-messages',
-                  ref: listRef,
-                  onScroll: () => {
-                    const element = listRef.current
-                    if (element !== null) {
-                      stickRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32
-                    }
-                  },
-                },
-                  messages.length === 0
-                    ? h('div', { className: 'sqr-center sqr-muted' }, t('chat.empty'))
-                    : messages.map(renderMessage),
-                  deliveries.filter(entry => entry.state === 'running').map(renderStream),
-                ),
-                h('div', { className: 'sqr-composer' },
-                  h('textarea', {
-                    ref: draftRef,
-                    className: 'sqr-textarea',
-                    value: draft,
-                    placeholder: t('composer.placeholder'),
-                    onChange: (event) => setDraft(event.target.value),
-                    onKeyDown: onComposerKeyDown,
-                  }),
-                  h('div', { className: 'sqr-composer-actions' },
-                    h('span', { className: 'sqr-hint' }, t('composer.hint')),
-                    h('button', {
-                      type: 'button',
-                      className: 'sqr-button',
-                      disabled: busy || draft.trim() === '',
-                      onClick: () => { void send() },
-                    }, busy ? t('composer.sending') : t('composer.send')),
-                  ),
-                ),
-              ),
-        ),
-      )
-    }
-
-    const CSS = `
-    .sqr-root { display: flex; height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
-    .sqr-sidebar { width: 220px; flex: 0 0 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
-    .sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
-    .sqr-sidebar-title { font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
-    .sqr-create { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
-    .sqr-create-actions { display: flex; gap: 8px; }
-    .sqr-room-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
-    .sqr-room { text-align: left; border: 1px solid transparent; background: transparent; color: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
-    .sqr-room:hover { background: var(--dsw-alias-bg-layer-2); }
-    .sqr-room-active { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
-    .sqr-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-    .sqr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-bg-layer-1); }
-    .sqr-banner-close { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
-    .sqr-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
-    .sqr-header-title { min-width: 0; }
-    .sqr-title { margin: 0; font-size: 16px; font-weight: 600; }
-    .sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-    .sqr-header-actions { display: flex; gap: 8px; flex: 0 0 auto; }
-    .sqr-members { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
-    .sqr-members-title { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 2px; }
-    .sqr-chip { display: inline-flex; align-items: center; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
-    .sqr-chip-name { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 4px 4px 8px; cursor: pointer; }
-    .sqr-chip { max-width: 100%; }
-    .sqr-chip-name { min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
-    .sqr-tags { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: 4px; vertical-align: middle; }
-    .sqr-model, .sqr-effort { border-radius: 5px; font-size: 11px; font-weight: 500; padding: 2px 6px; line-height: 1.35; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    .sqr-model { max-width: 21ch; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, currentColor 9%, transparent); }
-    .sqr-effort { max-width: 13ch; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); }
-    .sqr-configured { color: var(--dsw-alias-label-secondary); outline: 1px dashed currentColor; outline-offset: -1px; }
-    .sqr-chip-role { color: var(--dsw-alias-label-secondary); font-size: 11px; }
-    .sqr-chip-remove { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; padding: 2px 8px 2px 4px; cursor: pointer; }
-    .sqr-chip-remove:hover { color: var(--dsw-alias-state-error-primary); }
-    .sqr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); display: inline-block; }
-    .sqr-dot-running { background: var(--dsw-alias-brand-primary); }
-    .sqr-dot-error { background: var(--dsw-alias-state-error-primary); }
-    .sqr-add { padding: 10px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; gap: 8px; }
-    .sqr-add-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-    .sqr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-    .sqr-field-label { font-size: 11px; color: var(--dsw-alias-label-secondary); }
-    .sqr-input, .sqr-textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; padding: 7px 9px; outline: none; }
-    .sqr-input:focus, .sqr-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
-    .sqr-textarea { resize: none; min-height: 38px; max-height: 160px; }
-    .sqr-brief { min-height: 54px; }
-    .sqr-button { border: 1px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: #fff; border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
-    .sqr-button:disabled { opacity: .5; cursor: default; }
-    .sqr-ghost-button { border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
-    .sqr-ghost-button:hover { background: var(--dsw-alias-bg-layer-2); }
-    .sqr-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-    .sqr-message { max-width: 78%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 8px 10px; align-self: flex-start; }
-    .sqr-mine { align-self: flex-end; background: var(--dsw-alias-bg-layer-2); }
-    .sqr-system { align-self: center; max-width: 92%; background: transparent; border-style: dashed; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-    .sqr-message-meta { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: baseline; gap: 6px; margin-bottom: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
-    .sqr-message-from { font-weight: 600; color: var(--dsw-alias-label-primary); }
-    .sqr-message-role { opacity: .8; }
-    .sqr-message-time { margin-left: auto; }
-    .sqr-message-text { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
-    .sqr-receipts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-    .sqr-receipt { font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
-    .sqr-receipt-running { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-    .sqr-receipt-replied { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
-    .sqr-receipt-failed { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
-    .sqr-stream { border-style: dashed; }
-    .sqr-stream .sqr-message-text::after { content: '▍'; margin-left: 2px; color: var(--dsw-alias-brand-primary); animation: sqr-blink 1s steps(2, start) infinite; }
-    @keyframes sqr-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
-    .sqr-composer { border-top: 1px solid var(--dsw-alias-border-l1); padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 8px; background: var(--dsw-alias-bg-base); }
-    .sqr-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .sqr-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; }
-    .sqr-empty { padding: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.6; }
-    .sqr-muted { color: var(--dsw-alias-label-secondary); }
-    .sqr-center { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-secondary); padding: 24px; text-align: center; }
-    @media (max-width: 720px) { .sqr-sidebar { width: 168px; flex-basis: 168px; } .sqr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    `
-
+    return body;
+  }
+  function createHttpHost(options = {}) {
+    const base = options.base ?? API;
+    const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    const post = (path, input) => call(base, doFetch, path, { method: "POST", body: JSON.stringify(input) });
     return {
-      inject: ['slots'],
-      apply(ctx) {
-        const disposers = []
-        try {
-          disposers.push(useLocale(ctx))
-        } catch {
-          // A deployment without the locale seat still renders Chinese copy.
+      getState: (room) => call(base, doFetch, room == null ? "/state" : `/state?room=${encodeURIComponent(room)}`),
+      getHistory: (room, since = 0) => call(base, doFetch, `/history?room=${encodeURIComponent(room)}&since=${since}`),
+      createRoom: (input) => post("/room", input),
+      removeRoom: (input) => post("/room/remove", input),
+      addMember: (input) => post("/member", input),
+      removeMember: (input) => post("/member/remove", input),
+      say: (input) => post("/say", input),
+      subscribe(room, onEvent, onConnection) {
+        const Source = options.eventSource ?? globalThis.EventSource;
+        if (typeof Source === "undefined") return () => {
+        };
+        const source = new Source(`${base}/events?room=${encodeURIComponent(room)}`);
+        source.onopen = () => onConnection(true);
+        source.onerror = () => onConnection(false);
+        source.onmessage = (event) => {
+          let payload;
+          try {
+            payload = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          onEvent(payload);
+        };
+        return () => source.close();
+      }
+    };
+  }
+  var httpHost = createHttpHost();
+
+  // browser/src/host/sources.ts
+  function defaultSources(roomHost) {
+    return {
+      directory: {
+        async list() {
+          const state = await roomHost.getState(null);
+          return state.rooms.map((room) => ({ id: room.id, name: room.name, protocol: 1 }));
         }
-        const slots = ctx.slots
-        disposers.push(slots.inject('sidebar.panellist', () => slots.register({
-          name: 'sidebar.panellist',
-          id: 'harness-room',
+      },
+      admin: roomHost,
+      stream: { v1: roomHost }
+    };
+  }
+
+  // browser/src/types.ts
+  function errorText(cause) {
+    return cause instanceof Error ? cause.message : String(cause);
+  }
+
+  // browser/src/state/merge.ts
+  var DRAFT_LIMIT = 4e3;
+  function emptyFeed(protocol) {
+    return { roomId: null, protocol, room: null, members: [], messages: [], deliveries: [], cursor: 0, connected: false };
+  }
+  function bySeq(left, right) {
+    return left.seq - right.seq;
+  }
+  function upsert(list, item) {
+    const index = list.findIndex((entry) => entry.id === item.id);
+    if (index < 0) return [...list, item];
+    const next = [...list];
+    next[index] = item;
+    return next;
+  }
+  function applySnapshot(previous, snapshot) {
+    const v2 = "cursor" in snapshot;
+    return {
+      roomId: snapshot.room?.id ?? null,
+      protocol: v2 ? 2 : 1,
+      room: snapshot.room,
+      members: [...snapshot.members],
+      messages: [...snapshot.messages].sort(bySeq),
+      deliveries: [...snapshot.deliveries],
+      cursor: v2 ? snapshot.cursor : 0,
+      connected: previous.connected
+    };
+  }
+  function acceptsDelta(entry, event) {
+    if (entry.id !== event.deliveryId || entry.state !== "running") return false;
+    if (!("executionId" in event)) return true;
+    return "executionId" in entry && entry.executionId === event.executionId;
+  }
+  function applyMember(members, event) {
+    if ("member" in event) return upsert(members, event.member);
+    return members.map((entry) => entry.id === event.memberId ? { ...entry, status: event.status, lastError: event.lastError ?? null, modelInfo: event.modelInfo ?? null } : entry);
+  }
+  function applyEvent(state, event) {
+    const cursor = "cursor" in event ? Math.max(state.cursor, event.cursor) : state.cursor;
+    switch (event.type) {
+      case "message":
+        return { ...state, cursor, messages: upsert(state.messages, event.message).sort(bySeq) };
+      case "delivery":
+        return { ...state, cursor, deliveries: upsert(state.deliveries, event.delivery) };
+      case "member":
+        return { ...state, cursor, members: applyMember(state.members, event) };
+      case "delta":
+        return {
+          ...state,
+          cursor,
+          deliveries: state.deliveries.map((entry) => acceptsDelta(entry, event) ? { ...entry, partial: `${entry.partial}${event.text}`.slice(-DRAFT_LIMIT) } : entry)
+        };
+      default:
+        return { ...state, cursor };
+    }
+  }
+
+  // browser/src/state/stream.ts
+  var PENDING_LIMIT = 512;
+  function initialStream(protocol) {
+    return { feed: emptyFeed(protocol), ready: false, pending: [], resync: 0, removed: false };
+  }
+  function isV2(event) {
+    return "cursor" in event;
+  }
+  function drain(pending, base) {
+    const applied = [];
+    let cursor = base;
+    let index = 0;
+    for (; index < pending.length; index += 1) {
+      const event = pending[index];
+      if (!isV2(event)) continue;
+      if (event.cursor <= cursor) continue;
+      if (event.cursor !== cursor + 1) break;
+      applied.push(event);
+      cursor = event.cursor;
+    }
+    const rest = pending.slice(index).filter((event) => isV2(event) && event.cursor > base);
+    return { applied, rest };
+  }
+  function hold(state, event) {
+    if (state.pending.length >= PENDING_LIMIT) return { ...state, pending: [], resync: state.resync + 1 };
+    return { ...state, pending: [...state.pending, event] };
+  }
+  function adopt(state, snapshot) {
+    let feed = applySnapshot(state.feed, snapshot);
+    if (!("cursor" in snapshot)) return { ...state, feed, ready: true, pending: [] };
+    const { applied, rest } = drain(state.pending, snapshot.cursor);
+    for (const event of applied) feed = applyEvent(feed, event);
+    return {
+      ...state,
+      feed,
+      ready: true,
+      pending: rest,
+      resync: rest.length > 0 ? state.resync + 1 : state.resync
+    };
+  }
+  function receive(state, event) {
+    if (event.type === "room-removed") return { ...state, removed: true };
+    if (!isV2(event)) return { ...state, feed: applyEvent(state.feed, event) };
+    if (!state.ready) return hold(state, event);
+    if (event.cursor <= state.feed.cursor) return state;
+    if (event.cursor !== state.feed.cursor + 1) return hold({ ...state, resync: state.resync + 1 }, event);
+    const feed = applyEvent(state.feed, event);
+    const { applied, rest } = drain(state.pending, feed.cursor);
+    let next = feed;
+    for (const buffered of applied) next = applyEvent(next, buffered);
+    return { ...state, feed: next, pending: rest, resync: rest.length > 0 ? state.resync + 1 : state.resync };
+  }
+  function streamReducer(state, action) {
+    switch (action.type) {
+      case "reset":
+        return initialStream(action.protocol);
+      case "snapshot": {
+        if (state.ready && "cursor" in action.snapshot && action.snapshot.cursor < state.feed.cursor) return state;
+        return adopt(state, action.snapshot);
+      }
+      case "event":
+        return receive(state, action.event);
+      case "connection":
+        return { ...state, feed: { ...state.feed, connected: action.connected } };
+    }
+  }
+
+  // browser/src/state/useRoomFeed.ts
+  function useRoomFeed(sources, selected) {
+    const { useCallback, useEffect, useReducer, useRef, useState } = hooks;
+    const protocol = selected?.protocol ?? 1;
+    const roomId = selected?.id ?? null;
+    const [stream, dispatch] = useReducer(streamReducer, protocol, initialStream);
+    const [status, setStatus] = useState({ loading: true, error: null });
+    const load = useRef(() => {
+    });
+    const { resync, removed } = stream;
+    const { connected } = stream.feed;
+    useEffect(() => {
+      dispatch({ type: "reset", protocol });
+      load.current = () => {
+      };
+      if (roomId === null) {
+        setStatus({ loading: false, error: null });
+        return;
+      }
+      const host = protocol === 2 ? sources.stream.v2 : sources.stream.v1;
+      if (host === void 0) {
+        setStatus({ loading: false, error: "This room speaks v2, but no v2 stream was provided." });
+        return;
+      }
+      let live = true;
+      let request = 0;
+      let requested = false;
+      const loadSnapshot = () => {
+        requested = true;
+        const id = ++request;
+        host.getState(roomId).then((snapshot) => {
+          if (!live || id !== request) return;
+          dispatch({ type: "snapshot", snapshot });
+          setStatus({ loading: false, error: null });
+        }).catch((cause) => {
+          if (live) setStatus({ loading: false, error: errorText(cause) });
+        });
+      };
+      load.current = loadSnapshot;
+      const unsubscribe = host.subscribe(roomId, (event) => {
+        if (live) dispatch({ type: "event", event });
+      }, (online) => {
+        if (!live) return;
+        dispatch({ type: "connection", connected: online });
+        if (online && requested) loadSnapshot();
+      });
+      loadSnapshot();
+      return () => {
+        live = false;
+        load.current = () => {
+        };
+        unsubscribe();
+      };
+    }, [roomId, protocol, sources]);
+    useEffect(() => {
+      if (roomId === null || protocol !== 1) return;
+      const timer = window.setInterval(() => load.current(), connected ? 15e3 : 2500);
+      return () => window.clearInterval(timer);
+    }, [roomId, protocol, connected]);
+    useEffect(() => {
+      if (resync > 0) load.current();
+    }, [resync]);
+    const reload = useCallback(() => load.current(), []);
+    return { state: stream.feed, loading: status.loading, error: status.error, removed, reload };
+  }
+
+  // browser/src/components/RoomSidebar.ts
+  function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate }) {
+    const { useState } = hooks;
+    const [creating, setCreating] = useState(false);
+    const [name, setName] = useState("");
+    const create = () => {
+      const trimmed = name.trim();
+      if (trimmed === "") return;
+      onCreate(trimmed);
+      setName("");
+      setCreating(false);
+    };
+    return el(
+      "aside",
+      { className: "sqr-sidebar" },
+      el(
+        "div",
+        { className: "sqr-sidebar-head" },
+        el("span", { className: "sqr-sidebar-title" }, t("rooms.title")),
+        canCreate ? el("button", {
+          type: "button",
+          className: "sqr-ghost-button",
+          onClick: () => setCreating((value) => !value)
+        }, `＋ ${t("rooms.new")}`) : null
+      ),
+      creating ? el(
+        "div",
+        { className: "sqr-create" },
+        el("input", {
+          className: "sqr-input",
+          value: name,
+          placeholder: t("rooms.namePlaceholder"),
+          onChange: (event) => setName(event.target.value),
+          onKeyDown: (event) => {
+            if (event.key === "Enter") create();
+          },
+          autoFocus: true
+        }),
+        el(
+          "div",
+          { className: "sqr-create-actions" },
+          el("button", { type: "button", className: "sqr-button", onClick: create }, t("rooms.create")),
+          el("button", {
+            type: "button",
+            className: "sqr-ghost-button",
+            onClick: () => {
+              setCreating(false);
+              setName("");
+            }
+          }, t("rooms.cancel"))
+        )
+      ) : null,
+      el(
+        "div",
+        { className: "sqr-room-list" },
+        rooms.length === 0 ? el("div", { className: "sqr-empty" }, t("rooms.empty"), el("br"), el("span", { className: "sqr-muted" }, t("rooms.emptyHint"))) : rooms.map((entry) => el("button", {
+          key: entry.id,
+          type: "button",
+          className: `sqr-room ${entry.id === selected ? "sqr-room-active" : ""}`,
+          "aria-current": entry.id === selected ? "true" : void 0,
+          onClick: () => onSelect(entry.id)
+        }, entry.name))
+      )
+    );
+  }
+
+  // browser/src/components/MemberBar.ts
+  function MemberBar({ members, canRemove, onPick, onRemove }) {
+    return el(
+      "div",
+      { className: "sqr-members" },
+      el("span", { className: "sqr-members-title" }, t("members.title")),
+      members.length === 0 ? el("span", { className: "sqr-muted" }, `${t("members.empty")} — ${t("members.emptyHint")}`) : members.map((member) => el(
+        "span",
+        {
+          className: "sqr-chip",
+          key: member.id,
+          title: `${member.name} · ${member.adapter?.kind ?? "dsh"}${member.adapter?.transport === void 0 ? "" : ` · ${member.adapter.transport}`}${member.adapter?.permission === void 0 ? "" : ` · ${member.adapter.permission}`}`
+        },
+        el(
+          "button",
+          {
+            type: "button",
+            className: "sqr-chip-name",
+            onClick: () => onPick(member),
+            title: `@${member.handle}`
+          },
+          el("span", { className: `sqr-dot sqr-dot-${member.status ?? "idle"}` }),
+          el("span", null, memberLabel(member)),
+          h(ModelTags, { info: member.modelInfo }),
+          member.role === "" ? null : el("span", { className: "sqr-chip-role" }, member.role)
+        ),
+        canRemove ? el("button", {
+          type: "button",
+          className: "sqr-chip-remove",
+          onClick: () => onRemove(member),
+          title: t("members.remove"),
+          "aria-label": `${t("members.remove")} @${member.handle}`
+        }, "×") : null
+      ))
+    );
+  }
+
+  // browser/src/components/MemberForm.ts
+  var EMPTY_FORM = {
+    name: "",
+    handle: "",
+    role: "",
+    kind: "dsh",
+    transport: "cli",
+    permission: "",
+    cwd: "",
+    model: "",
+    brief: ""
+  };
+  var KIND_LABEL = {
+    dsh: "kind.dsh",
+    codex: "kind.codex",
+    kimi: "kind.kimi",
+    mcode: "kind.mcode"
+  };
+  var TRANSPORTS = {
+    codex: [["cli", "transport.cli"], ["app-server", "transport.appserver"]],
+    kimi: [["cli", "transport.cli"], ["acp", "transport.acp"]],
+    mcode: [["cli", "transport.cli"], ["acp", "transport.acp"]]
+  };
+  function permissionOptions(kind, transport) {
+    if (kind === "codex") {
+      const options = [
+        ["", transport === "app-server" ? "permission.defaultAppServer" : "permission.defaultSandbox"],
+        ["read-only", "permission.readOnly"],
+        ["workspace-write", "permission.workspaceWrite"],
+        ["danger-full-access", "permission.dangerFull"]
+      ];
+      if (transport === "app-server") options.push(["approve-for-me", "permission.approveForMe"]);
+      return options;
+    }
+    if (kind === "mcode" && transport !== "acp") {
+      return [["", "permission.defaultSmart"], ["smart", "permission.smart"], ["full", "permission.full"], ["off", "permission.off"]];
+    }
+    if ((kind === "mcode" || kind === "kimi") && transport === "acp") {
+      return [["", "permission.defaultDeny"], ["allow", "permission.allow"], ["read-only", "permission.readOnly"], ["reject", "permission.reject"]];
+    }
+    return [];
+  }
+  function retarget(form, kind, transport) {
+    const next = transport ?? TRANSPORTS[kind]?.[0]?.[0] ?? "cli";
+    return { ...form, kind, transport: next, permission: "", model: "" };
+  }
+  function toMemberInput(form, room) {
+    const input = { room, name: form.name.trim(), kind: form.kind };
+    const optional = (value) => value.trim() === "" ? void 0 : value.trim();
+    const handle = optional(form.handle);
+    const role = optional(form.role);
+    const brief = optional(form.brief);
+    const cwd = optional(form.cwd);
+    const model = optional(form.model);
+    if (handle !== void 0) input.handle = handle;
+    if (role !== void 0) input.role = role;
+    if (brief !== void 0) input.brief = brief;
+    if (cwd !== void 0) input.cwd = cwd;
+    if (model !== void 0) input.model = model;
+    if (form.kind !== "dsh") {
+      const transport = optional(form.transport);
+      const permission = optional(form.permission);
+      if (transport !== void 0) input.transport = transport;
+      if (permission !== void 0) input.permission = permission;
+    }
+    return input;
+  }
+  function MemberForm({ form, onChange, onSubmit, onCancel }) {
+    const transports = TRANSPORTS[form.kind] ?? [];
+    const permissions = permissionOptions(form.kind, form.transport);
+    const set = (patch) => onChange({ ...form, ...patch });
+    return el(
+      "div",
+      { className: "sqr-add" },
+      el(
+        "div",
+        { className: "sqr-add-grid" },
+        h(Field, { label: t("members.fieldName") }, el("input", {
+          className: "sqr-input",
+          value: form.name,
+          placeholder: t("members.placeholderName"),
+          onChange: (event) => set({ name: event.target.value })
+        })),
+        h(Field, { label: t("members.fieldKind") }, el(
+          "select",
+          {
+            className: "sqr-input",
+            value: form.kind,
+            onChange: (event) => onChange(retarget(form, event.target.value))
+          },
+          Object.keys(KIND_LABEL).map((kind) => el("option", { key: kind, value: kind }, t(KIND_LABEL[kind])))
+        )),
+        transports.length === 0 ? null : h(Field, { label: t("members.fieldTransport") }, el(
+          "select",
+          {
+            className: "sqr-input",
+            value: form.transport,
+            onChange: (event) => onChange(retarget(form, form.kind, event.target.value))
+          },
+          transports.map(([value, key]) => el("option", { key: value, value }, t(key)))
+        )),
+        permissions.length === 0 ? null : h(Field, { label: t("members.fieldPermission") }, el(
+          "select",
+          {
+            className: "sqr-input",
+            value: form.permission,
+            onChange: (event) => set({ permission: event.target.value })
+          },
+          permissions.map(([value, key]) => el("option", { key: value, value }, t(key)))
+        )),
+        h(Field, { label: t("members.fieldHandle") }, el("input", {
+          className: "sqr-input",
+          value: form.handle,
+          placeholder: t("members.placeholderHandle"),
+          onChange: (event) => set({ handle: event.target.value })
+        })),
+        h(Field, { label: t("members.fieldRole") }, el("input", {
+          className: "sqr-input",
+          value: form.role,
+          placeholder: t("members.placeholderRole"),
+          onChange: (event) => set({ role: event.target.value })
+        })),
+        h(Field, { label: t("members.fieldCwd") }, el("input", {
+          className: "sqr-input",
+          value: form.cwd,
+          placeholder: t("members.placeholderCwd"),
+          onChange: (event) => set({ cwd: event.target.value })
+        })),
+        h(Field, { label: t(form.kind === "codex" ? "members.codexModel" : "members.fieldModel") }, el("input", {
+          className: "sqr-input",
+          value: form.model,
+          spellCheck: false,
+          autoCapitalize: "none",
+          autoComplete: "off",
+          placeholder: t(form.kind === "codex" ? "members.codexModelHint" : "members.placeholderModel"),
+          onChange: (event) => set({ model: event.target.value })
+        }))
+      ),
+      el("textarea", {
+        className: "sqr-textarea sqr-brief",
+        value: form.brief,
+        placeholder: t("members.placeholderBrief"),
+        onChange: (event) => set({ brief: event.target.value })
+      }),
+      el(
+        "div",
+        { className: "sqr-create-actions" },
+        el("button", { type: "button", className: "sqr-button", onClick: onSubmit }, t("members.save")),
+        el("button", { type: "button", className: "sqr-ghost-button", onClick: onCancel }, t("rooms.cancel"))
+      )
+    );
+  }
+
+  // browser/src/components/MessageList.ts
+  function time(createdAt) {
+    return new Date(createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  function Receipts({ message, deliveries }) {
+    const receipts = deliveries.filter((entry) => entry.messageId === message.id);
+    if (receipts.length === 0) return null;
+    return el(
+      "div",
+      { className: "sqr-receipts" },
+      receipts.map((entry) => el(
+        "span",
+        {
+          key: entry.id,
+          className: `sqr-receipt sqr-receipt-${entry.state}`,
+          title: entry.error ?? ""
+        },
+        `@${entry.handle} ${t(`delivery.${entry.state}`)}`,
+        entry.error ? ` · ${entry.error}` : null
+      ))
+    );
+  }
+  function MessageItem({ message, deliveries }) {
+    const system = message.from.kind === "system";
+    const mine = message.from.kind === "human";
+    const label = mine ? t("chat.you") : system ? t("chat.system") : memberLabel(message.from);
+    return el(
+      "div",
+      {
+        className: `sqr-message ${mine ? "sqr-mine" : ""} ${system ? "sqr-system" : ""}`
+      },
+      el(
+        "div",
+        { className: "sqr-message-meta" },
+        el("span", { className: "sqr-message-from" }, label),
+        message.from.kind === "member" ? h(ModelTags, { info: message.from.modelInfo }) : null,
+        message.from.kind === "member" && message.from.role ? el("span", { className: "sqr-message-role" }, message.from.role) : null,
+        el("span", { className: "sqr-message-time" }, time(message.createdAt))
+      ),
+      el("div", { className: "sqr-message-text" }, message.text),
+      h(Receipts, { message, deliveries })
+    );
+  }
+  function Draft({ entry, members }) {
+    return el(
+      "div",
+      { className: "sqr-message sqr-stream" },
+      el(
+        "div",
+        { className: "sqr-message-meta" },
+        el("span", { className: "sqr-message-from" }, memberLabel(entry)),
+        h(ModelTags, { info: members.find((member) => member.id === entry.memberId)?.modelInfo }),
+        entry.role ? el("span", { className: "sqr-message-role" }, entry.role) : null,
+        el("span", { className: "sqr-message-time" }, t("delivery.streaming"))
+      ),
+      el("div", { className: "sqr-message-text" }, entry.partial || t("delivery.streaming"))
+    );
+  }
+  function MessageList({ messages, deliveries, members, listRef, onScroll }) {
+    return el(
+      "div",
+      { className: "sqr-messages", ref: listRef, onScroll },
+      messages.length === 0 ? el("div", { className: "sqr-center sqr-muted" }, t("chat.empty")) : messages.map((message) => h(MessageItem, { key: message.id, message, deliveries })),
+      deliveries.filter((entry) => entry.state === "running").map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
+    );
+  }
+
+  // browser/src/composer/TextComposer.ts
+  function TextComposer({ value, busy, inputRef, onChange, onSubmit }) {
+    return el(
+      "div",
+      { className: "sqr-editor-wrap" },
+      el("textarea", {
+        ref: inputRef,
+        className: "sqr-textarea",
+        value,
+        placeholder: t("composer.placeholder"),
+        onChange: (event) => onChange(event.target.value),
+        onKeyDown: (event) => {
+          if (event.key !== "Enter" || event.shiftKey) return;
+          event.preventDefault();
+          onSubmit();
+        }
+      }),
+      el(
+        "div",
+        { className: "sqr-composer-actions" },
+        el("span", { className: "sqr-hint" }, t("composer.hint")),
+        el("button", {
+          type: "button",
+          className: "sqr-button",
+          disabled: busy || value.trim() === "",
+          onClick: onSubmit
+        }, busy ? t("composer.sending") : t("composer.send"))
+      )
+    );
+  }
+
+  // contracts/room-ui/segments.js
+  function composeSegments(tokens) {
+    const result = [];
+    let current2;
+    for (const token of tokens) {
+      if ("id" in token) {
+        if (!current2 || current2.text.trim()) {
+          current2 = { to: [], text: "" };
+          result.push(current2);
+        }
+        if (!current2.to.includes(token.id)) current2.to.push(token.id);
+      } else if (current2) {
+        current2.text += token.text;
+      }
+    }
+    return result.filter((s) => s.text.trim()).map((s) => ({
+      to: s.to.includes("all") ? ["all"] : s.to,
+      text: s.text.trim()
+    }));
+  }
+
+  // browser/src/composer/tokens.ts
+  var TOKEN_SELECTOR = "[data-member-id]";
+  function readTokens(root) {
+    const tokens = [];
+    const visit = (node, leading) => {
+      if (node.nodeType === 3) {
+        tokens.push({ kind: "text", text: node.data });
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const element = node;
+      const id = element.dataset.memberId;
+      if (id !== void 0) {
+        tokens.push({ kind: "member", id, label: element.textContent ?? "" });
+        return;
+      }
+      if (element.tagName === "BR") {
+        tokens.push({ kind: "text", text: "\n" });
+        return;
+      }
+      const block = element.tagName === "DIV" || element.tagName === "P";
+      if (block && !leading) tokens.push({ kind: "text", text: "\n" });
+      for (const child of Array.from(element.childNodes)) visit(child, false);
+    };
+    Array.from(root.childNodes).forEach((child, index) => visit(child, index === 0));
+    return tokens;
+  }
+  function toSegments(tokens) {
+    return composeSegments(tokens.map((token) => token.kind === "member" ? { id: token.id } : { text: token.text }));
+  }
+  function ignoredPrefix(tokens) {
+    const index = tokens.findIndex((token) => token.kind === "member");
+    if (index < 0) return "";
+    return tokens.slice(0, index).map((token) => token.kind === "text" ? token.text : "").join("").trim();
+  }
+  function hasStaleRecipient(tokens, memberIds) {
+    return tokens.some((token) => token.kind === "member" && !memberIds.has(token.id));
+  }
+  function createToken(doc, id, handle) {
+    const token = doc.createElement("span");
+    token.className = "sqr-token";
+    token.contentEditable = "false";
+    token.dataset.memberId = id;
+    token.textContent = "@" + handle;
+    return token;
+  }
+  function renderTokens(doc, tokens) {
+    return tokens.map((token) => token.kind === "text" ? doc.createTextNode(token.text) : createToken(doc, token.id, token.label.replace(/^@/, "")));
+  }
+  function caretRange(selection, root) {
+    if (selection === null || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    return root.contains(range.commonAncestorContainer) ? range : null;
+  }
+  function placeAfter(selection, root, node, offset) {
+    const doc = root.ownerDocument;
+    const caret = doc.createRange();
+    caret.setStart(node, offset);
+    caret.collapse(true);
+    if (selection === null) return;
+    selection.removeAllRanges();
+    selection.addRange(caret);
+  }
+  function insertToken(root, token, selection, at) {
+    const range = at ?? caretRange(selection, root);
+    if (range !== null) {
+      range.deleteContents();
+      range.insertNode(token);
+    } else {
+      root.append(token);
+    }
+    const space = root.ownerDocument.createTextNode(" ");
+    token.after(space);
+    placeAfter(selection, root, space, 1);
+  }
+  function insertText(root, text, selection) {
+    const range = caretRange(selection, root);
+    const node = root.ownerDocument.createTextNode(text);
+    if (range !== null) {
+      range.deleteContents();
+      range.insertNode(node);
+    } else {
+      root.append(node);
+    }
+    placeAfter(selection, root, node, text.length);
+  }
+
+  // browser/src/composer/SegmentEditor.ts
+  function SegmentEditor(props) {
+    const { members, initialTokens, clearSignal, busy, controller, onChange, onSubmit } = props;
+    const { useEffect, useRef, useState } = hooks;
+    const root = useRef(null);
+    const composing = useRef(false);
+    const cleared = useRef(false);
+    const lastCaret = useRef(null);
+    const [draft, setDraft] = useState([...initialTokens]);
+    const [notice, setNotice] = useState(null);
+    const ids = new Set(members.map((member) => member.id));
+    const rememberCaret = () => {
+      const element = root.current;
+      if (element === null) return;
+      const range = caretRange(element.ownerDocument.getSelection(), element);
+      if (range !== null) lastCaret.current = range.cloneRange();
+    };
+    const refresh = () => {
+      const element = root.current;
+      if (element === null) return;
+      rememberCaret();
+      const tokens = readTokens(element);
+      for (const chip of Array.from(element.querySelectorAll(TOKEN_SELECTOR))) {
+        const stale = !ids.has(chip.dataset.memberId ?? "");
+        chip.classList.toggle("sqr-token-stale", stale);
+        chip.title = stale ? t("composer.staleRecipient") : "";
+      }
+      setDraft(tokens);
+      onChange(tokens);
+    };
+    useEffect(() => {
+      const element = root.current;
+      if (element !== null) element.replaceChildren(...renderTokens(element.ownerDocument, initialTokens));
+      refresh();
+      return () => {
+        controller.current = null;
+      };
+    }, []);
+    useEffect(() => {
+      if (!cleared.current) {
+        cleared.current = true;
+        return;
+      }
+      const element = root.current;
+      if (element !== null) {
+        element.replaceChildren();
+        lastCaret.current = null;
+        element.focus();
+      }
+      setNotice(null);
+      refresh();
+    }, [clearSignal]);
+    useEffect(() => {
+      controller.current = {
+        insertMember(member) {
+          const element = root.current;
+          if (element === null) return;
+          const selection = element.ownerDocument.getSelection();
+          insertToken(element, createToken(element.ownerDocument, member.id, member.handle), selection, lastCaret.current);
+          element.focus();
+          refresh();
+        },
+        focus() {
+          root.current?.focus();
+        }
+      };
+    });
+    const submit = () => {
+      const element = root.current;
+      if (element === null || busy) return;
+      const tokens = readTokens(element);
+      if (hasStaleRecipient(tokens, ids)) {
+        setNotice(t("composer.staleRecipient"));
+        return;
+      }
+      const segments2 = toSegments(tokens);
+      if (segments2.length === 0) {
+        setNotice(t("composer.empty"));
+        return;
+      }
+      setNotice(null);
+      onSubmit(segments2);
+    };
+    const ignored = ignoredPrefix(draft);
+    const segments = toSegments(draft);
+    const hint = notice ?? (ignored === "" ? t("composer.segmentsHint") : t("composer.ignoredPrefix"));
+    return el(
+      "div",
+      { className: "sqr-editor-wrap" },
+      el("div", {
+        ref: root,
+        className: "sqr-editor",
+        contentEditable: true,
+        suppressContentEditableWarning: true,
+        role: "textbox",
+        "aria-multiline": true,
+        "aria-label": t("composer.placeholder"),
+        "data-placeholder": t("composer.segmentsPlaceholder"),
+        onInput: () => {
+          if (!composing.current) refresh();
+        },
+        onKeyUp: () => rememberCaret(),
+        onClick: () => rememberCaret(),
+        onCompositionStart: () => {
+          composing.current = true;
+        },
+        onCompositionEnd: () => {
+          composing.current = false;
+          refresh();
+        },
+        onKeyDown: (event) => {
+          if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          if (!event.shiftKey) {
+            submit();
+            return;
+          }
+          const element = root.current;
+          if (element !== null) {
+            insertText(element, "\n", element.ownerDocument.getSelection());
+            refresh();
+          }
+        },
+        onPaste: (event) => {
+          event.preventDefault();
+          const element = root.current;
+          if (element === null) return;
+          insertText(element, event.clipboardData.getData("text/plain"), element.ownerDocument.getSelection());
+          refresh();
+        },
+        onDrop: (event) => event.preventDefault()
+      }),
+      el(
+        "div",
+        { className: "sqr-composer-actions" },
+        el("span", { className: "sqr-hint" + (ignored === "" ? "" : " sqr-warn") }, hint),
+        el("button", {
+          type: "button",
+          className: "sqr-button",
+          disabled: busy || segments.length === 0,
+          onClick: submit
+        }, busy ? t("composer.sending") : t("composer.send"))
+      )
+    );
+  }
+
+  // browser/src/styles.ts
+  var CSS = `
+.sqr-root { display: flex; height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
+.sqr-sidebar { width: 220px; flex: 0 0 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
+.sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
+.sqr-sidebar-title { font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+.sqr-create { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+.sqr-create-actions { display: flex; gap: 8px; }
+.sqr-room-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
+.sqr-room { text-align: left; border: 1px solid transparent; background: transparent; color: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
+.sqr-room:hover { background: var(--dsw-alias-bg-layer-2); }
+.sqr-room-active { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
+.sqr-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.sqr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-bg-layer-1); }
+.sqr-banner-close { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.sqr-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
+.sqr-header-title { min-width: 0; }
+.sqr-title { margin: 0; font-size: 16px; font-weight: 600; }
+.sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.sqr-badge { display: inline-block; margin-top: 4px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.sqr-header-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+.sqr-members { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.sqr-members-title { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 2px; }
+.sqr-chip { display: inline-flex; align-items: center; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
+.sqr-chip-name { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 4px 4px 8px; cursor: pointer; }
+.sqr-chip { max-width: 100%; }
+.sqr-chip-name { min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
+.sqr-tags { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: 4px; vertical-align: middle; }
+.sqr-model, .sqr-effort { border-radius: 5px; font-size: 11px; font-weight: 500; padding: 2px 6px; line-height: 1.35; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sqr-model { max-width: 21ch; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, currentColor 9%, transparent); }
+.sqr-effort { max-width: 13ch; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); }
+.sqr-configured { color: var(--dsw-alias-label-secondary); outline: 1px dashed currentColor; outline-offset: -1px; }
+.sqr-chip-role { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.sqr-chip-remove { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; padding: 2px 8px 2px 4px; cursor: pointer; }
+.sqr-chip-remove:hover { color: var(--dsw-alias-state-error-primary); }
+.sqr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); display: inline-block; }
+.sqr-dot-running { background: var(--dsw-alias-brand-primary); }
+.sqr-dot-error { background: var(--dsw-alias-state-error-primary); }
+.sqr-add { padding: 10px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; gap: 8px; }
+.sqr-add-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sqr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sqr-field-label { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.sqr-input, .sqr-textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; padding: 7px 9px; outline: none; }
+.sqr-input:focus, .sqr-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
+.sqr-textarea { resize: none; min-height: 38px; max-height: 160px; }
+.sqr-brief { min-height: 54px; }
+.sqr-button { border: 1px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: #fff; border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
+.sqr-button:disabled { opacity: .5; cursor: default; }
+.sqr-ghost-button { border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.sqr-ghost-button:hover { background: var(--dsw-alias-bg-layer-2); }
+.sqr-offline { margin: 8px 16px 0; padding: 6px 10px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.sqr-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sqr-message { max-width: 78%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 8px 10px; align-self: flex-start; }
+.sqr-mine { align-self: flex-end; background: var(--dsw-alias-bg-layer-2); }
+.sqr-system { align-self: center; max-width: 92%; background: transparent; border-style: dashed; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.sqr-message-meta { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: baseline; gap: 6px; margin-bottom: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.sqr-message-from { font-weight: 600; color: var(--dsw-alias-label-primary); }
+.sqr-message-role { opacity: .8; }
+.sqr-message-time { margin-left: auto; }
+.sqr-message-text { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
+.sqr-receipts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.sqr-receipt { font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
+.sqr-receipt-running { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+.sqr-receipt-replied { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
+.sqr-receipt-failed { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
+.sqr-stream { border-style: dashed; }
+.sqr-stream .sqr-message-text::after { content: '▍'; margin-left: 2px; color: var(--dsw-alias-brand-primary); animation: sqr-blink 1s steps(2, start) infinite; }
+@keyframes sqr-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+.sqr-composer { border-top: 1px solid var(--dsw-alias-border-l1); padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 8px; background: var(--dsw-alias-bg-base); }
+.sqr-editor-wrap { display: flex; flex-direction: column; gap: 8px; }
+.sqr-editor { box-sizing: border-box; min-height: 38px; max-height: 160px; overflow-y: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; padding: 7px 9px; outline: none; white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.sqr-editor:focus { border-color: var(--dsw-alias-brand-primary); }
+.sqr-editor:empty::before { content: attr(data-placeholder); color: var(--dsw-alias-label-secondary); }
+.sqr-token { display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 6px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, currentColor 12%, transparent); font-weight: 500; white-space: nowrap; }
+.sqr-token-stale { color: var(--dsw-alias-state-error-primary); text-decoration: line-through; }
+.sqr-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sqr-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.sqr-warn { color: var(--dsw-alias-state-error-primary); }
+.sqr-empty { padding: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.6; }
+.sqr-muted { color: var(--dsw-alias-label-secondary); }
+.sqr-center { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-secondary); padding: 24px; text-align: center; }
+@media (max-width: 720px) { .sqr-sidebar { width: 168px; flex-basis: 168px; } .sqr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sqr-message { max-width: 92%; } }
+`;
+
+  // browser/src/components/RoomPage.ts
+  var EMPTY_DRAFT = { text: "", tokens: [] };
+  function RoomPage({ roomHost = httpHost, sources } = {}) {
+    const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
+    const resolved = useMemo(() => sources ?? defaultSources(roomHost), [roomHost, sources]);
+    const [rooms, setRooms] = useState([]);
+    const [selectedId, setSelectedId] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [adding, setAdding] = useState(false);
+    const [form, setForm] = useState(EMPTY_FORM);
+    const [drafts, setDrafts] = useState({});
+    const [clearSignal, setClearSignal] = useState(0);
+    const listRef = useRef(null);
+    const inputRef = useRef(null);
+    const editor = useRef(null);
+    const stick = useRef(true);
+    const sending = useRef(false);
+    const directoryRequest = useRef(0);
+    const selected = rooms.find((room2) => room2.id === selectedId) ?? null;
+    const feed = useRoomFeed(resolved, selected);
+    const protocol = selected?.protocol ?? 1;
+    const canManage = protocol === 1;
+    const state = feed.state;
+    const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? EMPTY_DRAFT;
+    const refreshDirectory = useCallback(async (prefer) => {
+      const request = ++directoryRequest.current;
+      const list = await resolved.directory.list();
+      if (request !== directoryRequest.current) return;
+      setRooms(list);
+      setSelectedId((current2) => {
+        const wanted = prefer ?? current2;
+        return wanted !== null && list.some((room2) => room2.id === wanted) ? wanted : list[0]?.id ?? null;
+      });
+      setLoading(false);
+    }, [resolved]);
+    useEffect(() => {
+      refreshDirectory().catch((cause) => {
+        setLoading(false);
+        setError(errorText(cause));
+      });
+    }, [refreshDirectory]);
+    useEffect(() => {
+      if (feed.removed) refreshDirectory().catch((cause) => setError(errorText(cause)));
+    }, [feed.removed, refreshDirectory]);
+    useEffect(() => {
+      if (feed.error !== null) setError(feed.error);
+    }, [feed.error]);
+    useEffect(() => {
+      const element = listRef.current;
+      if (element !== null && stick.current) element.scrollTop = element.scrollHeight;
+    }, [state.messages, state.deliveries]);
+    const fail = (cause) => setError(errorText(cause));
+    const createRoom = (name) => {
+      resolved.admin.createRoom({ name }).then((result) => refreshDirectory(result.room.id)).catch(fail);
+    };
+    const removeRoom = () => {
+      if (selected === null) return;
+      resolved.admin.removeRoom({ room: selected.id }).then(() => refreshDirectory()).catch(fail);
+    };
+    const addMember = () => {
+      if (selected === null || form.name.trim() === "") return;
+      resolved.admin.addMember(toMemberInput(form, selected.id)).then(() => {
+        setForm(EMPTY_FORM);
+        setAdding(false);
+        feed.reload();
+      }).catch(fail);
+    };
+    const removeMember = (member) => {
+      if (selected === null) return;
+      resolved.admin.removeMember({ room: selected.id, member: member.id }).then(() => feed.reload()).catch(fail);
+    };
+    const setDraft = (patch) => {
+      if (selectedId === null) return;
+      setDrafts((current2) => ({ ...current2, [selectedId]: { ...current2[selectedId] ?? EMPTY_DRAFT, ...patch } }));
+    };
+    const send = async (payload) => {
+      if (selected === null || sending.current) return;
+      sending.current = true;
+      setBusy(true);
+      try {
+        if ("segments" in payload) {
+          const host = resolved.stream.v2;
+          if (host === void 0) throw new Error("This room speaks v2, but no v2 stream was provided.");
+          await host.say({ room: selected.id, segments: payload.segments });
+          setDraft({ tokens: [] });
+          setClearSignal((value) => value + 1);
+        } else {
+          await resolved.stream.v1.say({ room: selected.id, text: payload.text });
+          setDraft({ text: "" });
+        }
+      } catch (cause) {
+        setError(errorText(cause));
+      } finally {
+        sending.current = false;
+        setBusy(false);
+        feed.reload();
+      }
+    };
+    const pick = (member) => {
+      if (protocol === 2) {
+        editor.current?.insertMember(member);
+        return;
+      }
+      const text = draft.text;
+      const gap = text === "" || text.endsWith(" ") ? "" : " ";
+      setDraft({ text: `${text}${gap}@${member.handle} ` });
+      inputRef.current?.focus();
+    };
+    const select = (id) => {
+      stick.current = true;
+      setAdding(false);
+      setSelectedId(id);
+    };
+    const room = state.roomId === selectedId ? state.room : null;
+    const pending = loading || feed.loading || selectedId !== null && state.roomId !== selectedId;
+    return el(
+      "div",
+      { className: "sqr-root" },
+      el("style", null, CSS),
+      h(RoomSidebar, {
+        rooms,
+        selected: selectedId,
+        canCreate: resolved.admin.createRoom !== void 0,
+        onSelect: select,
+        onCreate: createRoom
+      }),
+      el(
+        "main",
+        { className: "sqr-main" },
+        error !== null ? h(Banner, { message: error, onDismiss: () => setError(null) }) : null,
+        pending ? el("div", { className: "sqr-center" }, t("loading")) : room === null ? el("div", { className: "sqr-center" }, t("noRoom")) : h(
+          Fragment,
+          null,
+          el(
+            "header",
+            { className: "sqr-header" },
+            el(
+              "div",
+              { className: "sqr-header-title" },
+              h("h1", { className: "sqr-title" }, room.name),
+              el("span", { className: "sqr-subtitle" }, t("page.subtitle")),
+              "contextMode" in room ? el("span", { className: "sqr-badge" }, t(`context.${room.contextMode}`)) : null
+            ),
+            canManage ? el(
+              "div",
+              { className: "sqr-header-actions" },
+              el("button", {
+                type: "button",
+                className: "sqr-ghost-button",
+                onClick: () => setAdding((value) => !value)
+              }, `＋ ${t("members.add")}`),
+              el("button", { type: "button", className: "sqr-ghost-button", onClick: removeRoom }, t("rooms.remove"))
+            ) : null
+          ),
+          h(MemberBar, { members: state.members, canRemove: canManage, onPick: pick, onRemove: removeMember }),
+          adding && canManage ? h(MemberForm, {
+            form,
+            onChange: setForm,
+            onSubmit: addMember,
+            onCancel: () => {
+              setAdding(false);
+              setForm(EMPTY_FORM);
+            }
+          }) : null,
+          state.connected ? null : el("div", { className: "sqr-offline" }, t("connection.offline")),
+          h(MessageList, {
+            messages: state.messages,
+            deliveries: state.deliveries,
+            members: state.members,
+            listRef,
+            onScroll: () => {
+              const element = listRef.current;
+              if (element !== null) {
+                stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32;
+              }
+            }
+          }),
+          el(
+            "div",
+            { className: "sqr-composer" },
+            protocol === 2 ? h(SegmentEditor, {
+              key: selectedId ?? "none",
+              members: state.members,
+              initialTokens: draft.tokens,
+              clearSignal,
+              busy,
+              controller: editor,
+              onChange: (tokens) => setDraft({ tokens }),
+              onSubmit: (segments) => {
+                void send({ segments });
+              }
+            }) : h(TextComposer, {
+              value: draft.text,
+              busy,
+              inputRef,
+              onChange: (text) => setDraft({ text }),
+              onSubmit: () => {
+                void send({ text: draft.text.trim() });
+              }
+            })
+          )
+        )
+      )
+    );
+  }
+
+  // browser/src/plugin.ts
+  function defineRoomPlugin(require2) {
+    bindReact(require2("react"));
+    return {
+      inject: ["slots"],
+      apply(ctx) {
+        const disposers = [];
+        disposers.push(useLocale(ctx));
+        const slots = ctx.slots;
+        disposers.push(slots.inject("sidebar.panellist", () => slots.register({
+          name: "sidebar.panellist",
+          id: "harness-room",
           order: 35,
-          label: () => t('entry.label'),
-        }, RoomIcon)))
-        disposers.push(slots.inject('main', () => slots.register({
-          name: 'main',
-          key: 'harness-room',
-        }, RoomPage)))
+          label: () => t("entry.label")
+        }, RoomIcon)));
+        disposers.push(slots.inject("main", () => slots.register({ name: "main", key: "harness-room" }, RoomPage)));
         return () => {
           for (const dispose of disposers.splice(0)) {
             try {
-              dispose()
+              dispose();
             } catch {
-              // The seat already collapsed.
             }
           }
-        }
-      },
-    }
-  },
-})
+        };
+      }
+    };
+  }
+
+  // browser/src/entry.ts
+  var loader = window.__ModuleLoader__;
+  if (loader === void 0) throw new Error("dsh-harness-room: window.__ModuleLoader__ is missing");
+  loader.load({ id: "dsh-harness-room", factory: (require2) => defineRoomPlugin(require2) });
+})();

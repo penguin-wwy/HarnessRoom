@@ -6,6 +6,8 @@
 
 # Dependencies and local state
 node_modules/
+/dist/
+/dist-browser/
 *.log
 coverage/
 .env

@@ -41,8 +41,15 @@
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check client.js && node --check src/store.js && node --check src/hub.js && node --check src/adapters.js && node --check src/routes.js && node --check src/tools.js && node --check src/jsonrpc.js && node --check src/failure.js && node --check src/member-env.js && node --check src/acp-session.js && node --check src/codex-session.js && node --check test/dual-server/server.js && node --check test/dual-server/smoke.test.js && node --check src/room-view.js && node --check contracts/room-ui/mock.js && node --check contracts/room-ui/scenarios.js && node --check scripts/export-room-mocks.js && node --check scripts/room-preview/build.js && node --check scripts/room-preview/entry.js && node --check scripts/room-preview/v2.js && node --check contracts/room-ui/segments.js && node --check contracts/room-ui/mock-v2.js && node --check contracts/room-ui/scenarios-v2.js",
-    "test": "node --test test/store.test.js test/hub.test.js test/jsonrpc.test.js test/adapters.test.js test/cli-adapters.test.js test/acp-session.test.js test/codex-session.test.js test/routes.test.js test/dual-server/smoke.test.js test/room-ui.test.js test/room-ui-v2.test.js",
+    "build": "npm run build:host && npm run build:browser",
+    "build:host": "tsc -p tsconfig.json",
+    "build:browser": "tsc -p tsconfig.browser.json",
+    "build:client": "node scripts/build-client.js",
+    "check:ts": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.browser.json --noEmit",
+    "check": "npm run check:ts && node --check index.js && node --check client.js && node --check src/store.js && node --check src/hub.js && node --check src/adapters.js && node --check src/routes.js && node --check src/tools.js && node --check src/jsonrpc.js && node --check src/failure.js && node --check src/member-env.js && node --check src/acp-session.js && node --check src/codex-session.js && node --check test/dual-server/server.js && node --check test/dual-server/smoke.test.js && node --check src/room-view.js && node --check contracts/room-ui/mock.js && node --check contracts/room-ui/scenarios.js && node --check scripts/build-client.js && node --check scripts/export-room-mocks.js && node --check scripts/room-preview/build.js && node --check scripts/room-preview/entry.js && node --check scripts/room-preview/v2.js && node --check contracts/room-ui/segments.js && node --check contracts/room-ui/mock-v2.js && node --check contracts/room-ui/scenarios-v2.js",
+    "test": "npm run build && node --test test/store.test.js test/hub.test.js test/jsonrpc.test.js test/adapters.test.js test/cli-adapters.test.js test/acp-session.test.js test/codex-session.test.js test/routes.test.js test/dual-server/smoke.test.js test/room-ui.test.js test/room-ui-v2.test.js \"dist/test/host/*.test.js\" \"dist-browser/test/browser/*.test.js\"",
+    "test:browser": "npm run build:browser && node --test \"dist-browser/test/browser/*.test.js\"",
+    "test:host": "npm run build:host && node --test \"dist/test/host/*.test.js\"",
     "setup:ui": "npm install --prefix .local/mock --no-package-lock --no-save --ignore-scripts --no-fund --no-audit esbuild@0.27.2 react@19.2.3 react-dom@19.2.3",
     "preview:ui": "node scripts/room-preview/build.js",
     "mock:ui": "node scripts/export-room-mocks.js",
@@ -64,5 +71,16 @@
         "@deepseek-ai/dsh-client-locale"
       ]
     }
+  },
+  "devDependencies": {
+    "@types/jsdom": "30.0.0",
+    "@types/node": "22.20.8",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7",
+    "esbuild": "0.27.2",
+    "jsdom": "31.3.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "typescript": "5.9.3"
   }
 }

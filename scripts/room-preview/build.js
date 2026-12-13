@@ -21,7 +21,7 @@ await esbuild.build({
   nodePaths: [fileURLToPath(new URL('node_modules/', output))],
   define: { 'process.env.NODE_ENV': '"production"' },
 })
-for (const name of ['panel.html', 'v2.html']) {
+for (const name of ['panel.html', 'v2.html', 'narrow.html']) {
   await copyFile(new URL(name, import.meta.url), new URL(name, output))
   console.log(fileURLToPath(new URL(name, output)))
 }
