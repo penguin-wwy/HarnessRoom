@@ -32,6 +32,12 @@ export interface V2Room {
   getHistory(since: number): Promise<unknown>
   say(segments: SegmentInput[]): Promise<unknown>
   subscribe(listener: (event: unknown) => void): () => void
+  /** 待联调: the members one member may see. */
+  rosterFor?(memberId: string): Promise<unknown>
+  /** 待联调: the history one member may read, already limited to its visible fragments. */
+  historyFor?(memberId: string, since: number, limit: number): Promise<unknown>
+  /** 待联调: a member speaks under its own identity, bound to its execution and budget. */
+  sayAs?(memberId: string, segments: SegmentInput[], binding: { taskId: string; executionId: string }): Promise<unknown>
 }
 
 export interface V2Rooms {

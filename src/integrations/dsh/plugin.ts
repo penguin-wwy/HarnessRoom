@@ -3,11 +3,12 @@ import { createAdapters } from '../../adapters.js'
 import { createHub } from '../../hub.js'
 import { createRoomRoute } from '../../routes.js'
 import { createStore } from '../../store.js'
-import { createRoomTools } from '../../tools.js'
 import { resolveDataDirectory } from './directory.js'
 import { createRoomHttp, type V2Rooms } from './http.js'
+import { createRoomTools, storeIdentity } from './tools.js'
 import { Disposers } from './lifecycle.js'
 import { createNativeAdapter, type BindingStore, type NativeMember } from './native-adapter.js'
+import { RoomApplication, type ExecutionLedger, type LegacyRooms, type ToolExec } from './application.js'
 import { createRoutingAdapters, type LegacyAdapters } from './routing.js'
 import { unavailableRuntime, type RuntimePort } from './runtime-port.js'
 
@@ -36,6 +37,8 @@ export interface MountOptions {
   runtime?: RuntimePort
   /** 待联调: v2 rooms exposed over `/v2/*`. Without them only the v1 routes answer. */
   rooms?: V2Rooms
+  /** 待联调: active executions that bind a member's speech to its reply tree. */
+  ledger?: ExecutionLedger
   env?: NodeJS.ProcessEnv
 }
 
@@ -52,13 +55,15 @@ interface LegacyStore {
   touch(): void
 }
 
-interface LegacyRoute {
-  handler(req: unknown, res: unknown): unknown
+interface LegacyHub {
+  dispose(): void
+  post(input: { roomId: string; from: Record<string, unknown>; text: string }): { id: string; seq: number }
+  removeMember(roomId: string, reference: string): boolean
+  subscribe(roomId: string, listener: (event: unknown) => void): () => void
 }
 
-interface LegacyTool {
-  name: string
-  execute(args: unknown, exec: unknown): unknown
+interface LegacyRoute {
+  handler(req: unknown, res: unknown): unknown
 }
 
 function refuse(res: { writeHead(status: number, headers: Record<string, string>): void; end(body: string): void }): void {
@@ -117,7 +122,7 @@ export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlu
       },
     })
     disposers.add('adapters', () => adapters.dispose())
-    const hub = createHub({ ctx, store, adapters, logger: ctx.logger }) as unknown as { dispose(): void }
+    const hub = createHub({ ctx, store, adapters, logger: ctx.logger }) as unknown as LegacyHub
     disposers.add('hub', () => hub.dispose())
 
     let accepting = true
@@ -137,12 +142,17 @@ export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlu
         return http.route.handler(req, res)
       },
     }))
-    for (const tool of createRoomTools(hub, store) as unknown as LegacyTool[]) {
+    // 待联调: activity records bind a member's speech to its execution; none exist yet.
+    const ledger: ExecutionLedger = options.ledger ?? { active: () => undefined }
+    const legacyRooms = { ...(store as object), ...(hub as object) } as unknown as LegacyRooms
+    const app = new RoomApplication({ legacy: legacyRooms, rooms: options.rooms ?? { protocolOf: () => undefined, get: () => undefined }, ledger })
+    disposers.add('waiters', () => app.close())
+    for (const tool of createRoomTools({ app, identity: storeIdentity(legacyRooms, ledger), logger: ctx.logger })) {
       disposers.add(`tool:${tool.name}`, ctx.tools.register({
         ...tool,
         execute: async (args: unknown, exec: unknown) => {
           if (!accepting) throw new Error('harness-room is unloading')
-          return tool.execute(args, exec)
+          return tool.execute(args, exec as ToolExec | undefined)
         },
       }))
     }
