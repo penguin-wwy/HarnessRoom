@@ -8,6 +8,57 @@ export type EditorToken =
 
 export const TOKEN_SELECTOR = '[data-member-id]'
 
+/** The reserved recipient that the host expands to the roster at send time. */
+export const ALL = 'all'
+
+/** One candidate in the mention list: a room member, or the reserved `all`. */
+export interface RosterEntry {
+  id: string
+  handle: string
+  name: string
+  role: string
+}
+
+/** A typed `@query` that ends at the caret. */
+export interface MentionQuery {
+  node: Text
+  /** Offset of the `@` and of the caret. */
+  start: number
+  end: number
+  text: string
+}
+
+// An address starts a mention only at the beginning of a text run or after a
+// non-word character, so `mail@example.com` and `a_b@x` never open the list.
+const MENTION = /(?:^|[^a-z0-9_])@([a-z0-9_\-\u4e00-\u9fff]*)$/i
+
+export function mentionQuery(root: HTMLElement, selection: Selection | null): MentionQuery | null {
+  const caret = caretText(root, selection)
+  if (caret === null) return null
+  const match = MENTION.exec(caret.node.data.slice(0, caret.offset))
+  if (match === null) return null
+  const text = match[1] ?? ''
+  return { node: caret.node, start: caret.offset - text.length - 1, end: caret.offset, text }
+}
+
+/** Candidates whose handle, name or role contains the query. */
+export function filterRoster(roster: readonly RosterEntry[], query: string): RosterEntry[] {
+  const needle = query.toLowerCase()
+  return roster.filter(entry => `${entry.handle} ${entry.name} ${entry.role}`.toLowerCase().includes(needle))
+}
+
+/** Remove the whole token next to a collapsed caret. Returns whether one was removed. */
+export function removeAdjacentToken(root: HTMLElement, selection: Selection | null, direction: 'backward' | 'forward'): boolean {
+  const caret = caretText(root, selection)
+  if (caret === null) return false
+  const neighbour = direction === 'backward'
+    ? (caret.offset === 0 ? caret.node.previousSibling : null)
+    : (caret.offset === caret.node.data.length ? caret.node.nextSibling : null)
+  if (!(neighbour instanceof HTMLElement) || neighbour.dataset.memberId === undefined) return false
+  neighbour.remove()
+  return true
+}
+
 /** Read the ordered tokens a contentEditable root currently holds. */
 export function readTokens(root: Node): EditorToken[] {
   const tokens: EditorToken[] = []

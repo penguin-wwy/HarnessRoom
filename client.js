@@ -98,9 +98,11 @@
     "composer.send": "发送",
     "composer.sending": "发送中…",
     "composer.hint": "Enter 发送，Shift+Enter 换行。点击成员名可以插入 @handle。",
-    "composer.segmentsPlaceholder": "先选收件人，再写正文；只有蓝色标签可以寻址。",
-    "composer.segmentsHint": "Enter 发送，Shift+Enter 换行。点击成员名可以加入收件人。",
-    "composer.ignoredPrefix": "首个收件人之前的文字不会发送。",
+    "composer.segmentsPlaceholder": "输入 @ 选择收件人，再写正文；只有蓝色标签可以寻址。",
+    "composer.segmentsHint": "Enter 发送，Shift+Enter 换行。输入 @ 选择收件人。",
+    "composer.ignoredPrefix": "首个收件人之前的文字不会发送：",
+    "composer.everyone": "房间内所有成员",
+    "composer.candidates": "收件人候选",
     "composer.staleRecipient": "有收件人已不在房间，删除该标签后才能发送。",
     "composer.empty": "没有可发送的正文。",
     "banner.error": "出错了",
@@ -186,9 +188,11 @@
     "composer.send": "Send",
     "composer.sending": "Sending…",
     "composer.hint": "Enter sends, Shift+Enter adds a line. Click a member name to insert @handle.",
-    "composer.segmentsPlaceholder": "Pick recipients first, then write; only blue tags address.",
-    "composer.segmentsHint": "Enter sends, Shift+Enter adds a line. Click a member name to add a recipient.",
-    "composer.ignoredPrefix": "Text before the first recipient is not sent.",
+    "composer.segmentsPlaceholder": "Type @ to pick recipients, then write; only blue tags address.",
+    "composer.segmentsHint": "Enter sends, Shift+Enter adds a line. Type @ to pick a recipient.",
+    "composer.ignoredPrefix": "Text before the first recipient is not sent:",
+    "composer.everyone": "every member of the room",
+    "composer.candidates": "Recipient candidates",
     "composer.staleRecipient": "A recipient left the room; remove its tag before sending.",
     "composer.empty": "Nothing addressed to send.",
     "banner.error": "Something went wrong",
@@ -941,6 +945,28 @@
 
   // browser/src/composer/tokens.ts
   var TOKEN_SELECTOR = "[data-member-id]";
+  var ALL = "all";
+  var MENTION = /(?:^|[^a-z0-9_])@([a-z0-9_\-\u4e00-\u9fff]*)$/i;
+  function mentionQuery(root, selection) {
+    const caret = caretText(root, selection);
+    if (caret === null) return null;
+    const match = MENTION.exec(caret.node.data.slice(0, caret.offset));
+    if (match === null) return null;
+    const text = match[1] ?? "";
+    return { node: caret.node, start: caret.offset - text.length - 1, end: caret.offset, text };
+  }
+  function filterRoster(roster, query) {
+    const needle = query.toLowerCase();
+    return roster.filter((entry) => `${entry.handle} ${entry.name} ${entry.role}`.toLowerCase().includes(needle));
+  }
+  function removeAdjacentToken(root, selection, direction) {
+    const caret = caretText(root, selection);
+    if (caret === null) return false;
+    const neighbour = direction === "backward" ? caret.offset === 0 ? caret.node.previousSibling : null : caret.offset === caret.node.data.length ? caret.node.nextSibling : null;
+    if (!(neighbour instanceof HTMLElement) || neighbour.dataset.memberId === void 0) return false;
+    neighbour.remove();
+    return true;
+  }
   function readTokens(root) {
     const tokens = [];
     const visit = (node, leading) => {
@@ -1025,8 +1051,15 @@
     }
     placeAfter(selection, root, node, text.length);
   }
+  function caretText(root, selection) {
+    if (selection === null || !selection.isCollapsed || selection.rangeCount === 0) return null;
+    const node = selection.anchorNode;
+    if (node === null || node.nodeType !== 3 || !root.contains(node)) return null;
+    return { node, offset: selection.anchorOffset };
+  }
 
   // browser/src/composer/SegmentEditor.ts
+  var instances = 0;
   function SegmentEditor(props) {
     const { members, initialTokens, clearSignal, busy, controller, onChange, onSubmit } = props;
     const { useEffect, useRef, useState } = hooks;
@@ -1036,12 +1069,44 @@
     const lastCaret = useRef(null);
     const [draft, setDraft] = useState([...initialTokens]);
     const [notice, setNotice] = useState(null);
-    const ids = new Set(members.map((member) => member.id));
+    const [options, setOptions] = useState([]);
+    const [active, setActive] = useState(0);
+    const query = useRef(null);
+    const choices = useRef([]);
+    const index = useRef(0);
+    const listId = useRef(`sqr-options-${++instances}`);
+    const ids = /* @__PURE__ */ new Set([ALL, ...members.map((member) => member.id)]);
+    const roster = [
+      { id: ALL, handle: ALL, name: t("composer.everyone"), role: "" },
+      ...members.map((member) => ({ id: member.id, handle: member.handle, name: member.name, role: member.role }))
+    ];
     const rememberCaret = () => {
       const element = root.current;
       if (element === null) return;
       const range = caretRange(element.ownerDocument.getSelection(), element);
       if (range !== null) lastCaret.current = range.cloneRange();
+    };
+    const closeList = () => {
+      query.current = null;
+      choices.current = [];
+      index.current = 0;
+      setOptions([]);
+      setActive(0);
+    };
+    const updateQuery = () => {
+      const element = root.current;
+      if (element === null) return;
+      const found = mentionQuery(element, element.ownerDocument.getSelection());
+      const matches = found === null ? [] : filterRoster(roster, found.text);
+      if (found === null || matches.length === 0) {
+        closeList();
+        return;
+      }
+      query.current = found;
+      choices.current = matches;
+      index.current = 0;
+      setOptions(matches);
+      setActive(0);
     };
     const refresh = () => {
       const element = root.current;
@@ -1049,12 +1114,13 @@
       rememberCaret();
       const tokens = readTokens(element);
       for (const chip of Array.from(element.querySelectorAll(TOKEN_SELECTOR))) {
-        const stale = !ids.has(chip.dataset.memberId ?? "");
-        chip.classList.toggle("sqr-token-stale", stale);
-        chip.title = stale ? t("composer.staleRecipient") : "";
+        const stale2 = !ids.has(chip.dataset.memberId ?? "");
+        chip.classList.toggle("sqr-token-stale", stale2);
+        chip.title = stale2 ? t("composer.staleRecipient") : "";
       }
       setDraft(tokens);
       onChange(tokens);
+      updateQuery();
     };
     useEffect(() => {
       const element = root.current;
@@ -1076,6 +1142,7 @@
         element.focus();
       }
       setNotice(null);
+      closeList();
       refresh();
     }, [clearSignal]);
     useEffect(() => {
@@ -1086,6 +1153,7 @@
           const selection = element.ownerDocument.getSelection();
           insertToken(element, createToken(element.ownerDocument, member.id, member.handle), selection, lastCaret.current);
           element.focus();
+          closeList();
           refresh();
         },
         focus() {
@@ -1093,6 +1161,18 @@
         }
       };
     });
+    const confirm = (entry) => {
+      const element = root.current;
+      const found = query.current;
+      if (element === null || found === null) return;
+      const range = element.ownerDocument.createRange();
+      range.setStart(found.node, found.start);
+      range.setEnd(found.node, found.end);
+      insertToken(element, createToken(element.ownerDocument, entry.id, entry.handle), element.ownerDocument.getSelection(), range);
+      setNotice(null);
+      closeList();
+      refresh();
+    };
     const submit = () => {
       const element = root.current;
       if (element === null || busy) return;
@@ -1109,12 +1189,44 @@
       setNotice(null);
       onSubmit(segments2);
     };
+    const move = (step) => {
+      const total = choices.current.length;
+      if (total === 0) return;
+      index.current = (index.current + step + total) % total;
+      setActive(index.current);
+    };
     const ignored = ignoredPrefix(draft);
     const segments = toSegments(draft);
-    const hint = notice ?? (ignored === "" ? t("composer.segmentsHint") : t("composer.ignoredPrefix"));
+    const stale = hasStaleRecipient(draft, ids);
+    const hint = notice ?? (stale ? t("composer.staleRecipient") : ignored === "" ? t("composer.segmentsHint") : `${t("composer.ignoredPrefix")}「${ignored.slice(0, 40)}」`);
+    const current2 = options[active];
     return el(
       "div",
       { className: "sqr-editor-wrap" },
+      options.length === 0 ? null : el(
+        "ul",
+        {
+          className: "sqr-options",
+          id: listId.current,
+          role: "listbox",
+          "aria-label": t("composer.candidates"),
+          onMouseDown: (event) => event.preventDefault()
+        },
+        options.map((option, position) => el(
+          "li",
+          {
+            key: option.id,
+            id: `${listId.current}-${option.id}`,
+            role: "option",
+            "aria-selected": position === active,
+            className: "sqr-option" + (position === active ? " sqr-option-active" : ""),
+            onClick: () => confirm(option)
+          },
+          el("span", { className: "sqr-option-handle" }, "@" + option.handle),
+          option.id === ALL ? null : el("span", { className: "sqr-option-name" }, option.name),
+          option.role === "" ? null : el("span", { className: "sqr-option-role" }, option.role)
+        ))
+      ),
       el("div", {
         ref: root,
         className: "sqr-editor",
@@ -1123,12 +1235,13 @@
         role: "textbox",
         "aria-multiline": true,
         "aria-label": t("composer.placeholder"),
+        "aria-expanded": options.length > 0,
+        "aria-controls": options.length === 0 ? void 0 : listId.current,
+        "aria-activedescendant": current2 === void 0 ? void 0 : `${listId.current}-${current2.id}`,
         "data-placeholder": t("composer.segmentsPlaceholder"),
         onInput: () => {
           if (!composing.current) refresh();
         },
-        onKeyUp: () => rememberCaret(),
-        onClick: () => rememberCaret(),
         onCompositionStart: () => {
           composing.current = true;
         },
@@ -1136,8 +1249,39 @@
           composing.current = false;
           refresh();
         },
+        onKeyUp: () => rememberCaret(),
+        onClick: () => {
+          rememberCaret();
+          updateQuery();
+        },
         onKeyDown: (event) => {
           if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (options.length > 0) {
+            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              event.preventDefault();
+              move(event.key === "ArrowUp" ? -1 : 1);
+              return;
+            }
+            if (event.key === "Enter" || event.key === "Tab") {
+              event.preventDefault();
+              const entry = choices.current[index.current];
+              if (entry !== void 0) confirm(entry);
+              return;
+            }
+            if (["Escape", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+              closeList();
+              return;
+            }
+          }
+          if (event.key === "Backspace" || event.key === "Delete") {
+            const element2 = root.current;
+            if (element2 !== null && removeAdjacentToken(element2, element2.ownerDocument.getSelection(), event.key === "Backspace" ? "backward" : "forward")) {
+              event.preventDefault();
+              setNotice(null);
+              refresh();
+            }
+            return;
+          }
           if (event.key !== "Enter") return;
           event.preventDefault();
           if (!event.shiftKey) {
@@ -1162,7 +1306,7 @@
       el(
         "div",
         { className: "sqr-composer-actions" },
-        el("span", { className: "sqr-hint" + (ignored === "" ? "" : " sqr-warn") }, hint),
+        el("span", { className: "sqr-hint" + (notice === null && !stale && ignored === "" ? "" : " sqr-warn") }, hint),
         el("button", {
           type: "button",
           className: "sqr-button",
@@ -1248,6 +1392,12 @@
 .sqr-editor:empty::before { content: attr(data-placeholder); color: var(--dsw-alias-label-secondary); }
 .sqr-token { display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 6px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, currentColor 12%, transparent); font-weight: 500; white-space: nowrap; }
 .sqr-token-stale { color: var(--dsw-alias-state-error-primary); text-decoration: line-through; }
+.sqr-editor-wrap { position: relative; }
+.sqr-options { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 5; margin: 0 0 4px; padding: 4px; list-style: none; max-height: 180px; overflow-y: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); box-shadow: 0 6px 18px rgba(0, 0, 0, .12); }
+.sqr-option { display: flex; align-items: baseline; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.sqr-option-active { background: var(--dsw-alias-bg-layer-2); }
+.sqr-option-handle { font-weight: 600; color: var(--dsw-alias-brand-primary); }
+.sqr-option-name, .sqr-option-role { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sqr-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-warn { color: var(--dsw-alias-state-error-primary); }

@@ -128,6 +128,14 @@ export async function click(element: Element): Promise<void> {
   })
 }
 
+/** Two clicks before React can re-render, to check synchronous guards. */
+export async function doubleClick(element: Element): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 2; i += 1) element.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }))
+    await flush()
+  })
+}
+
 function nativeSetter(element: Element): (value: string) => void {
   const prototype = element instanceof win.HTMLSelectElement ? win.HTMLSelectElement.prototype
     : element instanceof win.HTMLTextAreaElement ? win.HTMLTextAreaElement.prototype
@@ -155,8 +163,8 @@ export async function keyDown(element: Element, key: string, init: KeyboardEvent
   return allowed
 }
 
-/** Type literal text at the caret the way a browser would: mutate the DOM, then fire input. */
-export async function typeInto(editor: HTMLElement, text: string): Promise<void> {
+/** Type literal text at the start or end of the editor, the way a browser would: mutate the DOM, then fire input. */
+export async function typeInto(editor: HTMLElement, text: string, at: 'start' | 'end' = 'end'): Promise<void> {
   const doc = editor.ownerDocument
   const selection = doc.getSelection()
   if (selection === null) throw new Error('no selection')
@@ -164,7 +172,7 @@ export async function typeInto(editor: HTMLElement, text: string): Promise<void>
     editor.focus()
     const range = doc.createRange()
     range.selectNodeContents(editor)
-    range.collapse(false)
+    range.collapse(at === 'start')
     selection.removeAllRanges()
     selection.addRange(range)
     const node = doc.createTextNode(text)
@@ -174,6 +182,47 @@ export async function typeInto(editor: HTMLElement, text: string): Promise<void>
     selection.removeAllRanges()
     selection.addRange(range)
     editor.dispatchEvent(new win.Event('input', { bubbles: true }))
+    await flush()
+  })
+}
+
+/** Backspace the way a browser does it: delete one character, or let the editor remove an adjacent token. */
+export async function backspace(editor: HTMLElement): Promise<void> {
+  const doc = editor.ownerDocument
+  const selection = doc.getSelection()
+  const node = selection?.anchorNode ?? null
+  if (selection !== null && node !== null && node.nodeType === 3 && selection.anchorOffset > 0) {
+    const text = node as Text
+    const offset = selection.anchorOffset
+    await act(async () => {
+      text.deleteData(offset - 1, 1)
+      const range = doc.createRange()
+      range.setStart(text, offset - 1)
+      range.collapse(true)
+      selection.removeAllRanges()
+      selection.addRange(range)
+      editor.dispatchEvent(new win.Event('input', { bubbles: true }))
+      await flush()
+    })
+    return
+  }
+  await keyDown(editor, 'Backspace')
+}
+
+export function setCaret(editor: HTMLElement, node: Node, offset: number): void {
+  const doc = editor.ownerDocument
+  const selection = doc.getSelection()
+  if (selection === null) throw new Error('no selection')
+  const range = doc.createRange()
+  range.setStart(node, offset)
+  range.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+export async function composition(editor: HTMLElement, phase: 'start' | 'end'): Promise<void> {
+  await act(async () => {
+    editor.dispatchEvent(new win.Event(`composition${phase}`, { bubbles: true }))
     await flush()
   })
 }

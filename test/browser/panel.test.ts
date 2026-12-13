@@ -1,60 +1,15 @@
-/** F3.1: one panel, two protocols. Mounted through the published client entry. */
-import { allByText, byText, click, createPage, loadClient, React, run, setValue, typeInto } from './harness.js'
+import { allByText, byText, click, run, setValue, typeInto } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMockRoomHost } from '../../contracts/room-ui/mock.js'
 import { createMockRoomHostV2 } from '../../contracts/room-ui/mock-v2.js'
 import { scriptedReply } from '../../contracts/room-ui/scenarios-v2.js'
 import { createStaticDirectory, defaultSources } from '../../browser/src/host/sources.js'
-import type { PanelSources, RoomHostV1, RoomHostV2 } from '../../browser/src/types.js'
+import type { RoomHostV1, RoomHostV2 } from '../../browser/src/types.js'
+import { instrument, mount } from './mount.js'
 
 type MockV1 = RoomHostV1 & { advance(): boolean }
 type MockV2 = RoomHostV2 & { roomId: string; advance(): boolean; inspect(): unknown[] }
-
-/** Count live subscriptions and captures; a released panel must leave none. */
-/** Count live subscriptions; a released panel must leave none. */
-function instrument<T extends object>(host: T): { host: T; active(): number } {
-  // The two protocols have different event types; the wrapper only counts calls.
-  type Loose = (room: string, onEvent: (event: any) => void, onConnection: (connected: boolean) => void) => () => void
-  const source = host as { subscribe: Loose }
-  const subscribe = source.subscribe.bind(source)
-  let active = 0
-  source.subscribe = (room, onEvent, onConnection) => {
-    active += 1
-    const off = subscribe(room, onEvent, onConnection)
-    return () => {
-      active -= 1
-      off()
-    }
-  }
-  return { host, active: () => active }
-}
-
-async function mount(sources: PanelSources) {
-  const registration = await loadClient()
-  const plugin = registration.factory(id => {
-    if (id === 'react') return React
-    throw new Error('unexpected dependency ' + id)
-  })
-  const entries: Array<{ name: string; id?: string; key?: string; label?: () => string; component: unknown }> = []
-  const slots = {
-    inject(_name: string, mountSlot: () => () => void) {
-      const dispose = mountSlot()
-      return () => dispose()
-    },
-    register(options: { name: string; id?: string; key?: string; label?: () => string }, component: unknown) {
-      const entry = { ...options, component }
-      entries.push(entry)
-      return () => { entries.splice(entries.indexOf(entry), 1) }
-    },
-  }
-  const dispose = plugin.apply({ slots })
-  const main = entries.find(entry => entry.name === 'main')
-  if (main === undefined) throw new Error('main slot was not registered')
-  const page = createPage()
-  await page.render(React.createElement(main.component as React.FunctionComponent<{ sources: PanelSources }>, { sources }))
-  return { page, entries, dispose, label: entries.find(entry => entry.name === 'sidebar.panellist')?.label }
-}
 
 test('v1 rooms: create, add a member, send text and read receipts without network access', async () => {
   const { host, active } = instrument(createMockRoomHost({ empty: true }) as MockV1)
@@ -141,7 +96,7 @@ test('v2 rooms: explicit segments reach the declared room and never fall back to
     await pick('kimi')
     await pick('codex')
     await typeInto(editor, '查日志')
-    assert.equal(page.container.querySelector('.sqr-hint')?.textContent, '首个收件人之前的文字不会发送。')
+    assert.equal(page.container.querySelector('.sqr-hint')?.textContent, '首个收件人之前的文字不会发送：「这句忽略」')
     await pick('codex')
     await typeInto(editor, '补测试')
     assert.deepEqual(Array.from(editor.querySelectorAll('.sqr-token')).map(token => token.textContent),
@@ -151,7 +106,7 @@ test('v2 rooms: explicit segments reach the declared room and never fall back to
     assert.deepEqual(sent, [{ room: 'room-1', segments: [{ to: ['m1', 'm2'], text: '查日志' }, { to: ['m2'], text: '补测试' }] }])
     assert.deepEqual(fallback, [], 'v2 never resends through v1')
     assert.equal(editor.childNodes.length, 0, 'the editor is empty after a committed send')
-    assert.equal(page.container.querySelector('.sqr-hint')?.textContent?.includes('点击成员名'), true)
+    assert.equal(page.container.querySelector('.sqr-hint')?.textContent?.includes('输入 @'), true)
     assert.equal(page.container.querySelector('.sqr-mine .sqr-message-text')?.textContent?.includes('查日志'), true)
 
     await run(() => { while (v2.advance()) { /* play every frame */ } })

@@ -73,6 +73,12 @@ export const CSS = `
 .sqr-editor:empty::before { content: attr(data-placeholder); color: var(--dsw-alias-label-secondary); }
 .sqr-token { display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 6px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, currentColor 12%, transparent); font-weight: 500; white-space: nowrap; }
 .sqr-token-stale { color: var(--dsw-alias-state-error-primary); text-decoration: line-through; }
+.sqr-editor-wrap { position: relative; }
+.sqr-options { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 5; margin: 0 0 4px; padding: 4px; list-style: none; max-height: 180px; overflow-y: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); box-shadow: 0 6px 18px rgba(0, 0, 0, .12); }
+.sqr-option { display: flex; align-items: baseline; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.sqr-option-active { background: var(--dsw-alias-bg-layer-2); }
+.sqr-option-handle { font-weight: 600; color: var(--dsw-alias-brand-primary); }
+.sqr-option-name, .sqr-option-role { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sqr-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-warn { color: var(--dsw-alias-state-error-primary); }
