@@ -22,7 +22,10 @@ async function until(condition: () => boolean) {
 async function setup(t: TestContext) {
   const supervisor = new Supervisor(entry, { restartMs: 10 })
   const connection = await supervisor.acquire('kimi')
-  const registry = new AdapterRegistry(config => new RemoteAdapter(config, supervisor))
+  const registry = new AdapterRegistry(config => {
+    if (config.kind === 'dsh') assert.fail('Native member routed to remote worker')
+    return new RemoteAdapter(config, supervisor)
+  })
   const room = new RoomService({ name: 'chaos', cwd: process.cwd(), members: [
     { handle: 'a', kind: 'kimi', model: 'delegate' }, { handle: 'b', kind: 'codex', model: 'receiver' },
   ], queueLimit: 100 }, registry)

@@ -51,6 +51,10 @@ export interface TaskDetails extends TaskSummary {
 
 export interface MemberOptions {
   kind: AgentKind
+  transport?: 'acp' | 'app-server'
+  provider?: string
+  preset?: string
+  permission?: string
   handle: string
   name?: string
   role?: string
@@ -78,7 +82,8 @@ export interface Member {
   role: string
   brief: string
   createdAt: string
-  adapter: ({ kind: 'kimi'; transport: 'acp' } | { kind: 'codex'; transport: 'app-server' }) & { model?: string }
+  adapter: ({ kind: 'kimi'; transport: 'acp' } | { kind: 'codex'; transport: 'app-server' } |
+    { kind: 'dsh'; transport?: never }) & { model?: string; provider?: string; preset?: string; permission?: string }
   status: 'idle' | 'running' | 'error'
   lastError: string | null
 }

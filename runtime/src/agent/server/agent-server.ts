@@ -1,15 +1,15 @@
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { AgentKind, AgentUpdate, AgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
+import type { RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
 import { SessionError, type AgentSession, type OpenSession } from './session.js'
 import { RetiredIds } from '../retired-ids.js'
 import { reportedModel } from '../../contracts/model.js'
 
-type Binding = { spec: AgentSpec; sessionGeneration: string; resumeId?: string; firstTurnPending?: boolean }
+type Binding = { spec: RemoteAgentSpec; sessionGeneration: string; resumeId?: string; firstTurnPending?: boolean }
 type Execute = Extract<Command, {method:'task.execute'}>
 type Slot = {
-  spec: AgentSpec
+  spec: RemoteAgentSpec
   generation: string
   firstTurnPending: boolean
   resumeId?: string
@@ -42,14 +42,14 @@ export class AgentServer {
   private readonly retired = new RetiredIds()
   private readonly retiredBindings = new RetiredIds()
   private readonly retryMs: number
-  private readonly kind: AgentKind
+  private readonly kind: RemoteKind
   private readonly generation: string
   private readonly open: OpenSession
   private readonly publish: (event: Notice) => void
   private ready = false
   private closing = false
 
-  constructor(kind: AgentKind, generation: string, open: OpenSession, publish: (event: Notice) => void, retryMs = 1000) {
+  constructor(kind: RemoteKind, generation: string, open: OpenSession, publish: (event: Notice) => void, retryMs = 1000) {
     this.retryMs = retryMs
     this.kind = kind
     this.generation = generation

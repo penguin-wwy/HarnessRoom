@@ -1,4 +1,4 @@
-import type { AgentSpec } from '../../contracts/agent.js'
+import type { RemoteAgentSpec } from '../../contracts/agent.js'
 import { RpcPeer, type Wire } from '../transport/json-rpc.js'
 import type { ProcessManager } from '../transport/process-manager.js'
 import { stdio } from '../transport/stdio.js'
@@ -38,7 +38,7 @@ export class BackendLease {
 
 export interface BackendProvider {
   readonly ownership: Ownership
-  acquire(spec: AgentSpec, signal: AbortSignal): Promise<BackendLease>
+  acquire(spec: RemoteAgentSpec, signal: AbortSignal): Promise<BackendLease>
 }
 
 /** Executable and arguments are selected only by the trusted worker entry point. */
@@ -54,7 +54,7 @@ export class DedicatedProvider implements BackendProvider {
     this.args = [...args]
   }
 
-  async acquire(spec: AgentSpec, signal: AbortSignal): Promise<BackendLease> {
+  async acquire(spec: RemoteAgentSpec, signal: AbortSignal): Promise<BackendLease> {
     signal.throwIfAborted()
     return new BackendLease(this.ownership, stdio(this.processes, this.command, this.args, spec.cwd))
   }
@@ -67,7 +67,7 @@ export class ExternalProvider implements BackendProvider {
 
   constructor(path: string) { this.path = path }
 
-  async acquire(_spec: AgentSpec, signal: AbortSignal): Promise<BackendLease> {
+  async acquire(_spec: RemoteAgentSpec, signal: AbortSignal): Promise<BackendLease> {
     return new BackendLease(this.ownership, await unixWebSocket(this.path, signal))
   }
 }

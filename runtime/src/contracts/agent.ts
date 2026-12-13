@@ -1,6 +1,7 @@
 /** Public contracts. A member owns one logical conversation across executions. */
-export type AgentKind = 'kimi' | 'codex'
-export type ServerKey = `${AgentKind}:persistent`
+export type RemoteKind = 'kimi' | 'codex'
+export type AgentKind = RemoteKind | 'dsh'
+export type ServerKey = `${RemoteKind}:persistent`
 
 export interface ModelInfo {
   readonly model: string
@@ -36,13 +37,27 @@ export interface ServerDiagnostics extends ServerHealth {
   worker?: WorkerStats
 }
 
-export interface AgentSpec {
+interface BaseSpec {
   readonly memberId: string
-  readonly kind: AgentKind
   readonly cwd: string
   readonly instructions?: string
   readonly model?: string
 }
+
+export interface RemoteAgentSpec extends BaseSpec {
+  readonly kind: RemoteKind
+}
+
+/** Native services are supplied by the host. Their configuration stays off worker IPC. */
+export interface NativeAgentSpec extends BaseSpec {
+  readonly kind: 'dsh'
+  readonly roomId?: string
+  readonly provider?: string
+  readonly preset?: string
+  readonly permission?: string
+}
+
+export type AgentSpec = RemoteAgentSpec | NativeAgentSpec
 
 export interface ExecutionRequest {
   readonly taskId: string
@@ -99,6 +114,9 @@ export type AdapterStatus = 'created' | 'connecting' | 'ready' | 'running'
 
 export interface AgentAdapter {
   readonly memberId: string
+  readonly unavailable?: FailureCode
+  /** A native adapter that sets its own system instructions can opt out of the first-turn prefix. */
+  readonly usesSessionInstructions?: boolean
   readonly status: AdapterStatus
   /** Private resume reference. Never use an arbitrary user thread as input. */
   readonly sessionId?: string
@@ -137,7 +155,9 @@ export interface AdapterBinding {
 }
 
 export type AdapterFactory = (spec: AgentSpec, binding?: AdapterBinding) => AgentAdapter
+export type NativeFactory = (spec: NativeAgentSpec, binding?: AdapterBinding) => AgentAdapter
 
-export function serverKey(kind: AgentKind): ServerKey {
+export function serverKey(kind: RemoteKind): ServerKey {
+  if (kind !== 'kimi' && kind !== 'codex') throw new Error('Unsupported worker kind')
   return `${kind}:persistent`
 }

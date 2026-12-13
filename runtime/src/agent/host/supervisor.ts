@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises'
-import { serverKey, type AgentKind, type ServerKey, type ServerHealth, type ServerDiagnostics } from '../../contracts/agent.js'
+import { serverKey, type RemoteKind, type ServerKey, type ServerHealth, type ServerDiagnostics } from '../../contracts/agent.js'
 import { ServerConnection } from '../transport/node-ipc.js'
 
 export interface SupervisionOptions {
@@ -41,7 +41,7 @@ export class Supervisor {
     }
   }
 
-  acquire(kind: AgentKind): Promise<ServerConnection> {
+  acquire(kind: RemoteKind): Promise<ServerConnection> {
     if (this.lifetime.signal.aborted) return Promise.reject(new Error('Runtime closed'))
     const key = serverKey(kind)
     let slot = this.slots.get(key)
@@ -54,7 +54,7 @@ export class Supervisor {
     return slot.ready
   }
 
-  private async start(kind: AgentKind, slot: Slot): Promise<ServerConnection> {
+  private async start(kind: RemoteKind, slot: Slot): Promise<ServerConnection> {
     const { signal } = this.lifetime
     const remaining = (slot.health.retryAt ?? 0) - Date.now()
     if (remaining > 0) await wait(Math.min(remaining, this.policy.maxRestartMs), undefined, { signal })

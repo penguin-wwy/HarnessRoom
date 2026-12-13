@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, ModelInfo, WorkerStats } from './agent.js'
+import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, ModelInfo, WorkerStats } from './agent.js'
 
 export const version = 1
 const id = z.string().min(1).max(256)
@@ -11,7 +11,7 @@ export const kind = z.enum(['kimi', 'codex'])
 export const spec = z.strictObject({
   memberId: id, kind, cwd: z.string().min(1).max(4096),
   instructions: z.string().max(16_000).optional(), model: z.string().trim().max(256).transform(s => s || undefined).optional(),
-}) satisfies z.ZodType<AgentSpec>
+}) satisfies z.ZodType<RemoteAgentSpec>
 export const request = z.strictObject({
   taskId: id, executionId: id, input: text.min(1),
 }) satisfies z.ZodType<ExecutionRequest>

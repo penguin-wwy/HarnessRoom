@@ -284,3 +284,22 @@ an interrupted receipt that must be reconciled or reset. No historical
 prompt is replayed. Waiting queues, full attempt journals and ACK state
 remain process-local. The synchronous store suits small local rooms and
 does not provide transactional recovery across a host crash.
+
+## Native host integration
+
+Register a trusted native factory once per runtime, before opening rooms
+with native members. Pass it as `createRuntime({ nativeFactory })` or call
+`runtime.useNative(factory)`. The factory receives the member spec and,
+when reopened, its verified private binding. The spec includes the room
+ID for managed rooms, provider, model, preset and optional permission.
+A host without the factory preserves the member as unavailable. There is
+no automatic substitution of an external product.
+
+The native adapter implements the same `AgentAdapter` contract in the
+host process. It never creates an IPC worker. Set `usesSessionInstructions`
+if the host applies `spec.instructions` at session setup. Otherwise the
+room prefixes the first native turn. Preserve prior session references,
+notify binding changes, report the active model and return one terminal
+result. A thrown error after dispatch is treated as uncertain. The room
+confirms results through `ack` after settlement. Direct adapter callers
+must do the same. Use `await runtime.dispose()` for complete teardown.

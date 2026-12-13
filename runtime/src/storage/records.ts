@@ -6,7 +6,7 @@ import type { MemberOptions, Message } from '../contracts/room.js'
 import type { RoomRecord } from '../contracts/storage.js'
 
 const id = z.string().min(1).max(256)
-const kind = z.enum(['codex', 'kimi'])
+const kind = z.enum(['codex', 'kimi', 'dsh'])
 const cwd = z.string().min(1).max(4096).refine(isAbsolute)
 const handle = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).refine(h => h !== 'all')
 const stamp = z.string().min(1)
@@ -16,6 +16,13 @@ const selection = z.object({ model: id, reasoningEffort: id.nullable(), source: 
 export const memberOptions = z.strictObject({
   kind, handle, name: z.string().trim().min(1).max(256).optional(), role: z.string().max(256).optional(),
   brief: z.string().max(4000).optional(), model: z.string().trim().max(256).optional(), cwd: cwd.optional(),
+  transport: z.enum(['acp', 'app-server']).optional(),
+  provider: id.optional(), preset: id.optional(), permission: id.optional(),
+}).refine(config => {
+  if (config.kind === 'dsh') return config.transport === undefined
+  const transport = config.kind === 'kimi' ? 'acp' : 'app-server'
+  return (!config.transport || config.transport === transport) &&
+    config.provider === undefined && config.preset === undefined && config.permission === undefined
 }) satisfies z.ZodType<MemberOptions>
 
 const from = z.union([
@@ -85,7 +92,8 @@ export function validateRecord(input: unknown): RoomRecord {
 
 /** Detect a changed host/profile without writing environment values or credentials. */
 export function bindingOwner(options: MemberOptions, identityRef = ''): string {
-  const home = options.kind === 'codex' ? process.env.CODEX_HOME : process.env.KIMI_CODE_HOME
+  const home = options.kind === 'codex' ? process.env.CODEX_HOME :
+    options.kind === 'kimi' ? process.env.KIMI_CODE_HOME : undefined
   return createHash('sha256').update(JSON.stringify([
     identityRef, process.getuid?.(), homedir(), home, options.kind,
   ])).digest('hex')

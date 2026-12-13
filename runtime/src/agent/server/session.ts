@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, FailureCode, ModelInfo } from '../../contracts/agent.js'
+import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, FailureCode, ModelInfo } from '../../contracts/agent.js'
 
 /** Raw backend errors must never cross the process boundary. */
 export class SessionError extends Error {
@@ -30,5 +30,5 @@ export class SessionModels {
 }
 
 export type OpenSession = (
-  spec: AgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean
+  spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean
 ) => Promise<AgentSession>

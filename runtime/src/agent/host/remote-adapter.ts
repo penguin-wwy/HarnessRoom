@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
-  AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, AgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
+  AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, RemoteAgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
 } from '../../contracts/agent.js'
 import { request as requestSchema, spec as specSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
@@ -22,7 +22,7 @@ type SessionControl = 'connect' | 'disconnect' | 'reconnect' | 'reset'
 
 export class RemoteAdapter implements AgentAdapter {
   readonly memberId: string
-  private readonly spec: AgentSpec
+  private readonly spec: RemoteAgentSpec
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
   private readonly modelListeners = new Set<(model: ModelInfo | undefined) => void>()
@@ -42,7 +42,7 @@ export class RemoteAdapter implements AgentAdapter {
   private recovering?: Promise<boolean>
   private latest?: ExecutionSnapshot
 
-  constructor(spec: AgentSpec, supervisor: Supervisor, prior?: AdapterBinding) {
+  constructor(spec: RemoteAgentSpec, supervisor: Supervisor, prior?: AdapterBinding) {
     this.spec = specSchema.parse(spec)
     this.memberId = spec.memberId
     this.supervisor = supervisor

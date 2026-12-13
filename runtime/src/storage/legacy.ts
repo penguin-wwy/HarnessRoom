@@ -31,6 +31,12 @@ export interface LegacyImport {
 
 function defaults(input: z.infer<typeof member>): MemberOptions {
   const { kind, transport, cwd, model, ...other } = input.adapter
+  if (kind === 'dsh' && !transport &&
+      Object.keys(other).every(key => ['sessionId', 'timeoutMs', 'preset', 'provider', 'permission'].includes(key))) {
+    const field = (key: string) => typeof other[key] === 'string' ? other[key] : undefined
+    return { kind, handle: input.handle, name: input.name, role: input.role, brief: input.brief, cwd, model,
+      provider: field('provider'), preset: field('preset'), permission: field('permission') }
+  }
   if (!((kind === 'kimi' && transport === 'acp') || (kind === 'codex' && transport === 'app-server')) ||
       Object.keys(other).some(key => !['sessionId', 'timeoutMs', 'preset'].includes(key))) {
     invalid('legacy-route-needs-mapping')

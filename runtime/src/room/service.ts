@@ -25,6 +25,7 @@ interface RoomLifecycle {
 }
 
 interface Job {
+  sequence?: number
   historical?: boolean
   peerIds?: string[]
   delivery: Delivery
@@ -40,6 +41,9 @@ interface Job {
 
 interface Lane {
   options: MemberOptions
+  priorSession?: string
+  firstTurnPending: boolean
+  instructionPeers: string[]
   owner: string
   peerIds: string[]
   retired?: boolean
@@ -119,7 +123,9 @@ export class RoomService {
       id: prior?.id ?? randomUUID(), roomId: this.id, handle, name: config.name ?? handle,
       role: config.role ?? '', brief: config.brief ?? '', createdAt: prior?.createdAt ?? timestamp(),
       status: 'idle', lastError: null,
-      adapter: config.kind === 'kimi' ? { kind: 'kimi', transport: 'acp' } : { kind: 'codex', transport: 'app-server' },
+      adapter: config.kind === 'kimi' ? { kind: 'kimi', transport: 'acp' }
+        : config.kind === 'codex' ? { kind: 'codex', transport: 'app-server' }
+          : { kind: 'dsh', provider: config.provider, preset: config.preset, permission: config.permission },
     }
   }
 
@@ -128,10 +134,19 @@ export class RoomService {
     if (prior?.binding && (prior.binding.owner !== owner || prior.binding.roomId !== this.id)) {
       invalid('binding-owner-mismatch')
     }
-    const adapter = this.adapters.register({
-      memberId: member.id, kind: config.kind, cwd: config.cwd ?? this.room.cwd, model: config.model,
+    const common = {
+      memberId: member.id, cwd: config.cwd ?? this.room.cwd, model: config.model || undefined,
       instructions: instructions(this.room.name, member, this.roster),
-    }, prior?.binding)
+    }
+    const spec: AgentSpec = config.kind === 'dsh'
+      ? { ...common, kind: config.kind, roomId: this.id, provider: config.provider,
+          preset: config.preset, permission: config.permission }
+      : { ...common, kind: config.kind }
+    const adapter = this.adapters.register(spec, prior?.binding)
+    if (adapter.unavailable) {
+      member.status = 'error'
+      member.lastError = adapter.unavailable
+    }
     const configured = configuredModel(config.model)
     const selected = projectModel(adapter.modelInfo)
     member.modelInfo = selected ?? configured ?? null
@@ -146,10 +161,15 @@ export class RoomService {
       if (!lane.running?.selection) this.displayModel(lane)
     })
     const unbind = adapter.subscribeBinding?.(() => {
-      if (this.lanes.get(member.id)?.adapter === adapter && !this.stopped) this.checkpoint()
+      const current = this.lanes.get(member.id)
+      if (current?.adapter !== adapter || this.stopped) return
+      if (adapter.sessionId !== undefined || current.control === 'reset') current.priorSession = adapter.sessionId
+      this.checkpoint()
     })
     const lane: Lane = {
       member, adapter, configured, selected, options: config, owner,
+      priorSession: prior?.binding?.sessionId, firstTurnPending: prior?.binding?.firstTurnPending ?? true,
+      instructionPeers: this.roster.filter(m => m !== member).map(m => m.id),
       peerIds: prior?.peerIds ?? this.roster.filter(m => m !== member).map(m => m.id),
       unsubscribe() { stop(); unwatch?.(); unbind?.() },
       after: prior?.lastSeq ?? 0, queue: [], paused: prior?.paused ?? false,
@@ -179,7 +199,8 @@ export class RoomService {
       const binding: StoredMember['binding'] = {
         roomId: this.id, owner: lane.owner,
         memberId: member.id, kind: options.kind, cwd: options.cwd ?? this.room.cwd,
-        sessionId: adapter.sessionId, firstTurnPending: adapter.firstPromptPending ?? !adapter.sessionId,
+        sessionId: adapter.sessionId ?? lane.priorSession,
+        firstTurnPending: lane.firstTurnPending && (adapter.firstPromptPending ?? !adapter.sessionId),
         interruptedExecutionId: pending?.executionId ?? undefined,
       }
       return { id: member.id, createdAt: member.createdAt, options, lastSeq: lane.after, peerIds: lane.peerIds,
@@ -281,7 +302,7 @@ export class RoomService {
   private session(lane: Lane): MemberSession {
     return {
       memberId: lane.member.id, handle: lane.member.handle, status: lane.adapter.status,
-      bound: !!lane.adapter.sessionId, paused: lane.paused, control: lane.control,
+      bound: !!(lane.adapter.sessionId ?? lane.priorSession), paused: lane.paused, control: lane.control,
       interruptedTaskId: lane.blocked?.delivery.id, runningTaskId: lane.running?.delivery.id,
       queued: lane.queue.length, pendingAcks: lane.acks.size,
     }
@@ -362,6 +383,9 @@ export class RoomService {
         if (operation === 'reconnect') await lane.adapter.reconnect()
         else {
           await lane.adapter.reset()
+          lane.priorSession = lane.adapter.sessionId
+          lane.firstTurnPending = true
+          lane.peerIds = lane.instructionPeers
           // A new conversation starts at the reset boundary. Keep queued
           // requests, but drop any cached, never-admitted history prefix.
           lane.after = boundary
@@ -451,6 +475,8 @@ export class RoomService {
     if (!job || job.cancelling || this.stopped) return
     const d = job.delivery
     if (event.taskId !== d.id || event.executionId !== d.executionId || d.state !== 'running') return
+    if (!Number.isSafeInteger(event.sequence) || event.sequence <= (job.sequence ?? 0)) return
+    job.sequence = event.sequence
     if (event.name === 'model.reported') {
       const lane = this.lanes.get(event.memberId)!
       const selection = reportedModel(event.model, event.reasoningEffort)
@@ -490,6 +516,7 @@ export class RoomService {
     const { delivery: d, trigger } = job
     const executionId = d.executionId ?? randomUUID()
     job.selection = undefined
+    job.sequence = 0
     d.executionId = executionId
     d.state = 'running'
     d.startedAt = Date.now()
@@ -507,13 +534,18 @@ export class RoomService {
     }
     let outcome: DispatchResult
     try {
+      const prefix = member.adapter.kind === 'dsh' && !adapter.usesSessionInstructions && lane.firstTurnPending
+        ? instructions(this.room.name, member, this.roster) + '\n\n' : ''
       outcome = job.cancelling ? { status: 'cancelled' }
-        : await adapter.execute({ taskId: d.id, executionId, input: job.input })
+        : await adapter.execute({ taskId: d.id, executionId, input: prefix + job.input })
     } catch {
-      outcome = { status: 'failed', code: 'backend_failure' }
+      // An injected adapter can throw after handing work to a backend.
+      // Without a terminal result the original execution remains uncertain.
+      outcome = { status: 'interrupted' }
     }
     // The Host owns the commit decision even if a backend finishes during cancellation.
     if (this.stopped || lane.retired || this.storageFailed) return
+    if ('text' in outcome || adapter.firstPromptPending === false) lane.firstTurnPending = false
     if (outcome.status === 'interrupted') {
       lane.blocked = job
       job.uncertain = true
@@ -662,13 +694,13 @@ export class RoomService {
       try { disconnect(false) } catch { /* Keep releasing the other clients. */ }
     }
     this.listeners.clear()
-    await Promise.allSettled([...this.lanes.values()].map(lane => {
+    const results = await Promise.allSettled([...this.lanes.values()].map(async lane => {
       clearTimeout(lane.wake)
       lane.acks.dispose()
       lane.queue.length = 0
-      lane.unsubscribe()
-      return this.adapters.remove(lane.member.id)
+      try { lane.unsubscribe() } finally { await this.adapters.remove(lane.member.id) }
     }))
     this.notifyIdle()
+    if (results.some(r => r.status === 'rejected')) throw new Error('Member cleanup failed')
   }
 }

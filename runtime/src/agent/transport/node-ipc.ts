@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { fork, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { version, incoming, outgoing, processGrant, type Command, type Notice, type Response } from '../../contracts/ipc.js'
-import type { AgentKind } from '../../contracts/agent.js'
+import type { RemoteKind } from '../../contracts/agent.js'
 import { AgentServer } from '../server/agent-server.js'
 import type { OpenSession } from '../server/session.js'
 import { ProcessManager } from './process-manager.js'
 import { OwnedGroups } from '../host/owned-groups.js'
 
 /** The endpoint runs inside a forked child. Only a local, compiled entry point chooses drivers. */
-export function serve(kind: AgentKind, generation: string, build: (processes: ProcessManager) => OpenSession): void {
+export function serve(kind: RemoteKind, generation: string, build: (processes: ProcessManager) => OpenSession): void {
   if (!process.send) throw new Error('Node IPC required')
   const processes = new ProcessManager(generation, event => send(event))
   const server = new AgentServer(kind, generation, build(processes), event => send(event))
@@ -52,7 +52,7 @@ export class ServerConnection {
   private stopping?: Promise<void>
   private readonly groups = new OwnedGroups()
 
-  constructor(entry: URL, kind: AgentKind, controlMs: number) {
+  constructor(entry: URL, kind: RemoteKind, controlMs: number) {
     this.controlMs = controlMs
     this.child = fork(entry, [kind, this.generation], {
       serialization: 'json', stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
