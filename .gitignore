@@ -1,11 +1,11 @@
-# Local design and review notes: kept in the working copy, not in the
-# repository.
-DESIGN.md
-REVIEW.md
+# Private working notes, diagrams and generated fixtures
+/.local/
+/DESIGN.md
+/REVIEW.md
+/ARCHITECTURE_V2.md
 
 # Dependencies and local state
 node_modules/
-.local/
 *.log
 coverage/
 .env

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RoomHost v1 · 本地预览</title>
+<style>
+:root{--dsw-alias-bg-base:#fff;--dsw-alias-label-primary:#142b41;--dsw-alias-label-secondary:#566477;--dsw-alias-border-l1:#d6e0ed;--dsw-alias-bg-layer-1:#f3f6fb;--dsw-alias-bg-layer-2:#e2edff;--dsw-alias-brand-primary:#1a61c2;--dsw-alias-state-success-primary:green;--dsw-alias-state-error-primary:#ba293b}
+body{font:14px system-ui;margin:0;color:#142b41}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:#eff5fa;padding:12px}
+header button{cursor:pointer;background:white;border:1px solid #aec6dd;padding:6px 10px;border-radius:5px}
+#root{height:calc(100vh - 80px)}
+</style>
+<header><b>RoomHost v1 · 本地模拟</b>
+  <a href="v2.html">v2 上下文与分组</a>
+  <button id="advance">下一帧</button>
+  <button id="finish">播放到结束</button>
+  <button id="reset">重置</button>
+  <span>发送 @kimi hello、@kimi /fail 或 @kimi /cancel 后点下一帧</span>
+</header>
+<div id="root"></div>
+<script src="panel.js"></script>
+<script src="../../client.js"></script>
+</html>

@@ -203,8 +203,39 @@ window.__ModuleLoader__.load({
       } catch {
         throw new Error(`HTTP ${response.status}`)
       }
-      if (!response.ok || body?.ok === false) throw new Error(body?.error ?? `HTTP ${response.status}`)
+      if (!response.ok || body?.ok === false) {
+        throw Object.assign(new Error(body?.error ?? `HTTP ${response.status}`), { code: body?.code })
+      }
       return body
+    }
+
+    const post = (path, input) => api(path, { method: 'POST', body: JSON.stringify(input) })
+
+    /** @type {import('./contracts/room-ui/v1.js').RoomHost} */
+    const httpHost = {
+      getState: room => api(room == null ? '/state' : `/state?room=${encodeURIComponent(room)}`),
+      getHistory: (room, since = 0) => api(`/history?room=${encodeURIComponent(room)}&since=${since}`),
+      createRoom: input => post('/room', input),
+      removeRoom: input => post('/room/remove', input),
+      addMember: input => post('/member', input),
+      removeMember: input => post('/member/remove', input),
+      say: input => post('/say', input),
+      subscribe(room, onEvent, onConnection) {
+        if (typeof EventSource === 'undefined') return () => {}
+        const source = new EventSource(`${API}/events?room=${encodeURIComponent(room)}`)
+        source.onopen = () => onConnection(true)
+        source.onerror = () => onConnection(false)
+        source.onmessage = (event) => {
+          let payload
+          try {
+            payload = JSON.parse(event.data)
+          } catch {
+            return
+          }
+          onEvent(payload)
+        }
+        return () => source.close()
+      },
     }
 
     /** The sidebar glyph: two speech bubbles with member dots. */
@@ -302,7 +333,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The room page. */
-    function RoomPage() {
+    function RoomPage({ roomHost = httpHost } = {}) {
       const [rooms, setRooms] = useState([])
       const [selected, setSelected] = useState(null)
       const [room, setRoom] = useState(null)
@@ -325,8 +356,7 @@ window.__ModuleLoader__.load({
 
       const load = useCallback(async (roomId) => {
         const requestId = ++loadRef.current
-        const query = roomId === null || roomId === undefined ? '' : `?room=${encodeURIComponent(roomId)}`
-        const state = await api(`/state${query}`)
+        const state = await roomHost.getState(roomId)
         if (requestId !== loadRef.current) return
         setRooms(state.rooms ?? [])
         setRoom(state.room ?? null)
@@ -335,7 +365,7 @@ window.__ModuleLoader__.load({
         setMessages(state.messages ?? [])
         setDeliveries(state.deliveries ?? [])
         setLoading(false)
-      }, [])
+      }, [roomHost])
 
       useEffect(() => {
         load(null).catch((cause) => {
@@ -354,17 +384,10 @@ window.__ModuleLoader__.load({
       }, [selected, load, streaming])
 
       useEffect(() => {
-        if (selected === null || typeof EventSource === 'undefined') return undefined
-        const source = new EventSource(`${API}/events?room=${encodeURIComponent(selected)}`)
-        source.onopen = () => setStreaming(true)
-        source.onerror = () => setStreaming(false)
-        source.onmessage = (event) => {
-          let payload
-          try {
-            payload = JSON.parse(event.data)
-          } catch {
-            return
-          }
+        if (selected === null) return undefined
+        let active = true
+        const unsubscribe = roomHost.subscribe(selected, payload => {
+          if (!active || (payload.roomId != null && payload.roomId !== selected)) return
           if (payload.type === 'message') {
             const incoming = payload.message
             setMessages((current) => current.some(entry => entry.id === incoming.id) ? current : [...current, incoming])
@@ -376,7 +399,7 @@ window.__ModuleLoader__.load({
               return next
             })
           } else if (payload.type === 'delta') {
-            setDeliveries((current) => current.map(entry => entry.id === payload.deliveryId
+            setDeliveries((current) => current.map(entry => entry.id === payload.deliveryId && entry.state === 'running'
               ? { ...entry, partial: `${entry.partial ?? ''}${payload.text}`.slice(-4000) }
               : entry))
           } else if (payload.type === 'member') {
@@ -388,12 +411,17 @@ window.__ModuleLoader__.load({
             stickRef.current = true
             load(null).catch((cause) => setError(cause.message))
           }
-        }
+        }, connected => {
+          if (!active) return
+          setStreaming(connected)
+          if (connected) load(selected).catch(() => {})
+        })
         return () => {
-          source.close()
+          active = false
+          unsubscribe()
           setStreaming(false)
         }
-      }, [selected, load])
+      }, [selected, load, roomHost])
 
       useEffect(() => {
         const element = listRef.current
@@ -404,7 +432,7 @@ window.__ModuleLoader__.load({
         const name = newName.trim()
         if (name === '') return
         try {
-          const result = await api('/room', { method: 'POST', body: JSON.stringify({ name }) })
+          const result = await roomHost.createRoom({ name })
           setNewName('')
           setCreating(false)
           stickRef.current = true
@@ -417,7 +445,7 @@ window.__ModuleLoader__.load({
       const removeRoom = async () => {
         if (room === null) return
         try {
-          await api('/room/remove', { method: 'POST', body: JSON.stringify({ room: room.id }) })
+          await roomHost.removeRoom({ room: room.id })
           stickRef.current = true
           await load(null)
         } catch (cause) {
@@ -434,10 +462,7 @@ window.__ModuleLoader__.load({
             delete payload.permission
           }
           if (payload.permission === '') delete payload.permission
-          await api('/member', {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          })
+          await roomHost.addMember(payload)
           setForm(EMPTY_FORM)
           setAdding(false)
           await load(room.id)
@@ -449,7 +474,7 @@ window.__ModuleLoader__.load({
       const removeMember = async (member) => {
         if (room === null) return
         try {
-          await api('/member/remove', { method: 'POST', body: JSON.stringify({ room: room.id, member: member.id }) })
+          await roomHost.removeMember({ room: room.id, member: member.id })
           await load(room.id)
         } catch (cause) {
           setError(cause.message)
@@ -461,7 +486,7 @@ window.__ModuleLoader__.load({
         if (text === '' || room === null || busy) return
         setBusy(true)
         try {
-          await api('/say', { method: 'POST', body: JSON.stringify({ room: room.id, text }) })
+          await roomHost.say({ room: room.id, text })
           setDraft('')
           await load(room.id)
         } catch (cause) {

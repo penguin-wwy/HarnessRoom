@@ -176,6 +176,29 @@ A local installation links this directory, so edits apply at the next profile
 recomposition. The room store uses `$DSH_HOME/dsh-harness-room/state.json`;
 remove that directory to reset all rooms.
 
+### Panel development
+
+The [RoomHost v1 contract](contracts/room-ui/v1.d.ts) defines snapshots, commands and
+room events. A frontend can inject [createMockRoomHost](contracts/room-ui/mock.js)
+as the panel's `roomHost` prop. Call `advance()` to deliver the next scripted frame.
+
+```sh
+npm run test:ui     # check the mock and HTTP/SSE responses
+npm run mock:ui     # export JSON examples to .local/mock/room-ui/
+npm run setup:ui    # install optional preview dependencies locally, once
+npm run preview:ui  # build the panel preview and print its local path
+```
+
+Open the printed HTML file and send `@kimi hello`, `@kimi /fail` or
+`@kimi /cancel`. The preview runs in memory without a DSH profile or model login.
+The mock uses scripted replies. The two slash commands only apply to the preview.
+
+The [v2 feed contract](contracts/room-ui/v2.d.ts) and
+[standalone mock](contracts/room-ui/mock-v2.js) are available for UI development.
+Open the second preview (`v2.html`) to compare full, group and direct context,
+try address chips, and inspect grouped receipts. The exported v2 examples
+include `mockInputs` for testing only. Live HTTP and the DSH panel still use v1.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

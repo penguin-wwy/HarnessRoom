@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoomHost v2 · 群聊上下文</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 system-ui,sans-serif;background:#f4f7fb;color:#172e45}
+main{max-width:1140px;margin:auto;padding:28px 3vw}
+header,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:24px}h2{font-size:17px}
+small,p{font-size:13px;color:#4d647a}
+a{color:#185bb6}
+button,select{font:inherit;background:white;border:1px solid #bbccdb;color:#163e6d;border-radius:8px;padding:6px 12px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button:not(:disabled):not([aria-pressed=true]):not(.primary):hover,.selected{background:#e6f1ff}
+button[aria-pressed=true],button.primary{background:#1759b5;color:white;border-color:#1759b5}
+nav{margin:17px 0 8px}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:14px;align-items:start;margin-top:16px}
+section{border:1px solid #dae3ed;border-radius:14px;background:white;padding:16px;min-width:0}
+section+section{margin-top:14px}
+.line{padding:10px 0;border-top:1px solid #e4ebf3;white-space:pre-wrap;overflow-wrap:anywhere}
+.line:first-child{margin-top:10px}
+.line:last-child{padding-bottom:0}
+.line b{font-size:14px}
+.badge,.chip{display:inline-block;padding:1px 6px;border-radius:6px;background:#e6f1ff;color:#174e98;margin-right:3px}
+.badge{font-size:13px;margin-top:4px}
+.replied{background:#e3f7ef;color:#075745}
+.accepted{background:#fff3d8;color:#884700}
+#box{position:relative;margin:10px 0}
+#editor{border:1px solid #b8cbe0;border-radius:8px;min-height:94px;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
+#editor:empty:before{content:"输入 @ 选择成员";color:#627990;pointer-events:none}
+#list{position:absolute;top:100%;left:0;background:white;z-index:1;box-shadow:0 4px 18px #172e4525;border-radius:8px;padding:4px;width:min(260px,100%)}
+#list button{width:100%;display:flex;justify-content:space-between;border:none}
+#notice.warn{color:#9f5000}
+#send{margin-left:auto}
+#inspect{max-width:100%;margin:10px 0}
+#input{background:#f4f7fb;border-radius:8px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+#input strong{display:block;color:#164e91;font-size:14px}
+#input strong:not(:first-child){margin-top:10px}
+details{margin-top:12px}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding-top:14px}}
+</style>
+<main>
+<header><h1>群聊上下文 · RoomHost v2</h1><a href="panel.html">打开 v1 插件面板</a></header>
+<p>内存模拟 · 不连接模型。切换模式会在新房间中重放已发送的用户消息。</p>
+<nav class="row" aria-label="上下文模式">
+<button data-mode="full">全量</button><button data-mode="group">聚合</button><button data-mode="direct">独立</button>
+<select id="example" aria-label="示例场景">
+<option value="progress">进度追问</option><option value="merge">同组合并</option><option value="overlap">跨组排队</option>
+<option value="handoff">组外转交</option><option value="all">@all 的范围</option>
+</select>
+<button id="play">载入示例</button><button id="reset">清空房间</button>
+</nav>
+<p id="explain"></p>
+<div class="grid">
+<div>
+<section>
+<h2>发送分段消息</h2>
+<div id="box">
+<div id="editor" contenteditable="true" role="textbox" aria-label="消息" aria-multiline="true" aria-controls="list" aria-autocomplete="list" spellcheck="false"></div>
+<div id="list" role="listbox" hidden></div>
+</div>
+<div class="row" id="chips"></div>
+<small id="notice" role="status"></small>
+<div class="row"><small id="count"></small><button class="primary" id="send">发送</button></div>
+<details><summary>查看提交数据</summary><pre id="payload"></pre></details>
+</section>
+<section><div class="row"><h2>房间日志</h2><button id="advance">下一帧</button><button id="finish">播放到结束</button></div>
+<div id="log"></div></section>
+</div>
+<section>
+<h2>成员本次收到的输入</h2>
+<p>选择一张已运行的回执。这里只展示房间提供的内容，不含后端已有记忆。</p>
+<select id="inspect" aria-label="选择任务"></select>
+<div id="input" aria-live="polite"></div>
+<h2 style="margin-top:18px">分组回执</h2>
+<p>同一成员跨组时共用逻辑会话，按顺序执行。</p>
+<div id="receipts"></div>
+</section>
+</div>
+</main>
+<script src="v2.js"></script>
+</html>

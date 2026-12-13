@@ -154,6 +154,27 @@ Codex、Kimi Code 或 MiniMax Code。GitHub Actions 会在 Node 22 和 24 上运
 本地安装会链接这个目录，修改源码后在下一次 profile 重组时生效。房间存储位于
 `$DSH_HOME/dsh-harness-room/state.json`，删除该目录即可重置所有房间。
 
+### 面板开发
+
+[RoomHost v1 契约](contracts/room-ui/v1.d.ts) 定义快照、操作和房间事件。
+面板的 `roomHost` 属性可以注入 [createMockRoomHost](contracts/room-ui/mock.js)
+创建的实例，调用 `advance()` 即可推进一帧。
+
+```sh
+npm run test:ui     # 检查 mock 和真实 HTTP/SSE 响应
+npm run mock:ui     # 导出 JSON 样例到 .local/mock/room-ui/
+npm run setup:ui    # 首次预览时安装可选依赖
+npm run preview:ui  # 生成预览并打印本地 HTML 路径
+```
+
+打开预览页，发送 `@kimi hello`、`@kimi /fail` 或 `@kimi /cancel`，点击“下一帧”。
+预览使用内存中的模拟回复，无需启动 DSH 或登录模型账号。两个斜杠命令仅在模拟环境中有效。
+
+[v2 消息契约](contracts/room-ui/v2.d.ts)与[独立 Mock](contracts/room-ui/mock-v2.js)
+可用于并行开发。打开第二个预览页 `v2.html`，对比全量、聚合和独立模式，
+试用收件人标签并查看分组回执。导出的 v2 数据中 `mockInputs` 仅供测试。
+实际 HTTP 接口和 DSH 面板仍使用 v1。
+
 ## 许可证
 
 MIT，见 [LICENSE](LICENSE)。

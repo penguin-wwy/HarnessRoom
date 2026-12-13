@@ -6,6 +6,8 @@
  * @module dsh-harness-room/routes
  */
 
+import { UI_VERSION, memberView, snapshotView } from './room-view.js'
+
 /** Root-absolute API prefix. */
 export const API_PREFIX = '/dsh-harness-room/api'
 
@@ -46,7 +48,7 @@ function isTrusted(req) {
 /** Write one JSON response. */
 function write(res, status, body) {
   res.writeHead(status, JSON_HEADERS)
-  res.end(JSON.stringify(body))
+  res.end(JSON.stringify({ ...body, version: UI_VERSION }))
 }
 
 /** Write one refusal. */
@@ -109,7 +111,7 @@ export function createRoomRoute(hub, store) {
       try {
         if (req.method === 'GET' && route === '/state') {
           const roomId = url.searchParams.get('room') ?? undefined
-          write(res, 200, { ok: true, ...hub.state(roomId) })
+          write(res, 200, { ok: true, ...snapshotView(hub.state(roomId)) })
           return
         }
         if (req.method === 'GET' && route === '/history') {
@@ -137,7 +139,7 @@ export function createRoomRoute(hub, store) {
           res.write('retry: 2000\n\n')
           const unsubscribe = hub.subscribe(roomId, (event) => {
             try {
-              res.write(`data: ${JSON.stringify(event)}\n\n`)
+              res.write(`data: ${JSON.stringify({ ...event, version: UI_VERSION, roomId })}\n\n`)
             } catch {
               unsubscribe()
             }
@@ -194,7 +196,7 @@ export function createRoomRoute(hub, store) {
               timeoutMs: body.timeoutMs,
               env: body.env,
             })
-            write(res, 200, { ok: true, member })
+            write(res, 200, { ok: true, member: memberView(member) })
             return
           }
           if (route === '/member/remove') {

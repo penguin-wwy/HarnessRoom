@@ -1,0 +1,196 @@
+/** In-memory, deterministic RoomHost v2. No transport or agent dependencies. */
+import { planMessage } from './segments.js'
+
+/** @typedef {import('./v2.js').Message} Message */
+/** @typedef {import('./v2.js').Delivery} Delivery */
+/** @typedef {import('./v2.js').Member} Member */
+/** @typedef {import('./v2.js').MockInput} MockInput */
+/** @typedef {import('./v2.js').RoomEvent} RoomEvent */
+/** @typedef {import('./v2.js').MockReply} MockReply */
+
+/** One mock room per instance. Use a fresh instance when changing modes.
+ * @param {{mode?:import('./v2.js').ContextMode,
+ *   reply?:(input:MockInput) => MockReply}} [options]
+ * @returns {import('./v2.js').RoomHost & {
+ *   roomId:string, advance():boolean, inspect():MockInput[]
+ * }}
+ */
+export function createMockRoomHostV2({ mode = 'group', reply = () => ({ text: '任务已完成' }) } = {}) {
+  if (!['full', 'group', 'direct'].includes(mode)) throw new Error('invalid context mode')
+  const roomId = 'room-1'
+  let clock = Date.UTC(2026, 0, 1)
+  const now = () => new Date(++clock).toISOString()
+  const room = { id: roomId, name: 'Compiler', contextMode: mode, cwd: '/example', nextSeq: 1, createdAt: now() }
+  /** @type {Member[]} */
+  const members = /** @type {const} */ ([
+    { id: 'm1', handle: 'kimi', name: 'Kimi', role: '评审员', adapter: { kind: 'kimi', transport: 'acp' } },
+    { id: 'm2', handle: 'codex', name: 'Codex', role: '开发者', adapter: { kind: 'codex', transport: 'app-server' } },
+    { id: 'm3', handle: 'minimax', name: 'MiniMax', role: '测试员', adapter: { kind: 'mcode', transport: 'acp' } },
+  ]).map(m => ({ ...m, roomId, status: 'idle', lastError: null, brief: '', createdAt: now() }))
+  /** @type {Message[]} */
+  const messages = []
+  /** @type {Delivery[]} */
+  const deliveries = []
+  /** @type {MockInput[]} */
+  const inputs = []
+  /** @type {Map<string, number>} */
+  const lastSeq = new Map()
+  /** @type {Set<(event:RoomEvent)=>void>} */
+  const listeners = new Set()
+  /** @type {Map<string,Array<()=>void>>} */
+  const lanes = new Map()
+  let cursor = 0
+  /** @param {string} id */
+  function check(id) {
+    if (id !== roomId) throw Object.assign(new Error('Unknown room'), { code: 'unknown-room' })
+  }
+  /** @param {RoomEvent} event */
+  function emit(event) {
+    for (const fn of listeners) fn(structuredClone(event))
+  }
+
+  /** An addressed request never includes siblings from its own message.
+   * @param {string} memberId @param {Message} message
+   */
+  function visibleText(memberId, message) {
+    if (message.from.kind === 'member' && message.from.id === memberId) return ''
+    if (mode === 'full' || (mode === 'group' && message.source?.returnAudienceIds.includes(memberId))) {
+      return message.text
+    }
+    return message.segments.filter(s => s.recipients.includes(memberId)).map(s => s.text).join('\n')
+  }
+
+  /** @param {Message} trigger @param {Delivery} task */
+  function context(trigger, task) {
+    const memberId = task.memberId
+    const history = []
+    for (const m of messages) {
+      if (m.seq <= (lastSeq.get(memberId) ?? 0) || m.seq >= trigger.seq) continue
+      const text = visibleText(memberId, m)
+      if (text) history.push({ seq: m.seq, from: m.from.kind === 'member' ? m.from.handle : m.from.kind, text })
+    }
+    return {
+      taskId: task.id, memberId, sessionKey: roomId + '/' + memberId,
+      history: history.slice(-15),
+      request: {
+        from: trigger.from.kind === 'member' ? trigger.from.handle : trigger.from.kind,
+        texts: trigger.segments.filter(s => s.groupId === task.groupId).map(s => s.text),
+      },
+    }
+  }
+
+  /** @param {Message} message @param {Delivery} task @param {Member} member @param {{remaining: number}} budget */
+  function enqueue(message, task, member, budget) {
+    deliveries.push(task)
+    const receipt = () => emit({ version: 2, cursor: ++cursor, roomId, type: 'delivery', delivery: task })
+    const status = () => emit({ version: 2, cursor: ++cursor, roomId, type: 'member', member })
+    receipt()
+    const lane = lanes.get(member.id) ?? []
+    lanes.set(member.id, lane)
+    /** @type {MockReply} */
+    let answer
+    lane.push(() => {
+      task.state = 'running'
+      task.startedAt = ++clock
+      task.executionId = 'exec-' + task.id
+      member.status = 'running'
+      member.lastError = null
+      const input = context(message, task)
+      inputs.push(input)
+      answer = reply(structuredClone(input))
+      status()
+      receipt()
+    })
+    if (member.adapter.transport === 'acp') lane.push(() => {
+      const text = '正在处理…'
+      task.partial = text
+      emit({ version: 2, cursor: ++cursor, roomId, type: 'delta', deliveryId: task.id,
+        executionId: String(task.executionId), text })
+    })
+    lane.push(() => {
+      task.partial = ''
+      task.completedAt = ++clock
+      member.status = 'idle'
+      task.state = answer.state ?? 'replied'
+      if (task.state === 'failed') {
+        member.status = 'error'
+        member.lastError = task.error = 'Mock connection closed'
+      } else {
+        lastSeq.set(member.id, message.seq)
+        if (task.state === 'replied' && (answer.text || answer.segments?.length)) {
+          const source = { taskId: task.id, executionId: String(task.executionId), messageId: message.id,
+            groupId: task.groupId, segmentIds: task.segmentIds, returnAudienceIds: task.returnAudienceIds }
+          const { id, handle, name, role } = member
+          const result = append({ kind: 'member', id, handle, name, role }, answer.segments ?? [],
+            answer.text, source, message.hop + 1, budget)
+          task.replyMessageId = result.id
+        }
+      }
+      status()
+      receipt()
+    })
+  }
+
+  /** @param {Message['from']} from @param {import('./v2.js').SegmentInput[]} addressed
+   * @param {string} prefix @param {Message['source']} source @param {number} hop
+   * @returns {Message}
+   */
+  function append(from, addressed, prefix, source, hop, budget = { remaining: 24 }) {
+    const id = 'msg-' + room.nextSeq
+    const { segments, groups } = planMessage(addressed, members, mode, source, id,
+      from.kind === 'member' ? from.id : undefined)
+    const text = [prefix, ...segments.map(s => s.labels.join('') + ' ' + s.text)].filter(Boolean).join('\n')
+    /** @type {Message} */
+    const message = { id, seq: room.nextSeq++, kind: 'chat', from, text, segments, source, hop, createdAt: now() }
+    messages.push(message)
+    emit({ version: 2, cursor: ++cursor, roomId, type: 'message', message })
+    if (hop > 6) return message
+    for (const group of groups) {
+      for (const member of members.filter(m => group.recipients.includes(m.id))) {
+        if (source && !budget.remaining) return message
+        if (source) budget.remaining--
+        enqueue(message, {
+          id: 'task-' + (deliveries.length + 1), executionId: null, roomId, messageId: id, seq: message.seq,
+          groupId: group.groupId, segmentIds: group.segmentIds, returnAudienceIds: group.returnAudienceIds,
+          memberId: member.id, handle: member.handle, name: member.name, role: member.role,
+          state: 'accepted', partial: '', error: null, startedAt: null, completedAt: null, replyMessageId: null,
+        }, member, budget)
+      }
+    }
+    return message
+  }
+
+  return {
+    roomId,
+    async getState(id) {
+      check(id)
+      return structuredClone({ version: 2, ok: true, room, members, messages, deliveries, cursor })
+    },
+    async getHistory(id, since = 0) {
+      check(id)
+      return { version: 2, ok: true, messages: structuredClone(messages.filter(m => m.seq > since)) }
+    },
+    async say(input) {
+      check(input.room)
+      const message = append({ kind: 'human', name: 'User' }, input.segments, '', null, 0)
+      return { version: 2, ok: true, message: structuredClone(message) }
+    },
+    subscribe(id, fn, connected) {
+      check(id)
+      listeners.add(fn)
+      connected(true)
+      return () => listeners.delete(fn)
+    },
+    advance() {
+      const next = lanes.entries().next()
+      if (next.done) return false
+      const [id, lane] = next.value
+      lanes.delete(id)
+      const step = lane.shift()
+      if (lane.length) lanes.set(id, lane)
+      step?.()
+      return true
+    },
+    inspect: () => structuredClone(inputs),
+  }
+}
