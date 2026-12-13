@@ -158,6 +158,8 @@ test('a stale dispose cannot tear down a replacement session', bounds, async () 
   const old = { method: 'session.dispose', memberId: spec.memberId, sessionGeneration: 'old' } as const
   await server.handle({ method: 'session.ensure', spec, sessionGeneration: 'old' })
   await server.handle(old)
+  assert.deepEqual(await server.handle({ method: 'session.ensure', spec, sessionGeneration: 'old' }),
+    { status: 'rejected', code: 'disposed' })
   await server.handle({ method: 'session.ensure', spec, sessionGeneration: 'replacement' })
   await server.handle(old)
   assert.equal(disposals, 1)

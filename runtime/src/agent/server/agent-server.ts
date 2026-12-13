@@ -36,6 +36,7 @@ export class AgentServer {
   private readonly runs = new Map<string, Run>()
   // Bounded tombstones also reject stale execute frames after an ACK.
   private readonly retired = new Set<string>()
+  private readonly retiredBindings = new Set<string>()
   private readonly retryMs: number
   private readonly kind: AgentKind
   private readonly generation: string
@@ -54,6 +55,7 @@ export class AgentServer {
 
   private bind({ spec, sessionGeneration, resumeId }: Binding): Slot {
     if (spec.kind !== this.kind || !isAbsolute(spec.cwd)) throw new SessionError('invalid_request')
+    if (this.retiredBindings.has(JSON.stringify([spec.memberId, sessionGeneration]))) throw new SessionError('disposed')
     const existing = this.members.get(spec.memberId)
     if (existing) {
       if (existing.lifetime.signal.aborted) throw new SessionError('disposed')
@@ -201,7 +203,13 @@ export class AgentServer {
     for (const [id, run] of this.runs) {
       if (run.snapshot.memberId === memberId && run.command.sessionGeneration === slot.generation) this.retire(id)
     }
+    this.retireBinding(memberId, slot.generation)
     if (this.members.get(memberId) === slot) this.members.delete(memberId)
+  }
+
+  private retireBinding(memberId: string, generation: string): void {
+    this.retiredBindings.add(JSON.stringify([memberId, generation]))
+    if (this.retiredBindings.size > 2048) this.retiredBindings.delete(this.retiredBindings.values().next().value!)
   }
 
   async handle(command: Command): Promise<Response> {
@@ -239,6 +247,7 @@ export class AgentServer {
         case 'session.dispose': {
           const slot = this.members.get(command.memberId)
           if (slot?.generation === command.sessionGeneration) await this.remove(command.memberId, slot)
+          else this.retireBinding(command.memberId, command.sessionGeneration)
           return { status: 'ok' }
         }
         case 'task.execute': return this.submit(command)

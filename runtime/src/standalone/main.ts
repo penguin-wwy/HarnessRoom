@@ -4,6 +4,7 @@ import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createRuntime, RoomService, type ContextMode, type RoomEvent } from '../index.js'
+import { controlCommand } from './controls.js'
 
 const help = `Agent Room · standalone
 Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
@@ -13,9 +14,14 @@ Use a trusted workspace. Server processes start lazily.
   @kimi@codex compare approaches     one question for both
   @kimi review @codex implement     two distinct groups
   @all introduce yourselves         address this room's roster
-  /status   /servers   /sessions    list tasks, workers and member sessions
+  /status   /servers   /sessions    inspect queues, worker health and member sessions
+  /tasks [TASK-ID]                  list tasks or check live progress and past attempts
   /cancel @kimi | TASK-ID           cancel a running or queued task
   /retry TASK-ID                    explicitly retry a known failed or cancelled task
+  /disconnect @kimi                 release the idle connection and pause its queue
+  /reconnect @kimi                  reconnect and resume queued work
+  /recover @kimi                    verify the interrupted conversation without resending
+  /reset @kimi                      abandon the old binding and start a NEW conversation
   /context full|group|direct         begin a NEW empty room with fresh conversations
   /history   /help   /quit          show messages, help or stop (also Ctrl+C)
 Plain lines without a recipient are rejected. EOF waits for runnable work.`
@@ -93,35 +99,16 @@ async function main() {
       await room.send(line)
       return
     }
-    const [verb, arg = ''] = line.split(/\s+/)
-    const state = await room.getState(room.id)
+    const [verb = '', arg = '', extra] = line.split(/\s+/)
+    if (extra || (arg && ['/quit', '/help', '/status', '/servers', '/sessions', '/history'].includes(verb))) {
+      throw new Error('Unexpected argument. Use /help')
+    }
     switch (verb) {
       case '/quit': quit(); break
       case '/help': print(help); break
-      case '/status':
-        print(JSON.stringify(state.deliveries.map(d => ({
-          task: d.id, member: d.handle, state: d.outcome ?? d.state, message: d.seq, group: d.groupId,
-        }))))
-        break
-      case '/servers': print(JSON.stringify(runtime.servers())); break
-      case '/sessions':
-        for (const member of state.members) {
-          const a = runtime.adapters.get(member.id)
-          print('@' + member.handle + ' ' + a.status + (a.sessionId ? ' · bound' : ''))
-        }
-        break
-      case '/history':
-        for (const m of state.messages) print('#' + m.seq + ' ' + m.from.name + ' > ' + m.text)
-        break
-      case '/cancel': {
-        const task = arg.startsWith('@')
-          ? state.deliveries.find(d => d.handle === arg.slice(1) && d.state === 'running')?.id : arg
-        print(task && await room.cancel(task) ? 'Cancellation requested' : 'No matching task')
-        break
-      }
-      case '/retry': room.retry(arg); break
       case '/context': {
         const mode = context(arg)
+        const state = await room.getState(room.id)
         if (state.deliveries.some(d => d.state === 'running' || d.state === 'accepted')) {
           print('Finish or cancel outstanding tasks before opening a fresh room')
           return
@@ -130,7 +117,7 @@ async function main() {
         if (!exiting) room = await makeRoom(mode)
         break
       }
-      default: print('Unknown command. Use /help')
+      default: print(await controlCommand(room, runtime, verb, arg))
     }
   }
 

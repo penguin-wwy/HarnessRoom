@@ -16,16 +16,18 @@ interface Active {
   resolve: (result: DispatchResult) => void
 }
 
+type SessionControl = 'connect' | 'disconnect' | 'reconnect' | 'reset'
+
 export class RemoteAdapter implements AgentAdapter {
   readonly memberId: string
   private readonly spec: AgentSpec
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
   private readonly unacked = new Set<string>()
-  private readonly generation = randomUUID()
+  private generation = randomUUID()
   private connection?: ServerConnection
   private unsubscribe?: () => void
-  private connecting?: Promise<void>
+  private changing?: { operation: SessionControl; done: Promise<void> }
   private active?: Active
   private phase: AdapterStatus = 'created'
   private resumeId?: string
@@ -42,6 +44,10 @@ export class RemoteAdapter implements AgentAdapter {
   get status(): AdapterStatus { return this.phase }
   get sessionId(): string | undefined { return this.resumeId }
   get lastSnapshot(): ExecutionSnapshot | undefined { return this.latest && { ...this.latest } }
+
+  private checkAlive(): void {
+    if (this.phase === 'disposed') throw new Error('Member disposed')
+  }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
     this.listeners.add(listener)
@@ -82,7 +88,7 @@ export class RemoteAdapter implements AgentAdapter {
     }
     if (frame.memberId !== this.memberId || frame.sessionGeneration !== this.generation) return
     if (frame.type === 'session.bound') {
-      this.resumeId = frame.sessionId
+      this.resumeId ??= frame.sessionId
       return
     }
     const active = this.active
@@ -134,8 +140,9 @@ export class RemoteAdapter implements AgentAdapter {
   }
 
   private async acquire(): Promise<ServerConnection> {
+    const generation = this.generation
     const connection = await this.supervisor.acquire(this.spec.kind)
-    if (this.phase === 'disposed') throw new Error('Member disposed')
+    if (this.phase === 'disposed' || this.generation !== generation) throw new Error('Member disposed')
     if (this.connection !== connection) {
       this.unsubscribe?.()
       this.unsubscribe = connection.subscribe(frame => {
@@ -146,29 +153,63 @@ export class RemoteAdapter implements AgentAdapter {
     return connection
   }
 
-  async connect(): Promise<void> {
-    if (this.phase === 'disposed' || this.phase === 'interrupted') throw new Error(this.phase)
-    if (this.active) throw new Error('Member busy')
-    if (this.connecting) return this.connecting
+  connect(): Promise<void> { return this.change('connect') }
+  disconnect(): Promise<void> { return this.change('disconnect') }
+  reconnect(): Promise<void> { return this.change('reconnect') }
+  reset(): Promise<void> { return this.change('reset') }
+
+  private change(operation: SessionControl): Promise<void> {
+    if (this.phase === 'disposed' || (this.phase === 'interrupted' && operation !== 'reset')) {
+      return Promise.reject(new Error(this.phase))
+    }
+    if (this.changing?.operation === operation) return this.changing.done
+    if (this.active || this.changing || this.recovering) return Promise.reject(new Error('Member busy'))
+    const done = this.transition(operation).finally(() => { this.changing = undefined })
+    this.changing = { operation, done }
+    return done
+  }
+
+  private async transition(operation: SessionControl): Promise<void> {
+    if (operation !== 'connect') {
+      const connection = this.connection
+      if (connection?.connected) {
+        const response = await connection.call({ method: 'session.dispose', ...this.target })
+        if (response.status !== 'ok') throw new Error('Session cleanup unconfirmed')
+      }
+      if (this.phase === 'disposed') throw new Error('Member disposed')
+      this.unsubscribe?.()
+      this.connection = undefined
+      this.unacked.clear()
+      this.generation = randomUUID()
+      if (operation === 'reset') {
+        this.resumeId = undefined
+        this.uncertain = undefined
+        this.latest = undefined
+      }
+      this.phase = 'disconnected'
+      if (operation === 'disconnect') return
+    }
     this.phase = 'connecting'
-    this.connecting = this.acquire().then(async connection => {
+    try {
+      const connection = await this.acquire()
+      this.checkAlive()
       const response = await connection.call({ method: 'session.ensure', ...this.binding }, 60_000)
       if (response.status !== 'ok') throw new Error(response.status === 'rejected' ? response.code : 'unavailable')
-      if (!connection.connected || this.phase === 'disposed') throw new Error('Disconnected')
+      if (!connection.connected || this.status === 'disposed' || !this.resumeId) throw new Error('Disconnected')
       this.phase = 'ready'
-    }).catch(error => {
-      if (this.phase !== 'disposed') this.phase = 'disconnected'
+    } catch (error) {
+      if (this.status !== 'disposed') this.phase = 'disconnected'
       throw error
-    }).finally(() => { this.connecting = undefined })
-    return this.connecting
+    }
   }
 
   recover(): Promise<boolean> {
     if (this.recovering) return this.recovering
     const executionId = this.uncertain
     const resumeId = this.resumeId
-    if (this.phase !== 'interrupted' || !executionId || !resumeId) return Promise.resolve(false)
+    if (this.changing || this.phase !== 'interrupted' || !executionId || !resumeId) return Promise.resolve(false)
     this.recovering = this.acquire().then(async connection => {
+      if (this.status !== 'interrupted') return false
       const response = await connection.call({ method: 'session.recover', ...this.binding, resumeId, executionId }, 60_000)
       if (response.status !== 'ok' || !connection.connected || this.phase !== 'interrupted' ||
           this.uncertain !== executionId || this.resumeId !== resumeId) return false
@@ -183,7 +224,7 @@ export class RemoteAdapter implements AgentAdapter {
   async execute(input: ExecutionRequest): Promise<DispatchResult> {
     if (this.phase === 'disposed') return { status: 'failed', code: 'disposed' }
     if (this.phase === 'interrupted') return { status: 'interrupted' }
-    if (this.active || this.connecting) return { status: 'failed', code: 'busy' }
+    if (this.active || this.changing || this.recovering) return { status: 'failed', code: 'busy' }
     const request = requestSchema.parse(input)
     if (this.unacked.has(request.executionId)) return { status: 'failed', code: 'invalid_request' }
     this.phase = 'connecting'
@@ -272,7 +313,11 @@ export class RemoteAdapter implements AgentAdapter {
     this.unacked.clear()
     if (this.active) this.finish(this.active, { status: 'cancelled' })
     if (this.connection?.connected) {
-      await this.connection.call({ method: 'session.dispose', ...this.target })
+      const response = await this.connection.call({ method: 'session.dispose', ...this.target })
+      if (response.status !== 'ok') throw new Error('Session cleanup unconfirmed')
     }
+    this.connection = undefined
+    this.resumeId = undefined
+    this.latest = undefined
   }
 }

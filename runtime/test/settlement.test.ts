@@ -70,6 +70,7 @@ function withRoom(t: TestContext, execute: (req: ExecutionRequest) => Promise<Di
     memberId, status: 'ready', execute, ack, async cancel() { return false },
     async connect() {}, async dispose() {}, async snapshot() { return null }, subscribe() { return () => {} },
     async recover() { return false },
+    async disconnect() {}, async reconnect() {}, async reset() {},
   }))
   const room = new RoomService({ name: 'room', cwd: spec.cwd, members: [
     { handle: 'alpha', kind: 'kimi' }, { handle: 'beta', kind: 'codex' },

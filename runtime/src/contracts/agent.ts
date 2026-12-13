@@ -78,6 +78,10 @@ export interface AgentAdapter {
   /** Most recent local observation, potentially stale if communication stops. */
   readonly lastSnapshot?: ExecutionSnapshot
   connect(): Promise<void>
+  /** Idle-only controls. Disconnect preserves the binding, reset abandons it. */
+  disconnect(): Promise<void>
+  reconnect(): Promise<void>
+  reset(): Promise<void>
   /** Verify that an interrupted member's own conversation is safe to reuse. Never resends input. */
   recover(): Promise<boolean>
   execute(request: ExecutionRequest): Promise<DispatchResult>

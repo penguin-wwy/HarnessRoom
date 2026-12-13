@@ -85,7 +85,8 @@ npm --prefix runtime run dev:standalone -- --cwd "$PWD" --context group
 ```
 
 From inside `runtime/`, use `npm run dev:standalone -- --help` to list the
-commands. No login or model call takes place until a member is addressed.
+commands. Sending a message or explicitly opening a connection uses the
+local backend. Session controls on their own do not send model prompts.
 The two members use your local Kimi login and Codex daemon respectively.
 Prompts and room context go to the selected agents, which may use paid
 model quota. The runtime does not forward interactive approvals.
@@ -96,6 +97,7 @@ model quota. The runtime does not forward interactive approvals.
 /status
 /servers
 /sessions
+/tasks
 /history
 /cancel @kimi
 /quit
@@ -104,6 +106,22 @@ model quota. The runtime does not forward interactive approvals.
 - Use `/cancel TASK-ID` for queued or running work, and `/retry TASK-ID`
   for an explicit retry with a new execution ID. Until an uncertain turn
   is reconciled, its member is blocked. A new room never adopts old threads.
+- `/status` summarizes queues, `/servers` shows worker health and owned
+  groups, and `/sessions` reports bindings without printing native IDs.
+  Use `/tasks` for task IDs and `/tasks TASK-ID` for live or last-known
+  activity, preview, timestamps and completed attempts. `/cancel @kimi`
+  selects the active task or the first waiting task for that member.
+- `/disconnect @kimi` releases an idle connection and pauses its queue.
+  `/reconnect @kimi` restores that conversation and releases queued work.
+  A failed reconnect leaves the queue paused. Cancel any running task
+  and wait for its outcome before switching connections.
+- `/recover @codex` checks an interrupted conversation. Success unblocks
+  queued work and permits a separate, explicit retry. Review possible
+  external side effects before retrying. No old input is sent by recovery.
+- `/reset @codex` abandons the previous binding and opens a new conversation.
+  Queued requests remain, with a fresh room history boundary. This does
+  not stop unknown work in the shared daemon or permit retry of that
+  unverified task. Native records and the local room log remain intact.
 - `/context direct`, `/context group` or `/context full` opens a **fresh**
   in-memory room after outstanding work finishes. Leaving a room discards
   its local log, queues and bindings. Native history may remain at the backend.

@@ -1,7 +1,53 @@
-import type { AgentKind, ExecutionResult } from './agent.js'
+import type { AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot } from './agent.js'
 
 /** The in-memory room implements the v2 room-scoped feed, independent of any UI. */
 export type ContextMode = 'full' | 'group' | 'direct'
+
+export type MemberControl = 'disconnect' | 'reconnect' | 'recover' | 'reset'
+
+/** Host diagnostics deliberately omit native session IDs and model input. */
+export interface MemberSession {
+  memberId: string
+  handle: string
+  status: AdapterStatus
+  bound: boolean
+  paused: boolean
+  interruptedTaskId?: string
+  control?: MemberControl
+  runningTaskId?: string
+  queued: number
+  pendingAcks: number
+}
+
+export interface TaskAttempt {
+  executionId: string
+  startedAt: number
+  completedAt: number
+  outcome: ExecutionResult['status']
+  error: string | null
+}
+
+export interface TaskSummary {
+  taskId: string
+  handle: string
+  messageSeq: number
+  executionId: string | null
+  state: 'queued' | 'deferred' | 'running' | 'cancelling' | ExecutionResult['status']
+  error: string | null
+  retryable: boolean
+  completedAttempts: number
+}
+
+export interface TaskDetails extends TaskSummary {
+  messageId: string
+  groupId: string
+  segmentIds: string[]
+  replyMessageId: string | null
+  attempts: TaskAttempt[]
+  session: MemberSession
+  observation?: 'live' | 'last_known'
+  snapshot?: ExecutionSnapshot
+}
 
 export interface RoomOptions {
   id?: string

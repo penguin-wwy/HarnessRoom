@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { AgentAdapter, AgentEvent, AgentSpec, DispatchResult, ExecutionResult } from '../contracts/agent.js'
 import type {
-  Delivery, FeedUpdate, Member, Message, Room, RoomEvent, RoomOptions, SegmentInput, Snapshot, Source,
+  Delivery, FeedUpdate, Member, MemberControl, MemberSession, Message, Room, RoomEvent, RoomOptions,
+  SegmentInput, Snapshot, Source, TaskAttempt, TaskDetails, TaskSummary,
 } from '../contracts/room.js'
 import { Acknowledgements } from './acknowledgements.js'
 import { buildInput, instructions } from './context.js'
@@ -20,6 +21,8 @@ interface Job {
   cancelling: boolean
   input?: string
   busyDelay?: number
+  attempts: TaskAttempt[]
+  uncertain?: boolean
 }
 
 interface Lane {
@@ -29,7 +32,9 @@ interface Lane {
   after: number
   queue: Job[]
   running?: Job
-  blocked: boolean
+  blocked?: Job
+  paused: boolean
+  control?: MemberControl
   acks: Acknowledgements
   wake?: NodeJS.Timeout
 }
@@ -84,7 +89,7 @@ export class RoomService {
         })
         const unsubscribe = adapter.subscribe(event => this.preview(event))
         const lane: Lane = {
-          member, adapter, unsubscribe, after: 0, queue: [], blocked: false,
+          member, adapter, unsubscribe, after: 0, queue: [], paused: false,
           acks: new Acknowledgements(adapter, () => this.drain(lane)),
         }
         this.lanes.set(member.id, lane)
@@ -124,6 +129,107 @@ export class RoomService {
     return { version: 2, ok: true, messages: structuredClone(this.messages.filter(m => m.seq > since)) } as const
   }
 
+  private session(lane: Lane): MemberSession {
+    return {
+      memberId: lane.member.id, handle: lane.member.handle, status: lane.adapter.status,
+      bound: !!lane.adapter.sessionId, paused: lane.paused, control: lane.control,
+      interruptedTaskId: lane.blocked?.delivery.id, runningTaskId: lane.running?.delivery.id,
+      queued: lane.queue.length, pendingAcks: lane.acks.size,
+    }
+  }
+
+  getSessions(): MemberSession[] {
+    this.check(this.id)
+    return [...this.lanes.values()].map(lane => this.session(lane))
+  }
+
+  private retryable(job: Job, lane: Lane): boolean {
+    const d = job.delivery
+    return (d.state === 'cancelled' || d.state === 'failed') && !job.uncertain &&
+      !lane.blocked && !lane.control && lane.queue.length < this.limit &&
+      !(d.error === 'queue_full' && job.trigger.source && !job.budget.remaining)
+  }
+
+  private summary(job: Job): TaskSummary {
+    const d = job.delivery
+    const lane = this.lanes.get(d.memberId)!
+    const state = d.state === 'accepted' ? (job.busyDelay ? 'deferred' : 'queued')
+      : d.state === 'running' ? (job.cancelling ? 'cancelling' : 'running') : d.outcome ?? 'failed'
+    return {
+      taskId: d.id, handle: d.handle, messageSeq: d.seq, executionId: d.executionId, state, error: d.error,
+      retryable: this.retryable(job, lane), completedAttempts: job.attempts.length,
+    }
+  }
+
+  getTasks(): TaskSummary[] {
+    this.check(this.id)
+    return [...this.jobs.values()].map(job => this.summary(job))
+  }
+
+  async getTask(taskId: string): Promise<TaskDetails> {
+    this.check(this.id)
+    const job = this.jobs.get(taskId)
+    if (!job) invalid('unknown-task')
+    const d = job.delivery
+    const lane = this.lanes.get(d.memberId)!
+    const live = lane.running === job ? await lane.adapter.snapshot().catch(() => null) : null
+    this.check(this.id)
+    const details: TaskDetails = {
+      ...this.summary(job), messageId: d.messageId, groupId: d.groupId, segmentIds: [...d.segmentIds],
+      replyMessageId: d.replyMessageId, attempts: structuredClone(job.attempts), session: this.session(lane),
+    }
+    const snapshot = live ?? lane.adapter.lastSnapshot
+    if ((d.state === 'running' || lane.blocked === job) && snapshot?.taskId === taskId &&
+        snapshot.memberId === d.memberId && snapshot.executionId === d.executionId) {
+      details.snapshot = { ...snapshot }
+      details.observation = live && d.state === 'running' ? 'live' : 'last_known'
+    }
+    return details
+  }
+
+  /** Controls serialize with dispatch. Explicit cancellation precedes any destructive switch. */
+  async control(memberId: string, operation: MemberControl): Promise<void> {
+    this.check(this.id)
+    const lane = this.lanes.get(memberId)
+    if (!lane) invalid('unknown-member')
+    if (!['disconnect', 'reconnect', 'recover', 'reset'].includes(operation)) invalid('unknown-control')
+    if (lane.running || lane.control) invalid('member-busy')
+    if (lane.blocked && operation !== 'recover' && operation !== 'reset') invalid('recovery-required')
+    if (operation === 'recover' && !lane.blocked) invalid('no-interrupted-task')
+    const boundary = this.room.nextSeq - 1
+    lane.control = operation
+    try {
+      if (operation === 'recover') {
+        if (!await lane.adapter.recover()) invalid('recovery-unconfirmed')
+        lane.blocked!.uncertain = false
+      } else {
+        lane.paused = true
+        if (operation === 'disconnect') {
+          await lane.adapter.disconnect()
+          return
+        }
+        if (operation === 'reconnect') await lane.adapter.reconnect()
+        else {
+          await lane.adapter.reset()
+          // A new conversation starts at the reset boundary. Keep queued
+          // requests, but drop any cached, never-admitted history prefix.
+          lane.after = boundary
+          for (const job of lane.queue) if (job.busyDelay && !job.attempts.length) job.input = undefined
+        }
+      }
+      if (this.stopped) return
+      lane.paused = false
+      lane.blocked = undefined
+      lane.member.status = 'idle'
+      lane.member.lastError = null
+      this.emit({ type: 'member', member: lane.member })
+    } finally {
+      lane.control = undefined
+      this.drain(lane)
+      this.notifyIdle()
+    }
+  }
+
   send(text: string) {
     return this.say({ room: this.id, segments: parseMentions(text, this.roster) })
   }
@@ -160,7 +266,7 @@ export class RoomService {
           executionId: null, state: 'accepted', partial: '', error: null, startedAt: null, completedAt: null,
           replyMessageId: null,
         }
-        const job = { delivery, trigger: message, budget, cancelling: false }
+        const job: Job = { delivery, trigger: message, budget, cancelling: false, attempts: [] }
         this.jobs.set(delivery.id, job)
         if (lane.queue.length >= this.limit) {
           delivery.state = 'failed'
@@ -192,7 +298,7 @@ export class RoomService {
   }
 
   private drain(lane: Lane): void {
-    if (lane.running || lane.blocked || lane.wake || lane.acks.full || this.stopped) return
+    if (lane.running || lane.blocked || lane.paused || lane.control || lane.wake || lane.acks.full || this.stopped) return
     const job = lane.queue.shift()
     if (!job) return
     lane.running = job
@@ -224,8 +330,10 @@ export class RoomService {
     }
     // The Host owns the commit decision even if a backend finishes during cancellation.
     if (this.stopped) return
-    if (outcome.status === 'interrupted') lane.blocked = true
-    else if (job.cancelling) outcome = { status: 'cancelled' }
+    if (outcome.status === 'interrupted') {
+      lane.blocked = job
+      job.uncertain = true
+    } else if (job.cancelling) outcome = { status: 'cancelled' }
     if (outcome.status === 'busy') {
       // This attempt never started. Keep identity, input and budget, and let
       // other members run while this one waits at the head of its lane.
@@ -281,6 +389,8 @@ export class RoomService {
         d.replyMessageId = this.append(inputs, { member, source, text, hop: job.trigger.hop + 1 }, job.budget).id
       }
     }
+    job.attempts.push({ executionId, startedAt: d.startedAt!, completedAt: d.completedAt,
+      outcome: result.status, error: d.error })
     this.emit({ type: 'member', member })
     this.emit({ type: 'delivery', delivery: d })
   }
@@ -316,7 +426,7 @@ export class RoomService {
     if (!job || this.stopped) invalid('unknown-task')
     const d = job.delivery
     const lane = this.lanes.get(d.memberId)!
-    if (!['cancelled', 'failed'].includes(d.state) || lane.blocked || lane.queue.length >= this.limit) invalid('not-retryable')
+    if (!this.retryable(job, lane)) invalid('not-retryable')
     // A queue-full job was recorded for display but never spent its budget.
     if (d.error === 'queue_full' && job.trigger.source) {
       if (!job.budget.remaining) invalid('budget-exhausted')
@@ -334,7 +444,8 @@ export class RoomService {
   }
 
   private hasRunnable(): boolean {
-    return [...this.lanes.values()].some(lane => lane.running || (!lane.blocked && lane.queue.length))
+    return !this.stopped && [...this.lanes.values()].some(lane =>
+      lane.running || lane.control || (!lane.blocked && !lane.paused && lane.queue.length))
   }
 
   private notifyIdle(): void {
@@ -343,7 +454,7 @@ export class RoomService {
     this.idle.clear()
   }
 
-  /** Quiescent also includes queued tasks fenced behind an uncertain external turn. */
+  /** Quiescent includes tasks queued behind a pause or an uncertain turn. */
   waitForIdle(): Promise<void> {
     if (!this.hasRunnable()) return Promise.resolve()
     return new Promise(resolve => this.idle.add(resolve))

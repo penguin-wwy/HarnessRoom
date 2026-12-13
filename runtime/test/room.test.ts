@@ -29,6 +29,7 @@ function setup(t: TestContext, reply: Reply = () => success('ok'), overrides: Pa
     const adapter: AgentAdapter = {
       memberId, status: 'ready',
       async connect() {},
+      async disconnect() {}, async reconnect() {}, async reset() {},
       async recover() { return false },
       async execute(request) {
         const call = { ...request, handle, memberId }
@@ -268,6 +269,15 @@ test('room and CLI can run without DSH or starting real agents', async t => {
   assert.equal(cli.status, 0, cli.stderr)
   assert.match(cli.stdout, /created/)
   assert.match(cli.stdout, /direct/)
+  const controls = spawnSync(process.execPath, [fileURLToPath(new URL('../src/standalone/main.js', import.meta.url))],
+    { encoding: 'utf8', input: '/disconnect @kimi\n@kimi queued\n/tasks\n/cancel @kimi\n/tasks\n/servers\n', timeout: 3000 })
+  assert.equal(controls.status, 0, controls.stderr)
+  assert.match(controls.stdout, /"state":"queued"/)
+  assert.match(controls.stdout, /"state":"cancelled"/)
+  const malformed = spawnSync(process.execPath, [fileURLToPath(new URL('../src/standalone/main.js', import.meta.url))],
+    { encoding: 'utf8', input: '/reset @kimi extra\n/servers\n', timeout: 3000 })
+  assert.equal(malformed.status, 1)
+  assert.match(malformed.stdout, /Unexpected argument.*\n\[\]/)
   const invalid = spawnSync(process.execPath, [fileURLToPath(new URL('../src/standalone/main.js', import.meta.url))],
     { encoding: 'utf8', input: 'hello\n', timeout: 3000 })
   assert.equal(invalid.status, 1)

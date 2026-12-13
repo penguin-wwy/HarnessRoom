@@ -8,6 +8,7 @@ function stub(memberId: string, dispose: () => Promise<void>): AgentAdapter {
   return {
     memberId, status: 'created', dispose,
     async connect() {},
+    async disconnect() {}, async reconnect() {}, async reset() {},
     async recover() { return false },
     async execute({ input }) { return { status: 'completed', text: input } },
     async cancel() { return false },

@@ -1,0 +1,62 @@
+import type { createRuntime, MemberControl, RoomService } from '../index.js'
+
+type Runtime = Pick<ReturnType<typeof createRuntime>, 'health' | 'servers'>
+
+const encode = (data: unknown) => JSON.stringify(data)
+
+/** Host commands never parse agent output, take session IDs or select a worker executable. */
+export async function controlCommand(
+  room: RoomService, runtime: Runtime, verb: string, arg: string,
+): Promise<string> {
+  const member = () => {
+    const handle = arg.toLowerCase()
+    const session = room.getSessions().find(s => '@' + s.handle === handle)
+    if (!session) throw new Error('Expected a member handle such as @kimi')
+    return session
+  }
+  switch (verb) {
+    case '/status':
+      return encode({ room: room.id, members: room.getSessions(), tasks: room.getTasks().length })
+    case '/servers': {
+      const workers = runtime.servers()
+      return encode(runtime.health().map(status => ({
+        ...status, ownedGroups: workers.find(w => w.generation === status.generation)?.ownedGroups,
+      })))
+    }
+    case '/sessions':
+      return room.getSessions().map(s => '@' + s.handle + ' ' + s.status + (s.bound ? ' · bound' : '') +
+        (s.paused ? ' · paused' : '') + (s.interruptedTaskId ? ' · recover or reset' : '') +
+        ' · queued ' + s.queued + ' · pending ACKs ' + s.pendingAcks).join('\n')
+    case '/tasks':
+      return encode(arg ? await room.getTask(arg) : room.getTasks())
+    case '/history':
+      return (await room.getHistory(room.id)).messages.map(m =>
+        '#' + m.seq + ' ' + m.from.name + ' > ' + m.text).join('\n') || 'No messages'
+    case '/cancel': {
+      let task: string | undefined = arg
+      if (arg.startsWith('@')) {
+        const session = member()
+        task = session.runningTaskId ?? room.getTasks().find(t =>
+          t.handle === session.handle && (t.state === 'queued' || t.state === 'deferred'))?.taskId
+      }
+      return task && await room.cancel(task) ? 'Cancellation requested' : 'No matching task'
+    }
+    case '/retry':
+      room.retry(arg)
+      return 'Retry queued for ' + arg
+    case '/disconnect':
+    case '/reconnect':
+    case '/recover':
+    case '/reset': {
+      const { memberId, handle, interruptedTaskId } = member()
+      const action: MemberControl = verb === '/disconnect' ? 'disconnect' : verb === '/reconnect' ? 'reconnect'
+        : verb === '/recover' ? 'recover' : 'reset'
+      await room.control(memberId, action)
+      if (action === 'recover') return '@' + handle + ' recovered. The interrupted task was not replayed.'
+      if (action === 'reset') return '@' + handle + ' started a new conversation.' + (interruptedTaskId
+        ? ' The previous turn may still run externally and remains ineligible for retry.' : '')
+      return '@' + handle + (action === 'disconnect' ? ' disconnected. Queue paused.' : ' reconnected.')
+    }
+    default: throw new Error('Unknown command. Use /help')
+  }
+}
