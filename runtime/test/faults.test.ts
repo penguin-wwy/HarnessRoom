@@ -66,7 +66,7 @@ test('reordered, repeated and stale frames cannot contaminate the next binding o
   const second = adapter.execute(next)
   await until(() => adapter.lastSnapshot?.executionId === 'next' && adapter.lastSnapshot.preview === 'hold')
   for (const frame of stale.reverse()) {
-    if (frame.type === 'session.bound' || frame.type === 'session.prompted') emit(frame)
+    if ('sessionId' in frame) emit(frame)
     else emit({ ...frame, executionId: 'next', sequence: 3 })
   }
   assert.ok(notices.length > originalCount)

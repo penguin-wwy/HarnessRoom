@@ -229,3 +229,17 @@ injects stale and duplicate frames, malformed IPC and cancellation races.
 These checks measure the local runtime without using a model account.
 The full suite adds simulated ACP stdio and Unix socket daemon tests,
 including simultaneous turns, process loss and resistant descendants.
+
+## Model labels
+
+A room member's optional `modelInfo` contains only `model`, `reasoningEffort`
+and `source`. A requested ID is `configured` until the backend reports a
+selection. An unknown effort is `null`. The explicit setting `off` is kept.
+Codex accepts private IDs on both start and resume. Blank selections leave
+the daemon default untouched. An ACP configuration update changes the
+member selection without copying the backend's option catalog.
+
+Adapters may emit `model.reported` with the two display values. A scope of
+`turn` overrides only the current execution. The room captures the label
+on each member reply in `from.modelInfo` and uses the session selection for
+the next turn. Labels never enter incremental prompt history.

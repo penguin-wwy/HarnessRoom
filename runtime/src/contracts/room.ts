@@ -1,4 +1,4 @@
-import type { AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot } from './agent.js'
+import type { AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot, ModelInfo } from './agent.js'
 
 /** The in-memory room implements the v2 room-scoped feed, independent of any UI. */
 export type ContextMode = 'full' | 'group' | 'direct'
@@ -68,6 +68,7 @@ export interface RoomOptions {
 }
 
 export interface Member {
+  modelInfo?: ModelInfo | null
   id: string
   roomId: string
   handle: string
@@ -75,7 +76,7 @@ export interface Member {
   role: string
   brief: string
   createdAt: string
-  adapter: { kind: 'kimi'; transport: 'acp' } | { kind: 'codex'; transport: 'app-server' }
+  adapter: ({ kind: 'kimi'; transport: 'acp' } | { kind: 'codex'; transport: 'app-server' }) & { model?: string }
   status: 'idle' | 'running' | 'error'
   lastError: string | null
 }
@@ -115,7 +116,7 @@ export interface Message {
   seq: number
   kind: 'chat' | 'system'
   from: {kind: 'human' | 'system'; name: string}
-    | {kind: 'member'; id: string; handle: string; name: string; role: string}
+    | {kind: 'member'; id: string; handle: string; name: string; role: string; modelInfo?: ModelInfo}
   text: string
   segments: Segment[]
   source: Source | null

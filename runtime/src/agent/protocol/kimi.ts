@@ -1,6 +1,7 @@
 import type { ExecutionResult } from '../../contracts/agent.js'
-import { SessionError, type OpenSession } from '../server/session.js'
-import { fields } from '../transport/json-rpc.js'
+import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
+import { fields, type Fields } from '../transport/json-rpc.js'
+import { reportedModel } from '../../contracts/model.js'
 import type { BackendProvider } from '../server/backend.js'
 
 function classify(stopReason: unknown, text: string): ExecutionResult {
@@ -20,6 +21,16 @@ function contentText(content: unknown): string {
   return block.type === 'text' && typeof block.text === 'string' ? block.text : ''
 }
 
+function readSelection(models: SessionModels, response: Fields): void {
+  const options = Array.isArray(response.configOptions) ? response.configOptions.map(fields) : []
+  const model = options.find(o => o.id === 'model' || o.category === 'model')
+  const effort = options.find(o => o.id === 'thinking' || o.id === 'thinkingEffort' || o.category === 'thought_level')
+  const id = model?.currentValue ?? fields(response.models).currentModelId
+  if (id == null && !effort) return
+  const next = reportedModel(id ?? models.current?.model, effort?.currentValue)
+  if (next) models.set(next)
+}
+
 /** A retired connection can never collect updates for another execution. */
 export function kimiProvider(provider: BackendProvider): OpenSession {
   if (provider.ownership !== 'dedicated') throw new SessionError('unsupported')
@@ -37,27 +48,40 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
       }, setup)
       if (init.protocolVersion !== 1) throw new SessionError('unsupported')
       let id: string
+      const models = new SessionModels()
+      let activeUpdate: ((update: Fields) => void) | undefined
+      rpc.onNotification = (method, params) => {
+        if (method !== 'session/update' || params.sessionId !== id) return
+        const update = fields(params.update)
+        if (update.sessionUpdate === 'config_option_update') readSelection(models, update)
+        else activeUpdate?.(update)
+      }
       const params = { cwd: spec.cwd, mcpServers: [] }
       if (resumeId) {
+        id = resumeId
         if (fields(init.agentCapabilities).loadSession !== true) throw new SessionError('resume_failed')
         try {
-          await rpc.request('session/load', { ...params, sessionId: resumeId }, setup)
+          readSelection(models, await rpc.request('session/load', { ...params, sessionId: resumeId }, setup))
         } catch (error) {
           if (error instanceof SessionError && error.code === 'rejected') throw new SessionError('resume_failed')
           throw error
         }
-        id = resumeId
       } else {
         const created = await rpc.request('session/new', params, setup)
         if (typeof created.sessionId !== 'string' || !created.sessionId || created.sessionId.length > 256) {
           throw new SessionError('backend_failure')
         }
         id = created.sessionId
+        readSelection(models, created)
       }
-      if (spec.model) await rpc.request('session/set_model', { sessionId: id, modelId: spec.model }, setup)
+      if (spec.model) {
+        // A successful setter with no reported selection is still unconfirmed.
+        if (spec.model !== models.current?.model) models.set(undefined)
+        readSelection(models, await rpc.request('session/set_model', { sessionId: id, modelId: spec.model }, setup))
+      }
       let needsInstructions = firstTurnPending && !!spec.instructions
       return {
-        id,
+        id, models,
         get closed() { return lease.closed },
         dispose: () => lease.release(),
         async execute(request, abort, emit) {
@@ -65,9 +89,8 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
           let overflow = false
           const cancel = () => rpc.notify('session/cancel', { sessionId: id })
           abort.addEventListener('abort', cancel, { once: true })
-          rpc.onNotification = (method, params) => {
-            if (method !== 'session/update' || params.sessionId !== id || abort.aborted || overflow) return
-            const update = fields(params.update)
+          activeUpdate = update => {
+            if (abort.aborted || overflow) return
             if (update.sessionUpdate === 'tool_call') emit({ name: 'activity.changed', activity: 'executing_tool' })
             if (update.sessionUpdate !== 'agent_message_chunk') return
             const delta = contentText(update.content)
@@ -105,7 +128,7 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
             if (error instanceof SessionError && error.code === 'unavailable') return { status: 'interrupted' }
             throw error
           } finally {
-            rpc.onNotification = undefined
+            activeUpdate = undefined
             abort.removeEventListener('abort', cancel)
           }
         },

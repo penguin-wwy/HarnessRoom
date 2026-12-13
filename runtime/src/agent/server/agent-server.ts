@@ -4,6 +4,7 @@ import type { AgentKind, AgentUpdate, AgentSpec, ExecutionResult, ExecutionSnaps
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
 import { SessionError, type AgentSession, type OpenSession } from './session.js'
 import { RetiredIds } from '../retired-ids.js'
+import { reportedModel } from '../../contracts/model.js'
 
 type Binding = { spec: AgentSpec; sessionGeneration: string; resumeId?: string; firstTurnPending?: boolean }
 type Execute = Extract<Command, {method:'task.execute'}>
@@ -24,6 +25,7 @@ type Run = {
   controller: AbortController
   snapshot: ExecutionSnapshot
   result?: ExecutionResult
+  rerouted?: boolean
   resend?: NodeJS.Timeout
   done?: Promise<void>
 }
@@ -89,6 +91,19 @@ export class AgentServer {
       slot.session = session
       this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
         memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id })
+      if (session.models) {
+        session.models.onChange = modelInfo => {
+          if (slot.session !== session || session.closed || slot.lifetime.signal.aborted) return
+          this.publish({ version, type: 'session.model', serverGeneration: this.generation,
+            memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id,
+            modelInfo: modelInfo ?? null })
+          if (slot.active && !slot.active.rerouted && modelInfo) {
+            this.update(slot.active, { name: 'model.reported', scope: 'session',
+              model: modelInfo.model, reasoningEffort: modelInfo.reasoningEffort })
+          }
+        }
+        session.models.onChange(session.models.current)
+      }
       return session
     }).finally(() => { slot.opening = undefined })
     return slot.opening
@@ -114,6 +129,10 @@ export class AgentServer {
     snapshot.lastActivityAt = Date.now()
     snapshot.sequence++
     if (update.name === 'activity.changed') snapshot.activity = update.activity
+    if (update.name === 'model.reported') {
+      run.rerouted = update.scope === 'turn'
+      snapshot.modelInfo = reportedModel(update.model, update.reasoningEffort)
+    }
     if (update.name === 'text.delta') snapshot.preview = (snapshot.preview + update.text).slice(-4000)
     if (update.name === 'text.replace') snapshot.preview = update.text.slice(-4000)
     this.publish({ ...this.identity(run), type: 'event', update })
@@ -126,6 +145,10 @@ export class AgentServer {
       this.update(run, { name: 'task.started' })
       const session = await this.ensure(slot, signal)
       signal.throwIfAborted()
+      if (session.models?.current && !run.snapshot.modelInfo) {
+        const { model, reasoningEffort } = session.models.current
+        this.update(run, { name: 'model.reported', scope: 'session', model, reasoningEffort })
+      }
       // Opening a conversation does not imply a prompt has been dispatched.
       // Retain this distinction when the worker is replaced between turns.
       if (slot.firstTurnPending) {
@@ -134,7 +157,8 @@ export class AgentServer {
           memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id })
       }
       const reply = await session.execute(run.command.request, signal, event => this.update(run, event))
-      outcome = result.parse(reply)
+      const selection = run.snapshot.modelInfo
+      outcome = result.parse(selection && 'text' in reply ? { ...reply, modelInfo: selection } : reply)
     } catch (error) {
       outcome = failure(error)
     }

@@ -31,6 +31,7 @@ async function setup(t: TestContext) {
   const conversations = new Map<string, WebSocket>()
   const trace: Array<{ method: string; threadId?: string; turnId?: string }> = []
   const prompts: string[] = []
+  const modelParams: object[] = []
   const approvals: string[] = []
   let delayed: (() => void) | undefined
   let finishHeld: (() => void) | undefined
@@ -57,8 +58,11 @@ async function setup(t: TestContext) {
           return send({ id, error: { code: -1, message: 'PRIVATE' } })
         }
         const threadId = params.threadId ?? randomUUID()
+        modelParams.push('model' in params ? { model: params.model } : {})
         conversations.set(threadId, socket)
         const type = method === 'thread/resume' ? resumeStatus : 'idle'
+        if (params.model) return reply({ thread: { id: threadId, status: { type } },
+          model: method === 'thread/resume' ? 'restored' : 'selected', reasoningEffort: 'high', token: 'PRIVATE' })
         return reply({ thread: { id: threadId, status: { type } }, sandbox: { type: 'readOnly' } })
       }
       const threadId = params.threadId
@@ -72,6 +76,11 @@ async function setup(t: TestContext) {
       prompts.push(input)
       const turnId = randomUUID()
       const start = () => reply({ turn: { id: turnId } })
+      if (input.endsWith('route-once')) {
+        send({ method: 'model/rerouted', params: { threadId: 'other', turnId, toModel: 'PRIVATE' } })
+        send({ method: 'model/rerouted', params: { threadId, turnId: 'stale', toModel: 'PRIVATE' } })
+        send({ method: 'model/rerouted', params: { threadId, turnId, toModel: 'temporary', token: 'PRIVATE' } })
+      }
       if (input === 'delay') { delayed = start; return }
       if (input === 'bad-id') return reply({})
       if (input === 'denied') return send({ id, error: { code: -1, message: 'PRIVATE' } })
@@ -113,7 +122,7 @@ async function setup(t: TestContext) {
   function member(memberId: string) {
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
-  return { member, rt, conversations, trace, prompts, approvals, http, cwd,
+  return { member, rt, conversations, trace, prompts, modelParams, approvals, http, cwd,
     completeHeld() { finishHeld?.() },
     setResumeStatus(status: string) { resumeStatus = status },
     release() { delayed?.() }, setRejectResume() { rejectResume = true } }
@@ -163,6 +172,51 @@ test('cancel before the start response waits for the owned turn ID', bounds, asy
   assert.ok(interrupt?.turnId)
   assert.equal(interrupt.threadId, a.sessionId)
   assert.equal((await run(a, 'normal')).status, 'completed')
+})
+
+test('Codex preserves the requested alias, thread selection and one-turn reroutes independently', bounds, async t => {
+  const { rt, cwd, conversations, prompts, modelParams } = await setup(t)
+  const model = 'private/team.Model-v3:fast'
+  const room = new RoomService({ name: 'demo', cwd, members: [{ handle: 'dev', kind: 'codex', model }] }, rt.adapters)
+  const events: string[] = []
+  room.subscribe(room.id, e => events.push(JSON.stringify(e)))
+  const id = room.getSessions()[0]!.memberId
+  const a = rt.adapters.get(id)
+  const label = async () => (await room.getState(room.id)).members[0]!.modelInfo
+  assert.deepEqual(await label(), { model, reasoningEffort: null, source: 'configured' })
+  await a.connect()
+  assert.deepEqual(await label(), { model: 'selected', reasoningEffort: 'high', source: 'reported' })
+  const socket = conversations.get(a.sessionId!)!
+  socket.send(JSON.stringify({ method: 'thread/settings/updated', params: {
+    threadId: a.sessionId, threadSettings: { model: 'updated', effort: 'medium', token: 'PRIVATE' },
+  } }))
+  await until(() => a.modelInfo?.model === 'updated')
+  await room.send('@dev route-once')
+  await room.waitForIdle()
+  assert.equal((await label())?.model, 'updated')
+  await room.send('@dev normal')
+  await room.waitForIdle()
+  await room.control(id, 'reconnect')
+  assert.equal((await label())?.model, 'restored')
+  assert.deepEqual(modelParams, [{ model }, { model }])
+  const state = await room.getState(room.id)
+  assert.deepEqual(state.messages.flatMap(m => m.from.kind === 'member' ? [m.from.modelInfo] : []), [
+    { model: 'temporary', reasoningEffort: null, source: 'reported' },
+    { model: 'updated', reasoningEffort: 'medium', source: 'reported' },
+  ])
+  assert.equal(state.members[0]!.adapter.model, model)
+  assert.doesNotMatch(JSON.stringify([events, state]), /PRIVATE/)
+  assert.doesNotMatch(JSON.stringify(prompts), /temporary|updated|Model-v3|reasoningEffort/)
+  await room.dispose()
+})
+
+test('an empty selection omits model on start and resume and never invents a label', bounds, async t => {
+  const { rt, cwd, modelParams } = await setup(t)
+  const a = rt.adapters.register({ kind: 'codex', memberId: 'blank', cwd, model: '   ' })
+  await a.connect()
+  await a.reconnect()
+  assert.deepEqual(modelParams, [{}, {}])
+  assert.equal(a.modelInfo, undefined)
 })
 
 test('losing a Codex worker never interrupts or disconnects an independent client', bounds, async t => {

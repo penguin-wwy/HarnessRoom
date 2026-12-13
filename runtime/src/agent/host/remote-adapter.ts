@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type {
-  AdapterStatus, AgentAdapter, AgentEvent, AgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot,
+  AdapterStatus, AgentAdapter, AgentEvent, AgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
 } from '../../contracts/agent.js'
 import { request as requestSchema, spec as specSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
+import { reportedModel } from '../../contracts/model.js'
 import type { Supervisor } from './supervisor.js'
 
 interface Active {
@@ -24,6 +25,8 @@ export class RemoteAdapter implements AgentAdapter {
   private readonly spec: AgentSpec
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
+  private readonly modelListeners = new Set<(model: ModelInfo | undefined) => void>()
+  private selected?: ModelInfo
   private readonly unacked = new Set<string>()
   private readonly retired = new RetiredIds()
   private generation = randomUUID()
@@ -46,7 +49,20 @@ export class RemoteAdapter implements AgentAdapter {
 
   get status(): AdapterStatus { return this.phase }
   get sessionId(): string | undefined { return this.resumeId }
-  get lastSnapshot(): ExecutionSnapshot | undefined { return this.latest && { ...this.latest } }
+  get lastSnapshot(): ExecutionSnapshot | undefined { return this.latest && structuredClone(this.latest) }
+  get modelInfo(): ModelInfo | undefined { return this.selected && { ...this.selected } }
+
+  subscribeModel(listener: (model: ModelInfo | undefined) => void): () => void {
+    this.modelListeners.add(listener)
+    return () => this.modelListeners.delete(listener)
+  }
+
+  private select(model?: ModelInfo): void {
+    this.selected = model
+    for (const listener of this.modelListeners) {
+      try { listener(this.modelInfo) } catch { /* Isolate host observers. */ }
+    }
+  }
 
   private checkAlive(): void {
     if (this.phase === 'disposed') throw new Error('Member disposed')
@@ -89,6 +105,7 @@ export class RemoteAdapter implements AgentAdapter {
     if (!frame) {
       this.connection = undefined
       this.unsubscribe = undefined
+      this.select()
       this.unacked.clear()
       if (this.active?.submitted) this.finish(this.active, { status: 'interrupted' })
       if (!['disposed', 'interrupted'].includes(this.phase)) this.phase = 'disconnected'
@@ -101,6 +118,10 @@ export class RemoteAdapter implements AgentAdapter {
     }
     if (frame.type === 'session.prompted') {
       if (frame.sessionId === this.resumeId) this.firstTurnPending = false
+      return
+    }
+    if (frame.type === 'session.model') {
+      if (frame.sessionId === this.resumeId) this.select(frame.modelInfo ?? undefined)
       return
     }
     const active = this.active
@@ -122,6 +143,7 @@ export class RemoteAdapter implements AgentAdapter {
       current.lastActivityAt = now
       const update = frame.update
       if (update.name === 'activity.changed') current.activity = update.activity
+      if (update.name === 'model.reported') current.modelInfo = reportedModel(update.model, update.reasoningEffort)
       if (update.name === 'text.delta') current.preview = (current.preview + update.text).slice(-4000)
       if (update.name === 'text.replace') current.preview = update.text.slice(-4000)
       this.emit({ memberId: this.memberId, taskId: frame.taskId, executionId: frame.executionId,
@@ -132,7 +154,7 @@ export class RemoteAdapter implements AgentAdapter {
   private emit(event: AgentEvent): void {
     for (const listener of this.listeners) {
       try {
-        listener({ ...event })
+        listener(event.restoredModel ? structuredClone(event) : { ...event })
       } catch {
         // A UI subscriber cannot take down a shared worker connection.
       }
@@ -194,6 +216,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.connection = undefined
       this.unacked.clear()
       this.generation = randomUUID()
+      this.select()
       if (operation === 'reset') {
         this.resumeId = undefined
         this.firstTurnPending = true
@@ -285,10 +308,10 @@ export class RemoteAdapter implements AgentAdapter {
     if (snapshot.status !== 'settled' && snapshot.sequence >= active.sequence) {
       const changed = snapshot.sequence > active.sequence
       active.sequence = snapshot.sequence
-      this.latest = { ...snapshot }
+      this.latest = structuredClone(snapshot)
       if (changed && !active.cancelling) {
         this.emit({ name: 'text.replace', memberId: this.memberId, taskId, executionId,
-          sequence: snapshot.sequence, text: snapshot.preview })
+          sequence: snapshot.sequence, text: snapshot.preview, restoredModel: snapshot.modelInfo })
       }
     }
     return snapshot
@@ -327,6 +350,8 @@ export class RemoteAdapter implements AgentAdapter {
     this.unsubscribe?.()
     this.unsubscribe = undefined
     this.listeners.clear()
+    this.modelListeners.clear()
+    this.selected = undefined
     this.unacked.clear()
     if (this.active) this.finish(this.active, { status: 'cancelled' })
     if (this.connection?.connected) {

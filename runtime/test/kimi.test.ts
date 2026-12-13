@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createRuntime } from '../src/index.js'
+import { createRuntime, RoomService } from '../src/index.js'
 
 const entry = new URL('./fixtures/protocol-worker.js', import.meta.url)
 const bounds = { timeout: 10_000 }
@@ -59,6 +59,31 @@ test('stop reasons fail closed and never surface diagnostic output', bounds, asy
     if (status === 'failed' || status === 'cancelled') assert.equal('text' in result, false)
     assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
   }
+})
+
+test('ACP projects current options, live changes and restored models without polluting context', bounds, async t => {
+  const { rt, trace, cwd } = setup(t)
+  writeFileSync(join(cwd, 'report-model'), '')
+  const room = new RoomService({ name: 'demo', cwd, members: [{ handle: 'a', kind: 'kimi' }] }, rt.adapters)
+  const events: string[] = []
+  room.subscribe(room.id, event => events.push(JSON.stringify(event)))
+  const id = room.getSessions()[0]!.memberId
+  await rt.adapters.get(id).connect()
+  assert.deepEqual((await room.getState(room.id)).members[0]?.modelInfo,
+    { model: 'native-model', reasoningEffort: 'off', source: 'reported' })
+  await room.send('@a change-model')
+  await room.waitForIdle()
+  await room.control(id, 'reconnect')
+  await room.send('@a end_turn')
+  await room.waitForIdle()
+  const state = await room.getState(room.id)
+  assert.deepEqual(state.messages.flatMap(m => m.from.kind === 'member' ? [m.from.modelInfo] : []), [
+    { model: 'routed', reasoningEffort: 'high', source: 'reported' },
+    { model: 'resumed-model', reasoningEffort: 'medium', source: 'reported' },
+  ])
+  assert.doesNotMatch(JSON.stringify(events), /PRIVATE/)
+  assert.doesNotMatch(JSON.stringify(trace().filter(r => r.method === 'session\/prompt')), /modelInfo|routed|PRIVATE/)
+  await room.dispose()
 })
 
 test('a new connection restores the original session immediately after a cancelled turn', bounds, async t => {

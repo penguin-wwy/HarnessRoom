@@ -90,7 +90,9 @@ test('gaps coalesce into a verified preview replacement, including activity', bo
   const work = adapter.execute({ ...req, input: 'gap' })
   await until(() => adapter.lastSnapshot?.preview === 'missed-gap')
   assert.equal(adapter.lastSnapshot?.activity, 'retrying')
-  assert.equal(adapter.lastSnapshot?.sequence, 4)
+  assert.equal(adapter.lastSnapshot?.sequence, 5)
+  assert.deepEqual(adapter.lastSnapshot?.modelInfo, { model: 'restored', reasoningEffort: 'off', source: 'reported' })
+  assert.equal(events[1]?.restoredModel?.model, 'restored')
   assert.deepEqual(events.map(e => e.name), ['task.started', 'text.replace'])
   const snapshot = adapter.lastSnapshot!
   snapshot.preview = 'changed'

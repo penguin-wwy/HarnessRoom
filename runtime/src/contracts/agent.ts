@@ -2,6 +2,12 @@
 export type AgentKind = 'kimi' | 'codex'
 export type ServerKey = `${AgentKind}:persistent`
 
+export interface ModelInfo {
+  readonly model: string
+  readonly reasoningEffort: string | null
+  readonly source: 'reported' | 'configured'
+}
+
 export interface ServerHealth {
   key: ServerKey
   state: 'starting' | 'healthy' | 'unresponsive' | 'disconnected'
@@ -48,12 +54,12 @@ export type FailureCode = 'unavailable' | 'invalid_request' | 'authentication_re
   | 'resume_failed' | 'rejected' | 'backend_failure' | 'unsupported' | 'busy' | 'disposed'
 
 export type ExecutionResult =
-  | { status: 'completed'; text: string }
+  | { status: 'completed'; text: string; modelInfo?: ModelInfo }
   | { status: 'cancelled' }
   | { status: 'interrupted' }
   | { status: 'failed'; code: FailureCode }
-  | { status: 'truncated'; text: string; reason: 'max_tokens' | 'max_turn_requests' }
-  | { status: 'refused'; text: string }
+  | { status: 'truncated'; text: string; reason: 'max_tokens' | 'max_turn_requests'; modelInfo?: ModelInfo }
+  | { status: 'refused'; text: string; modelInfo?: ModelInfo }
 
 // Only an explicit admission refusal permits an automatic resubmission.
 // A backend failure (even with code 'busy') is an executed attempt.
@@ -70,14 +76,18 @@ export interface ExecutionSnapshot {
   startedAt: number
   lastActivityAt: number
   preview: string
+  modelInfo?: ModelInfo
 }
 
 export type AgentUpdate =
   | { name: 'task.started' }
   | { name: 'activity.changed'; activity: Activity }
+  | { name: 'model.reported'; model: string | null; reasoningEffort: string | null; scope?: 'session' | 'turn' }
   | { name: 'text.delta' | 'text.replace'; text: string }
 
 export type AgentEvent = AgentUpdate & {
+  /** Selection accompanying a synthesized preview replacement after an event gap. */
+  restoredModel?: ModelInfo
   memberId: string
   taskId: string
   executionId: string
@@ -92,6 +102,9 @@ export interface AgentAdapter {
   readonly status: AdapterStatus
   /** Private resume reference. Never use an arbitrary user thread as input. */
   readonly sessionId?: string
+  /** Current session selection. A per-turn reroute never changes this default. */
+  readonly modelInfo?: ModelInfo
+  subscribeModel?(listener: (model: ModelInfo | undefined) => void): () => void
   /** Most recent local observation, potentially stale if communication stops. */
   readonly lastSnapshot?: ExecutionSnapshot
   connect(): Promise<void>

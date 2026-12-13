@@ -1,7 +1,8 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentUpdate, ExecutionResult } from '../../contracts/agent.js'
-import { SessionError, type OpenSession } from '../server/session.js'
+import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
+import { reportedModel } from '../../contracts/model.js'
 import { fields, RpcPeer, type Fields } from '../transport/json-rpc.js'
 import { ExternalProvider } from '../server/backend.js'
 
@@ -46,8 +47,16 @@ export function codexProvider(path = defaultSocket()): OpenSession {
       if (fields(thread.status).type === 'active') throw new SessionError('busy')
       if (resumeId && fields(thread.status).type !== 'idle') throw new SessionError('resume_failed')
       if (opened.sandbox && fields(opened.sandbox).type !== 'readOnly') throw new SessionError('unsupported')
+      const models = new SessionModels()
+      models.set(reportedModel(opened.model, opened.reasoningEffort))
+      rpc.onNotification = (method, params) => {
+        if (method !== 'thread/settings/updated' || params.threadId !== id) return
+        const settings = fields(params.threadSettings)
+        const next = reportedModel(settings.model, settings.effort)
+        if (next) models.set(next)
+      }
       return {
-        id,
+        id, models,
         get closed() { return lease.closed },
         async execute(request, abort, emit) {
           const outcome = await turn(rpc, id, request.input, abort, emit)
@@ -98,7 +107,10 @@ async function turn(
       return finish({ status: 'completed', text: answer })
     }
     if (signal.aborted || params.turnId !== turnId) return
-    if (method === 'item/agentMessage/delta' && typeof params.delta === 'string'
+    if (method === 'model/rerouted') {
+      const modelInfo = reportedModel(params.toModel)
+      if (modelInfo) emit({ name: 'model.reported', scope: 'turn', model: modelInfo.model, reasoningEffort: null })
+    } else if (method === 'item/agentMessage/delta' && typeof params.delta === 'string'
         && typeof params.itemId === 'string' && params.delta) {
       if (activeItem !== params.itemId) emit({ name: 'activity.changed', activity: 'generating' })
       emit({ name: activeItem && activeItem !== params.itemId ? 'text.replace' : 'text.delta',
@@ -127,10 +139,12 @@ async function turn(
     interrupt()
   }
   rpc.onClose = interrupted
+  const settings = rpc.onNotification
   rpc.onNotification = (method, params) => {
+    settings?.(method, params)
     if (settled || params.threadId !== threadId) return
     if (method === 'thread/closed') return interrupted()
-    if (!['turn/completed', 'item/completed', 'item/agentMessage/delta', 'item/started', 'error'].includes(method)) return
+    if (!['turn/completed', 'item/completed', 'item/agentMessage/delta', 'item/started', 'error', 'model/rerouted'].includes(method)) return
     if (turnId) return consume(method, params)
     bufferedBytes += JSON.stringify(params).length
     if (buffered.length >= 256 || bufferedBytes > 2_000_000) return interrupted()
@@ -158,7 +172,7 @@ async function turn(
   } finally {
     clearTimeout(cancelTimer)
     signal.removeEventListener('abort', cancel)
-    rpc.onNotification = undefined
+    rpc.onNotification = settings
     rpc.onClose = undefined
   }
 }

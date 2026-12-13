@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import type { AgentAdapter, AgentEvent, AgentSpec, DispatchResult, ExecutionResult } from '../contracts/agent.js'
+import type { AgentAdapter, AgentEvent, AgentSpec, DispatchResult, ExecutionResult, ModelInfo } from '../contracts/agent.js'
+import { configuredModel, projectModel, reportedModel } from '../contracts/model.js'
 import type {
   Delivery, FeedUpdate, Member, MemberControl, MemberSession, Message, Room, RoomEvent, RoomOptions,
   SegmentInput, Snapshot, Source, TaskAttempt, TaskDetails, TaskSummary,
@@ -23,6 +24,7 @@ interface Job {
   busyDelay?: number
   attempts: TaskAttempt[]
   uncertain?: boolean
+  selection?: ModelInfo
 }
 
 interface Lane {
@@ -35,6 +37,8 @@ interface Lane {
   blocked?: Job
   paused: boolean
   control?: MemberControl
+  configured?: ModelInfo
+  selected?: ModelInfo
   acks: Acknowledgements
   wake?: NodeJS.Timeout
 }
@@ -88,8 +92,19 @@ export class RoomService {
           instructions: instructions(options.name, member, this.roster),
         })
         const unsubscribe = adapter.subscribe(event => this.preview(event))
+        const configured = configuredModel(config.model)
+        const selected = projectModel(adapter.modelInfo)
+        member.modelInfo = selected ?? configured ?? null
+        if (configured) member.adapter.model = configured.model
+        const unwatch = adapter.subscribeModel?.(info => {
+          const lane = this.lanes.get(member.id)
+          if (!lane || this.stopped) return
+          lane.selected = projectModel(info)
+          if (!lane.running?.selection) this.displayModel(lane)
+        })
         const lane: Lane = {
-          member, adapter, unsubscribe, after: 0, queue: [], paused: false,
+          member, adapter, configured, selected, unsubscribe() { unsubscribe(); unwatch?.() },
+          after: 0, queue: [], paused: false,
           acks: new Acknowledgements(adapter, () => this.drain(lane)),
         }
         this.lanes.set(member.id, lane)
@@ -244,10 +259,11 @@ export class RoomService {
     budget: Job['budget']): Message {
     const source = reply?.source ?? null
     const { segments, groups } = planSegments(inputs, this.roster, this.room.contextMode, source, reply?.member.id)
+    const modelInfo = reply?.member.modelInfo
     const message: Message = {
       id: randomUUID(), seq: this.room.nextSeq++, createdAt: timestamp(), kind: 'chat', source,
       from: reply ? { kind: 'member', id: reply.member.id, name: reply.member.name, handle: reply.member.handle,
-        role: reply.member.role } : { kind: 'human', name: 'User' },
+        role: reply.member.role, ...(modelInfo && { modelInfo: { ...modelInfo } }) } : { kind: 'human', name: 'User' },
       text: reply?.text ?? segments.map(s => s.labels.join('') + ' ' + s.text).join('\n'),
       segments, hop: reply?.hop ?? 0,
     }
@@ -283,15 +299,34 @@ export class RoomService {
     return message
   }
 
+  private displayModel(lane: Lane): void {
+    const model = lane.running?.selection ?? lane.selected ?? lane.configured ?? null
+    const previous = lane.member.modelInfo
+    if (previous?.model === model?.model && previous?.reasoningEffort === model?.reasoningEffort &&
+        previous?.source === model?.source) return
+    lane.member.modelInfo = model
+    this.emit({ type: 'member', member: lane.member })
+  }
+
   private preview(event: AgentEvent): void {
     const job = this.lanes.get(event.memberId)?.running
     if (!job || job.cancelling || this.stopped) return
     const d = job.delivery
     if (event.taskId !== d.id || event.executionId !== d.executionId || d.state !== 'running') return
-    if (event.name === 'text.delta') {
+    if (event.name === 'model.reported') {
+      const lane = this.lanes.get(event.memberId)!
+      const selection = reportedModel(event.model, event.reasoningEffort)
+      if (event.scope === 'turn') job.selection = selection
+      else lane.selected = selection
+      this.displayModel(lane)
+    } else if (event.name === 'text.delta') {
       d.partial = (d.partial + event.text).slice(-4000)
       this.emit({ type: 'delta', deliveryId: d.id, executionId: event.executionId, text: event.text })
     } else if (event.name === 'text.replace') {
+      if (event.restoredModel) {
+        job.selection = projectModel(event.restoredModel)
+        this.displayModel(this.lanes.get(event.memberId)!)
+      }
       d.partial = event.text.slice(-4000)
       this.emit({ type: 'delivery', delivery: d })
     }
@@ -313,6 +348,7 @@ export class RoomService {
     const { member, adapter } = lane
     const { delivery: d, trigger } = job
     const executionId = d.executionId ?? randomUUID()
+    job.selection = undefined
     d.executionId = executionId
     d.state = 'running'
     d.startedAt = Date.now()
@@ -360,6 +396,7 @@ export class RoomService {
     const { member } = lane
     const d = job.delivery
     if (d.executionId !== executionId || d.state !== 'running') return
+    if ('text' in result && result.modelInfo) member.modelInfo = projectModel(result.modelInfo) ?? member.modelInfo
     // Never route a locally clipped response or a backend's unfinished output.
     if (result.status === 'completed' && result.text.trim().length > 16_000) {
       result = { status: 'truncated', reason: 'max_tokens', text: result.text }
@@ -389,6 +426,8 @@ export class RoomService {
         d.replyMessageId = this.append(inputs, { member, source, text, hop: job.trigger.hop + 1 }, job.budget).id
       }
     }
+    member.modelInfo = lane.selected ?? lane.configured ?? null
+    job.selection = undefined
     job.attempts.push({ executionId, startedAt: d.startedAt!, completedAt: d.completedAt,
       outcome: result.status, error: d.error })
     this.emit({ type: 'member', member })

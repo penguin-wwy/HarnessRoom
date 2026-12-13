@@ -25,16 +25,35 @@ lines.on('line', raw => {
       return
     case 'session/new':
       if (existsSync('unauthenticated')) send({ id, error: { code: -32000, message: 'PRIVATE_AUTH' } })
+      else if (existsSync('report-model')) reply({ sessionId, configOptions: [
+        { id: 'model', currentValue: 'native-model', meta: 'PRIVATE' },
+        { id: 'thinking', currentValue: 'off' },
+      ] })
       else reply({ sessionId })
       return
     case 'session/load':
       if (existsSync('reject-load')) return void deny()
       sessionId = params.sessionId
       chunk('replayed history')
-      reply({})
+      if (existsSync('report-model')) reply({ models: { currentModelId: 'resumed-model' },
+        configOptions: [{ category: 'thought_level', currentValue: 'medium' }] })
+      else reply({})
       return
     case 'session/prompt': {
       const command = params.prompt[0].text.split('\n').at(-1)
+      if (command === 'change-model') {
+        for (const target of ['foreign', sessionId]) {
+          send({ method: 'session/update', params: { sessionId: target, update: {
+            sessionUpdate: 'config_option_update', configOptions: [
+              { id: 'model', currentValue: target === sessionId ? 'routed' : 'PRIVATE' },
+              { id: 'thinkingEffort', currentValue: 'high', token: 'PRIVATE' },
+            ],
+          } } })
+        }
+        chunk('selected')
+        reply({ stopReason: 'end_turn' })
+        break
+      }
       if (command === 'tree') {
         stubborn = true
         process.on('SIGTERM', () => {})

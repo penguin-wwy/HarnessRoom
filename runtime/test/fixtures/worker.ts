@@ -22,6 +22,7 @@ serve(kind.parse(process.argv[2]), process.argv[3]!, () => async (spec, resume, 
       if (input === 'crash') process.exit(23)
       if (input === 'gap') {
         emit({ name: 'text.delta', text: 'missed-' })
+        emit({ name: 'model.reported', model: 'restored', reasoningEffort: 'off', scope: 'turn' })
         emit({ name: 'activity.changed', activity: 'retrying' })
       }
       emit({ name: 'text.delta', text: input })
