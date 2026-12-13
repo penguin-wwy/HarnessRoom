@@ -6,12 +6,13 @@ import { defaultSources } from '../host/sources.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
 import {
   errorText, permitted, TASK_ACTIONS,
-  type FeedDelivery, type Member, type PanelSources, type RoomHostV1, type RoomRef, type SegmentInput,
+  type ContextMode, type CreateRoomInput, type FeedDelivery, type Member, type PanelSources, type RoomHostV1,
+  type RoomRef, type SegmentInput,
 } from '../types.js'
 import { Banner } from './primitives.js'
 import { RoomSidebar } from './RoomSidebar.js'
 import { MemberBar } from './MemberBar.js'
-import { EMPTY_FORM, MemberForm, toMemberInput, type MemberFormState } from './MemberForm.js'
+import { EMPTY_FORM, memberErrorKey, MemberForm, toMemberInput, validateMember, type MemberFormState } from './MemberForm.js'
 import { MessageList, type PendingTask } from './MessageList.js'
 import { TextComposer } from '../composer/TextComposer.js'
 import { SegmentEditor, type SegmentEditorHandle } from '../composer/SegmentEditor.js'
@@ -42,6 +43,8 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState<MemberFormState>(EMPTY_FORM)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [clearSignal, setClearSignal] = useState(0)
   const [pendingTasks, setPendingTasks] = useState<Record<string, PendingTask>>({})
@@ -59,8 +62,16 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
   // An action is offered only when the host declares it and allows it for this user.
   const actions = useMemo(() => TASK_ACTIONS.filter(action => permitted(resolved.controls, action)), [resolved])
   const protocol = selected?.protocol ?? 1
-  // v2 declares no management methods; the panel never offers an action the host lacks.
-  const canManage = protocol === 1
+  const admin = resolved.admin
+  const capabilities = admin.capabilities
+  // The panel never offers an operation the host has not declared.
+  const create = useMemo(() => ({
+    protocols: capabilities?.create?.protocols ?? [1],
+    contextModes: capabilities?.create?.contextModes ?? [],
+  }), [capabilities])
+  const canManage = (capabilities?.manage ?? [1]).includes(protocol)
+  const canChangeMode = protocol === 2 && capabilities?.contextMode === true && admin.setContextMode !== undefined
+  const archives = capabilities?.removeRoom === 'archive'
   const state = feed.state
   const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? EMPTY_DRAFT
 
@@ -113,24 +124,44 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
 
   const fail = (cause: unknown): void => setError(errorText(cause))
 
-  const createRoom = (name: string): void => {
-    resolved.admin.createRoom({ name })
-      .then(result => refreshDirectory(result.room.id))
-      .catch(fail)
+  const createRoom = (input: CreateRoomInput): void => {
+    // A host that declares nothing gets the plain v1 request.
+    const request = {
+      name: input.name,
+      ...(capabilities?.create === undefined ? {} : { protocol: input.protocol }),
+      ...(input.protocol === 1 ? { policy: input.policy ?? 'mention-only' } : {}),
+      ...(input.protocol === 2 && input.contextMode !== undefined ? { contextMode: input.contextMode } : {}),
+    }
+    admin.createRoom(request).then(result => refreshDirectory(result.room.id)).catch(fail)
   }
 
   const removeRoom = (): void => {
     if (selected === null) return
-    resolved.admin.removeRoom({ room: selected.id }).then(() => refreshDirectory()).catch(fail)
+    setConfirmRemove(false)
+    admin.removeRoom({ room: selected.id }).then(() => refreshDirectory()).catch(fail)
+  }
+
+  const changeMode = (contextMode: ContextMode): void => {
+    if (selected === null || admin.setContextMode === undefined) return
+    admin.setContextMode({ room: selected.id, contextMode }).then(() => feed.reload()).catch(fail)
   }
 
   const addMember = (): void => {
-    if (selected === null || form.name.trim() === '') return
-    resolved.admin.addMember(toMemberInput(form, selected.id)).then(() => {
+    if (selected === null) return
+    const invalid = validateMember(form, state.members)
+    if (invalid !== null) {
+      setFormError(t(invalid))
+      return
+    }
+    admin.addMember(toMemberInput(form, selected.id)).then(() => {
       setForm(EMPTY_FORM)
+      setFormError(null)
       setAdding(false)
       feed.reload()
-    }).catch(fail)
+    }).catch((cause: unknown) => {
+      // The form stays open with its values so the refusal can be corrected.
+      setFormError(t(memberErrorKey(cause) ?? '') || errorText(cause))
+    })
   }
 
   const removeMember = (member: Member): void => {
@@ -227,6 +258,8 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
   const select = (id: string): void => {
     stick.current = true
     setAdding(false)
+    setFormError(null)
+    setConfirmRemove(false)
     setSelectedId(id)
   }
 
@@ -235,13 +268,7 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
 
   return el('div', { className: 'sqr-root' },
     el('style', null, CSS),
-    h(RoomSidebar, {
-      rooms,
-      selected: selectedId,
-      canCreate: resolved.admin.createRoom !== undefined,
-      onSelect: select,
-      onCreate: createRoom,
-    }),
+    h(RoomSidebar, { rooms, selected: selectedId, create, onSelect: select, onCreate: createRoom }),
     el('main', { className: 'sqr-main' },
       error !== null ? h(Banner, { message: error, onDismiss: () => setError(null) }) : null,
       pending
@@ -253,16 +280,46 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
               el('div', { className: 'sqr-header-title' },
                 h('h1', { className: 'sqr-title' }, room.name),
                 el('span', { className: 'sqr-subtitle' }, t('page.subtitle')),
-                'contextMode' in room ? el('span', { className: 'sqr-badge' }, t(`context.${room.contextMode}`)) : null,
+                canChangeMode && 'contextMode' in room
+                  ? el('label', { className: 'sqr-field sqr-mode' },
+                    el('span', { className: 'sqr-field-label' }, t('rooms.contextMode')),
+                    el('select', {
+                      className: 'sqr-input',
+                      value: room.contextMode,
+                      onChange: event => changeMode(event.target.value as ContextMode),
+                    },
+                    (['full', 'group', 'direct'] as const).map(mode => el('option', { key: mode, value: mode }, t(`context.${mode}`))),
+                    ))
+                  : 'contextMode' in room ? el('span', { className: 'sqr-badge' }, t(`context.${room.contextMode}`)) : null,
               ),
               canManage
                 ? el('div', { className: 'sqr-header-actions' },
                   el('button', {
                     type: 'button',
                     className: 'sqr-ghost-button',
-                    onClick: () => setAdding(value => !value),
+                    onClick: () => { setFormError(null); setAdding(value => !value) },
                   }, `＋ ${t('members.add')}`),
-                  el('button', { type: 'button', className: 'sqr-ghost-button', onClick: removeRoom }, t('rooms.remove')),
+                  confirmRemove
+                    ? el('span', { className: 'sqr-confirm' },
+                      // The legacy endpoint deletes; only a declared archive keeps history.
+                      el('span', null, t(archives ? 'rooms.confirmArchive' : 'rooms.confirmDelete')),
+                      el('button', {
+                        type: 'button',
+                        className: 'sqr-action',
+                        'data-action': 'confirm-remove-room',
+                        onClick: removeRoom,
+                      }, t('action.confirm')),
+                      el('button', {
+                        type: 'button',
+                        className: 'sqr-action',
+                        'data-action': 'cancel-remove-room',
+                        onClick: () => setConfirmRemove(false),
+                      }, t('action.cancel')))
+                    : el('button', {
+                      type: 'button',
+                      className: 'sqr-ghost-button',
+                      onClick: () => setConfirmRemove(true),
+                    }, t(archives ? 'rooms.archive' : 'rooms.remove')),
                 )
                 : null,
             ),
@@ -279,9 +336,11 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
             adding && canManage
               ? h(MemberForm, {
                 form,
-                onChange: setForm,
+                roomCwd: room.cwd,
+                error: formError,
+                onChange: next => { setFormError(null); setForm(next) },
                 onSubmit: addMember,
-                onCancel: () => { setAdding(false); setForm(EMPTY_FORM) },
+                onCancel: () => { setAdding(false); setForm(EMPTY_FORM); setFormError(null) },
               })
               : null,
             state.connected ? null : el('div', { className: 'sqr-offline' }, t('connection.offline')),

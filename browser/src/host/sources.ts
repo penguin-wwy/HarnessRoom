@@ -1,17 +1,18 @@
 /** Entry points for room management and message streams. A room's protocol comes from its directory entry. */
-import type { PanelSources, RoomDirectory, RoomHostV1, RoomRef } from '../types.js'
+import type { PanelSources, RoomAdmin, RoomDirectory, RoomHostV1, RoomRef } from '../types.js'
 
 /** Every room of a v1 host speaks v1. */
-export function defaultSources(roomHost: RoomHostV1): PanelSources {
+export function defaultSources(roomHost: RoomHostV1 | RoomAdmin): PanelSources {
+  const host = roomHost as RoomHostV1
   return {
     directory: {
       async list(): Promise<RoomRef[]> {
-        const state = await roomHost.getState(null)
+        const state = await host.getState(null)
         return state.rooms.map(room => ({ id: room.id, name: room.name, protocol: 1 }))
       },
     },
-    admin: roomHost,
-    stream: { v1: roomHost },
+    admin: roomHost as RoomAdmin,
+    stream: { v1: host },
   }
 }
 

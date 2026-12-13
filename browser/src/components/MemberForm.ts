@@ -1,7 +1,7 @@
-/** Member form. Only backend-native permission values are offered; nothing is mapped across products. */
+/** Member form. Only backend-native values are offered; nothing is mapped across products. */
 import { el, h, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
-import type { MemberInput } from '../types.js'
+import { errorCode, errorText, type Member, type MemberInput } from '../types.js'
 import { Field } from './primitives.js'
 
 export type MemberKind = 'dsh' | 'codex' | 'kimi' | 'mcode'
@@ -15,11 +15,13 @@ export interface MemberFormState {
   permission: string
   cwd: string
   model: string
+  preset: string
+  provider: string
   brief: string
 }
 
 export const EMPTY_FORM: MemberFormState = {
-  name: '', handle: '', role: '', kind: 'dsh', transport: 'cli', permission: '', cwd: '', model: '', brief: '',
+  name: '', handle: '', role: '', kind: 'dsh', transport: 'cli', permission: '', cwd: '', model: '', preset: '', provider: '', brief: '',
 }
 
 const KIND_LABEL: Record<MemberKind, string> = {
@@ -60,7 +62,38 @@ export function permissionOptions(kind: MemberKind, transport: string): Array<re
 /** Switching product or transport drops values the new backend cannot take. */
 export function retarget(form: MemberFormState, kind: MemberKind, transport?: string): MemberFormState {
   const next = transport ?? TRANSPORTS[kind]?.[0]?.[0] ?? 'cli'
-  return { ...form, kind, transport: next, permission: '', model: '' }
+  return {
+    ...form, kind, transport: next, permission: '', model: '', preset: '', provider: '',
+  }
+}
+
+const HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
+
+/** The handle the host will derive when the field is left blank. */
+export function effectiveHandle(form: MemberFormState): string {
+  return (form.handle.trim() === '' ? form.name.trim() : form.handle.trim()).replace(/^@+/, '').toLowerCase()
+}
+
+/** Local checks that need no request. Returns a locale key, or null when the form can be sent. */
+export function validateMember(form: MemberFormState, members: readonly Member[]): string | null {
+  if (form.name.trim() === '') return 'members.error.name'
+  const handle = effectiveHandle(form)
+  if (handle === 'all') return 'members.error.reserved'
+  if (!HANDLE.test(handle)) return 'members.error.handle'
+  if (members.some(member => member.handle === handle)) return 'members.error.duplicate'
+  return null
+}
+
+/** Turn a host refusal into an actionable hint. Unknown refusals keep the host's own sentence. */
+export function memberErrorKey(cause: unknown): string | null {
+  const code = errorCode(cause)
+  const text = `${code ?? ''} ${errorText(cause)}`.toLowerCase()
+  if (/taken|duplicate|already/.test(text)) return 'members.error.duplicate'
+  if (/reserved|\ball\b/.test(text)) return 'members.error.reserved'
+  if (/unavailable|not found|enoent|no such|not installed|authentication/.test(text)) return 'members.error.unavailable'
+  if (/transport/.test(text)) return 'members.error.transport'
+  if (/handle/.test(text)) return 'members.error.handle'
+  return null
 }
 
 /** Only meaningful values travel; a blank optional field is omitted rather than sent as an empty string. */
@@ -76,11 +109,18 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
   if (role !== undefined) input.role = role
   if (brief !== undefined) input.brief = brief
   if (cwd !== undefined) input.cwd = cwd
+  // A blank model keeps the backend default; a private Codex alias passes through unchanged.
   if (model !== undefined) input.model = model
-  if (form.kind !== 'dsh') {
+  if (form.kind === 'dsh') {
+    const preset = optional(form.preset)
+    const provider = optional(form.provider)
+    if (preset !== undefined) input.preset = preset
+    if (provider !== undefined) input.provider = provider
+  } else {
     const transport = optional(form.transport)
     const permission = optional(form.permission)
     if (transport !== undefined) input.transport = transport as MemberInput['transport']
+    // Permission values keep their backend-native name and type.
     if (permission !== undefined) input.permission = permission
   }
   return input
@@ -88,12 +128,16 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
 
 export interface MemberFormProps {
   form: MemberFormState
+  /** Room directory used when the member leaves its working directory blank. */
+  roomCwd?: string
+  /** Actionable hint for the last refusal; the form stays open so it can be corrected. */
+  error?: string | null
   onChange(form: MemberFormState): void
   onSubmit(): void
   onCancel(): void
 }
 
-export function MemberForm({ form, onChange, onSubmit, onCancel }: MemberFormProps): ReactElement {
+export function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel }: MemberFormProps): ReactElement {
   const transports = TRANSPORTS[form.kind] ?? []
   const permissions = permissionOptions(form.kind, form.transport)
   const set = (patch: Partial<MemberFormState>): void => onChange({ ...form, ...patch })
@@ -141,10 +185,10 @@ export function MemberForm({ form, onChange, onSubmit, onCancel }: MemberFormPro
       h(Field, { label: t('members.fieldCwd') }, el('input', {
         className: 'sqr-input',
         value: form.cwd,
-        placeholder: t('members.placeholderCwd'),
+        placeholder: roomCwd === undefined ? t('members.placeholderCwd') : `${t('members.cwdHint')}${roomCwd}`,
         onChange: event => set({ cwd: event.target.value }),
       })),
-      h(Field, { label: t(form.kind === 'codex' ? 'members.codexModel' : 'members.fieldModel') }, el('input', {
+      h(Field, { label: t(form.kind === 'codex' ? 'members.codexModel' : form.kind === 'dsh' ? 'members.modelDsh' : 'members.fieldModel') }, el('input', {
         className: 'sqr-input',
         value: form.model,
         spellCheck: false,
@@ -153,6 +197,18 @@ export function MemberForm({ form, onChange, onSubmit, onCancel }: MemberFormPro
         placeholder: t(form.kind === 'codex' ? 'members.codexModelHint' : 'members.placeholderModel'),
         onChange: event => set({ model: event.target.value }),
       })),
+      form.kind === 'dsh' ? h(Field, { label: t('members.preset') }, el('input', {
+        className: 'sqr-input',
+        value: form.preset,
+        placeholder: t('members.placeholderPreset'),
+        onChange: event => set({ preset: event.target.value }),
+      })) : null,
+      form.kind === 'dsh' ? h(Field, { label: t('members.provider') }, el('input', {
+        className: 'sqr-input',
+        value: form.provider,
+        placeholder: t('members.placeholderProvider'),
+        onChange: event => set({ provider: event.target.value }),
+      })) : null,
     ),
     el('textarea', {
       className: 'sqr-textarea sqr-brief',
@@ -160,6 +216,9 @@ export function MemberForm({ form, onChange, onSubmit, onCancel }: MemberFormPro
       placeholder: t('members.placeholderBrief'),
       onChange: event => set({ brief: event.target.value }),
     }),
+    error === undefined || error === null
+      ? null
+      : el('div', { className: 'sqr-form-error', role: 'alert' }, error),
     el('div', { className: 'sqr-create-actions' },
       el('button', { type: 'button', className: 'sqr-button', onClick: onSubmit }, t('members.save')),
       el('button', { type: 'button', className: 'sqr-ghost-button', onClick: onCancel }, t('rooms.cancel')),

@@ -72,6 +72,8 @@ export const CSS = `
 .sqr-action:disabled { opacity: .5; cursor: default; }
 .sqr-confirm { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .sqr-reply { color: var(--dsw-alias-label-secondary); }
+.sqr-form-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
+.sqr-mode { min-width: 120px; }
 .sqr-receipt-replied { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
 .sqr-receipt-failed { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
 .sqr-stream { border-style: dashed; }

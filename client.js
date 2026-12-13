@@ -48,11 +48,22 @@
     "rooms.create": "创建",
     "rooms.cancel": "取消",
     "rooms.remove": "删除房间",
+    "rooms.archive": "归档房间",
+    "rooms.confirmDelete": "永久删除该房间及其消息",
+    "rooms.confirmArchive": "归档该房间：历史保留，仅供只读查询",
+    "rooms.protocol": "协议",
+    "rooms.protocol.v1": "v1（旧版文本）",
+    "rooms.protocol.v2": "v2（显式寻址）",
+    "rooms.policy": "投递策略",
+    "rooms.policy.mention-only": "仅点名",
+    "rooms.policy.broadcast": "广播（仅 v1）",
+    "rooms.contextMode": "上下文模式",
     "members.title": "成员",
     "members.add": "添加成员",
     "members.empty": "还没有成员",
     "members.emptyHint": "先加一个成员，它才能真正回复。",
     "members.remove": "移除",
+    "members.removeHint": "移除成员：取消其等待中的任务，历史消息保留",
     "members.placeholderName": "名字，例如 Codex",
     "members.placeholderHandle": "handle（可空，默认取名字）",
     "members.placeholderRole": "角色，例如 实现 / 评审",
@@ -63,6 +74,18 @@
     "model.configured": "已配置，后端未确认",
     "model.reasoning": "推理强度",
     "members.placeholderBrief": "角色说明：职责、边界、输出要求",
+    "members.preset": "预设",
+    "members.placeholderPreset": "Agent 预设 ID（可空，默认 standard）",
+    "members.provider": "Provider",
+    "members.placeholderProvider": "模型 Provider（可空）",
+    "members.modelDsh": "模型（provider/model）",
+    "members.cwdHint": "留空则使用房间目录：",
+    "members.error.name": "请填写成员名字。",
+    "members.error.handle": "handle 只能包含 a-z、0-9、- 和 _，最长 32 个字符。",
+    "members.error.reserved": "all 是保留字，不能用作 handle。",
+    "members.error.duplicate": "该 handle 在本房间已被占用，请换一个。",
+    "members.error.unavailable": "后端不可用：确认产品已安装并已登录后重试。",
+    "members.error.transport": "该产品不支持所选连接方式。",
     "members.save": "加入房间",
     "members.fieldName": "名字",
     "members.fieldKind": "后端",
@@ -147,17 +170,40 @@
     "rooms.create": "Create",
     "rooms.cancel": "Cancel",
     "rooms.remove": "Delete room",
+    "rooms.archive": "Archive room",
+    "rooms.confirmDelete": "Permanently delete this room and its messages",
+    "rooms.confirmArchive": "Archive this room: history stays, read-only",
+    "rooms.protocol": "Protocol",
+    "rooms.protocol.v1": "v1 (legacy text)",
+    "rooms.protocol.v2": "v2 (explicit addressing)",
+    "rooms.policy": "Delivery policy",
+    "rooms.policy.mention-only": "Mention only",
+    "rooms.policy.broadcast": "Broadcast (v1 only)",
+    "rooms.contextMode": "Context mode",
     "members.title": "Members",
     "members.add": "Add member",
     "members.empty": "No members yet",
     "members.emptyHint": "Add at least one member before chatting.",
     "members.remove": "Remove",
+    "members.removeHint": "Remove member: its waiting tasks are cancelled and the history stays",
     "members.placeholderName": "Name, such as Codex",
     "members.placeholderHandle": "Handle (optional, defaults to the name)",
     "members.placeholderRole": "Role, such as implementer or reviewer",
     "members.placeholderCwd": "Working directory (optional)",
     "members.placeholderModel": "Model (optional)",
     "members.placeholderBrief": "Role card: responsibilities, boundaries, output expectations",
+    "members.preset": "Preset",
+    "members.placeholderPreset": "Agent preset id (optional, defaults to standard)",
+    "members.provider": "Provider",
+    "members.placeholderProvider": "Model provider (optional)",
+    "members.modelDsh": "Model (provider/model)",
+    "members.cwdHint": "Blank uses the room directory: ",
+    "members.error.name": "Enter a member name.",
+    "members.error.handle": 'A handle is 1-32 characters of a-z, 0-9, "-" or "_".',
+    "members.error.reserved": "all is reserved and cannot be a handle.",
+    "members.error.duplicate": "That handle is already taken in this room; pick another.",
+    "members.error.unavailable": "The backend is unavailable: install and sign in to the product, then retry.",
+    "members.error.transport": "That product does not support the selected transport.",
     "members.save": "Join room",
     "members.fieldName": "Name",
     "members.fieldKind": "Backend",
@@ -379,15 +425,16 @@
 
   // browser/src/host/sources.ts
   function defaultSources(roomHost) {
+    const host = roomHost;
     return {
       directory: {
         async list() {
-          const state = await roomHost.getState(null);
+          const state = await host.getState(null);
           return state.rooms.map((room) => ({ id: room.id, name: room.name, protocol: 1 }));
         }
       },
       admin: roomHost,
-      stream: { v1: roomHost }
+      stream: { v1: host }
     };
   }
 
@@ -403,7 +450,14 @@
     return member.status === "error" && member.lastError === "interrupted";
   }
   function errorText(cause) {
-    return cause instanceof Error ? cause.message : String(cause);
+    if (typeof cause === "object" && cause !== null) {
+      const message = cause.message;
+      if (typeof message === "string") return message;
+    }
+    return String(cause);
+  }
+  function errorCode(cause) {
+    return typeof cause === "object" && cause !== null && typeof cause.code === "string" ? cause.code : void 0;
   }
 
   // browser/src/state/merge.ts
@@ -599,14 +653,19 @@
   }
 
   // browser/src/components/RoomSidebar.ts
-  function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate }) {
+  var POLICIES = ["mention-only", "broadcast"];
+  function RoomSidebar({ rooms, selected, create, onSelect, onCreate }) {
     const { useState } = hooks;
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState("");
-    const create = () => {
+    const [protocol, setProtocol] = useState(create.protocols.includes(1) ? 1 : create.protocols[0] ?? 1);
+    const [policy, setPolicy] = useState("mention-only");
+    const [contextMode, setContextMode] = useState("group");
+    const canCreate = create.protocols.length > 0;
+    const submit = () => {
       const trimmed = name.trim();
       if (trimmed === "") return;
-      onCreate(trimmed);
+      onCreate(protocol === 1 ? { name: trimmed, protocol, policy } : { name: trimmed, protocol, ...create.contextModes.length === 0 ? {} : { contextMode } });
       setName("");
       setCreating(false);
     };
@@ -632,14 +691,55 @@
           placeholder: t("rooms.namePlaceholder"),
           onChange: (event) => setName(event.target.value),
           onKeyDown: (event) => {
-            if (event.key === "Enter") create();
+            if (event.key === "Enter") submit();
           },
           autoFocus: true
         }),
+        create.protocols.length > 1 ? el(
+          "label",
+          { className: "sqr-field" },
+          el("span", { className: "sqr-field-label" }, t("rooms.protocol")),
+          el(
+            "select",
+            {
+              className: "sqr-input",
+              value: protocol,
+              onChange: (event) => setProtocol(Number(event.target.value) === 2 ? 2 : 1)
+            },
+            create.protocols.map((value) => el("option", { key: value, value }, t(`rooms.protocol.v${value}`)))
+          )
+        ) : null,
+        protocol === 1 ? el(
+          "label",
+          { className: "sqr-field" },
+          el("span", { className: "sqr-field-label" }, t("rooms.policy")),
+          el(
+            "select",
+            {
+              className: "sqr-input",
+              value: policy,
+              onChange: (event) => setPolicy(event.target.value === "broadcast" ? "broadcast" : "mention-only")
+            },
+            POLICIES.map((value) => el("option", { key: value, value }, t(`rooms.policy.${value}`)))
+          )
+        ) : create.contextModes.length === 0 ? null : el(
+          "label",
+          { className: "sqr-field" },
+          el("span", { className: "sqr-field-label" }, t("rooms.contextMode")),
+          el(
+            "select",
+            {
+              className: "sqr-input",
+              value: contextMode,
+              onChange: (event) => setContextMode(event.target.value)
+            },
+            create.contextModes.map((value) => el("option", { key: value, value }, t(`context.${value}`)))
+          )
+        ),
         el(
           "div",
           { className: "sqr-create-actions" },
-          el("button", { type: "button", className: "sqr-button", onClick: create }, t("rooms.create")),
+          el("button", { type: "button", className: "sqr-button", onClick: submit }, t("rooms.create")),
           el("button", {
             type: "button",
             className: "sqr-ghost-button",
@@ -698,7 +798,7 @@
           type: "button",
           className: "sqr-chip-remove",
           onClick: () => onRemove(member),
-          title: t("members.remove"),
+          title: t("members.removeHint"),
           "aria-label": `${t("members.remove")} @${member.handle}`
         }, "×") : null,
         actions.includes("recover") && isInterruptedMember(member) ? el("button", {
@@ -749,6 +849,8 @@
     permission: "",
     cwd: "",
     model: "",
+    preset: "",
+    provider: "",
     brief: ""
   };
   var KIND_LABEL = {
@@ -783,7 +885,37 @@
   }
   function retarget(form, kind, transport) {
     const next = transport ?? TRANSPORTS[kind]?.[0]?.[0] ?? "cli";
-    return { ...form, kind, transport: next, permission: "", model: "" };
+    return {
+      ...form,
+      kind,
+      transport: next,
+      permission: "",
+      model: "",
+      preset: "",
+      provider: ""
+    };
+  }
+  var HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+  function effectiveHandle(form) {
+    return (form.handle.trim() === "" ? form.name.trim() : form.handle.trim()).replace(/^@+/, "").toLowerCase();
+  }
+  function validateMember(form, members) {
+    if (form.name.trim() === "") return "members.error.name";
+    const handle = effectiveHandle(form);
+    if (handle === "all") return "members.error.reserved";
+    if (!HANDLE.test(handle)) return "members.error.handle";
+    if (members.some((member) => member.handle === handle)) return "members.error.duplicate";
+    return null;
+  }
+  function memberErrorKey(cause) {
+    const code = errorCode(cause);
+    const text = `${code ?? ""} ${errorText(cause)}`.toLowerCase();
+    if (/taken|duplicate|already/.test(text)) return "members.error.duplicate";
+    if (/reserved|\ball\b/.test(text)) return "members.error.reserved";
+    if (/unavailable|not found|enoent|no such|not installed|authentication/.test(text)) return "members.error.unavailable";
+    if (/transport/.test(text)) return "members.error.transport";
+    if (/handle/.test(text)) return "members.error.handle";
+    return null;
   }
   function toMemberInput(form, room) {
     const input = { room, name: form.name.trim(), kind: form.kind };
@@ -798,7 +930,12 @@
     if (brief !== void 0) input.brief = brief;
     if (cwd !== void 0) input.cwd = cwd;
     if (model !== void 0) input.model = model;
-    if (form.kind !== "dsh") {
+    if (form.kind === "dsh") {
+      const preset = optional(form.preset);
+      const provider = optional(form.provider);
+      if (preset !== void 0) input.preset = preset;
+      if (provider !== void 0) input.provider = provider;
+    } else {
       const transport = optional(form.transport);
       const permission = optional(form.permission);
       if (transport !== void 0) input.transport = transport;
@@ -806,7 +943,7 @@
     }
     return input;
   }
-  function MemberForm({ form, onChange, onSubmit, onCancel }) {
+  function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel }) {
     const transports = TRANSPORTS[form.kind] ?? [];
     const permissions = permissionOptions(form.kind, form.transport);
     const set = (patch) => onChange({ ...form, ...patch });
@@ -864,10 +1001,10 @@
         h(Field, { label: t("members.fieldCwd") }, el("input", {
           className: "sqr-input",
           value: form.cwd,
-          placeholder: t("members.placeholderCwd"),
+          placeholder: roomCwd === void 0 ? t("members.placeholderCwd") : `${t("members.cwdHint")}${roomCwd}`,
           onChange: (event) => set({ cwd: event.target.value })
         })),
-        h(Field, { label: t(form.kind === "codex" ? "members.codexModel" : "members.fieldModel") }, el("input", {
+        h(Field, { label: t(form.kind === "codex" ? "members.codexModel" : form.kind === "dsh" ? "members.modelDsh" : "members.fieldModel") }, el("input", {
           className: "sqr-input",
           value: form.model,
           spellCheck: false,
@@ -875,7 +1012,19 @@
           autoComplete: "off",
           placeholder: t(form.kind === "codex" ? "members.codexModelHint" : "members.placeholderModel"),
           onChange: (event) => set({ model: event.target.value })
-        }))
+        })),
+        form.kind === "dsh" ? h(Field, { label: t("members.preset") }, el("input", {
+          className: "sqr-input",
+          value: form.preset,
+          placeholder: t("members.placeholderPreset"),
+          onChange: (event) => set({ preset: event.target.value })
+        })) : null,
+        form.kind === "dsh" ? h(Field, { label: t("members.provider") }, el("input", {
+          className: "sqr-input",
+          value: form.provider,
+          placeholder: t("members.placeholderProvider"),
+          onChange: (event) => set({ provider: event.target.value })
+        })) : null
       ),
       el("textarea", {
         className: "sqr-textarea sqr-brief",
@@ -883,6 +1032,7 @@
         placeholder: t("members.placeholderBrief"),
         onChange: (event) => set({ brief: event.target.value })
       }),
+      error === void 0 || error === null ? null : el("div", { className: "sqr-form-error", role: "alert" }, error),
       el(
         "div",
         { className: "sqr-create-actions" },
@@ -1554,6 +1704,8 @@
 .sqr-action:disabled { opacity: .5; cursor: default; }
 .sqr-confirm { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .sqr-reply { color: var(--dsw-alias-label-secondary); }
+.sqr-form-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
+.sqr-mode { min-width: 120px; }
 .sqr-receipt-replied { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
 .sqr-receipt-failed { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
 .sqr-stream { border-style: dashed; }
@@ -1593,6 +1745,8 @@
     const [busy, setBusy] = useState(false);
     const [adding, setAdding] = useState(false);
     const [form, setForm] = useState(EMPTY_FORM);
+    const [formError, setFormError] = useState(null);
+    const [confirmRemove, setConfirmRemove] = useState(false);
     const [drafts, setDrafts] = useState({});
     const [clearSignal, setClearSignal] = useState(0);
     const [pendingTasks, setPendingTasks] = useState({});
@@ -1608,7 +1762,15 @@
     const feed = useRoomFeed(resolved, selected);
     const actions = useMemo(() => TASK_ACTIONS.filter((action) => permitted(resolved.controls, action)), [resolved]);
     const protocol = selected?.protocol ?? 1;
-    const canManage = protocol === 1;
+    const admin = resolved.admin;
+    const capabilities = admin.capabilities;
+    const create = useMemo(() => ({
+      protocols: capabilities?.create?.protocols ?? [1],
+      contextModes: capabilities?.create?.contextModes ?? []
+    }), [capabilities]);
+    const canManage = (capabilities?.manage ?? [1]).includes(protocol);
+    const canChangeMode = protocol === 2 && capabilities?.contextMode === true && admin.setContextMode !== void 0;
+    const archives = capabilities?.removeRoom === "archive";
     const state = feed.state;
     const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? EMPTY_DRAFT;
     const refreshDirectory = useCallback(async (prefer) => {
@@ -1652,20 +1814,39 @@
       });
     }, [state.deliveries]);
     const fail = (cause) => setError(errorText(cause));
-    const createRoom = (name) => {
-      resolved.admin.createRoom({ name }).then((result) => refreshDirectory(result.room.id)).catch(fail);
+    const createRoom = (input) => {
+      const request = {
+        name: input.name,
+        ...capabilities?.create === void 0 ? {} : { protocol: input.protocol },
+        ...input.protocol === 1 ? { policy: input.policy ?? "mention-only" } : {},
+        ...input.protocol === 2 && input.contextMode !== void 0 ? { contextMode: input.contextMode } : {}
+      };
+      admin.createRoom(request).then((result) => refreshDirectory(result.room.id)).catch(fail);
     };
     const removeRoom = () => {
       if (selected === null) return;
-      resolved.admin.removeRoom({ room: selected.id }).then(() => refreshDirectory()).catch(fail);
+      setConfirmRemove(false);
+      admin.removeRoom({ room: selected.id }).then(() => refreshDirectory()).catch(fail);
+    };
+    const changeMode = (contextMode) => {
+      if (selected === null || admin.setContextMode === void 0) return;
+      admin.setContextMode({ room: selected.id, contextMode }).then(() => feed.reload()).catch(fail);
     };
     const addMember = () => {
-      if (selected === null || form.name.trim() === "") return;
-      resolved.admin.addMember(toMemberInput(form, selected.id)).then(() => {
+      if (selected === null) return;
+      const invalid = validateMember(form, state.members);
+      if (invalid !== null) {
+        setFormError(t(invalid));
+        return;
+      }
+      admin.addMember(toMemberInput(form, selected.id)).then(() => {
         setForm(EMPTY_FORM);
+        setFormError(null);
         setAdding(false);
         feed.reload();
-      }).catch(fail);
+      }).catch((cause) => {
+        setFormError(t(memberErrorKey(cause) ?? "") || errorText(cause));
+      });
     };
     const removeMember = (member) => {
       if (selected === null) return;
@@ -1750,6 +1931,8 @@
     const select = (id) => {
       stick.current = true;
       setAdding(false);
+      setFormError(null);
+      setConfirmRemove(false);
       setSelectedId(id);
     };
     const room = state.roomId === selectedId ? state.room : null;
@@ -1758,13 +1941,7 @@
       "div",
       { className: "sqr-root" },
       el("style", null, CSS),
-      h(RoomSidebar, {
-        rooms,
-        selected: selectedId,
-        canCreate: resolved.admin.createRoom !== void 0,
-        onSelect: select,
-        onCreate: createRoom
-      }),
+      h(RoomSidebar, { rooms, selected: selectedId, create, onSelect: select, onCreate: createRoom }),
       el(
         "main",
         { className: "sqr-main" },
@@ -1780,7 +1957,20 @@
               { className: "sqr-header-title" },
               h("h1", { className: "sqr-title" }, room.name),
               el("span", { className: "sqr-subtitle" }, t("page.subtitle")),
-              "contextMode" in room ? el("span", { className: "sqr-badge" }, t(`context.${room.contextMode}`)) : null
+              canChangeMode && "contextMode" in room ? el(
+                "label",
+                { className: "sqr-field sqr-mode" },
+                el("span", { className: "sqr-field-label" }, t("rooms.contextMode")),
+                el(
+                  "select",
+                  {
+                    className: "sqr-input",
+                    value: room.contextMode,
+                    onChange: (event) => changeMode(event.target.value)
+                  },
+                  ["full", "group", "direct"].map((mode) => el("option", { key: mode, value: mode }, t(`context.${mode}`)))
+                )
+              ) : "contextMode" in room ? el("span", { className: "sqr-badge" }, t(`context.${room.contextMode}`)) : null
             ),
             canManage ? el(
               "div",
@@ -1788,9 +1978,33 @@
               el("button", {
                 type: "button",
                 className: "sqr-ghost-button",
-                onClick: () => setAdding((value) => !value)
+                onClick: () => {
+                  setFormError(null);
+                  setAdding((value) => !value);
+                }
               }, `＋ ${t("members.add")}`),
-              el("button", { type: "button", className: "sqr-ghost-button", onClick: removeRoom }, t("rooms.remove"))
+              confirmRemove ? el(
+                "span",
+                { className: "sqr-confirm" },
+                // The legacy endpoint deletes; only a declared archive keeps history.
+                el("span", null, t(archives ? "rooms.confirmArchive" : "rooms.confirmDelete")),
+                el("button", {
+                  type: "button",
+                  className: "sqr-action",
+                  "data-action": "confirm-remove-room",
+                  onClick: removeRoom
+                }, t("action.confirm")),
+                el("button", {
+                  type: "button",
+                  className: "sqr-action",
+                  "data-action": "cancel-remove-room",
+                  onClick: () => setConfirmRemove(false)
+                }, t("action.cancel"))
+              ) : el("button", {
+                type: "button",
+                className: "sqr-ghost-button",
+                onClick: () => setConfirmRemove(true)
+              }, t(archives ? "rooms.archive" : "rooms.remove"))
             ) : null
           ),
           h(MemberBar, {
@@ -1805,11 +2019,17 @@
           }),
           adding && canManage ? h(MemberForm, {
             form,
-            onChange: setForm,
+            roomCwd: room.cwd,
+            error: formError,
+            onChange: (next) => {
+              setFormError(null);
+              setForm(next);
+            },
             onSubmit: addMember,
             onCancel: () => {
               setAdding(false);
               setForm(EMPTY_FORM);
+              setFormError(null);
             }
           }) : null,
           state.connected ? null : el("div", { className: "sqr-offline" }, t("connection.offline")),

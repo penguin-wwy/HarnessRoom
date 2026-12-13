@@ -48,7 +48,7 @@ export function MemberBar(props: MemberBarProps): ReactElement {
           type: 'button',
           className: 'sqr-chip-remove',
           onClick: () => onRemove(member),
-          title: t('members.remove'),
+          title: t('members.removeHint'),
           'aria-label': `${t('members.remove')} @${member.handle}`,
         }, '×')
         : null,

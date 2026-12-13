@@ -57,11 +57,49 @@ export function isInterruptedMember(member: { status: string; lastError: string 
   return member.status === 'error' && member.lastError === 'interrupted'
 }
 
+/**
+ * What the management entry can do beyond the v1 contract. An undeclared
+ * capability is treated as unsupported and its controls stay hidden.
+ */
+export interface AdminCapabilities {
+  /** Room creation: which protocols the host can create and whether it accepts a context mode. */
+  create?: { protocols: readonly Protocol[]; contextModes?: readonly ContextMode[] }
+  /** Protocols whose rooms accept member management and removal. Undeclared: v1 only. */
+  manage?: readonly Protocol[]
+  /** An existing v2 room's context mode can be changed in place. */
+  contextMode?: boolean
+  /** What removing a room does. Undeclared: the legacy permanent deletion. */
+  removeRoom?: 'delete' | 'archive'
+  /** The host can update a member's native permission after creation. */
+  permissions?: boolean
+  /** The host can answer approval requests from the panel. */
+  approvals?: boolean
+}
+
+/** The v1 host plus the optional management extension. */
+export interface RoomAdmin extends Omit<RoomHostV1, 'createRoom'> {
+  readonly capabilities?: AdminCapabilities
+  createRoom(input: {
+    name: string
+    policy?: RoomV1['policy']
+    protocol?: Protocol
+    contextMode?: ContextMode
+  }): Promise<{ room: { id: string; name: string } }>
+  setContextMode?(input: { room: string; contextMode: ContextMode }): Promise<void>
+}
+
+export interface CreateRoomInput {
+  name: string
+  protocol: Protocol
+  policy?: RoomV1['policy']
+  contextMode?: ContextMode
+}
+
 /** Management and message streams are separate entries. A stream is bound per room protocol. */
 export interface PanelSources {
   directory: RoomDirectory
-  /** Room and member management. v2 has no management methods. */
-  admin: RoomHostV1
+  /** Room and member management. */
+  admin: RoomAdmin
   stream: { v1: RoomHostV1; v2?: RoomHostV2 }
   /** Omitted when the host exposes no task or session controls. */
   controls?: TaskControls
@@ -88,8 +126,13 @@ export interface HostError extends Error {
   code?: string
 }
 
+/** The sentence of a refusal. Errors may come from another realm, so the shape decides. */
 export function errorText(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause)
+  if (typeof cause === 'object' && cause !== null) {
+    const message = (cause as { message?: unknown }).message
+    if (typeof message === 'string') return message
+  }
+  return String(cause)
 }
 
 export function errorCode(cause: unknown): string | undefined {
