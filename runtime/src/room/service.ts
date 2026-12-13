@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import type { AgentAdapter, AgentEvent, AgentSpec, ExecutionResult } from '../contracts/agent.js'
+import type { AgentAdapter, AgentEvent, AgentSpec, DispatchResult, ExecutionResult } from '../contracts/agent.js'
 import type {
   Delivery, FeedUpdate, Member, Message, Room, RoomEvent, RoomOptions, SegmentInput, Snapshot, Source,
 } from '../contracts/room.js'
+import { Acknowledgements } from './acknowledgements.js'
 import { buildInput, instructions } from './context.js'
 import { invalid, parseMentions, planSegments } from './segments.js'
 
@@ -18,6 +19,7 @@ interface Job {
   budget: { remaining: number }
   cancelling: boolean
   input?: string
+  busyDelay?: number
 }
 
 interface Lane {
@@ -28,6 +30,8 @@ interface Lane {
   queue: Job[]
   running?: Job
   blocked: boolean
+  acks: Acknowledgements
+  wake?: NodeJS.Timeout
 }
 
 const timestamp = () => new Date().toISOString()
@@ -79,7 +83,11 @@ export class RoomService {
           instructions: instructions(options.name, member, this.roster),
         })
         const unsubscribe = adapter.subscribe(event => this.preview(event))
-        this.lanes.set(member.id, { member, adapter, unsubscribe, after: 0, queue: [], blocked: false })
+        const lane: Lane = {
+          member, adapter, unsubscribe, after: 0, queue: [], blocked: false,
+          acks: new Acknowledgements(adapter, () => this.drain(lane)),
+        }
+        this.lanes.set(member.id, lane)
       }
     } catch (error) {
       void this.dispose()
@@ -184,7 +192,7 @@ export class RoomService {
   }
 
   private drain(lane: Lane): void {
-    if (lane.running || lane.blocked || this.stopped) return
+    if (lane.running || lane.blocked || lane.wake || lane.acks.full || this.stopped) return
     const job = lane.queue.shift()
     if (!job) return
     lane.running = job
@@ -198,7 +206,7 @@ export class RoomService {
   private async perform(lane: Lane, job: Job): Promise<void> {
     const { member, adapter } = lane
     const { delivery: d, trigger } = job
-    const executionId = randomUUID()
+    const executionId = d.executionId ?? randomUUID()
     d.executionId = executionId
     d.state = 'running'
     d.startedAt = Date.now()
@@ -207,7 +215,7 @@ export class RoomService {
     this.emit({ type: 'member', member })
     this.emit({ type: 'delivery', delivery: d })
     job.input ??= buildInput(this.room.contextMode, member.id, lane.after, this.messages, trigger, d.groupId)
-    let outcome: ExecutionResult
+    let outcome: DispatchResult
     try {
       outcome = job.cancelling ? { status: 'cancelled' }
         : await adapter.execute({ taskId: d.id, executionId, input: job.input })
@@ -218,9 +226,26 @@ export class RoomService {
     if (this.stopped) return
     if (outcome.status === 'interrupted') lane.blocked = true
     else if (job.cancelling) outcome = { status: 'cancelled' }
+    if (outcome.status === 'busy') {
+      // This attempt never started. Keep identity, input and budget, and let
+      // other members run while this one waits at the head of its lane.
+      d.state = 'accepted'
+      d.startedAt = null
+      d.partial = ''
+      member.status = 'idle'
+      lane.queue.unshift(job)
+      job.busyDelay = Math.min((job.busyDelay ?? 25) * 2, 2000)
+      lane.wake = setTimeout(() => {
+        lane.wake = undefined
+        this.drain(lane)
+      }, job.busyDelay)
+      this.emit({ type: 'member', member })
+      this.emit({ type: 'delivery', delivery: d })
+      return
+    }
     this.settle(lane, job, executionId, outcome)
-    // M1 commits in memory. Persistent ACKs require a durable store.
-    await adapter.ack(executionId).catch(() => {})
+    // The in-memory commit is complete. ACK retries must not block this lane.
+    lane.acks.commit(executionId)
   }
 
   private settle(lane: Lane, job: Job, executionId: string, result: ExecutionResult): void {
@@ -266,11 +291,17 @@ export class RoomService {
     const d = job.delivery
     const lane = this.lanes.get(d.memberId)!
     if (d.state === 'accepted') {
+      const head = lane.queue[0] === job
       lane.queue = lane.queue.filter(j => j !== job)
+      if (head) {
+        clearTimeout(lane.wake)
+        lane.wake = undefined
+      }
       d.state = 'cancelled'
       d.outcome = 'cancelled'
       d.completedAt = Date.now()
       this.emit({ type: 'delivery', delivery: d })
+      this.drain(lane)
       this.notifyIdle()
       return true
     }
@@ -292,6 +323,7 @@ export class RoomService {
       job.budget.remaining--
     }
     job.cancelling = false
+    job.busyDelay = undefined
     d.state = 'accepted'
     d.startedAt = d.completedAt = null
     d.executionId = d.error = null
@@ -327,6 +359,8 @@ export class RoomService {
   private async closeAll(): Promise<void> {
     this.listeners.clear()
     await Promise.allSettled([...this.lanes.values()].map(lane => {
+      clearTimeout(lane.wake)
+      lane.acks.dispose()
       lane.queue.length = 0
       lane.unsubscribe()
       return this.adapters.remove(lane.member.id)

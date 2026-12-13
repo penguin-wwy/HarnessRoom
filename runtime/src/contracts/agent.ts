@@ -27,6 +27,10 @@ export type ExecutionResult =
   | { status: 'truncated'; text: string; reason: 'max_tokens' | 'max_turn_requests' }
   | { status: 'refused'; text: string }
 
+// Only an explicit admission refusal permits an automatic resubmission.
+// A backend failure (even with code 'busy') is an executed attempt.
+export type DispatchResult = ExecutionResult | { status: 'busy' }
+
 export type Activity = 'initializing' | 'generating' | 'retrying' | 'executing_tool' | 'unknown'
 export interface ExecutionSnapshot {
   taskId: string
@@ -61,7 +65,7 @@ export interface AgentAdapter {
   /** Private resume reference. Never use an arbitrary user thread as input. */
   readonly sessionId?: string
   connect(): Promise<void>
-  execute(request: ExecutionRequest): Promise<ExecutionResult>
+  execute(request: ExecutionRequest): Promise<DispatchResult>
   /** False if the task is no longer active. Await execute() for the terminal outcome. */
   cancel(taskId: string): Promise<boolean>
   snapshot(): Promise<ExecutionSnapshot | null>

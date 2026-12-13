@@ -20,6 +20,7 @@ type Run = {
   controller: AbortController
   snapshot: ExecutionSnapshot
   result?: ExecutionResult
+  resend?: NodeJS.Timeout
   done?: Promise<void>
 }
 
@@ -33,6 +34,7 @@ export class AgentServer {
   private readonly runs = new Map<string, Run>()
   // Bounded tombstones also reject stale execute frames after an ACK.
   private readonly retired = new Set<string>()
+  private readonly retryMs: number
   private readonly kind: AgentKind
   private readonly generation: string
   private readonly open: OpenSession
@@ -40,7 +42,8 @@ export class AgentServer {
   private ready = false
   private closing = false
 
-  constructor(kind: AgentKind, generation: string, open: OpenSession, publish: (event: Notice) => void) {
+  constructor(kind: AgentKind, generation: string, open: OpenSession, publish: (event: Notice) => void, retryMs = 1000) {
+    this.retryMs = retryMs
     this.kind = kind
     this.generation = generation
     this.open = open
@@ -115,7 +118,16 @@ export class AgentServer {
     run.snapshot.status = 'settled'
     run.snapshot.sequence++
     run.snapshot.preview = ''
-    this.publish({ ...this.identity(run), type: 'task.result', result: outcome })
+    this.sendResult(run, this.retryMs)
+  }
+
+  private sendResult(run: Run, delay: number): void {
+    const id = run.snapshot.executionId
+    if (this.closing || !run.result || this.runs.get(id) !== run) return
+    // Install the retry before notifying to allow synchronous in-process ACKs.
+    run.resend = setTimeout(() => this.sendResult(run, Math.min(delay * 2, 30_000)), delay)
+    run.resend.unref()
+    this.publish({ ...this.identity(run), type: 'task.result', result: run.result })
   }
 
   private submit(command: Execute): Response {
@@ -146,6 +158,7 @@ export class AgentServer {
   }
 
   private retire(executionId: string): void {
+    clearTimeout(this.runs.get(executionId)?.resend)
     this.runs.delete(executionId)
     this.retired.add(executionId)
     if (this.retired.size > 2048) this.retired.delete(this.retired.values().next().value!)
@@ -198,7 +211,9 @@ export class AgentServer {
         return { status: 'rejected', code: 'invalid_request' }
       }
       switch (command.method) {
-        case 'task.snapshot': return { status: 'snapshot', snapshot: { ...run.snapshot } }
+        case 'task.snapshot':
+          if (run.result) this.publish({ ...this.identity(run), type: 'task.result', result: run.result })
+          return { status: 'snapshot', snapshot: { ...run.snapshot } }
         case 'task.cancel':
           if (run.result) return { status: 'rejected', code: 'disposed' }
           run.snapshot.status = 'cancelling'
@@ -217,6 +232,7 @@ export class AgentServer {
   async dispose(): Promise<void> {
     this.closing = true
     await Promise.allSettled([...this.members].map(([id, slot]) => this.remove(id, slot)))
+    for (const run of this.runs.values()) clearTimeout(run.resend)
     this.runs.clear()
   }
 }

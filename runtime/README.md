@@ -135,3 +135,19 @@ Only successful, complete answers may wake peers. Replies are limited to
 six hops and 24 additional deliveries per root message. The user-facing
 feed (`getState`, `getHistory`, `say`, `subscribe`) exposes the whole room
 to its trusted host. Do not give this feed to an agent as a history tool.
+
+## Settlement and backpressure
+
+Only an admission response of `busy` guarantees that no work started. The
+room keeps that job at the front of its member queue and retries admission
+with the same input and execution ID after a 50 ms to 2 s backoff. A failure
+reported by a backend never triggers automatic replay. If an admission
+response goes missing, the adapter asks for the original execution snapshot.
+
+A worker retains at most 256 running or unacknowledged executions. It
+repeats unconfirmed **results** with the original sequence, never the work.
+The room commits a result once, then retries its ACK independently. Each
+member has at most 256 pending ACKs. A full set pauses new admissions for
+that member. Acknowledged execution IDs have a bounded in-memory rejection
+window of 2,048 entries per worker. These guarantees are local to the
+running processes. A Host restart does not restore its in-memory queue.

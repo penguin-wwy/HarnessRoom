@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
-  AdapterStatus, AgentAdapter, AgentEvent, AgentSpec, ExecutionRequest, ExecutionResult, ExecutionSnapshot,
+  AdapterStatus, AgentAdapter, AgentEvent, AgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot,
 } from '../../contracts/agent.js'
 import { request as requestSchema, spec as specSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
@@ -11,7 +11,7 @@ interface Active {
   submitted: boolean
   cancelling: boolean
   sequence: number
-  resolve: (result: ExecutionResult) => void
+  resolve: (result: DispatchResult) => void
 }
 
 export class RemoteAdapter implements AgentAdapter {
@@ -50,7 +50,7 @@ export class RemoteAdapter implements AgentAdapter {
     return { spec: this.spec, sessionGeneration: this.generation, resumeId: this.resumeId }
   }
 
-  private finish(active: Active, result: ExecutionResult): void {
+  private finish(active: Active, result: DispatchResult): void {
     if (this.active !== active) return
     this.active = undefined
     if (this.phase !== 'disposed') {
@@ -120,7 +120,7 @@ export class RemoteAdapter implements AgentAdapter {
     return this.connecting
   }
 
-  async execute(input: ExecutionRequest): Promise<ExecutionResult> {
+  async execute(input: ExecutionRequest): Promise<DispatchResult> {
     if (this.phase === 'disposed') return { status: 'failed', code: 'disposed' }
     if (this.phase === 'interrupted') return { status: 'interrupted' }
     if (this.active || this.connecting) return { status: 'failed', code: 'busy' }
@@ -141,10 +141,16 @@ export class RemoteAdapter implements AgentAdapter {
       active.submitted = true
       this.phase = 'running'
       const response = await connection.call({ method: 'task.execute', ...this.binding, request: active.request })
-      if (response.status === 'busy') this.finish(active, { status: 'failed', code: 'busy' })
+      if (response.status === 'busy') this.finish(active, { status: 'busy' })
       else if (response.status === 'rejected') this.finish(active, { status: 'failed', code: response.code })
       else if (response.status !== 'accepted') this.finish(active, { status: 'interrupted' })
     } catch {
+      if (this.active !== active) return
+      if (active.submitted && this.connection?.connected) {
+        // Lost acceptance: only query the original execution, never resubmit.
+        const snapshot = await this.snapshot().catch(() => null)
+        if (snapshot?.taskId === active.request.taskId && snapshot.executionId === active.request.executionId) return
+      }
       this.finish(active, active.submitted ? { status: 'interrupted' } : { status: 'failed', code: 'unavailable' })
     }
   }
@@ -178,7 +184,8 @@ export class RemoteAdapter implements AgentAdapter {
   async ack(executionId: string): Promise<void> {
     if (!this.unacked.has(executionId) || !this.connection?.connected) return
     const response = await this.connection.call({ method: 'task.ack', ...this.target, executionId })
-    if (response.status === 'ok') this.unacked.delete(executionId)
+    if (response.status !== 'ok') throw new Error('ACK not confirmed')
+    this.unacked.delete(executionId)
   }
 
   async dispose(): Promise<void> {
@@ -186,6 +193,7 @@ export class RemoteAdapter implements AgentAdapter {
     this.phase = 'disposed'
     this.unsubscribe?.()
     this.listeners.clear()
+    this.unacked.clear()
     if (this.active) this.finish(this.active, { status: 'cancelled' })
     if (this.connection?.connected) {
       await this.connection.call({ method: 'session.dispose', ...this.target })
