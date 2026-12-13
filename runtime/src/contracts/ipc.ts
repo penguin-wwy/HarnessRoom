@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode } from './agent.js'
+import type { AgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, WorkerStats } from './agent.js'
 
 export const version = 1
 const id = z.string().min(1).max(256)
@@ -36,10 +36,11 @@ const snapshot = z.strictObject({
   status: z.enum(['running', 'cancelling', 'settled']), activity,
   startedAt: z.int(), lastActivityAt: z.int(), preview: z.string().max(4000),
 }) satisfies z.ZodType<ExecutionSnapshot>
-const binding = { spec, sessionGeneration: id, resumeId: id.optional() }
+const binding = { spec, sessionGeneration: id, resumeId: id.optional(), firstTurnPending: z.boolean().optional() }
 const command = z.discriminatedUnion('method', [
   z.strictObject({ method: z.literal('server.initialize'), kind }),
   z.strictObject({ method: z.literal('server.ping') }),
+  z.strictObject({ method: z.literal('server.status') }),
   z.strictObject({ method: z.literal('server.shutdown') }),
   z.strictObject({ method: z.literal('session.ensure'), ...binding }),
   z.strictObject({ method: z.literal('session.recover'), ...binding, resumeId: id, executionId: id }),
@@ -49,7 +50,13 @@ const command = z.discriminatedUnion('method', [
   z.strictObject({ method: z.literal('task.snapshot'), ...run }),
   z.strictObject({ method: z.literal('task.ack'), ...run }),
 ])
+const count = z.int().nonnegative()
+const stats = z.strictObject({
+  sessions: count, running: count, awaitingAck: count, retiredExecutions: count, retiredBindings: count,
+  heapUsedBytes: count,
+}) satisfies z.ZodType<WorkerStats>
 const response = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('stats'), stats }),
   z.strictObject({ status: z.literal('ready'), kind, pid: z.int().positive() }),
   z.strictObject({ status: z.literal('ok') }),
   z.strictObject({ status: z.literal('accepted') }),
@@ -66,6 +73,7 @@ export const outgoing = z.discriminatedUnion('type', [
   z.strictObject({ ...lease, type: z.literal('process.release') }),
   z.strictObject({ ...header, type: z.literal('response'), requestId: id, response }),
   z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id }),
+  z.strictObject({ ...header, type: z.literal('session.prompted'), ...target, sessionId: id }),
   z.strictObject({ ...header, type: z.literal('event'), ...run, taskId: id, sequence: z.int().positive(), update }),
   z.strictObject({ ...header, type: z.literal('task.result'), ...run, taskId: id, sequence: z.int().positive(), result }),
 ])

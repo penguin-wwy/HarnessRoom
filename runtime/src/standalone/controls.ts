@@ -1,6 +1,6 @@
 import type { createRuntime, MemberControl, RoomService } from '../index.js'
 
-type Runtime = Pick<ReturnType<typeof createRuntime>, 'health' | 'servers'>
+type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'>
 
 const encode = (data: unknown) => JSON.stringify(data)
 
@@ -17,12 +17,7 @@ export async function controlCommand(
   switch (verb) {
     case '/status':
       return encode({ room: room.id, members: room.getSessions(), tasks: room.getTasks().length })
-    case '/servers': {
-      const workers = runtime.servers()
-      return encode(runtime.health().map(status => ({
-        ...status, ownedGroups: workers.find(w => w.generation === status.generation)?.ownedGroups,
-      })))
-    }
+    case '/servers': return encode(await runtime.inspect())
     case '/sessions':
       return room.getSessions().map(s => '@' + s.handle + ' ' + s.status + (s.bound ? ' · bound' : '') +
         (s.paused ? ' · paused' : '') + (s.interruptedTaskId ? ' · recover or reset' : '') +

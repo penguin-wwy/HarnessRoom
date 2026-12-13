@@ -74,6 +74,23 @@ test('a new connection restores the original session immediately after a cancell
   assert.equal(new Set(records.map(r => r.pid)).size, 2)
 })
 
+test('an unused Kimi binding retains its first-turn role through reconnect and worker replacement', bounds, async t => {
+  const { adapter, rt, run, trace } = setup(t)
+  await adapter.reset()
+  const fresh = adapter.sessionId
+  await adapter.disconnect()
+  await adapter.reconnect()
+  assert.equal(adapter.sessionId, fresh)
+  process.kill(rt.servers()[0]!.pid!, 'SIGKILL')
+  for (let i = 0; i < 300 && rt.servers().length; i++) await delay(10)
+  assert.equal((await run('end_turn')).status, 'completed')
+  await adapter.reconnect()
+  assert.equal((await run('end_turn')).status, 'completed')
+  assert.equal(adapter.sessionId, fresh)
+  assert.deepEqual(trace().filter(r => r.method === 'session/prompt').map(r => r.params.prompt[0].text),
+    ['ROLE\n\nend_turn', 'end_turn'])
+})
+
 test('user cancellation notifies the backend and an unavailable history never silently resets', bounds, async t => {
   const { adapter, run, cwd, trace, deltas } = setup(t)
   const pending = run('hang')

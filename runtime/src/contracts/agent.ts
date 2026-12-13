@@ -13,6 +13,23 @@ export interface ServerHealth {
   retryAt?: number
 }
 
+/** Aggregate diagnostics only. No prompts, backend identifiers or credentials. */
+export interface WorkerStats {
+  sessions: number
+  running: number
+  awaitingAck: number
+  retiredExecutions: number
+  retiredBindings: number
+  heapUsedBytes: number
+}
+
+export interface ServerDiagnostics extends ServerHealth {
+  ownedGroups: number
+  pendingControls: number
+  subscribers: number
+  worker?: WorkerStats
+}
+
 export interface AgentSpec {
   readonly memberId: string
   readonly kind: AgentKind

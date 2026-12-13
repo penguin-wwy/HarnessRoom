@@ -33,6 +33,7 @@ async function setup(t: TestContext) {
   const prompts: string[] = []
   const approvals: string[] = []
   let delayed: (() => void) | undefined
+  let finishHeld: (() => void) | undefined
   let rejectResume = false
   let resumeStatus = 'idle'
   daemon.on('connection', socket => {
@@ -75,7 +76,14 @@ async function setup(t: TestContext) {
       if (input === 'bad-id') return reply({})
       if (input === 'denied') return send({ id, error: { code: -1, message: 'PRIVATE' } })
       if (input !== 'early') start()
-      if (input === 'hold') return
+      if (input === 'hold') {
+        finishHeld = () => {
+          send({ method: 'item/completed', params: { threadId, turnId,
+            item: { type: 'agentMessage', phase: 'final_answer', text: 'continued' } } })
+          complete(threadId, turnId, 'completed')
+        }
+        return
+      }
       if (input === 'disconnect') return socket.close()
       if (input === 'failed') return complete(threadId, turnId, 'failed')
       complete('foreign', turnId, 'failed')
@@ -106,6 +114,7 @@ async function setup(t: TestContext) {
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
   return { member, rt, conversations, trace, prompts, approvals, http, cwd,
+    completeHeld() { finishHeld?.() },
     setResumeStatus(status: string) { resumeStatus = status },
     release() { delayed?.() }, setRejectResume() { rejectResume = true } }
 }
@@ -232,6 +241,40 @@ test('a missing daemon fails without creating a private server', bounds, async t
   await assert.rejects(open({ kind: 'codex', cwd, memberId: 'a' }, undefined, new AbortController().signal),
     error => fields(error).code === 'unavailable')
 })
+
+for (const lost of ['kimi', 'codex'] as const) {
+  test('simultaneous ACP and daemon turns survive loss of the other worker: ' + lost, bounds, async t => {
+    const { member, rt, cwd, prompts, completeHeld, http } = await setup(t)
+    const a = rt.adapters.register({ kind: 'kimi', memberId: 'local', cwd })
+    const b = member('shared')
+    const kimi = run(a, 'hang')
+    const codex = run(b, 'hold')
+    await until(() => a.lastSnapshot?.preview === 'partial @other' && prompts.includes('hold'))
+    const before = await rt.inspect()
+    assert.equal(before.length, 2)
+    assert.ok(before.every(s => s.worker?.running === 1))
+    const victim = before.find(s => s.key === lost + ':persistent')!
+    const survivor = before.find(s => s.key !== victim.key)!
+    process.kill(victim.pid!, 'SIGKILL')
+    if (lost === 'kimi') {
+      assert.deepEqual(await kimi, { status: 'interrupted' })
+      assert.equal(b.status, 'running')
+      completeHeld()
+      assert.deepEqual(await codex, { status: 'completed', text: 'continued' })
+    } else {
+      assert.deepEqual(await codex, { status: 'interrupted' })
+      assert.equal(a.status, 'running')
+      assert.equal((await a.snapshot())?.preview, 'partial @other')
+      assert.equal(await a.cancel('hang'), true)
+      assert.deepEqual(await kimi, { status: 'cancelled' })
+      assert.equal((await run(a, 'end_turn')).status, 'completed')
+    }
+    assert.equal(rt.servers().length, 1)
+    assert.equal(rt.servers()[0]?.generation, survivor.generation)
+    assert.deepEqual(prompts, ['hold'])
+    assert.ok(http.listening)
+  })
+}
 
 test('offline room uses two real workers: Kimi stdio hands off only its addressed segment over Codex UDS', bounds, async t => {
   const { rt, cwd, prompts, conversations } = await setup(t)

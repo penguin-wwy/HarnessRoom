@@ -92,6 +92,8 @@ export class ServerConnection {
   }
 
   get ownedGroups(): number { return this.groups.size }
+  get pendingControls(): number { return this.waiting.size }
+  get subscribers(): number { return this.listeners.size }
 
   subscribe(listener: Listener): () => void {
     if (!this.connected) throw new Error('Disconnected')

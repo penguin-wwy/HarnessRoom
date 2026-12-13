@@ -46,6 +46,9 @@ Live checks may consume quota and leave test conversations. They run in
 temporary workspaces and print only status and counts. Cancellation retires
 the old connection. The next request loads the same conversation or reports
 a recovery error. Only a confirmed end_turn can produce a routable answer.
+Kimi receives the role prefix on its first prompt. Opening an empty
+conversation and reconnecting before that prompt preserves the pending
+role, including after a worker restart.
 
 ## External Codex Daemon
 
@@ -166,9 +169,11 @@ A worker retains at most 256 running or unacknowledged executions. It
 repeats unconfirmed **results** with the original sequence, never the work.
 The room commits a result once, then retries its ACK independently. Each
 member has at most 256 pending ACKs. A full set pauses new admissions for
-that member. Acknowledged execution IDs have a bounded in-memory rejection
-window of 2,048 entries per worker. These guarantees are local to the
-running processes. A Host restart does not restore its in-memory queue.
+that member. Each worker retains the last 2,048 acknowledged execution IDs.
+Each member adapter also rejects the last 2,048 submitted terminal IDs,
+including interrupted attempts, across worker replacements and resets.
+Always generate a fresh execution ID on manual retry. A Host restart
+does not restore the in-memory queue or duplicate detection window.
 
 ## Worker health and reconciliation
 
@@ -179,6 +184,12 @@ A stalled worker is marked `unresponsive`. Silent tasks and model retries
 continue. A lost worker is replaced on demand with shared exponential
 backoff from 100 ms to 10 seconds. A minute of stability clears the penalty.
 The host can adjust these intervals via `createRuntime({ supervision })`.
+
+`await runtime.inspect()` and `/servers` add local group, subscription and
+pending control counts. Responsive workers also report session counts,
+running and unacknowledged executions, retirement windows and heap usage.
+Inspection does not start workers. Missing worker metrics mean no fresh
+observation was available.
 
 `adapter.lastSnapshot` is a local observation and may be stale. Use
 `await adapter.snapshot()` for a live check. Missing preview events trigger
@@ -206,3 +217,15 @@ The fallback covers processes that remain in the original group. It cannot
 reclaim tools that deliberately start a separate session or survive both
 host and worker being forcibly killed together. Windows uses best-effort
 `taskkill /T` on normal release and lacks POSIX crash cleanup.
+
+## Offline resilience checks
+
+Run `npm test` for the full suite. The focused `npm run test:stress` command
+uses compiled fixtures, real Node IPC and explicit garbage collection. It
+runs 1,000 queued executions across eight members and two workers, checks
+identity and FIFO ordering, fills the retirement window with 2,100 turns,
+and checks for retained resources after eight start/stop cycles. It also
+injects stale and duplicate frames, malformed IPC and cancellation races.
+These checks measure the local runtime without using a model account.
+The full suite adds simulated ACP stdio and Unix socket daemon tests,
+including simultaneous turns, process loss and resistant descendants.

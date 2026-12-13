@@ -10,6 +10,7 @@ export function createRuntime(options: { entry?: URL; supervision?: SupervisionO
     adapters,
     servers: () => supervisor.list(),
     health: () => supervisor.health(),
+    inspect: () => supervisor.inspect(),
     async dispose() {
       try {
         await adapters.dispose()

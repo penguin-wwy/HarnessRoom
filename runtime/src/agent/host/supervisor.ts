@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises'
-import { serverKey, type AgentKind, type ServerKey, type ServerHealth } from '../../contracts/agent.js'
+import { serverKey, type AgentKind, type ServerKey, type ServerHealth, type ServerDiagnostics } from '../../contracts/agent.js'
 import { ServerConnection } from '../transport/node-ipc.js'
 
 export interface SupervisionOptions {
@@ -137,6 +137,22 @@ export class Supervisor {
 
   health(): ServerHealth[] {
     return [...this.slots.values()].map(({ health }) => ({ ...health }))
+  }
+
+  /** A read-only check never starts a worker or waits for a model turn. */
+  inspect(): Promise<ServerDiagnostics[]> {
+    return Promise.all([...this.slots.values()].map(async slot => {
+      const connection = slot.connection
+      const response = connection && slot.health.state === 'healthy'
+        ? await connection.call({ method: 'server.status' }, Math.min(1000, this.policy.controlMs)).catch(() => null)
+        : null
+      const current = slot.connection
+      return {
+        ...slot.health, ownedGroups: current?.ownedGroups ?? 0, subscribers: current?.subscribers ?? 0,
+        pendingControls: current?.pendingControls ?? 0,
+        worker: current === connection && response?.status === 'stats' ? response.stats : undefined,
+      }
+    }))
   }
 
   list() {

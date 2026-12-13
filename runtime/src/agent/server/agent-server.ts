@@ -3,12 +3,14 @@ import { isDeepStrictEqual } from 'node:util'
 import type { AgentKind, AgentUpdate, AgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
 import { SessionError, type AgentSession, type OpenSession } from './session.js'
+import { RetiredIds } from '../retired-ids.js'
 
-type Binding = { spec: AgentSpec; sessionGeneration: string; resumeId?: string }
+type Binding = { spec: AgentSpec; sessionGeneration: string; resumeId?: string; firstTurnPending?: boolean }
 type Execute = Extract<Command, {method:'task.execute'}>
 type Slot = {
   spec: AgentSpec
   generation: string
+  firstTurnPending: boolean
   resumeId?: string
   session?: AgentSession
   opening?: Promise<AgentSession>
@@ -35,8 +37,8 @@ export class AgentServer {
   private readonly members = new Map<string, Slot>()
   private readonly runs = new Map<string, Run>()
   // Bounded tombstones also reject stale execute frames after an ACK.
-  private readonly retired = new Set<string>()
-  private readonly retiredBindings = new Set<string>()
+  private readonly retired = new RetiredIds()
+  private readonly retiredBindings = new RetiredIds()
   private readonly retryMs: number
   private readonly kind: AgentKind
   private readonly generation: string
@@ -53,7 +55,7 @@ export class AgentServer {
     this.publish = publish
   }
 
-  private bind({ spec, sessionGeneration, resumeId }: Binding): Slot {
+  private bind({ spec, sessionGeneration, resumeId, firstTurnPending }: Binding): Slot {
     if (spec.kind !== this.kind || !isAbsolute(spec.cwd)) throw new SessionError('invalid_request')
     if (this.retiredBindings.has(JSON.stringify([spec.memberId, sessionGeneration]))) throw new SessionError('disposed')
     const existing = this.members.get(spec.memberId)
@@ -64,14 +66,15 @@ export class AgentServer {
       }
       return existing
     }
-    const slot: Slot = { spec, generation: sessionGeneration, resumeId, lifetime: new AbortController() }
+    const slot: Slot = { spec, generation: sessionGeneration, resumeId, firstTurnPending: firstTurnPending ?? !resumeId,
+      lifetime: new AbortController() }
     this.members.set(spec.memberId, slot)
     return slot
   }
 
   private async ensure(slot: Slot, signal: AbortSignal): Promise<AgentSession> {
     signal.throwIfAborted()
-    if (slot.session && !slot.session.closed) return slot.session
+    if (slot.session && !slot.session.closed && !slot.uncertain) return slot.session
     if (slot.opening) return slot.opening
     slot.opening = this.reopen(slot, signal).then(async session => {
       if (signal.aborted || slot.lifetime.signal.aborted || this.closing) {
@@ -96,7 +99,7 @@ export class AgentServer {
     // Never start a second writer while the previous lease is retiring.
     if (slot.session) await slot.session.dispose()
     signal.throwIfAborted()
-    return this.open(slot.spec, slot.resumeId, signal)
+    return this.open(slot.spec, slot.resumeId, signal, slot.firstTurnPending)
   }
 
   private identity(run: Run) {
@@ -123,6 +126,13 @@ export class AgentServer {
       this.update(run, { name: 'task.started' })
       const session = await this.ensure(slot, signal)
       signal.throwIfAborted()
+      // Opening a conversation does not imply a prompt has been dispatched.
+      // Retain this distinction when the worker is replaced between turns.
+      if (slot.firstTurnPending) {
+        slot.firstTurnPending = false
+        this.publish({ version, type: 'session.prompted', serverGeneration: this.generation,
+          memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id })
+      }
       const reply = await session.execute(run.command.request, signal, event => this.update(run, event))
       outcome = result.parse(reply)
     } catch (error) {
@@ -188,7 +198,6 @@ export class AgentServer {
     clearTimeout(this.runs.get(executionId)?.resend)
     this.runs.delete(executionId)
     this.retired.add(executionId)
-    if (this.retired.size > 2048) this.retired.delete(this.retired.values().next().value!)
   }
 
   private remove(memberId: string, slot: Slot): Promise<void> {
@@ -209,7 +218,6 @@ export class AgentServer {
 
   private retireBinding(memberId: string, generation: string): void {
     this.retiredBindings.add(JSON.stringify([memberId, generation]))
-    if (this.retiredBindings.size > 2048) this.retiredBindings.delete(this.retiredBindings.values().next().value!)
   }
 
   async handle(command: Command): Promise<Response> {
@@ -223,6 +231,15 @@ export class AgentServer {
       switch (command.method) {
         case 'server.initialize': return { status: 'rejected', code: 'invalid_request' }
         case 'server.ping': return { status: 'ok' }
+        case 'server.status': {
+          let running = 0
+          for (const run of this.runs.values()) if (!run.result) running++
+          return { status: 'stats', stats: {
+            sessions: this.members.size, running, awaitingAck: this.runs.size - running,
+            retiredExecutions: this.retired.size, retiredBindings: this.retiredBindings.size,
+            heapUsedBytes: process.memoryUsage().heapUsed,
+          } }
+        }
         case 'server.shutdown':
           await this.dispose()
           return { status: 'ok' }

@@ -4,6 +4,7 @@ import type {
 } from '../../contracts/agent.js'
 import { request as requestSchema, spec as specSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
+import { RetiredIds } from '../retired-ids.js'
 import type { Supervisor } from './supervisor.js'
 
 interface Active {
@@ -24,6 +25,7 @@ export class RemoteAdapter implements AgentAdapter {
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
   private readonly unacked = new Set<string>()
+  private readonly retired = new RetiredIds()
   private generation = randomUUID()
   private connection?: ServerConnection
   private unsubscribe?: () => void
@@ -31,6 +33,7 @@ export class RemoteAdapter implements AgentAdapter {
   private active?: Active
   private phase: AdapterStatus = 'created'
   private resumeId?: string
+  private firstTurnPending = true
   private uncertain?: string
   private recovering?: Promise<boolean>
   private latest?: ExecutionSnapshot
@@ -59,13 +62,17 @@ export class RemoteAdapter implements AgentAdapter {
   }
 
   private get binding() {
-    return { spec: this.spec, sessionGeneration: this.generation, resumeId: this.resumeId }
+    return { spec: this.spec, sessionGeneration: this.generation, resumeId: this.resumeId,
+      firstTurnPending: this.firstTurnPending }
   }
 
   private finish(active: Active, result: DispatchResult): void {
     if (this.active !== active) return
     this.active = undefined
     if (this.phase !== 'disposed') {
+      // The adapter outlives the worker's own dedupe window. Only an
+      // explicit non-admission is safe to resubmit with this identity.
+      if (active.submitted && result.status !== 'busy') this.retired.add(active.request.executionId)
       if (result.status === 'interrupted') {
         this.uncertain = active.request.executionId
         // A local control timeout can precede the worker's eventual result.
@@ -81,6 +88,7 @@ export class RemoteAdapter implements AgentAdapter {
   private observe(frame: Notice | null): void {
     if (!frame) {
       this.connection = undefined
+      this.unsubscribe = undefined
       this.unacked.clear()
       if (this.active?.submitted) this.finish(this.active, { status: 'interrupted' })
       if (!['disposed', 'interrupted'].includes(this.phase)) this.phase = 'disconnected'
@@ -89,6 +97,10 @@ export class RemoteAdapter implements AgentAdapter {
     if (frame.memberId !== this.memberId || frame.sessionGeneration !== this.generation) return
     if (frame.type === 'session.bound') {
       this.resumeId ??= frame.sessionId
+      return
+    }
+    if (frame.type === 'session.prompted') {
+      if (frame.sessionId === this.resumeId) this.firstTurnPending = false
       return
     }
     const active = this.active
@@ -178,11 +190,13 @@ export class RemoteAdapter implements AgentAdapter {
       }
       if (this.phase === 'disposed') throw new Error('Member disposed')
       this.unsubscribe?.()
+      this.unsubscribe = undefined
       this.connection = undefined
       this.unacked.clear()
       this.generation = randomUUID()
       if (operation === 'reset') {
         this.resumeId = undefined
+        this.firstTurnPending = true
         this.uncertain = undefined
         this.latest = undefined
       }
@@ -226,7 +240,9 @@ export class RemoteAdapter implements AgentAdapter {
     if (this.phase === 'interrupted') return { status: 'interrupted' }
     if (this.active || this.changing || this.recovering) return { status: 'failed', code: 'busy' }
     const request = requestSchema.parse(input)
-    if (this.unacked.has(request.executionId)) return { status: 'failed', code: 'invalid_request' }
+    if (this.unacked.has(request.executionId) || this.retired.has(request.executionId)) {
+      return { status: 'failed', code: 'invalid_request' }
+    }
     this.phase = 'connecting'
     return new Promise(resolve => {
       const active: Active = { request, submitted: false, cancelling: false, sequence: 0, resolve }
@@ -309,6 +325,7 @@ export class RemoteAdapter implements AgentAdapter {
     if (this.phase === 'disposed') return
     this.phase = 'disposed'
     this.unsubscribe?.()
+    this.unsubscribe = undefined
     this.listeners.clear()
     this.unacked.clear()
     if (this.active) this.finish(this.active, { status: 'cancelled' })

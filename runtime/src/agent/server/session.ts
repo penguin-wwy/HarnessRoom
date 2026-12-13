@@ -17,5 +17,5 @@ export interface AgentSession {
 }
 
 export type OpenSession = (
-  spec: AgentSpec, resumeId: string | undefined, signal: AbortSignal
+  spec: AgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean
 ) => Promise<AgentSession>

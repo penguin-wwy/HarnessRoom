@@ -23,7 +23,7 @@ function contentText(content: unknown): string {
 /** A retired connection can never collect updates for another execution. */
 export function kimiProvider(provider: BackendProvider): OpenSession {
   if (provider.ownership !== 'dedicated') throw new SessionError('unsupported')
-  return async (spec, resumeId, signal) => {
+  return async (spec, resumeId, signal, firstTurnPending = !resumeId) => {
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(true)
     const setup = { signal, timeoutMs: 30_000 }
@@ -55,7 +55,7 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
         id = created.sessionId
       }
       if (spec.model) await rpc.request('session/set_model', { sessionId: id, modelId: spec.model }, setup)
-      let needsInstructions = !resumeId && !!spec.instructions
+      let needsInstructions = firstTurnPending && !!spec.instructions
       return {
         id,
         get closed() { return lease.closed },
