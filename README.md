@@ -94,13 +94,13 @@ to the member name show the model and reasoning effort reported by the backend.
 A dashed model tag indicates a configured but unconfirmed value. Unknown
 effort is hidden. Replies retain the tags from their own turn.
 
-Permissions are opt-in. An ACP member (`transport: "acp"`) denies tool requests
-by default; choose **Auto-allow tools** (or `permission: "allow"`) to let it run
-tools, or **Read-only** to allow only read/search/think. A Codex app-server
-member declines approval requests unless `permission: "approve-for-me"` is set;
-the sandbox modes select its filesystem access. The CLI transports keep their
-product defaults (`mcode` smart/full/off, Codex sandbox flag, Kimi's non-
-interactive approval).
+Permissions are opt-in and use each backend's native values. A Kimi ACP member
+accepts `allow`, `read-only` and `reject` (the default); grants are one-time only.
+A Codex app-server member accepts `read-only` (the default) and `workspace-write`;
+it declines interactive approvals and refuses `approve-for-me`,
+`danger-full-access` and other unsupported values. The legacy CLI transports
+keep their product defaults (`mcode` smart/full/off, Codex sandbox flag, Kimi's
+non-interactive approval).
 
 CLI members inherit the environment of the DSH process. To isolate one
 backend, point its home at a separate directory in the member configuration:
@@ -124,11 +124,52 @@ The calling agent can manage the same rooms through tools:
 
 ## Configuration
 
-The bundle row accepts one optional field:
+The bundle row accepts these optional fields:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `dataDir` | `$DSH_HOME/dsh-harness-room` | Where the room store keeps `state.json` |
+| `identityRef` | none | Stable, non-secret host identity used to bind saved remote sessions |
+| `kimiProfiles` | none | Operator-approved Kimi launch profiles, keyed by name |
+
+`identityRef` and `kimiProfiles` are trusted host settings. A Kimi profile has a
+non-sensitive `identityRef` and may set an absolute `home`, an absolute
+`command` and an `env` overlay:
+
+```yaml
+identityRef: work
+kimiProfiles:
+  review:
+    identityRef: review-account
+    home: /Users/me/.kimi-review
+    env:
+      LANG: en_US.UTF-8
+```
+
+Never build these values from the panel, room tools or a member record. Keep
+credentials in the backend's own configuration directory: a profile is a
+routing boundary, not an OS sandbox.
+
+### Legacy v1 members
+
+Rooms created before the Runtime keep their members and history in the old
+`state.json`. Kimi ACP and Codex app-server members registered by such a room
+run through the Runtime:
+
+- Kimi ACP uses the inherited identity and default permission when the record
+  has no overrides. A record with `home`, `env`, `command` or `args` must match
+  exactly one `kimiProfiles` entry; other overrides are refused.
+- Codex app-server always uses its existing daemon's account environment.
+  Per-member `home`, `env`, `command` and `args` overrides are refused; only
+  `read-only` and `workspace-write` are passed through.
+- An old saved session resumes only with its original identity and binding. A
+  session without a saved binding key is usable only with the inherited
+  identity and default permission; the host never stamps a new fingerprint
+  onto it.
+- An incompatible member stays in the store and is refused before its first
+  dispatch, with a stable error code and repair guidance. Fix the profile or
+  record, or remove and re-add the member to start a new session. CLI and
+  MiniMax members keep their existing legacy configuration.
 
 ## How it works
 

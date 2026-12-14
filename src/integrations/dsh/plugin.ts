@@ -1,4 +1,5 @@
 /** Plugin assembly: one Runtime per instance, one route, seven tools, released newest first. */
+import type { KimiProfiles } from '../../../vendor/agent-room-runtime/index.js'
 import { createAdapters } from '../../adapters.js'
 import { createHub } from '../../hub.js'
 import { createRoomRoute } from '../../routes.js'
@@ -28,6 +29,10 @@ export interface PluginContext {
 
 export interface PluginConfig {
   dataDir?: string
+  /** Stable, non-secret host identity used to bind saved remote sessions. */
+  identityRef?: string
+  /** Operator-approved Kimi launch profiles. Room input can only select them by reference. */
+  kimiProfiles?: KimiProfiles
 }
 
 export interface MountOptions {
@@ -120,8 +125,17 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
   const disposers = new Disposers()
   try {
     const directory = resolveDataDirectory(options.config?.dataDir, options.env)
+    const identityRef = options.config?.identityRef
+    if (identityRef !== undefined && typeof identityRef !== 'string') {
+      throw new Error('identityRef must be a string')
+    }
     // Registration order is the reverse of release order: the Runtime goes last.
-    const runtime = options.runtime ?? createRuntime({ dataDir: directory, ...(options.entry === undefined ? {} : { entry: options.entry }) })
+    const runtime = options.runtime ?? createRuntime({
+      dataDir: directory,
+      ...(options.entry === undefined ? {} : { entry: options.entry }),
+      ...(identityRef === undefined ? {} : { identityRef }),
+      ...(options.config?.kimiProfiles === undefined ? {} : { kimiProfiles: options.config.kimiProfiles }),
+    })
     disposers.add('runtime', () => runtime.dispose())
     const store = createStore(directory, ctx.logger) as unknown as LegacyStore
     disposers.add('store', () => store.close())
@@ -158,7 +172,7 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
     }
     runtime.useNative((spec, binding) => createNativeAdapter({ ctx, logger: ctx.logger, bindings }, spec, binding))
     const legacy = createAdapters({ ctx, logger: ctx.logger }) as unknown as LegacyAdapters
-    const adapters = createRoutingAdapters({ legacy, runtime })
+    const adapters = createRoutingAdapters({ legacy, runtime, persistBinding: () => store.touch() })
     disposers.add('adapters', () => adapters.dispose())
     const hub = createHub({ ctx, store, adapters, logger: ctx.logger }) as unknown as LegacyHub
     disposers.add('hub', () => hub.dispose())

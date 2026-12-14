@@ -19,7 +19,11 @@ export const name = 'harness-room'
  * The published package ships the compiled integration under `dist/`. From a source
  * checkout, run `npm run build:host` once before loading the plugin.
  * @param {import('@deepseek-ai/cordis').Context} ctx - the Host context.
- * @param {{ dataDir?: string }} [config] - the row configuration.
+ * @param {{
+ *   dataDir?: string,
+ *   identityRef?: string,
+ *   kimiProfiles?: Record<string, { identityRef: string, home?: string, command?: string, env?: Record<string, string> }>,
+ * }} [config] - the row configuration.
  * @returns {() => Promise<void>} the disposer for this plugin instance.
  */
 export function apply(ctx, config = {}) {

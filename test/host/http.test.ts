@@ -220,6 +220,22 @@ test('text only, stale ids, another room and forged sources are refused as a who
   assert.deepEqual(fake.counters(), before)
 })
 
+test('Runtime configuration failures keep their stable code and repair guidance', async () => {
+  const fake = fakeRoom()
+  const { call } = open(fake.room)
+  const codes = ['invalid-configuration', 'unsupported-transport', 'unsupported-permission',
+    'external-override', 'unmatched-profile', 'binding-mismatch', 'binding-key-required']
+  for (const code of codes) {
+    fake.fail(coded(code))
+    const failed = await call('POST', '/v2/say', { room: 'room-1', segments: [{ to: ['m1'], text: 'x' }] }).result()
+    assert.equal(failed.status, 400, code)
+    assert.equal(failed.payload?.code, code)
+    assert.equal(typeof failed.payload?.error, 'string')
+    assert.notEqual(failed.payload?.error, 'the room could not process the request')
+    assert.doesNotMatch(String(failed.payload?.error), PRIVATE)
+  }
+})
+
 test('an untrusted caller receives no room content', async () => {
   const fake = fakeRoom()
   const { call } = open(fake.room)

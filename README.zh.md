@@ -79,12 +79,11 @@ Codex 的「模型 ID」支持手动输入，包括模型列表中没有的私�
 Codex 选择。首次点名启动后，成员名旁会显示后端报告的模型和推理强度。
 虚线标签只表示已配置的模型，未获确认。未报告的推理强度不显示，历史回复保留当轮标签。
 
-权限是显式开启的。ACP 成员（`transport: "acp"`）默认拒绝工具请求；选择
-**自动允许工具**（或 `permission: "allow"`）才会放行工具，**只读**只放行
-read/search/think。Codex app-server 成员默认拒绝审批请求，设置
-`permission: "approve-for-me"` 才由 Codex 自动审批；沙箱模式控制文件访问。
-CLI 连接方式保留各产品默认值（mcode 的 smart/full/off、Codex 沙箱参数、Kimi
-的非交互审批）。
+权限是显式开启的，并使用各后端的原生取值。Kimi ACP 成员接受 `allow`、
+`read-only` 和 `reject`（默认），且只批准单次授权。Codex app-server 成员接受
+`read-only`（默认）和 `workspace-write`；它不处理交互式审批，也不接受
+`approve-for-me`、`danger-full-access` 等不受支持的值。CLI 连接方式保留各产品
+默认值（mcode 的 smart/full/off、Codex 沙箱参数、Kimi 的非交互审批）。
 
 CLI 成员继承 DSH 进程的环境变量。要隔离某个后端，在成员配置里给它单独指定
 home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
@@ -107,11 +106,44 @@ home：Codex 用 `CODEX_HOME`，Kimi Code 用 `KIMI_CODE_HOME`，mcode 用
 
 ## 配置
 
-插件行接受一个可选字段：
+插件行接受以下可选字段：
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `dataDir` | `$DSH_HOME/dsh-harness-room` | 房间存储 `state.json` 的位置 |
+| `identityRef` | 未设置 | 用于绑定已保存远程会话的主宿主身份，不含敏感信息 |
+| `kimiProfiles` | 未设置 | 由管理员批准、按名称引用的 Kimi 启动配置 |
+
+`identityRef` 和 `kimiProfiles` 是可信宿主配置。每个 Kimi 配置包含一个不含敏感
+信息的 `identityRef`，可选绝对路径 `home`、`command` 以及 `env` 覆盖：
+
+```yaml
+identityRef: work
+kimiProfiles:
+  review:
+    identityRef: review-account
+    home: /Users/me/.kimi-review
+    env:
+      LANG: en_US.UTF-8
+```
+
+不要从面板、房间工具或成员记录构造这些值。凭证留在后端自己的配置目录里；
+配置只划定路由边界，不是操作系统沙箱。
+
+### 旧 v1 成员
+
+接入 Runtime 之前创建的房间继续把成员和历史保存在旧的 `state.json`。这类房间
+登记的 Kimi ACP 和 Codex app-server 成员通过 Runtime 执行：
+
+- 记录没有覆盖项时，Kimi ACP 使用继承的身份和默认权限。带有 `home`、`env`、
+  `command` 或 `args` 的记录必须精确匹配一个 `kimiProfiles` 项，其他覆盖会被拒绝。
+- Codex app-server 始终使用现有服务的账号环境，拒绝成员级 `home`、`env`、
+  `command` 和 `args` 覆盖；只传递 `read-only` 和 `workspace-write`。
+- 已保存的旧会话只按原身份和绑定恢复。没有保存绑定指纹的会话只能在继承身份和
+  默认权限下使用，宿主不会为它补签当前指纹。
+- 无法兼容的成员保留在存储中，并在首次派发前被拒绝，同时给出稳定错误码和处理
+  建议。修正配置或记录，或者移除成员后重新添加以开始新会话。CLI 和 MiniMax
+  成员保留原有兼容配置。
 
 ## 实现方式
 

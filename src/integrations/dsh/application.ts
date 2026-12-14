@@ -53,7 +53,7 @@ export interface ToolExec {
 }
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
-const SENSITIVE = ['home', 'command', 'env', 'args', 'timeoutMs'] as const
+const SENSITIVE = ['home', 'command', 'env', 'args', 'timeoutMs', 'profileRef', 'bindingKey', 'sessionId', 'firstTurnPending'] as const
 
 function fields(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}

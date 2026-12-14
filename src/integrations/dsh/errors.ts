@@ -35,6 +35,13 @@ const SAFE: Record<string, string> = {
   'duplicate-member': 'a member with this id already exists',
   'storage-failed': 'the room could not be saved',
   'binding-owner-mismatch': 'the saved binding belongs to another host',
+  'invalid-configuration': 'the saved member configuration is invalid; check its directory, transport and model',
+  'unsupported-transport': 'the saved transport is not supported by this backend; use a supported transport',
+  'unsupported-permission': 'the saved permission is not supported by this backend; choose a supported value',
+  'external-override': 'the shared backend cannot apply per-member launch overrides; remove them',
+  'unmatched-profile': 'the saved launch configuration does not match exactly one approved profile; align it with a profile or remove the override',
+  'binding-mismatch': 'the saved binding does not match the current identity or configuration; restore it or start a new session',
+  'binding-key-required': 'the saved session has no matching identity binding; restore its original identity or start a new session',
 }
 
 export function codeOf(cause: unknown): string | undefined {
