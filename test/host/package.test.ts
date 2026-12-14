@@ -83,7 +83,7 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   assert.equal(fake.tools.length, 0)
 })
 
-test('the installed package locates its worker from outside the repository', { skip: process.platform === 'win32' }, async t => {
+test('the installed package runs its worker and classifies stop reasons from outside the repository', { skip: process.platform === 'win32' }, async t => {
   // The worker claims its process group with /bin/ps; without it the backend cannot start.
   if (spawnSync('/bin/ps', ['-o', 'ppid=,pgid=', '-p', String(process.pid)]).error !== undefined) {
     t.skip('process ownership checks are unavailable in this environment')
@@ -99,23 +99,36 @@ test('the installed package locates its worker from outside the repository', { s
   writeFileSync(host, `import { createRuntime } from './node_modules/dsh-harness-room/dist/vendor/agent-room-runtime/index.js'
 const runtime = createRuntime({ dataDir: process.argv[2] })
 const room = runtime.rooms.create({ name: 'installed', cwd: process.cwd(), members: [{ kind: 'kimi', handle: 'kimi' }] })
-await room.send('@kimi hello')
+await room.send('@kimi end_turn')
 await room.waitForIdle()
-const state = await room.getState(room.id)
+const success = await room.getState(room.id)
 const servers = runtime.servers().map(server => server.key)
+await room.send('@kimi unknown_reason')
+await room.waitForIdle()
+const failure = await room.getState(room.id)
 await runtime.dispose()
-console.log(JSON.stringify({ texts: state.messages.map(message => message.text), from: state.messages.at(-1)?.from, servers }))
+console.log(JSON.stringify({
+  servers, texts: success.messages.map(message => message.text), from: success.messages.at(-1)?.from,
+  failed: failure.deliveries.at(-1)?.state, error: failure.deliveries.at(-1)?.error, afterFailure: failure.messages.length,
+}))
 `)
   const output = execFileSync(process.execPath, [host, join(dir, 'data')], {
     cwd: consumer, encoding: 'utf8', timeout: 60_000,
     env: { PATH: bin + ':' + dirname(process.execPath), HOME: dir, KIMI_CODE_HOME: join(dir, 'k'), CODEX_HOME: join(dir, 'c') },
   })
-  const result = JSON.parse(output.trim()) as { texts: string[]; from: { kind: string; handle?: string }; servers: string[] }
+  const result = JSON.parse(output.trim()) as {
+    texts: string[]; from: { kind: string; handle?: string }; servers: string[]
+    failed: string; error: string; afterFailure: number
+  }
   assert.deepEqual(result.servers, ['kimi:persistent'], 'the packaged worker entry started')
-  assert.equal(result.texts[0], '@kimi hello')
+  assert.equal(result.texts[0], '@kimi end_turn')
   assert.equal(result.from.kind, 'member')
   assert.equal(result.from.handle, 'kimi')
-  assert.ok(result.texts[1]!.length > 0, 'the fake backend answered through the installed worker')
+  assert.equal(result.texts[1], 'hello world', 'the fake backend answered through the installed worker')
+  // A stop reason the driver does not know is a failure, never a completion.
+  assert.equal(result.failed, 'failed')
+  assert.equal(result.error, 'backend_failure')
+  assert.equal(result.afterFailure, 3, 'an unknown stop reason publishes no reply')
 })
 
 test('three mount, reload and unload cycles leave nothing behind', async t => {
