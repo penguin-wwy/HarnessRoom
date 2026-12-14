@@ -18,6 +18,8 @@ export const name = 'harness-room'
  *
  * The published package ships the compiled integration under `dist/`. From a source
  * checkout, run `npm run build:host` once before loading the plugin.
+ * On a Host context that provides Cordis effects, the cleanup is owned by the
+ * row's fiber; other hosts receive the disposer directly.
  * @param {import('@deepseek-ai/cordis').Context} ctx - the Host context.
  * @param {{
  *   dataDir?: string,
@@ -28,5 +30,9 @@ export const name = 'harness-room'
  */
 export function apply(ctx, config = {}) {
   const plugin = assembleRoomPlugin({ ctx, config })
-  return () => plugin.dispose()
+  const dispose = () => plugin.dispose()
+  // A live row unload disposes the fiber, so the cleanup must be an effect
+  // owned by that fiber rather than only a return value of apply.
+  if (typeof ctx.effect === 'function') return ctx.effect(() => dispose)
+  return dispose
 }

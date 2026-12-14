@@ -81,6 +81,27 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   await dispose()
   assert.equal(fake.routes.length, 0)
   assert.equal(fake.tools.length, 0)
+
+  // A Host row owns the cleanup through its Cordis fiber. Releasing that effect
+  // must release the route and tools even though no apply return value is used.
+  const effectFake = fakeContext()
+  const effects: Array<() => void | Promise<void>> = []
+  const effectHost = {
+    ...effectFake.ctx,
+    effect(setup: () => () => void | Promise<void>) {
+      const cleanup = setup()
+      effects.push(cleanup)
+      return cleanup
+    },
+  }
+  const returned = entry.apply(effectHost, { dataDir: join(dir, 'effect-data') })
+  assert.equal(effectFake.routes.length, 1)
+  assert.equal(effectFake.tools.length, 7)
+  assert.equal(effects.length, 1, 'the Host owns one cleanup effect')
+  assert.equal(typeof returned, 'function')
+  await effects[0]!()
+  assert.equal(effectFake.routes.length, 0)
+  assert.equal(effectFake.tools.length, 0)
 })
 
 test('the installed package runs its worker and classifies stop reasons from outside the repository', { skip: process.platform === 'win32' }, async t => {
