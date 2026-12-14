@@ -453,18 +453,26 @@
   // browser/src/host/sources.ts
   function defaultSources(roomHost, v2) {
     const host = roomHost;
+    let declared;
     return {
       directory: {
         async list() {
           const state = await host.getState(null);
-          return state.rooms.map((room) => ({
-            id: room.id,
-            name: room.name,
-            protocol: room.protocol === 2 ? 2 : 1
-          }));
+          declared = state.capabilities;
+          return state.rooms.map((room) => {
+            const extra = room;
+            return {
+              id: room.id,
+              name: room.name,
+              protocol: extra.protocol === 2 ? 2 : 1,
+              ...extra.removal === "archive" ? { removal: "archive" } : {}
+            };
+          });
         }
       },
-      admin: roomHost,
+      admin: { ...roomHost, get capabilities() {
+        return declared;
+      } },
       stream: { v1: host, ...v2 === void 0 ? {} : { v2 } }
     };
   }
@@ -1808,7 +1816,7 @@
     }), [capabilities]);
     const canManage = (capabilities?.manage ?? [1]).includes(protocol);
     const canChangeMode = protocol === 2 && capabilities?.contextMode === true && admin.setContextMode !== void 0;
-    const archives = capabilities?.removeRoom === "archive";
+    const archives = selected?.removal === "archive" || selected?.removal === void 0 && capabilities?.removeRoom === "archive";
     const state = feed.state;
     const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? EMPTY_DRAFT;
     const refreshDirectory = useCallback(async (prefer) => {

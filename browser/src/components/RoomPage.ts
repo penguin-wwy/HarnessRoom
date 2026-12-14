@@ -71,7 +71,8 @@ export function RoomPage({ roomHost = httpHost, sources }: RoomPageProps = {}): 
   }), [capabilities])
   const canManage = (capabilities?.manage ?? [1]).includes(protocol)
   const canChangeMode = protocol === 2 && capabilities?.contextMode === true && admin.setContextMode !== undefined
-  const archives = capabilities?.removeRoom === 'archive'
+  // A room's own declaration wins; an undeclared room follows the host's default.
+  const archives = selected?.removal === 'archive' || (selected?.removal === undefined && capabilities?.removeRoom === 'archive')
   const state = feed.state
   const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? EMPTY_DRAFT
 

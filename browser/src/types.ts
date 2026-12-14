@@ -20,6 +20,8 @@ export interface RoomRef {
   id: string
   name: string
   protocol: Protocol
+  /** What removing this room does. Undeclared means the legacy permanent deletion. */
+  removal?: 'delete' | 'archive'
 }
 
 /** Stand-in for room metadata that declares the protocol and context mode of each room. */

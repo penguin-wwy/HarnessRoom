@@ -1,4 +1,4 @@
-/** F3.6d: the seven tools under five caller identities. */
+/** F3.6d: the seven tools under five caller identities, in v1 and v2 rooms. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHub } from '../../src/hub.js'
 import { createStore } from '../../src/store.js'
-import { RoomApplication, type ExecutionLedger, type LegacyMember, type LegacyMessage, type LegacyRooms } from '../../src/integrations/dsh/application.js'
-import type { V2Room, V2Rooms } from '../../src/integrations/dsh/http.js'
-import { createRoomTools, storeIdentity, type RoomTool } from '../../src/integrations/dsh/tools.js'
+import { RoomApplication, type LegacyMember, type LegacyMessage, type LegacyRooms, type ToolExec } from '../../src/integrations/dsh/application.js'
+import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
+import { createRoomTools, type RoomTool } from '../../src/integrations/dsh/tools.js'
+import { fakeContext, offlineRuntime, workerEntry } from './fakes.js'
+import { waitUntil } from '../helpers.js'
 
 const PRIVATE = /PRIVATE_/
 
@@ -27,9 +29,17 @@ interface TestHub {
   state(roomId: string): { deliveries: unknown[] }
 }
 
-function world(t: { after(fn: () => void): void }) {
+function workspace(t: { after(fn: () => void): void }): string {
   const dir = mkdtempSync(join(tmpdir(), 'room-tools-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+type Result = Record<string, unknown>
+
+/** A v1 world: the legacy store and hub, plus the real Runtime for the room directory. */
+function world(t: { after(fn: () => void): void }) {
+  const dir = workspace(t)
   const store = createStore(dir) as unknown as TestStore
   const hub = createHub({
     ctx: {}, store, logger: { info() {}, warn() {} },
@@ -46,33 +56,30 @@ function world(t: { after(fn: () => void): void }) {
       return () => { listeners -= 1; off() }
     },
   } as unknown as LegacyRooms
-  const active = new Map<string, { taskId: string; executionId: string; remaining: number }>()
-  const ledger: ExecutionLedger = { active: memberId => active.get(memberId) }
-  const rooms: V2Rooms = { protocolOf: () => undefined, get: () => undefined }
-  const app = new RoomApplication({ legacy, rooms, ledger })
-  const tools = createRoomTools({ app, identity: storeIdentity(legacy, ledger), logger: { warn: () => {} } })
+  const runtime = offlineRuntime(join(dir, 'runtime'))
+  t.after(() => runtime.dispose())
+  const app = new RoomApplication({ legacy, runtime })
+  t.after(() => app.close())
+  const tools = createRoomTools({ app, logger: { warn: () => {} } })
   const tool = (name: string): RoomTool => {
     const found = tools.find(entry => entry.name === name)
     if (found === undefined) throw new Error('no tool ' + name)
     return found
   }
   const human = { signal: new AbortController().signal }
-  const agent = (sessionId: string) => ({ agent: { session: { id: sessionId } }, signal: new AbortController().signal })
-  return { store, hub, legacy, active, app, tool, human, agent, listeners: () => listeners, dir }
+  const agent = (sessionId: string): ToolExec => ({ agent: { session: { id: sessionId } }, signal: new AbortController().signal })
+  return { store, hub, legacy, runtime, app, tool, human, agent, listeners: () => listeners }
 }
 
-type World = ReturnType<typeof world>
-type Result = Record<string, unknown>
-
-function seed(world: World) {
-  const room = world.store.createRoom({ name: 'R', policy: 'broadcast' })
-  const other = world.store.createRoom({ name: 'S' })
-  const alpha = world.store.addMember(room.id, { name: 'Alpha', kind: 'kimi', transport: 'acp', home: 'PRIVATE_HOME', command: 'PRIVATE_CMD', env: { K: 'PRIVATE_ENV' } })
+function seed(w: ReturnType<typeof world>) {
+  const room = w.store.createRoom({ name: 'R', policy: 'broadcast' })
+  const other = w.store.createRoom({ name: 'S' })
+  const alpha = w.store.addMember(room.id, { name: 'Alpha', kind: 'kimi', transport: 'acp', home: 'PRIVATE_HOME', command: 'PRIVATE_CMD', env: { K: 'PRIVATE_ENV' } })
   alpha.adapter.sessionId = 'session-A'
-  world.store.addMember(room.id, { name: 'Beta', kind: 'codex', transport: 'app-server' })
-  const gamma = world.store.addMember(other.id, { name: 'Gamma', kind: 'dsh' })
+  w.store.addMember(room.id, { name: 'Beta', kind: 'codex', transport: 'app-server' })
+  const gamma = w.store.addMember(other.id, { name: 'Gamma', kind: 'dsh' })
   gamma.adapter.sessionId = 'session-C'
-  return { room, other, alpha, beta: world.store.members(room.id)[1]!, gamma }
+  return { room, other, alpha, beta: w.store.members(room.id)[1]!, gamma }
 }
 
 test('only the administrator changes rooms and members, and a refusal leaves the room count unchanged', async t => {
@@ -136,53 +143,33 @@ test('history is scoped by identity, applies sinceSeq and limit, and strips disp
   assert.equal((await w.tool('harness_room_history').execute({ room: room.id }, w.agent('session-external')) as Result).code, 'forbidden')
 })
 
-test('a member speaks as itself under its own budget and never broadcasts', async t => {
+test('a v1 room refuses a member tool message instead of giving it a fresh budget', async t => {
   const w = world(t)
-  const { room, alpha, beta } = seed(w)
-  const before = w.hub.state(room.id).deliveries.length
-  w.active.set(alpha.id, { taskId: 'task-1', executionId: 'exec-1', remaining: 2 })
-
-  // No mention: a member message is not broadcast even in a broadcast room.
-  const quiet = await w.tool('harness_room_say').execute({ room: room.id, text: 'thinking out loud' }, w.agent('session-A')) as Result
-  assert.equal(quiet.ok, true)
-  const message = w.store.messages(room.id).at(-1)!
-  assert.equal(message.from.kind, 'member')
-  assert.equal(message.from.id, alpha.id)
-  assert.equal(w.hub.state(room.id).deliveries.length, before, 'an unaddressed member message wakes nobody')
-
-  // An addressed member is woken, and the reply tree spends its budget.
-  const handoff = await w.tool('harness_room_say').execute({ room: room.id, text: `@${beta.handle} please check` }, w.agent('session-A')) as Result
-  assert.equal(handoff.ok, true)
-  assert.equal(w.hub.state(room.id).deliveries.length, before + 1)
-
-  w.active.set(alpha.id, { taskId: 'task-1', executionId: 'exec-1', remaining: 0 })
-  const count = w.store.messages(room.id).length
-  const exhausted = await w.tool('harness_room_say').execute({ room: room.id, text: `@${beta.handle} again` }, w.agent('session-A')) as Result
-  assert.equal(exhausted.code, 'budget-exhausted')
-  assert.equal(w.store.messages(room.id).length, count, 'an exhausted budget adds no message')
-
-  w.active.delete(alpha.id)
-  assert.equal((await w.tool('harness_room_say').execute({ room: room.id, text: 'hello' }, w.agent('session-A')) as Result).code, 'budget-exhausted')
+  const { room, alpha } = seed(w)
+  const before = w.store.messages(room.id).length
+  const refused = await w.tool('harness_room_say').execute({ room: room.id, text: '@beta please check' }, w.agent('session-A')) as Result
+  assert.equal(refused.code, 'unsupported-backend')
+  assert.equal(w.store.messages(room.id).length, before)
   assert.equal((await w.tool('harness_room_say').execute({ room: room.id, text: 'hello' }, w.agent('session-C')) as Result).code, 'forbidden')
   assert.equal((await w.tool('harness_room_say').execute({ room: room.id, text: 'hello' }, w.agent('session-external')) as Result).code, 'forbidden')
   assert.equal((await w.tool('harness_room_say').execute({ room: room.id, text: 'hello' }, { agent: {} }) as Result).code, 'forbidden')
-
   // The human still broadcasts in a legacy broadcast room.
   const human = await w.tool('harness_room_say').execute({ room: room.id, text: 'everyone' }, w.human) as Result
   assert.equal(human.ok, true)
-  assert.equal(w.hub.state(room.id).deliveries.length, before + 1 + w.store.members(room.id).length)
+  await waitUntil(() => w.hub.state(room.id).deliveries.length === w.store.members(room.id).length)
+  assert.equal(alpha.handle, 'alpha')
 })
 
 test('add_member validates its input and never accepts private process settings', async t => {
   const w = world(t)
   const { room } = seed(w)
   const add = (input: Record<string, unknown>) => w.tool('harness_room_add_member').execute({ room: room.id, ...input }, w.human) as Promise<Result>
-  assert.equal((await add({ name: 'Alpha', kind: 'dsh' })).code, 'duplicate-handle')
-  assert.equal((await add({ name: 'All', kind: 'dsh' })).code, 'reserved-handle')
+  assert.equal((await add({ name: 'Alpha', kind: 'dsh' })).code, 'invalid-handle')
+  assert.equal((await add({ name: 'All', kind: 'dsh' })).code, 'invalid-handle')
   assert.equal((await add({ name: 'Bad Handle!', kind: 'dsh' })).code, 'invalid-handle')
-  assert.equal((await add({ name: 'K', kind: 'kimi', transport: 'app-server' })).code, 'invalid-transport')
-  assert.equal((await add({ name: 'K', kind: 'kimi', transport: 'acp', home: '/tmp' })).code, 'forbidden-setting')
-  assert.equal((await add({ name: 'K', kind: 'kimi', transport: 'acp', env: { A: 'b' } })).code, 'forbidden-setting')
+  assert.equal((await add({ name: 'K', kind: 'kimi', transport: 'app-server' })).code, 'invalid-member')
+  assert.equal((await add({ name: 'K', kind: 'kimi', transport: 'acp', home: '/tmp' })).code, 'forbidden')
+  assert.equal((await add({ name: 'K', kind: 'kimi', transport: 'acp', env: { A: 'b' } })).code, 'forbidden')
   assert.equal((await w.tool('harness_room_add_member').execute({ room: 'room_missing', name: 'K', kind: 'dsh' }, w.human) as Result).code, 'unknown-room')
   const added = await add({ name: 'Kimi', kind: 'kimi', transport: 'acp', model: 'kimi-k2', role: 'reviewer' })
   assert.equal(added.ok, true)
@@ -245,40 +232,6 @@ test('wait returns one reply, honours timeout, abort and unload, and leaves no l
   assert.equal(alpha.handle, 'alpha')
 })
 
-test('a v2 room scopes a member read and ignores messages it may not see', async t => {
-  const w = world(t)
-  const v2 = w.store.createRoom({ name: 'V2' })
-  const delta = w.store.addMember(v2.id, { name: 'Delta', kind: 'kimi', transport: 'acp' })
-  delta.adapter.sessionId = 'session-D'
-  const visible = [{ id: 'msg-2', seq: 2, from: { kind: 'member', id: delta.id, handle: delta.handle, name: 'Delta', role: '' }, text: 'for delta', modelInfo: { model: 'm' } }]
-  const listeners = new Set<(event: unknown) => void>()
-  const room: V2Room = {
-    id: v2.id,
-    async getState() { return { room: { id: v2.id }, members: [], messages: [], deliveries: [], cursor: 0 } },
-    async getHistory() { return { messages: [] } },
-    async say() { return { message: { id: 'msg-1', seq: 1 } } },
-    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
-    async historyFor(_memberId, since) { return { messages: visible.filter(message => message.seq > since) } },
-  }
-  const rooms: V2Rooms = { protocolOf: id => (id === v2.id ? 2 : undefined), get: id => (id === v2.id ? room : undefined) }
-  const ledger: ExecutionLedger = { active: () => undefined }
-  const app = new RoomApplication({ legacy: w.legacy, rooms, ledger })
-  const tools = createRoomTools({ app, identity: storeIdentity(w.legacy, ledger) })
-  const wait = tools.find(entry => entry.name === 'harness_room_wait')!
-  const waiting = wait.execute({ room: v2.id, sinceSeq: 1, timeoutMs: 5000 }, w.agent('session-D')) as Promise<Result>
-  await new Promise(resolve => setImmediate(resolve))
-  // A message this member may not read does not wake it.
-  for (const listener of listeners) listener({ type: 'message', message: { id: 'msg-2', seq: 2, from: { kind: 'member', id: 'other' }, text: 'not for delta' } })
-  await new Promise(resolve => setImmediate(resolve))
-  // The same sequence becomes visible to the scoped history, so the wait resolves once.
-  for (const listener of listeners) listener({ type: 'message', message: { id: 'msg-2', seq: 2 } })
-  const result = await waiting
-  assert.deepEqual((result.messages as Array<{ text: string }>).map(message => message.text), ['for delta'])
-  assert.doesNotMatch(JSON.stringify(result), /modelInfo/)
-  assert.equal(listeners.size, 0)
-  app.close()
-})
-
 test('an unexpected failure never leaks the backend sentence', async t => {
   const w = world(t)
   const { room } = seed(w)
@@ -287,4 +240,104 @@ test('an unexpected failure never leaks the backend sentence', async t => {
   const result = await w.tool('harness_room_say').execute({ room: room.id, text: 'hello' }, w.human) as Result
   assert.deepEqual(result, { ok: false, code: 'internal', error: 'the room could not process the request' })
   w.legacy.post = post
+})
+
+/** A v2 world through the mounted plugin: the real Runtime, the fixture worker and fake DSH agents. */
+async function v2(t: { after(fn: () => void): void }, options: { say?: string } = {}) {
+  const dir = workspace(t)
+  let roomId = ''
+  const memberSays: Array<Promise<Result>> = []
+  const fake = fakeContext({
+    onFollowup: agent => {
+      if (options.say === undefined) return
+      // The member calls the tool during its own turn.
+      memberSays.push(fake.tool('harness_room_say').execute({ room: roomId, text: options.say }, { agent: { session: { id: agent.session.id } } }) as Promise<Result>)
+    },
+  })
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, entry: workerEntry })
+  t.after(() => plugin.dispose())
+  const created = await fake.tool('harness_room_create').execute({ name: 'V2', contextMode: 'group' }) as { room: { id: string } }
+  roomId = created.room.id
+  await fake.tool('harness_room_add_member').execute({ room: roomId, name: 'Native', kind: 'dsh', provider: 'p', model: 'm' })
+  // The offline worker's receiver model answers without naming anyone, so no cascade starts.
+  await fake.tool('harness_room_add_member').execute({ room: roomId, name: 'Beta', kind: 'kimi', model: 'receiver' })
+  const state = async () => await plugin.runtime.rooms.get(roomId)!.getState()
+  const idle = () => plugin.runtime.rooms.open(roomId).waitForIdle()
+  return { fake, plugin, roomId, state, idle, memberSays }
+}
+
+test('a v2 member speaks as itself, bound to its own execution, and its result returns to the group', async t => {
+  const w = await v2(t, { say: '@beta please check' })
+  await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@native hi' })
+  await w.idle()
+  const results = await Promise.all(w.memberSays)
+  assert.deepEqual(results.map(result => result.ok), [true], 'the member spoke once, during its own turn')
+  const state = await w.state()
+  const native = state.members.find(member => member.handle === 'native')!
+  const handoff = state.messages.find(message => message.text === '@beta please check')!
+  assert.equal(handoff.from.kind, 'member')
+  assert.equal(handoff.from.kind === 'member' ? handoff.from.id : null, native.id, 'the member never speaks as the user')
+  const tasks = state.deliveries.filter(delivery => delivery.memberId === native.id)
+  assert.equal(tasks.length, 1, 'the member keeps one task for its own turn')
+  assert.equal(handoff.source?.taskId, tasks[0]?.id, 'the message is bound to the execution that produced it')
+  assert.equal(handoff.source?.executionId, tasks[0]?.executionId)
+  assert.ok(state.deliveries.some(delivery => delivery.memberId !== native.id && delivery.messageId === handoff.id), 'the delegate was woken')
+  assert.ok(state.deliveries.every(delivery => delivery.state === 'replied'))
+  assert.ok(state.messages.some(message => message.text === 'native reply'))
+})
+
+test('an unaddressed v2 member message is refused and adds nothing', async t => {
+  const w = await v2(t, { say: 'thinking out loud' })
+  await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@native hi' })
+  await w.idle()
+  const results = await Promise.all(w.memberSays)
+  assert.equal(results[0]?.code, 'missing-address')
+  const state = await w.state()
+  assert.equal(state.deliveries.length, 1, 'only the original task exists')
+  assert.equal(state.messages.some(message => message.text === 'thinking out loud'), false)
+})
+
+test('a v2 member reads only its own visible fragments, and other callers are refused', async t => {
+  const w = await v2(t)
+  await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@native hi' })
+  await w.idle()
+  await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@beta secret' })
+  await w.idle()
+  const state = await w.state()
+  const native = state.members.find(member => member.handle === 'native')!
+  const sessionId = w.plugin.runtime.adapters.get(native.id).sessionId!
+  const memberExec = { agent: { session: { id: sessionId } }, signal: new AbortController().signal }
+
+  const human = await w.fake.tool('harness_room_history').execute({ room: w.roomId }) as Result
+  assert.ok((human.messages as unknown[]).length >= 4, 'the human reads the whole room')
+  const member = await w.fake.tool('harness_room_history').execute({ room: w.roomId }, memberExec) as Result
+  assert.deepEqual((member.messages as Array<{ text: string }>).map(message => message.text), ['hi'], 'only its own segment is visible, without the address label')
+  assert.equal((await w.fake.tool('harness_room_roster').execute({ room: w.roomId }, memberExec) as Result).ok, true)
+
+  for (const exec of [{ agent: { session: { id: 'session-elsewhere' } } }, { agent: {} }]) {
+    for (const name of ['harness_room_roster', 'harness_room_history', 'harness_room_wait', 'harness_room_say']) {
+      const result = await w.fake.tool(name).execute({ room: w.roomId, text: 'hello', timeoutMs: 10 }, exec) as Result
+      assert.equal(result.code, 'forbidden', name)
+    }
+  }
+  assert.equal((await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: 'hello' }, memberExec) as Result).code, 'stale-execution',
+    'outside its turn a member has no execution to speak from')
+})
+
+test('a v2 wait ignores messages the caller may not see', async t => {
+  const w = await v2(t)
+  await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@native hi' })
+  await w.idle()
+  const native = (await w.state()).members.find(member => member.handle === 'native')!
+  const memberExec = { agent: { session: { id: w.plugin.runtime.adapters.get(native.id).sessionId! } }, signal: new AbortController().signal }
+  const since = (await w.state()).messages.at(-1)!.seq
+
+  const waiting = w.fake.tool('harness_room_wait').execute({ room: w.roomId, sinceSeq: since, timeoutMs: 5000 }, memberExec) as Promise<Result>
+  await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@beta not for native' })
+  await w.idle()
+  await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@native ping' })
+  const result = await waiting
+  assert.deepEqual((result.messages as Array<{ text: string }>).map(message => message.text), ['ping'])
+  const timedOut = await w.fake.tool('harness_room_wait').execute({ room: w.roomId, sinceSeq: 999, timeoutMs: 20 }, memberExec) as Result
+  assert.deepEqual(timedOut.messages, [])
 })

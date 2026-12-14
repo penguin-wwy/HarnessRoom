@@ -1,17 +1,16 @@
-/** F3.6e: the installable package and three mount, reload and unload cycles. */
+/** F3.6e: the installable package, its vendored Runtime, and three mount, reload and unload cycles. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
-import type { V2Room, V2Rooms } from '../../src/integrations/dsh/http.js'
+import { fakeContext } from './fakes.js'
 import { waitUntil } from '../helpers.js'
-import { fakeContext, fakeRuntime } from './fakes.js'
 
 const run = promisify(execFile)
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -27,22 +26,38 @@ function tree(dir: string, prefix = ''): string[] {
     entry.isDirectory() ? tree(join(dir, entry.name), prefix + entry.name + '/') : [prefix + entry.name])
 }
 
-test('the tarball installs outside the repository and resolves its entries', async t => {
+/** Pack the plugin and its two Runtime dependencies, then install them into a clean consumer. */
+async function install(t: { after(fn: () => void): void }): Promise<{ dir: string; consumer: string }> {
   const dir = temp(t, 'room-pack-')
-  // The cache lives in the temp directory, so packing needs no network and no home directory.
-  const { stdout } = await run('npm', ['pack', '--pack-destination', dir, '--ignore-scripts', '--cache', join(dir, 'npm-cache')], { cwd: root })
-  const tarball = join(dir, stdout.trim().split('\n').at(-1)!)
-  await run('tar', ['-xzf', tarball, '-C', dir])
-  const installed = join(dir, 'package')
+  const consumer = join(dir, 'consumer')
+  mkdirSync(consumer)
+  writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
+  const environment = { ...process.env, npm_config_cache: join(dir, 'cache'), npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_ignore_scripts: 'true' }
+  const npm = (cwd: string, ...args: string[]) => run('npm', args, { cwd, env: environment, timeout: 120_000 })
+  const pack = async (source: string): Promise<string> => {
+    const { stdout } = await npm(root, 'pack', source, '--ignore-scripts', '--pack-destination', dir, '--json')
+    const [archive] = JSON.parse(stdout) as Array<{ filename: string }>
+    return join(dir, archive!.filename)
+  }
+  const plugin = await pack('.')
+  const modules = await Promise.all(['ws', 'zod'].map(name => pack(`./node_modules/${name}`)))
+  await npm(consumer, 'install', '--offline', '--no-audit', '--ignore-scripts', '--legacy-peer-deps', plugin, ...modules)
+  return { dir, consumer }
+}
+
+test('the tarball installs outside the repository with its vendored Runtime', async t => {
+  const { dir, consumer } = await install(t)
+  const installed = join(consumer, 'node_modules', 'dsh-harness-room')
   const files = tree(installed)
 
   for (const entry of ['index.js', 'client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json',
-    'contracts/room-ui/v1.d.ts', 'contracts/room-ui/v2.d.ts', 'dist/src/integrations/dsh/plugin.js', 'dist/src/store.js']) {
+    'contracts/room-ui/v1.d.ts', 'contracts/room-ui/v2.d.ts', 'dist/src/integrations/dsh/plugin.js', 'dist/src/store.js',
+    'dist/vendor/agent-room-runtime/index.js', 'dist/vendor/agent-room-runtime/agent/server/entry.js']) {
     assert.ok(files.includes(entry), `the package ships ${entry}`)
   }
-  // No fixtures, mocks, design notes, local configuration or dependencies travel with it.
+  // No fixtures, mocks, design notes, local configuration or the Runtime checkout travel with it.
   for (const file of files) {
-    assert.doesNotMatch(file, /^(test|scripts|browser|runtime|node_modules|\.local)\//, file)
+    assert.doesNotMatch(file, /^(test|scripts|browser|runtime|vendor|node_modules\/(?!ws|zod)|\.local)\//, file)
     assert.doesNotMatch(file, /mock|scenarios|\.test\.|\.spec\.|DESIGN|REVIEW|ARCHITECTURE/, file)
   }
   assert.equal(readFileSync(join(installed, 'client.js'), 'utf8'), readFileSync(join(root, 'client.js'), 'utf8'))
@@ -55,56 +70,82 @@ test('the tarball installs outside the repository and resolves its entries', asy
   assert.deepEqual([...entry.inject], ['webServer', 'tools'])
   assert.equal(typeof entry.apply, 'function')
 
-  // The route, tools and stores of the installed copy mount against a fake host.
+  // The route, tools, stores and Runtime of the installed copy mount against a fake host.
   const fake = fakeContext()
-  const runtime = fakeRuntime()
   const dispose = entry.apply(fake.ctx, { dataDir: join(dir, 'data') })
   assert.equal(fake.routes.length, 1)
   assert.equal(fake.tools.length, 7)
+  const created = await fake.tool('harness_room_create').execute({ name: 'Installed', contextMode: 'group' }) as { room: { id: string } }
+  const state = await fake.tool('harness_room_history').execute({ room: created.room.id }) as { ok: boolean }
+  assert.equal(state.ok, true)
   await dispose()
   assert.equal(fake.routes.length, 0)
   assert.equal(fake.tools.length, 0)
-  assert.equal(runtime.disposed(), 0, 'the stand-in Runtime of this test was never handed to the entry')
+})
+
+test('the installed package locates its worker from outside the repository', { skip: process.platform === 'win32' }, async t => {
+  // The worker claims its process group with /bin/ps; without it the backend cannot start.
+  if (spawnSync('/bin/ps', ['-o', 'ppid=,pgid=', '-p', String(process.pid)]).error !== undefined) {
+    t.skip('process ownership checks are unavailable in this environment')
+    return
+  }
+  const { dir, consumer } = await install(t)
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  const fixture = readFileSync(join(root, 'runtime', 'dist', 'test', 'fixtures', 'fake-kimi.js'), 'utf8')
+  writeFileSync(join(bin, 'kimi'), '#!/usr/bin/env node\n' + fixture, { mode: 0o700 })
+  chmodSync(join(bin, 'kimi'), 0o700)
+  const host = join(consumer, 'host.mjs')
+  writeFileSync(host, `import { createRuntime } from './node_modules/dsh-harness-room/dist/vendor/agent-room-runtime/index.js'
+const runtime = createRuntime({ dataDir: process.argv[2] })
+const room = runtime.rooms.create({ name: 'installed', cwd: process.cwd(), members: [{ kind: 'kimi', handle: 'kimi' }] })
+await room.send('@kimi hello')
+await room.waitForIdle()
+const state = await room.getState(room.id)
+const servers = runtime.servers().map(server => server.key)
+await runtime.dispose()
+console.log(JSON.stringify({ texts: state.messages.map(message => message.text), from: state.messages.at(-1)?.from, servers }))
+`)
+  const output = execFileSync(process.execPath, [host, join(dir, 'data')], {
+    cwd: consumer, encoding: 'utf8', timeout: 60_000,
+    env: { PATH: bin + ':' + dirname(process.execPath), HOME: dir, KIMI_CODE_HOME: join(dir, 'k'), CODEX_HOME: join(dir, 'c') },
+  })
+  const result = JSON.parse(output.trim()) as { texts: string[]; from: { kind: string; handle?: string }; servers: string[] }
+  assert.deepEqual(result.servers, ['kimi:persistent'], 'the packaged worker entry started')
+  assert.equal(result.texts[0], '@kimi hello')
+  assert.equal(result.from.kind, 'member')
+  assert.equal(result.from.handle, 'kimi')
+  assert.ok(result.texts[1]!.length > 0, 'the fake backend answered through the installed worker')
 })
 
 test('three mount, reload and unload cycles leave nothing behind', async t => {
   const dir = temp(t, 'room-cycles-')
-  let subscriptions = 0
-  const room: V2Room = {
-    id: 'room-v2',
-    async getState() { return { room: { id: 'room-v2', name: 'V2', contextMode: 'group', cwd: '/x', nextSeq: 1, createdAt: '' }, members: [], messages: [], deliveries: [], cursor: 0 } },
-    async getHistory() { return { messages: [] } },
-    async say() { return { message: { id: 'msg-1', seq: 1 } } },
-    subscribe() { subscriptions += 1; return () => { subscriptions -= 1 } },
-  }
-  const rooms: V2Rooms = { protocolOf: id => (id === 'room-v2' ? 2 : undefined), get: id => (id === 'room-v2' ? room : undefined) }
-  const runtime = fakeRuntime()
-  const tool = (tools: ReturnType<typeof fakeContext>['tools'], name: string) => tools.find(entry => entry.name === name)!
   let waiting: unknown
   const roomIds: string[] = []
-
   for (let cycle = 1; cycle <= 3; cycle += 1) {
     const fake = fakeContext()
-    const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, runtime: runtime.runtime, rooms })
+    const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir } })
+    let ended = false
     try {
       assert.equal(fake.routes.length, 1, `cycle ${cycle}: one route`)
       assert.equal(fake.tools.length, 7, `cycle ${cycle}: seven tools`)
       assert.equal(new Set(fake.tools.map(entry => entry.name)).size, 7)
 
-      // Work of every kind: a room, a native member, a turn, a stream and a wait.
-      const created = await tool(fake.tools, 'harness_room_create').execute({ name: `Native room ${cycle}` }) as { room: { id: string } }
+      // Work of every kind: a v2 room, a native member, a turn, a stream and a wait.
+      const created = await fake.tool('harness_room_create').execute({ name: `Native room ${cycle}`, contextMode: 'group' }) as { room: { id: string } }
       roomIds.push(created.room.id)
-      await tool(fake.tools, 'harness_room_add_member').execute({ room: created.room.id, name: 'Native', kind: 'dsh', provider: 'p', model: 'm' })
-      await tool(fake.tools, 'harness_room_say').execute({ room: created.room.id, text: '@native hi' })
+      await fake.tool('harness_room_add_member').execute({ room: created.room.id, name: 'Native', kind: 'dsh', provider: 'p', model: 'm' })
+      await fake.tool('harness_room_say').execute({ room: created.room.id, text: '@native hi' })
       // The last cycle unloads while the turn is still in flight; the others let it finish.
       if (cycle < 3) {
-        await waitUntil(async () => (await tool(fake.tools, 'harness_room_history').execute({ room: created.room.id }) as { messages: unknown[] }).messages.length === 2)
+        await waitUntil(async () => (await plugin.runtime.rooms.get(created.room.id)!.getState()).messages.length === 2)
       }
-      waiting = tool(fake.tools, 'harness_room_wait').execute({ room: created.room.id, timeoutMs: 60_000 })
-      const req = Object.assign(new EventEmitter(), { url: '/dsh-harness-room/api/v2/events?room=room-v2', method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } })
-      const res = Object.assign(new EventEmitter(), { writeHead() {}, write() { return true }, end() {} })
+      const seen = (await plugin.runtime.rooms.get(created.room.id)!.getState()).messages.at(-1)?.seq ?? 0
+      waiting = fake.tool('harness_room_wait').execute({ room: created.room.id, sinceSeq: seen, timeoutMs: 60_000 })
+      const req = Object.assign(new EventEmitter(), { url: `/dsh-harness-room/api/v2/events?room=${created.room.id}`, method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } })
+      const res = Object.assign(new EventEmitter(), { writeHead() {}, write() { return true }, end() { ended = true } })
       await fake.routes[0]!.handler(req, res)
-      assert.equal(subscriptions, 1, `cycle ${cycle}: the stream is subscribed`)
+      assert.equal(ended, false, `cycle ${cycle}: the stream is open`)
       // The first cycle creates the agent; a later cycle resumes the saved binding.
       assert.equal(fake.dsh.creates + fake.dsh.resumes, 1, `cycle ${cycle}: one native agent`)
     } finally {
@@ -112,22 +153,22 @@ test('three mount, reload and unload cycles leave nothing behind', async t => {
     }
     assert.equal(fake.routes.length, 0, `cycle ${cycle}: the route is gone`)
     assert.equal(fake.tools.length, 0, `cycle ${cycle}: the tools are gone`)
-    assert.equal(subscriptions, 0, `cycle ${cycle}: the stream is closed`)
+    assert.equal(ended, true, `cycle ${cycle}: the stream is closed`)
     assert.deepEqual((await waiting as { messages: unknown[] }).messages, [], `cycle ${cycle}: the wait ends`)
     assert.equal(fake.dsh.disposes, 1, `cycle ${cycle}: the native handle is released`)
-    assert.equal(runtime.disposed(), cycle, `cycle ${cycle}: the Runtime is released once`)
+    assert.throws(() => plugin.runtime.rooms.list(), /directory-closed/, `cycle ${cycle}: the Runtime is closed`)
     assert.equal(existsSync(join(dir, 'state.json')), true)
+    assert.equal(existsSync(join(dir, 'runtime-v2.json')), true)
   }
 
   // The rooms written earlier are still readable after the last unload.
   const fake = fakeContext()
-  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, runtime: runtime.runtime, rooms })
-  const read = async (roomId: string) => (await tool(fake.tools, 'harness_room_history').execute({ room: roomId })) as { ok: boolean; messages: Array<{ text: string; kind: string }> }
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir } })
+  const read = async (roomId: string) => (await fake.tool('harness_room_history').execute({ room: roomId })) as { ok: boolean; messages: Array<{ text: string; kind: string }> }
   const first = await read(roomIds[0]!)
   assert.equal(first.ok, true)
   assert.deepEqual(first.messages.map(message => message.text), ['@native hi', 'native reply'])
   const last = await read(roomIds[2]!)
-  assert.equal(last.messages[0]?.text, '@native hi')
-  assert.equal(last.messages[1]?.kind, 'system', 'the in-flight turn of the last cycle was isolated, not published')
+  assert.equal(last.messages.length, 1, 'the in-flight turn of the last cycle was isolated, not published')
   await plugin.dispose()
 })

@@ -1,0 +1,61 @@
+/** Stable refusal codes with sentences that are safe to show. A backend sentence never passes. */
+
+const SAFE: Record<string, string> = {
+  forbidden: 'this caller may not do that',
+  'unknown-room': 'this room does not exist',
+  'unknown-member': 'no such member in this room',
+  'ambiguous-member': 'more than one member matches; use its id',
+  'unknown-recipient': 'a recipient is no longer in this room',
+  'missing-recipient': 'a segment addresses nobody in this room',
+  'missing-address': 'the message addresses no member',
+  'invalid-segment': 'a segment is empty or malformed',
+  'invalid-message': 'the message is empty or malformed',
+  'ambiguous-all': 'all cannot be combined with member ids',
+  'invalid-member': 'the member definition is not valid for this room',
+  'invalid-handle': 'a handle is 1-32 characters of a-z, 0-9, "-" or "_"',
+  'invalid-room': 'the room definition is not valid',
+  'invalid-mode': 'the context mode is not supported',
+  'invalid-history-range': 'sinceSeq and limit are out of range',
+  'invalid-wait': 'the wait timeout is out of range',
+  'unsupported-protocol': 'this room does not speak v2',
+  'unsupported-backend': 'this backend is not available in a v2 room',
+  'queue-full': 'the member queue is full',
+  'budget-exhausted': 'this reply tree may not trigger more work',
+  'stale-execution': 'the execution this call belonged to has ended',
+  'not-retryable': 'this task cannot be retried',
+  'unknown-task': 'this task does not exist',
+  'member-busy': 'the member is busy',
+  'recovery-required': 'the member must recover first',
+  'recovery-unconfirmed': 'the interrupted conversation could not be verified',
+  'no-interrupted-task': 'the member has no interrupted task',
+  'unknown-control': 'this control is not supported',
+  'room-closing': 'the room is closing',
+  'directory-closed': 'the room directory is closed',
+  'duplicate-room': 'a room with this id already exists',
+  'duplicate-member': 'a member with this id already exists',
+  'storage-failed': 'the room could not be saved',
+  'binding-owner-mismatch': 'the saved binding belongs to another host',
+}
+
+export function codeOf(cause: unknown): string | undefined {
+  const code = (typeof cause === 'object' && cause !== null ? (cause as { code?: unknown }).code : undefined)
+  return typeof code === 'string' ? code : undefined
+}
+
+/** A refusal for the client: the stable code, plus a sentence that carries no backend detail. */
+export function refusal(cause: unknown): { code: string; message: string } {
+  const code = codeOf(cause)
+  if (code !== undefined && SAFE[code] !== undefined) return { code, message: SAFE[code]! }
+  return { code: 'internal', message: 'the room could not process the request' }
+}
+
+/** The HTTP status for one refusal code. */
+export function statusOf(code: string): number {
+  if (code === 'forbidden') return 403
+  if (code === 'unknown-room' || code === 'unknown-member' || code === 'unknown-task') return 404
+  if (code === 'internal') return 500
+  if (code === 'queue-full' || code === 'budget-exhausted' || code === 'stale-execution' || code === 'not-retryable'
+    || code === 'member-busy' || code === 'recovery-required' || code === 'recovery-unconfirmed' || code === 'room-closing'
+    || code === 'unsupported-protocol' || code === 'storage-failed' || code === 'duplicate-room' || code === 'duplicate-member') return 409
+  return 400
+}

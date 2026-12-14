@@ -1,18 +1,19 @@
 /**
- * DSH Native Adapter: one host agent per room member, behind the AgentAdapter contract.
+ * DSH Native Adapter: one host agent per room member, behind the Runtime's AgentAdapter contract.
  * The agent stays in the Node host; no external process is involved.
  */
 import { randomUUID } from 'node:crypto'
 import type {
-  AgentAdapter, AgentEvent, AgentUpdate, DispatchResult, ExecutionRequest, ExecutionSnapshot, ModelInfo,
-} from './runtime-port.js'
+  AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, AgentUpdate, DispatchResult, ExecutionRequest,
+  ExecutionSnapshot, ModelInfo, NativeAgentSpec,
+} from '../../../vendor/agent-room-runtime/index.js'
 
 export interface NativeClock {
   setTimeout(fn: () => void, ms: number): unknown
   clearTimeout(handle: unknown): void
 }
 
-/** Private resume reference per member. The room store owns its persistence. */
+/** Private resume reference per member, for rooms the plugin still keeps in its own store. */
 export interface BindingStore {
   get(memberId: string): string | undefined
   set(memberId: string, sessionId: string): void
@@ -26,19 +27,11 @@ export interface NativeServices {
     get(name: string): unknown
   }
   logger?: { warn(...args: unknown[]): void }
-  bindings: BindingStore
+  /** v2 rooms receive the saved binding from the Runtime; v1 rooms use this store. */
+  bindings?: BindingStore
   clock?: NativeClock
   /** Bound for the backend to confirm that a cancelled turn stopped. */
   cancelConfirmMs?: number
-}
-
-export interface NativeMember {
-  memberId: string
-  roomId: string
-  cwd: string
-  preset?: string
-  provider?: string
-  model?: string
 }
 
 interface SessionLike {
@@ -87,10 +80,8 @@ interface Pending {
   committed: string
   ended: boolean
   replaceNextChunk: boolean
-  error: string | null
   cancelled: boolean
   settled: boolean
-  sequence: number
   lastActivityAt: number
   timer?: unknown
   resolve(result: DispatchResult): void
@@ -137,33 +128,46 @@ function lastAssistantText(events: readonly unknown[], fromIndex: number, afterT
   return ''
 }
 
-export function createNativeAdapter(services: NativeServices, member: NativeMember): AgentAdapter {
-  const { ctx, bindings } = services
+export function createNativeAdapter(services: NativeServices, spec: NativeAgentSpec, binding?: AdapterBinding): AgentAdapter {
+  const { ctx } = services
+  const memberId = spec.memberId
   const clock = services.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) }
   const cancelConfirmMs = services.cancelConfirmMs ?? 5000
   const listeners = new Set<(event: AgentEvent) => void>()
   const modelListeners = new Set<(model: ModelInfo | undefined) => void>()
   const bindingListeners = new Set<() => void>()
   const settled = new Set<string>()
-  let reported: ModelInfo | undefined
-  let firstPrompt = true
   let generation = 0
   let handle: Handle | undefined
   let agent: AgentLike | undefined
-  let sessionId: string | undefined
+  let sessionId: string | undefined = binding?.sessionId ?? services.bindings?.get(memberId)
+  let firstPrompt = binding?.firstTurnPending ?? true
+  // An interrupted execution is a fence: nothing is sent until the binding is verified.
+  let uncertain: string | undefined = binding?.interruptedExecutionId
   let pending: Pending | undefined
   let opening: { executionId: string; cancelled: boolean } | undefined
-  let status: AgentAdapter['status'] = 'created'
+  let status: AdapterStatus = uncertain === undefined ? 'created' : 'interrupted'
   let disposed = false
   let sequence = 0
+  let reported: ModelInfo | undefined
 
   const emit = (update: AgentUpdate, taskId: string, executionId: string): void => {
-    const event: AgentEvent = { ...update, memberId: member.memberId, taskId, executionId, sequence: ++sequence } as AgentEvent
+    const event: AgentEvent = { ...update, memberId, taskId, executionId, sequence: ++sequence } as AgentEvent
     for (const listener of listeners) {
       try {
         listener(event)
       } catch {
         // An observer cannot abort a turn.
+      }
+    }
+  }
+
+  const bindingChanged = (): void => {
+    for (const listener of bindingListeners) {
+      try {
+        listener()
+      } catch {
+        // Observers cannot disrupt the host.
       }
     }
   }
@@ -182,8 +186,8 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
 
   /** Explicit route, host default, or a half that provably belongs to the default. */
   const resolveRoute = (): ModelRoute => {
-    const provider = member.provider?.trim() || undefined
-    const model = member.model?.trim() || undefined
+    const provider = spec.provider?.trim() || undefined
+    const model = spec.model?.trim() || undefined
     const defaultsSource = fields(ctx.get('agentDefaultModel'))
     const defaults = fields(typeof defaultsSource.currentSelection === 'function' ? (defaultsSource.currentSelection as () => unknown)() : undefined)
     const fallback = {
@@ -216,28 +220,28 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
     const common = {
       agentOptions: { provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }) },
       setup: async (agentCtx: unknown) => {
-        if (presets?.mount !== undefined) await presets.mount(agentCtx, member.preset)
+        if (presets?.mount !== undefined) await presets.mount(agentCtx, spec.preset)
       },
     }
-    const saved = bindings.get(member.memberId)
+    const saved = sessionId ?? services.bindings?.get(memberId)
     let owned: Handle
     if (saved !== undefined) {
-      // Only a persisted session of this member is resumed, and a failed resume is never
+      // Only a persisted conversation of this member is resumed, and a failed resume is never
       // disguised as a new conversation. A live agent of unknown ownership is not adopted.
       const persistence = ctx.get('sessionPersistence') as { stat?: (id: string) => Promise<boolean> } | undefined
       const persisted = persistence?.stat === undefined ? false : await persistence.stat(saved)
       if (!persisted) throw new Error(`the saved DSH conversation ${saved} no longer exists; reset the member to start a new one`)
       owned = await agents.withoutInitiator(() => agents.resume({ ...common, resumeSessionId: saved }))
+      if (owned.agent.session.id !== saved) throw new Error('the resumed DSH conversation is not the saved one')
     } else {
       const fresh = `harness-${randomUUID()}`
-      owned = await agents.withoutInitiator(() => agents.create({ ...common, sessionId: fresh, meta: { cwd: member.cwd, agentPreset: member.preset } }))
+      owned = await agents.withoutInitiator(() => agents.create({ ...common, sessionId: fresh, meta: { cwd: spec.cwd, agentPreset: spec.preset } }))
     }
     handle = owned
     agent = owned.agent
     sessionId = owned.agent.session.id
-    bindings.set(member.memberId, sessionId)
-    firstPrompt = true
-    for (const listener of bindingListeners) listener()
+    services.bindings?.set(memberId, sessionId)
+    bindingChanged()
     if (status === 'created' || status === 'disconnected') status = 'ready'
     return owned.agent
   }
@@ -250,7 +254,7 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
     // Only the two display fields are projected; the raw selection never leaves the host.
     reported = model === null ? undefined : { model, reasoningEffort, source: 'reported' }
     for (const listener of modelListeners) listener(reported)
-    emit({ name: 'model.reported', model, reasoningEffort }, taskId, executionId)
+    emit({ name: 'model.reported', model, reasoningEffort, scope: 'session' }, taskId, executionId)
   }
 
   const finish = (task: Pending, reason: Record<string, unknown> | undefined): void => {
@@ -272,11 +276,12 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
     } else {
       const events = agent === undefined ? [] : sessionEvents(agent.session)
       const text = (task.committed.trim() !== '' ? task.committed : lastAssistantText(events, task.eventStart, task.afterTurn, task.turn)).trim()
-      result = text === '' ? { status: 'failed', code: 'backend_failure' } : { status: 'completed', text }
+      if (text === '') result = { status: 'failed', code: 'backend_failure' }
+      else result = { status: 'completed', text, ...(reported === undefined ? {} : { modelInfo: reported }) }
     }
     if (pending === task) pending = undefined
     settled.add(task.executionId)
-    if (!disposed) status = 'ready'
+    if (!disposed) status = result.status === 'interrupted' ? 'interrupted' : 'ready'
     task.resolve(result)
   }
 
@@ -370,7 +375,7 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
   }
 
   const onError = (payload: unknown): void => {
-    const { agent: source, turn: errorTurn, error } = fields(payload)
+    const { agent: source, turn: errorTurn } = fields(payload)
     const task = current(source)
     if (task === undefined) return
     const turn = Number(errorTurn)
@@ -378,7 +383,6 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
       if (turn <= task.afterTurn) return
       if (task.turn !== undefined && turn !== task.turn) return
     }
-    task.error = String(fields(error).message ?? error)
   }
 
   const onDisposed = (payload: unknown): void => {
@@ -394,16 +398,18 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
     ctx.on('agent/disposed', onDisposed),
   ]
 
-  return {
-    get memberId() { return member.memberId },
+  const adapter: AgentAdapter = {
+    memberId,
     get status() { return status },
     get sessionId() { return sessionId },
     get firstPromptPending() { return firstPrompt },
     get modelInfo() { return reported },
+
     subscribeBinding(listener) {
       bindingListeners.add(listener)
       return () => { bindingListeners.delete(listener) }
     },
+
     subscribeModel(listener) {
       modelListeners.add(listener)
       return () => { modelListeners.delete(listener) }
@@ -432,29 +438,38 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
       // A new generation cannot be reached by events of the old conversation.
       generation += 1
       sessionId = undefined
-      bindings.clear(member.memberId)
+      services.bindings?.clear(memberId)
       firstPrompt = true
-      for (const listener of bindingListeners) listener()
+      uncertain = undefined
+      reported = undefined
       if (!disposed) status = 'created'
+      bindingChanged()
     },
 
     async recover() {
       // Only the original binding is checked; nothing is sent.
-      const saved = bindings.get(member.memberId)
+      const saved = sessionId ?? services.bindings?.get(memberId)
       if (saved === undefined) return false
-      if (handle !== undefined && sessionId === saved) return true
       const persistence = ctx.get('sessionPersistence') as { stat?: (id: string) => Promise<boolean> } | undefined
-      return persistence?.stat === undefined ? false : persistence.stat(saved)
+      const verified = handle !== undefined && sessionId === saved
+        ? true
+        : persistence?.stat === undefined ? false : await persistence.stat(saved)
+      if (verified) {
+        uncertain = undefined
+        if (status === 'interrupted') status = handle === undefined ? 'created' : 'ready'
+      }
+      return verified
     },
 
     async execute(request: ExecutionRequest) {
       if (disposed) return { status: 'failed', code: 'disposed' }
+      if (uncertain !== undefined) return { status: 'interrupted' }
       if (pending !== undefined) return { status: 'busy' }
       const task: Pending = {
         taskId: request.taskId, executionId: request.executionId, generation,
         afterTurn: 0, eventStart: 0, startedAt: Date.now(), lastActivityAt: Date.now(),
-        draft: '', committed: '', ended: false, replaceNextChunk: false, error: null,
-        cancelled: false, settled: false, sequence: 0,
+        draft: '', committed: '', ended: false, replaceNextChunk: false,
+        cancelled: false, settled: false,
         resolve: () => {},
       }
       pending = task
@@ -469,7 +484,7 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
         status = 'ready'
         const message = String(fields(error).message ?? error)
         const code = /model route/.test(message) ? 'invalid_request'
-          : /no longer exists/.test(message) ? 'resume_failed'
+          : /no longer exists|not the saved one/.test(message) ? 'resume_failed'
             : /agent registry/.test(message) ? 'unavailable' : 'backend_failure'
         return { status: 'failed', code }
       }
@@ -491,14 +506,21 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
       emit({ name: 'task.started' }, task.taskId, task.executionId)
       reportModel(source, task.taskId, task.executionId)
       try {
-        // The Runtime already selected the input; the room source is kept, history is not rebuilt.
+        // The Runtime already selected the input; the room source is kept and the fixed
+        // instructions are set once per logical session, not repeated each turn.
+        const prefix = firstPrompt && spec.instructions !== undefined && spec.instructions !== ''
+          ? spec.instructions + '\n\n'
+          : ''
         source.followup({
           id: randomUUID(),
           role: 'user',
-          content: [{ type: 'text', text: request.input }],
-          source: { kind: 'harness-room', form: 'relay', roomId: member.roomId },
+          content: [{ type: 'text', text: prefix + request.input }],
+          source: { kind: 'harness-room', form: 'relay', roomId: spec.roomId ?? '' },
         })
-        firstPrompt = false
+        if (firstPrompt) {
+          firstPrompt = false
+          bindingChanged()
+        }
       } catch {
         finish(task, { kind: 'error' })
       }
@@ -524,10 +546,11 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
       const task = pending
       if (task === undefined) return null
       return {
-        taskId: task.taskId, executionId: task.executionId, memberId: member.memberId,
+        taskId: task.taskId, executionId: task.executionId, memberId,
         status: task.cancelled ? 'cancelling' : 'running', activity: task.ended ? 'unknown' : 'generating',
         sequence, startedAt: task.startedAt, lastActivityAt: task.lastActivityAt,
         preview: (task.draft !== '' ? task.draft : task.committed).slice(-PREVIEW_LIMIT),
+        ...(reported === undefined ? {} : { modelInfo: reported }),
       }
     },
 
@@ -554,4 +577,5 @@ export function createNativeAdapter(services: NativeServices, member: NativeMemb
       status = 'disposed'
     },
   }
+  return adapter
 }

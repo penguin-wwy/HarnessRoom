@@ -1,23 +1,33 @@
-/** Fake Cordis context, DSH services and Runtime shared by the host tests. */
+/** Fake Cordis context with DSH services, and the offline Runtime the host tests use. */
 import type { PluginContext } from '../../src/integrations/dsh/plugin.js'
-import type {
-  AgentAdapter, AgentEvent, AgentSpec, ExecutionRequest, RuntimePort,
-} from '../../src/integrations/dsh/runtime-port.js'
+import { createRuntime } from '../../src/integrations/dsh/runtime.js'
 
-export function fakeContext(failTool = -1) {
+export interface FakeContextOptions {
+  /** Throw at this tool registration. */
+  failTool?: number
+  /** Omit the agent registry, so a native member reports an unavailable backend. */
+  agents?: boolean
+  /** Called with the agent and the prompt of every native turn, before it ends. */
+  onFollowup?: (agent: { session: { id: string } }, input: string) => void
+}
+
+export function fakeContext(options: FakeContextOptions = {}) {
   const events: string[] = []
   const routes: Array<{ handler(req: unknown, res: unknown): unknown }> = []
   const tools: Array<{ name: string; execute(args: unknown, exec?: unknown): unknown }> = []
   const handlers = new Map<string, Set<(...args: unknown[]) => void>>()
   const emit = (event: string, ...args: unknown[]): void => { for (const listener of handlers.get(event) ?? []) listener(...args) }
-  const dsh = { creates: 0, resumes: 0, followups: 0, disposes: 0 }
+  const dsh = { creates: 0, resumes: 0, followups: 0, disposes: 0, inputs: [] as string[] }
   let turn = 0
   const makeAgent = (id: string) => {
     const agent = {
       session: { id, events: [] as unknown[], snapshotEvents() { return this.events } },
-      followup() {
+      followup(message: { content: Array<{ text: string }> }) {
         dsh.followups += 1
+        const input = message.content[0]?.text ?? ''
+        dsh.inputs.push(input)
         setImmediate(() => {
+          options.onFollowup?.(agent, input)
           turn += 1
           agent.session.events.push({ type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text: 'native reply' }] } } })
           emit('session/event', agent.session, { type: 'turn/end', data: { turn, reason: { kind: 'completed' } } })
@@ -29,14 +39,14 @@ export function fakeContext(failTool = -1) {
     return agent
   }
   const agents = {
-    async create(options: { sessionId: string }) {
+    async create(agentOptions: { sessionId: string }) {
       dsh.creates += 1
-      const agent = makeAgent(options.sessionId)
+      const agent = makeAgent(agentOptions.sessionId)
       return { agent, dispose: async () => { dsh.disposes += 1; emit('agent/disposed', { agent }) } }
     },
-    async resume(options: { resumeSessionId: string }) {
+    async resume(agentOptions: { resumeSessionId: string }) {
       dsh.resumes += 1
-      const agent = makeAgent(options.resumeSessionId)
+      const agent = makeAgent(agentOptions.resumeSessionId)
       return { agent, dispose: async () => { dsh.disposes += 1; emit('agent/disposed', { agent }) } }
     },
     async withoutInitiator<T>(callback: () => Promise<T>): Promise<T> { return callback() },
@@ -55,7 +65,7 @@ export function fakeContext(failTool = -1) {
     tools: {
       register(tool) {
         calls += 1
-        if (calls === failTool) throw new Error('tool registration failed')
+        if (calls === options.failTool) throw new Error('tool registration failed')
         const entry = tool as { name: string; execute(args: unknown, exec?: unknown): unknown }
         tools.push(entry)
         events.push(`tool+${entry.name}`)
@@ -69,62 +79,23 @@ export function fakeContext(failTool = -1) {
       return () => { set.delete(listener as (...args: unknown[]) => void) }
     },
     get(name) {
-      if (name === 'agents') return agents
+      if (name === 'agents') return options.agents === false ? undefined : agents
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'default-provider', model: 'default-model' }) }
       if (name === 'sessionPersistence') return { stat: async () => true }
       return undefined
     },
   }
-  return { ctx, routes, tools, events, dsh }
+  const tool = (name: string) => {
+    const found = tools.find(entry => entry.name === name)
+    if (found === undefined) throw new Error('no tool ' + name)
+    return found
+  }
+  return { ctx, routes, tools, events, dsh, tool, emit }
 }
 
-export function fakeRuntime() {
-  const specs: AgentSpec[] = []
-  const requests: ExecutionRequest[] = []
-  const workers = new Set<string>()
-  const sessions = new Set<string>()
-  let unavailable: string | null = null
-  let disposed = 0
-  let native: ((spec: AgentSpec) => AgentAdapter) | undefined
-  const adapter = (spec: AgentSpec): AgentAdapter => {
-    const listeners = new Set<(event: AgentEvent) => void>()
-    const sessionId = `session-${spec.memberId}`
-    return {
-      memberId: spec.memberId, status: 'ready', sessionId,
-      async connect() {}, async disconnect() {}, async reconnect() {}, async reset() {},
-      async recover() { return true },
-      async execute(request) {
-        requests.push(request)
-        sessions.add(sessionId)
-        for (const listener of listeners) {
-          listener({ name: 'text.delta', text: 'hello ', memberId: spec.memberId, taskId: request.taskId, executionId: request.executionId, sequence: 1 })
-        }
-        return { status: 'completed', text: 'hello world' }
-      },
-      async cancel() { return true },
-      async snapshot() { return null },
-      async ack() {},
-      subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
-      async dispose() {},
-    }
-  }
-  const runtime: RuntimePort = {
-    adapters: {
-      register(spec) {
-        if (unavailable !== null) throw new Error(unavailable)
-        specs.push(spec)
-        workers.add(spec.kind)
-        return spec.kind === 'dsh' && native !== undefined ? native(spec) : adapter(spec)
-      },
-      async remove() {},
-      async dispose() {},
-    },
-    useNative(factory) { native = factory },
-    async dispose() { disposed += 1 },
-  }
-  return {
-    runtime, specs, requests, workers, sessions,
-    setUnavailable(value: string | null) { unavailable = value },
-    disposed: () => disposed,
-  }
+/** The Runtime's own offline worker fixture: no backend, no account, no network. */
+export const workerEntry = new URL('../../../runtime/dist/test/fixtures/worker.js', import.meta.url)
+
+export function offlineRuntime(dataDir: string) {
+  return createRuntime({ entry: workerEntry, dataDir })
 }

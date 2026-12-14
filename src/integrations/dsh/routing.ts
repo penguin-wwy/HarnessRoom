@@ -1,10 +1,12 @@
 /**
- * One execution, one path. Migrated members run on the Runtime; the CLI and MiniMax
- * members stay on the legacy adapters. A refusal never falls back to the other path.
+ * Legacy v1 rooms: one execution, one path. Migrated members run on the Runtime's
+ * adapter registry; CLI and MiniMax members stay on the legacy adapters. A refusal
+ * never falls back to the other path.
  */
 import { randomUUID } from 'node:crypto'
 import { publicFailure } from '../../failure.js'
-import type { AgentAdapter, AgentSpec, DispatchResult, RuntimePort } from './runtime-port.js'
+import type { AgentAdapter, AgentEvent, AgentSpec } from '../../../vendor/agent-room-runtime/index.js'
+import type { Runtime } from './runtime.js'
 
 export type Route = 'runtime' | 'compat' | 'unavailable'
 
@@ -12,7 +14,7 @@ interface MemberLike {
   id: string
   handle: string
   roomId?: string
-  adapter: { kind: string; transport?: string; cwd?: string; model?: string; preset?: string; provider?: string }
+  adapter: { kind: string; transport?: string; cwd?: string; model?: string; preset?: string; provider?: string; permission?: string }
 }
 
 export interface LegacyRunSpec {
@@ -61,27 +63,26 @@ function label(member: MemberLike): string {
   return kind
 }
 
-export function createRoutingAdapters(options: {
-  legacy: LegacyAdapters
-  runtime: RuntimePort
-  /** Called before a DSH Native member is registered, so its host configuration is known. */
-  native?: (member: MemberLike) => void
-}): RoutingAdapters {
+export function createRoutingAdapters(options: { legacy: LegacyAdapters; runtime: Runtime }): RoutingAdapters {
   const { legacy, runtime } = options
   const adapters = new Map<string, AgentAdapter>()
   const counts: Record<Route, number> = { runtime: 0, compat: 0, unavailable: 0 }
 
   const register = (member: MemberLike): AgentAdapter => {
-    if (member.adapter.kind === 'dsh') {
-      if (options.native === undefined) throw new Error('DSH Native is not wired to the Runtime')
-      options.native(member)
-    }
-    const spec: AgentSpec = {
+    const base = {
       memberId: member.id,
-      kind: member.adapter.kind as AgentSpec['kind'],
       cwd: member.adapter.cwd ?? process.cwd(),
       ...(member.adapter.model === undefined || member.adapter.model === '' ? {} : { model: member.adapter.model }),
     }
+    const spec: AgentSpec = member.adapter.kind === 'dsh'
+      ? {
+        ...base, kind: 'dsh',
+        ...(member.roomId === undefined ? {} : { roomId: member.roomId }),
+        ...(member.adapter.provider === undefined ? {} : { provider: member.adapter.provider }),
+        ...(member.adapter.preset === undefined ? {} : { preset: member.adapter.preset }),
+        ...(member.adapter.permission === undefined ? {} : { permission: member.adapter.permission }),
+      }
+      : { ...base, kind: member.adapter.kind as 'kimi' | 'codex' }
     try {
       const adapter = runtime.adapters.register(spec)
       adapters.set(member.id, adapter)
@@ -97,13 +98,13 @@ export function createRoutingAdapters(options: {
     const adapter = adapters.get(member.id) ?? register(member)
     const executionId = randomUUID()
     const request = { taskId: `turn-${executionId}`, executionId, input: legacy.prompt(spec.context) }
-    const unsubscribe = adapter.subscribe(event => {
+    const unsubscribe = adapter.subscribe((event: AgentEvent) => {
       if (event.executionId !== executionId) return
       if (event.name === 'text.delta') spec.onDelta?.(event.text)
       else if (event.name === 'text.replace') spec.onReplace?.(event.text)
       else if (event.name === 'model.reported') spec.onModel?.({ model: event.model, reasoningEffort: event.reasoningEffort })
     })
-    let result: DispatchResult
+    let result: Awaited<ReturnType<AgentAdapter['execute']>>
     try {
       result = await adapter.execute(request)
     } catch (error) {
@@ -131,8 +132,7 @@ export function createRoutingAdapters(options: {
       return runOnRuntime(spec)
     },
     async dispose() {
-      // In-flight executions are isolated before the Runtime is released.
-      await Promise.allSettled([...adapters.values()].map(adapter => adapter.dispose()))
+      // Runtime adapters are released with the Runtime itself, after rooms and storage close.
       adapters.clear()
       legacy.dispose()
     },

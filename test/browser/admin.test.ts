@@ -1,5 +1,5 @@
 /** F3.4: room and member management. Only declared operations are offered, and a refusal keeps the form. */
-import { byText, click, run, setValue } from './harness.js'
+import { allByText, byText, click, run, setValue } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMockRoomHost } from '../../contracts/room-ui/mock.js'
@@ -353,4 +353,48 @@ test('the legacy removal states that it deletes, and asks before it runs', async
   await click(page.container.querySelector('[data-action="confirm-remove-room"]')!)
   assert.equal(removed.length, 1)
   assert.equal((await host.getState(null)).room, null)
+})
+
+test('the host directory declares protocol, removal and management capabilities', async t => {
+  const host = createMockRoomHost({ empty: true }) as MockV1
+  await host.createRoom({ name: 'Legacy' })
+  const modern = { id: 'room-v2', name: 'Modern', protocol: 2, removal: 'archive', policy: 'mention-only', cwd: '/x', nextSeq: 1, createdAt: '' }
+  const capabilities: AdminCapabilities = {
+    create: { protocols: [1, 2], contextModes: ['full', 'group', 'direct'] },
+    manage: [1, 2], contextMode: false,
+  }
+  const declared: RoomHostV1 = {
+    ...host,
+    async getState(room) {
+      const state = await host.getState(room)
+      return { ...state, rooms: [...state.rooms, modern], capabilities } as unknown as Awaited<ReturnType<RoomHostV1['getState']>>
+    },
+  }
+  const v2: RoomHostV2 = {
+    async getState() {
+      return { version: 2, ok: true, cursor: 0, room: { ...modern, contextMode: 'group' }, members: [], messages: [], deliveries: [] }
+    },
+    async getHistory() { return { version: 2, ok: true, messages: [] } },
+    async say() { throw new Error('not used') },
+    subscribe(_room, _onEvent, onConnection) { onConnection(true); return () => {} },
+  }
+  const { page } = await mount(defaultSources(declared, v2))
+  t.after(() => page.unmount())
+  const c = page.container
+  const room = (name: string) => Array.from(c.querySelectorAll<HTMLElement>('.sqr-room')).find(node => node.textContent === name)!
+
+  assert.equal(c.querySelector('.sqr-title')?.textContent, 'Legacy')
+  assert.equal(byText(c, '删除房间').textContent, '删除房间')
+  await click(room('Modern'))
+  assert.equal(c.querySelector('.sqr-title')?.textContent, 'Modern')
+  assert.equal(byText(c, '归档房间').textContent, '归档房间', 'the room declares that removal archives it')
+  assert.equal(allByText(c, '＋ 添加成员').length, 1, 'the host manages members of this room')
+  await click(byText(c, '归档房间'))
+  assert.equal(c.querySelector('.sqr-confirm')?.textContent?.includes('归档该房间'), true)
+
+  await click(byText(c, '＋ 新建房间'))
+  const selects = c.querySelectorAll<HTMLSelectElement>('.sqr-create select')
+  assert.equal(selects.length, 2, 'protocol and legacy policy')
+  await setValue(selects[0]!, '2')
+  assert.equal(c.querySelectorAll('.sqr-create select').length, 2, 'protocol and context mode')
 })

@@ -1,8 +1,8 @@
 /** F3.6b: the DSH Native Adapter against a fake agent registry, event bus and clock. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import type { AdapterBinding, AgentAdapter, AgentEvent, DispatchResult, NativeAgentSpec } from '../../vendor/agent-room-runtime/index.js'
 import { createNativeAdapter, type BindingStore, type NativeClock } from '../../src/integrations/dsh/native-adapter.js'
-import type { AgentAdapter, AgentEvent, DispatchResult } from '../../src/integrations/dsh/runtime-port.js'
 
 interface FakeAgent {
   session: { id: string; events: unknown[]; snapshotEvents(): unknown[] }
@@ -117,7 +117,8 @@ function endTurn(emit: (event: string, ...args: unknown[]) => void, agent: FakeA
   emit('session/event', agent.session, { type: 'turn/end', data: { turn, reason } })
 }
 
-const member = { memberId: 'm1', roomId: 'room-1', cwd: '/tmp' }
+const member: NativeAgentSpec = { kind: 'dsh', memberId: 'm1', roomId: 'room-1', cwd: '/tmp' }
+const savedBinding: AdapterBinding = { memberId: 'm1', kind: 'dsh', cwd: '/tmp', sessionId: 'session-1', firstTurnPending: false }
 const request = (executionId: string) => ({ taskId: `task-${executionId}`, executionId, input: 'Current request from human:\nhello' })
 
 function collect(adapter: AgentAdapter): AgentEvent[] {
@@ -150,7 +151,7 @@ test('a member creates its agent on the first execution only and sends the Runti
   frames.chunk('a1', 'world')
   frames.end('a1')
   endTurn(host.emit, target, 1)
-  assert.deepEqual(await running, { status: 'completed', text: 'Hello world' })
+  assert.deepEqual(await running, { status: 'completed', text: 'Hello world', modelInfo: { model: 'reported-model', reasoningEffort: 'high', source: 'reported' } })
 
   const second = adapter.execute(request('e2'))
   await tick()
@@ -201,7 +202,7 @@ test('stream frames are checked by turn, step, attempt and revision; a tool step
   frames.chunk('a2', 'tool noise')
   frames.end('a2', { kind: 'aborted' })
   endTurn(host.emit, agent, 1)
-  assert.deepEqual(await running, { status: 'completed', text: 'Hello world' })
+  assert.deepEqual(await running, { status: 'completed', text: 'Hello world', modelInfo: { model: 'reported-model', reasoningEffort: 'high', source: 'reported' } })
 
   const texts = events.filter(event => event.name === 'text.delta' || event.name === 'text.replace').map(event => (event as { text: string }).text)
   assert.deepEqual(texts, ['Hello ', 'world', 'tool noise', 'Hello world'])
@@ -262,8 +263,9 @@ test('no turn timeout: a silent task keeps running past the old bound and a manu
 
 test('a saved binding is verified, a failed resume is never a new conversation, and reset starts a new one', async () => {
   const host = fakeHost({ persisted: true })
-  host.bindings.set('m1', 'session-1')
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member)
+  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member, savedBinding)
+  assert.equal(adapter.sessionId, 'session-1', 'the binding is the resume reference')
+  assert.equal(adapter.firstPromptPending, false)
   assert.equal(await adapter.recover(), true, 'the original binding is checked without sending')
   const running = adapter.execute(request('e1'))
   await tick()
@@ -274,14 +276,14 @@ test('a saved binding is verified, a failed resume is never a new conversation, 
 
   // The saved conversation is gone: report it instead of quietly creating another.
   const lost = fakeHost()
-  lost.bindings.set('m1', 'session-1')
-  const strict = createNativeAdapter({ ctx: lost.ctx, bindings: lost.store }, member)
+  const strict = createNativeAdapter({ ctx: lost.ctx, bindings: lost.store }, member, savedBinding)
   assert.deepEqual(await strict.execute(request('e2')), { status: 'failed', code: 'resume_failed' })
   assert.equal(lost.state.creates, 0)
   assert.equal(await strict.recover(), false)
 
   await adapter.reset()
   assert.equal(host.bindings.get('m1'), undefined)
+  assert.equal(adapter.sessionId, undefined)
   const fresh = adapter.execute(request('e3'))
   await tick()
   assert.equal(host.state.creates, 1, 'reset opens a new conversation')
@@ -326,8 +328,8 @@ test('the model report projects two fields and a route is never half-guessed', a
   adapter.subscribe(event => events.push(event))
   const running = adapter.execute(request('e1'))
   await tick()
-  const report = events.find(event => event.name === 'model.reported') as { model: string; reasoningEffort: string | null }
-  assert.deepEqual({ model: report.model, reasoningEffort: report.reasoningEffort }, { model: 'reported-model', reasoningEffort: 'high' })
+  const report = events.find(event => event.name === 'model.reported') as { model: string; reasoningEffort: string | null; scope?: string }
+  assert.deepEqual({ model: report.model, reasoningEffort: report.reasoningEffort, scope: report.scope }, { model: 'reported-model', reasoningEffort: 'high', scope: 'session' })
   assert.doesNotMatch(JSON.stringify(events), /PRIVATE/)
   const options = host.state.created[0] as { agentOptions: Record<string, unknown> }
   assert.deepEqual(options.agentOptions, { provider: 'default-provider', model: 'default-model', reasoningEffort: 'medium' })
@@ -362,7 +364,55 @@ test('ack only acknowledges a delivered result', async () => {
   )
   endTurn(host.emit, host.last(), 1)
   const result: DispatchResult = await running
-  assert.deepEqual(result, { status: 'completed', text: 'from events' })
+  assert.deepEqual(result, { status: 'completed', text: 'from events', modelInfo: { model: 'reported-model', reasoningEffort: 'high', source: 'reported' } })
   await adapter.ack('e1')
   await adapter.ack('e1')
+})
+
+test('the fixed instructions are set once per session and a binding change is announced', async () => {
+  const host = fakeHost()
+  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, { ...member, instructions: 'ROOM RULES' })
+  let announced = 0
+  adapter.subscribeBinding?.(() => { announced += 1 })
+  assert.equal(adapter.firstPromptPending, true)
+
+  const first = adapter.execute(request('e1'))
+  await tick()
+  assert.equal(host.last().messages.length, 1)
+  assert.equal((host.last().messages[0] as { content: Array<{ text: string }> }).content[0]?.text, 'ROOM RULES\n\nCurrent request from human:\nhello')
+  endTurn(host.emit, host.last(), 1)
+  await first
+  assert.equal(adapter.firstPromptPending, false)
+  assert.ok(announced >= 2, 'the binding and the first prompt are announced')
+
+  const second = adapter.execute(request('e2'))
+  await tick()
+  assert.equal((host.last().messages[1] as { content: Array<{ text: string }> }).content[0]?.text, 'Current request from human:\nhello')
+  endTurn(host.emit, host.last(), 2)
+  await second
+  const models: unknown[] = []
+  adapter.subscribeModel?.(info => models.push(info))
+  const third = adapter.execute(request('e3'))
+  await tick()
+  assert.deepEqual(models.at(-1), { model: 'reported-model', reasoningEffort: 'high', source: 'reported' })
+  host.last().session.events.push({ type: 'assistant/message', data: { turn: 3, message: { content: [{ type: 'text', text: 'hello world' }] } } })
+  endTurn(host.emit, host.last(), 3)
+  assert.deepEqual(await third, { status: 'completed', text: 'hello world', modelInfo: { model: 'reported-model', reasoningEffort: 'high', source: 'reported' } })
+})
+
+test('an interrupted binding is fenced until the original conversation is verified', async () => {
+  const host = fakeHost({ persisted: true })
+  const adapter = createNativeAdapter({ ctx: host.ctx }, member, { ...savedBinding, interruptedExecutionId: 'exec-9' })
+  assert.equal(adapter.status, 'interrupted')
+  assert.deepEqual(await adapter.execute(request('e1')), { status: 'interrupted' })
+  await tick()
+  assert.equal(host.state.creates + host.state.resumes, 0, 'nothing is sent while fenced')
+
+  assert.equal(await adapter.recover(), true)
+  assert.equal(adapter.status, 'created')
+  const running = adapter.execute(request('e2'))
+  await tick()
+  assert.equal(host.state.resumes, 1, 'recovery verifies the original binding')
+  endTurn(host.emit, host.last(), 1)
+  assert.notEqual((await running).status, 'interrupted', 'the fence is lifted')
 })

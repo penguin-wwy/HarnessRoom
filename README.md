@@ -211,8 +211,12 @@ The browser panel is strict TypeScript under `browser/src`; `client.js` is gener
 from it. The Node integration is strict TypeScript under `src/integrations/dsh` and
 is compiled to `dist/`, which the published package ships.
 
+The Node integration embeds the compiled Runtime from `runtime/`, so build that
+package first (`npm --prefix runtime ci && npm --prefix runtime run build`).
+
 ```sh
 npm ci               # install the development toolchain
+npm run vendor:runtime   # copy the compiled Runtime into vendor/
 npm run build        # compile the host integration and the browser tests
 npm run build:client # regenerate client.js after editing browser/src
 npm run check        # strict type checks and syntax checks

@@ -184,8 +184,12 @@ npm run preview:ui  # 生成预览并打印本地 HTML 路径
 浏览器面板是 `browser/src` 下的严格 TypeScript，`client.js` 由它生成。
 Node 集成位于 `src/integrations/dsh`，编译到随包发布的 `dist/`。
 
+Node 集成内嵌 `runtime/` 的编译产物，请先构建该包
+（`npm --prefix runtime ci && npm --prefix runtime run build`）。
+
 ```sh
 npm ci               # 安装开发工具链
+npm run vendor:runtime   # 把编译好的 Runtime 复制到 vendor/
 npm run build        # 编译宿主集成与浏览器测试
 npm run build:client # 修改 browser/src 后重新生成 client.js
 npm run check        # 严格类型检查与语法检查

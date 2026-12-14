@@ -2,7 +2,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { API_PREFIX, createRoomHttp, type V2Room, type V2Rooms } from '../../src/integrations/dsh/http.js'
+import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
+import { fakeContext } from './fakes.js'
 
 const PRIVATE = /PRIVATE_|mockInputs/
 
@@ -320,4 +325,71 @@ test('v1 paths still reach the legacy handler', async () => {
   await call('GET', '/state?room=room-1').result()
   await call('POST', '/say', { room: 'room-1', text: '@kimi hi' }).result()
   assert.equal(reached, 2)
+})
+
+test('the v1 directory lists v2 rooms and the panel manages them through the Runtime', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'room-http-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const fake = fakeContext()
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir } })
+  t.after(() => plugin.dispose())
+  const route = fake.routes[0]!
+  const request = async (method: string, path: string, body?: unknown, remote = '127.0.0.1') => {
+    const req = Object.assign(new EventEmitter(), { url: API_PREFIX + path, method, headers: {}, socket: { remoteAddress: remote } })
+    let status = 0
+    let payload: Record<string, unknown> | undefined
+    const res = Object.assign(new EventEmitter(), {
+      writeHead(value: number) { status = value },
+      end(text?: string) { if (text !== undefined) payload = JSON.parse(text) as Record<string, unknown> },
+      write() { return true },
+    })
+    const done = route.handler(req, res)
+    if (body !== undefined) {
+      req.emit('data', Buffer.from(JSON.stringify(body)))
+      req.emit('end')
+    }
+    await done
+    res.emit('close')
+    return { status, payload: payload ?? {} }
+  }
+
+  // A legacy room still goes through the legacy handler.
+  const legacy = await request('POST', '/room', { name: 'Legacy' })
+  assert.equal(legacy.payload.ok, true)
+  assert.equal((legacy.payload.room as { protocol?: number }).protocol, undefined)
+
+  const modern = await request('POST', '/room', { name: 'Modern', protocol: 2, contextMode: 'direct' })
+  assert.equal(modern.payload.ok, true)
+  const room = modern.payload.room as { id: string; protocol: number; contextMode: string }
+  assert.equal(room.protocol, 2)
+  assert.equal(room.contextMode, 'direct')
+  assert.equal(plugin.runtime.rooms.protocolOf(room.id), 2)
+
+  const state = await request('GET', '/state?room=' + (legacy.payload.room as { id: string }).id)
+  const rooms = state.payload.rooms as Array<Record<string, unknown>>
+  assert.deepEqual(rooms.map(entry => [entry.name, entry.protocol ?? 1, entry.removal ?? 'delete']), [['Legacy', 1, 'delete'], ['Modern', 2, 'archive']])
+  assert.deepEqual((state.payload.capabilities as { create: { protocols: number[] } }).create.protocols, [1, 2])
+
+  // Members of a v2 room are managed by the Runtime; private process settings are not panel settings.
+  const added = await request('POST', '/member', { room: room.id, name: 'Kimi', kind: 'kimi', command: 'PRIVATE_CMD', home: 'PRIVATE_HOME', env: { K: 'PRIVATE_ENV' } })
+  assert.equal(added.payload.ok, true)
+  assert.doesNotMatch(JSON.stringify(added.payload), /PRIVATE_/)
+  assert.equal((added.payload.member as { adapter: { kind: string } }).adapter.kind, 'kimi')
+  const unsupported = await request('POST', '/member', { room: room.id, name: 'M', kind: 'mcode' })
+  assert.equal(unsupported.payload.code, 'unsupported-backend')
+
+  const removed = await request('POST', '/member/remove', { room: room.id, member: (added.payload.member as { id: string }).id })
+  assert.equal(removed.payload.removed, true)
+  const archived = await request('POST', '/room/remove', { room: room.id })
+  assert.equal(archived.payload.removed, true)
+  const gone = await request('GET', '/v2/state?room=' + room.id)
+  assert.equal(gone.status, 404)
+  assert.equal(gone.payload.code, 'unknown-room')
+
+  const legacyRemoved = await request('POST', '/room/remove', { room: (legacy.payload.room as { id: string }).id })
+  assert.equal(legacyRemoved.payload.removed, true)
+
+  const untrusted = await request('GET', '/state', undefined, '10.0.0.1')
+  assert.equal(untrusted.status, 403)
+  assert.doesNotMatch(JSON.stringify(untrusted.payload), /Modern|Legacy|Kimi/)
 })
