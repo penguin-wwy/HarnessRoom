@@ -4,6 +4,8 @@ import { homedir } from 'node:os'
 import { z } from 'zod'
 import type { MemberOptions, Message } from '../contracts/room.js'
 import type { RoomRecord } from '../contracts/storage.js'
+import { supportedSelection } from '../contracts/configuration.js'
+import { profileRef } from '../contracts/ipc.js'
 
 const id = z.string().min(1).max(256)
 const kind = z.enum(['codex', 'kimi', 'dsh'])
@@ -18,11 +20,12 @@ export const memberOptions = z.strictObject({
   brief: z.string().max(4000).optional(), model: z.string().trim().max(256).optional(), cwd: cwd.optional(),
   transport: z.enum(['acp', 'app-server']).optional(),
   provider: id.optional(), preset: id.optional(), permission: id.optional(),
+  profileRef: profileRef.optional(),
 }).refine(config => {
-  if (config.kind === 'dsh') return config.transport === undefined
+  if (config.kind === 'dsh') return config.transport === undefined && config.profileRef === undefined
   const transport = config.kind === 'kimi' ? 'acp' : 'app-server'
   return (!config.transport || config.transport === transport) &&
-    config.provider === undefined && config.preset === undefined && config.permission === undefined
+    config.provider === undefined && config.preset === undefined && supportedSelection({ ...config, kind: config.kind })
 }) satisfies z.ZodType<MemberOptions>
 
 const from = z.union([
@@ -48,6 +51,7 @@ const pending = z.object({
 })
 const binding = z.strictObject({
   roomId: id, owner: id,
+  bindingKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   memberId: id, kind, cwd, sessionId: id.optional(), firstTurnPending: z.boolean(), interruptedExecutionId: id.optional(),
 })
 const record = z.strictObject({

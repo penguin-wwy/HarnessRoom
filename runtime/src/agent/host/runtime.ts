@@ -8,6 +8,8 @@ import type { RoomStore } from '../../contracts/storage.js'
 import type { NativeFactory } from '../../contracts/agent.js'
 import { unavailable } from './unavailable.js'
 import { z } from 'zod'
+import { RemoteConfiguration } from './configuration.js'
+import type { KimiProfiles } from '../../contracts/configuration.js'
 
 const id = z.string().min(1).max(256)
 const nativeSpec = z.strictObject({
@@ -24,12 +26,15 @@ export interface RuntimeOptions {
   /** Stable, non-secret host identity/profile reference for binding checks. */
   identityRef?: string
   nativeFactory?: NativeFactory
+  /** Immutable, trusted launch profiles. Member input can only select a reference. */
+  kimiProfiles?: KimiProfiles
 }
 
 /** The entry URL is a trusted host option, never a member or room setting. */
 export function createRuntime(options: RuntimeOptions = {}) {
   if (options.store && options.dataDir !== undefined) throw new Error('Choose one room store')
-  const supervisor = new Supervisor(options.entry, options.supervision)
+  const configuration = new RemoteConfiguration(options.kimiProfiles, options.identityRef)
+  const supervisor = new Supervisor(options.entry, options.supervision, configuration.launchProfiles())
   let native = options.nativeFactory
   const adapters = new AdapterRegistry((spec, binding) => {
     if (spec.kind === 'dsh') {
@@ -42,10 +47,11 @@ export function createRuntime(options: RuntimeOptions = {}) {
         throw new Error('Native adapter registration failed')
       }
     }
-    return new RemoteAdapter(spec, supervisor, binding)
+    return new RemoteAdapter(spec, supervisor, binding, configuration)
   })
   const store = options.store ?? (options.dataDir === undefined ? undefined : new JsonRoomStore(options.dataDir))
-  const rooms = new RoomManager(adapters, store, options.identityRef)
+  const prepareRemoteMember = configuration.prepare.bind(configuration)
+  const rooms = new RoomManager(adapters, store, options.identityRef, prepareRemoteMember)
   let closing: Promise<void> | undefined
   async function close(): Promise<void> {
     try {
@@ -56,6 +62,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   }
   return {
     adapters, rooms, application: new RoomApplication(rooms),
+    prepareRemoteMember,
     ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },
     useNative(factory: NativeFactory) {
       if (closing) throw new Error('Runtime closed')

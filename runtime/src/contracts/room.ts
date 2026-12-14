@@ -51,6 +51,8 @@ export interface TaskDetails extends TaskSummary {
 
 export interface MemberOptions {
   kind: AgentKind
+  /** Private host configuration. Never accepted by the tool or browser application. */
+  profileRef?: string
   transport?: 'acp' | 'app-server'
   provider?: string
   preset?: string

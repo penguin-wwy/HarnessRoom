@@ -6,6 +6,7 @@ import type { RoomAdapters } from './lane.js'
 import { RoomService } from './service.js'
 import { invalid } from './segments.js'
 import { RoomFeed } from './feed.js'
+import type { PrepareRemoteMember } from '../contracts/configuration.js'
 
 export type DirectoryEvent = { roomId: string; type: 'created' | 'roster' | 'archived' | 'closed' }
 export type CreateRoomOptions = Omit<RoomOptions, 'members'> & { members?: MemberOptions[] }
@@ -15,14 +16,16 @@ export class RoomManager {
   private readonly adapters: RoomAdapters
   private readonly store?: RoomStore
   private readonly identityRef?: string
+  private readonly prepareRemoteMember?: PrepareRemoteMember
   private readonly records = new Map<string, RoomRecord>()
   private readonly active = new Map<string, RoomService>()
   private readonly retiring = new Map<string, Promise<void>>()
   private readonly listeners = new Set<(event: DirectoryEvent) => void>()
   private closing?: Promise<void>
 
-  constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string) {
+  constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string, prepareRemoteMember?: PrepareRemoteMember) {
     this.identityRef = identityRef
+    this.prepareRemoteMember = prepareRemoteMember
     this.adapters = adapters
     this.store = store
     for (const raw of store?.load() ?? []) {
@@ -132,7 +135,7 @@ export class RoomManager {
   /** Read v1 explicitly. Listing or opening a directory never migrates data. */
   importLegacy(directory: string, id: string, options: LegacyImport): RoomService {
     this.check()
-    const record = readLegacyRoom(directory, id, options)
+    const record = readLegacyRoom(directory, id, options, this.prepareRemoteMember)
     this.checkIds(record)
     const service = this.mount({ ...record.room, members: [] }, record)
     try {

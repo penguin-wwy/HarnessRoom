@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type {
   AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, RemoteAgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
 } from '../../contracts/agent.js'
-import { request as requestSchema, spec as specSchema, type Notice } from '../../contracts/ipc.js'
+import { request as requestSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
 import { reportedModel } from '../../contracts/model.js'
 import type { Supervisor } from './supervisor.js'
+import { RemoteConfiguration } from './configuration.js'
 
 interface Active {
   request: ExecutionRequest
@@ -22,6 +23,8 @@ type SessionControl = 'connect' | 'disconnect' | 'reconnect' | 'reset'
 
 export class RemoteAdapter implements AgentAdapter {
   readonly memberId: string
+  readonly bindingKey: string
+  private readonly configuration: RemoteConfiguration
   private readonly spec: RemoteAgentSpec
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
@@ -42,8 +45,11 @@ export class RemoteAdapter implements AgentAdapter {
   private recovering?: Promise<boolean>
   private latest?: ExecutionSnapshot
 
-  constructor(spec: RemoteAgentSpec, supervisor: Supervisor, prior?: AdapterBinding) {
-    this.spec = specSchema.parse(spec)
+  constructor(spec: RemoteAgentSpec, supervisor: Supervisor, prior?: AdapterBinding, configuration = new RemoteConfiguration()) {
+    this.configuration = configuration
+    const checked = configuration.register(spec, prior)
+    this.spec = checked.spec
+    this.bindingKey = checked.bindingKey
     this.memberId = spec.memberId
     this.supervisor = supervisor
     if (prior) {
@@ -204,7 +210,9 @@ export class RemoteAdapter implements AgentAdapter {
 
   private async acquire(): Promise<ServerConnection> {
     const generation = this.generation
+    if (!this.configuration.current(this.spec.kind)) throw new Error('binding-mismatch')
     const connection = await this.supervisor.acquire(this.spec.kind)
+    if (!this.configuration.current(this.spec.kind)) throw new Error('binding-mismatch')
     if (this.phase === 'disposed' || this.generation !== generation) throw new Error('Member disposed')
     if (this.connection !== connection) {
       this.unsubscribe?.()
@@ -222,6 +230,9 @@ export class RemoteAdapter implements AgentAdapter {
   reset(): Promise<void> { return this.change('reset') }
 
   private change(operation: SessionControl): Promise<void> {
+    if (operation !== 'disconnect' && !this.configuration.current(this.spec.kind)) {
+      return Promise.reject(new Error('binding-mismatch'))
+    }
     if (this.phase === 'disposed' || (this.phase === 'interrupted' && operation !== 'reset')) {
       return Promise.reject(new Error(this.phase))
     }
@@ -291,6 +302,7 @@ export class RemoteAdapter implements AgentAdapter {
   async execute(input: ExecutionRequest): Promise<DispatchResult> {
     if (this.phase === 'disposed') return { status: 'failed', code: 'disposed' }
     if (this.phase === 'interrupted') return { status: 'interrupted' }
+    if (!this.configuration.current(this.spec.kind)) return { status: 'failed', code: 'resume_failed' }
     if (this.active || this.changing || this.recovering) return { status: 'failed', code: 'busy' }
     const request = requestSchema.parse(input)
     if (this.unacked.has(request.executionId) || this.retired.has(request.executionId)) {

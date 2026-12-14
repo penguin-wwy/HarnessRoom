@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Writable, type Readable } from 'node:stream'
 import { setTimeout as wait } from 'node:timers/promises'
 import { version, type ProcessNotice } from '../../contracts/ipc.js'
+import { launchProfile } from './launch-profiles.js'
 
 type ManagedProcess = { child: ChildProcess; stdin: Writable; stdout: Readable; close: () => Promise<void> }
 
@@ -72,13 +73,14 @@ export class ProcessManager {
     this.pending.get(leaseId)?.(allowed)
   }
 
-  launch(executable: string, args: string[], cwd: string): ManagedProcess {
+  launch(executable: string, args: string[], cwd: string, profileRef?: string): ManagedProcess {
     if (this.stopped) throw new Error('Process manager stopped')
+    const { command = executable, env } = launchProfile(profileRef)
     const posix = process.platform !== 'win32'
     const child = posix
-      ? spawn('/bin/sh', ['-c', gateScript, 'agent-room', executable, ...args],
-          { cwd, stdio: ['pipe', 'pipe', 'ignore', 'pipe'], detached: true })
-      : spawn(executable, args, { cwd, stdio: ['pipe', 'pipe', 'ignore'] })
+      ? spawn('/bin/sh', ['-c', gateScript, 'agent-room', command, ...args],
+          { cwd, env, stdio: ['pipe', 'pipe', 'ignore', 'pipe'], detached: true })
+      : spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] })
     const pid = child.pid
     const { stdin, stdout } = child
     if (!stdin || !stdout) throw new Error('Missing protocol pipes')

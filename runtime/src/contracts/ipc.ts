@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { supportedSelection } from './configuration.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, ModelInfo, WorkerStats } from './agent.js'
 
 export const version = 1
@@ -8,10 +9,12 @@ const modelInfo = z.strictObject({
 }) satisfies z.ZodType<ModelInfo>
 const text = z.string().max(256_000)
 export const kind = z.enum(['kimi', 'codex'])
+export const profileRef = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)
 export const spec = z.strictObject({
   memberId: id, kind, cwd: z.string().min(1).max(4096),
+  permission: id.optional(), profileRef: profileRef.optional(),
   instructions: z.string().max(16_000).optional(), model: z.string().trim().max(256).transform(s => s || undefined).optional(),
-}) satisfies z.ZodType<RemoteAgentSpec>
+}).refine(supportedSelection) satisfies z.ZodType<RemoteAgentSpec>
 export const request = z.strictObject({
   taskId: id, executionId: id, input: text.min(1),
 }) satisfies z.ZodType<ExecutionRequest>

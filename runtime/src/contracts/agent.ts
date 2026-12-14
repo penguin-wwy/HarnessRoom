@@ -46,6 +46,9 @@ interface BaseSpec {
 
 export interface RemoteAgentSpec extends BaseSpec {
   readonly kind: RemoteKind
+  readonly permission?: string
+  /** A host-approved launch profile name, never a path or an environment. */
+  readonly profileRef?: string
 }
 
 /** Native services are supplied by the host. Their configuration stays off worker IPC. */
@@ -114,6 +117,8 @@ export type AdapterStatus = 'created' | 'connecting' | 'ready' | 'running'
 
 export interface AgentAdapter {
   readonly memberId: string
+  /** Host-private fingerprint. Keep it alongside the session ID. */
+  readonly bindingKey?: string
   readonly unavailable?: FailureCode
   /** A native adapter that sets its own system instructions can opt out of the first-turn prefix. */
   readonly usesSessionInstructions?: boolean
@@ -147,6 +152,7 @@ export interface AgentAdapter {
 /** Only a trusted host store can supply a prior member's private binding. */
 export interface AdapterBinding {
   readonly memberId: string
+  readonly bindingKey?: string
   readonly kind: AgentKind
   readonly cwd: string
   readonly sessionId?: string

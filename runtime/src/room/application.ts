@@ -79,6 +79,7 @@ export class RoomApplication {
 
   async addMember(caller: RoomCaller, input: MemberOptions & { room: string }) {
     human(caller, 'manage', input.room)
+    if (input.profileRef !== undefined) invalid('forbidden-setting')
     const { room, ...config } = input
     return { member: this.rooms.addMember(room, config) }
   }

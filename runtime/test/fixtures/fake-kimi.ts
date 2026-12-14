@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 let sessionId: string = randomUUID()
 let stubborn = false
+let checking: { id: number; results: string[] } | undefined
 const lines = createInterface({ input: process.stdin })
 const send = (frame: object) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
 function chunk(text: string, session = sessionId) {
@@ -18,6 +19,15 @@ lines.on('line', raw => {
   const reply = (result: object) => send({ id, result })
   const deny = () => send({ id, error: { code: -32001, message: 'PRIVATE_RPC @other' } })
   appendFileSync('trace', JSON.stringify({ method, params, id, result, pid: process.pid }) + '\n')
+  if (checking && id >= 901 && id <= 904) {
+    checking.results.push(result?.outcome?.optionId ?? result?.outcome?.outcome ?? 'missing')
+    if (checking.results.length === 5) {
+      chunk(checking.results.join(','))
+      send({ id: checking.id, result: { stopReason: 'end_turn' } })
+      checking = undefined
+    }
+    return
+  }
   if (id === 800) return
   switch (method) {
     case 'initialize':
@@ -41,6 +51,24 @@ lines.on('line', raw => {
       return
     case 'session/prompt': {
       const command = params.prompt[0].text.split('\n').at(-1)
+      if (command === 'check-profile') {
+        const name = process.env.ROOM_TEST_NAME
+        const isolated = (name === 'a' || name === 'b') &&
+          process.env.KIMI_CODE_HOME?.endsWith('PRIVATE_HOME_' + name) &&
+          (process.platform === 'win32' || process.argv0.endsWith('PRIVATE_EXECUTABLE') === (name === 'a')) &&
+          process.env['ONLY_' + name] === 'PRIVATE_VALUE_' + name &&
+          !process.env[name === 'a' ? 'ONLY_b' : 'ONLY_a'] &&
+          !process.env.AGENT_ROOM_PRIVATE_KIMI_PROFILES
+        checking = { id, results: [isolated ? name! : 'unexpected environment'] }
+        for (const [index, kind] of ['read', 'edit', 'read', 'read'].entries()) {
+          send({ id: 901 + index, method: 'session/request_permission', params: {
+            sessionId: index === 2 ? 'foreign' : sessionId, toolCall: { kind },
+            options: [{ kind: 'allow_always', optionId: 'persistent' },
+              ...(index === 3 ? [] : [{ kind: 'allow_once', optionId: 'once' }])],
+          } })
+        }
+        break
+      }
       if (command === 'change-model') {
         for (const target of ['foreign', sessionId]) {
           send({ method: 'session/update', params: { sessionId: target, update: {

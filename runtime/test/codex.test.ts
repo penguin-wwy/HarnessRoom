@@ -23,7 +23,7 @@ async function until(check: () => boolean) {
   assert.fail('Expected daemon state was not reached')
 }
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, testPermissions = false) {
   const cwd = mkdtempSync(join(tmpdir(), 'room-ws-'))
   const http = createServer()
   const daemon = new WebSocketServer({ server: http, path: '/rpc' })
@@ -32,6 +32,7 @@ async function setup(t: TestContext) {
   const trace: Array<{ method: string; threadId?: string; turnId?: string }> = []
   const prompts: string[] = []
   const modelParams: object[] = []
+  const sandboxes: string[] = []
   const approvals: string[] = []
   let delayed: (() => void) | undefined
   let finishHeld: (() => void) | undefined
@@ -52,7 +53,8 @@ async function setup(t: TestContext) {
       if (method === 'initialize') return reply({})
       if (method === 'initialized') return
       if (method === 'thread/start' || method === 'thread/resume') {
-        assert.equal(params.sandbox, 'read-only')
+        if (!testPermissions) assert.equal(params.sandbox, 'read-only')
+        sandboxes.push(params.sandbox)
         assert.equal(params.approvalPolicy, 'never')
         if (rejectResume && method === 'thread/resume') {
           return send({ id, error: { code: -1, message: 'PRIVATE' } })
@@ -63,7 +65,8 @@ async function setup(t: TestContext) {
         const type = method === 'thread/resume' ? resumeStatus : 'idle'
         if (params.model) return reply({ thread: { id: threadId, status: { type } },
           model: method === 'thread/resume' ? 'restored' : 'selected', reasoningEffort: 'high', token: 'PRIVATE' })
-        return reply({ thread: { id: threadId, status: { type } }, sandbox: { type: 'readOnly' } })
+        const sandbox = params.sandbox === 'workspace-write' ? 'workspaceWrite' : 'readOnly'
+        return reply({ thread: { id: threadId, status: { type } }, sandbox: { type: sandbox } })
       }
       const threadId = params.threadId
       assert.equal(conversations.get(threadId), socket)
@@ -122,7 +125,7 @@ async function setup(t: TestContext) {
   function member(memberId: string) {
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
-  return { member, rt, conversations, trace, prompts, modelParams, approvals, http, cwd,
+  return { member, rt, conversations, trace, prompts, modelParams, approvals, http, cwd, sandboxes,
     completeHeld() { finishHeld?.() },
     setResumeStatus(status: string) { resumeStatus = status },
     release() { delayed?.() }, setRejectResume() { rejectResume = true } }
@@ -347,4 +350,25 @@ test('offline room uses two real workers: Kimi stdio hands off only its addresse
   assert.deepEqual(state.deliveries.map(d => d.outcome), ['completed', 'completed'])
   assert.deepEqual(state.messages[2]?.source?.returnAudienceIds, [state.members[0]?.id])
   await room.dispose()
+})
+
+test('Codex validates permissions on start and resume and rejects unverified overrides before a turn', bounds, async t => {
+  const { rt, cwd, prompts, trace, sandboxes } = await setup(t, true)
+  const input = { memberId: 'a', kind: 'codex', transport: 'app-server', cwd, permission: 'workspace-write' } as const
+  for (const override of [{ permission: 'unsupported' }, { env: { PRIVATE: 'token' } }, { home: '/other' }]) {
+    assert.throws(() => rt.prepareRemoteMember({ ...input, ...override }))
+  }
+  assert.deepEqual(trace, [])
+  assert.equal(rt.servers().length, 0)
+  const { spec } = rt.prepareRemoteMember(input)
+  const writer = rt.adapters.register(spec)
+  const reader = rt.adapters.register({ memberId: 'b', kind: 'codex', cwd, permission: 'read-only' })
+  await writer.connect()
+  await reader.connect()
+  await writer.reconnect()
+  await reader.reconnect()
+  assert.deepEqual(sandboxes, ['workspace-write', 'read-only', 'workspace-write', 'read-only'])
+  const mismatch = rt.adapters.register({ ...spec, memberId: 'c', model: 'wrong-sandbox' })
+  assert.deepEqual(await run(mismatch, 'must not run'), { status: 'failed', code: 'unsupported' })
+  assert.deepEqual(prompts, [])
 })

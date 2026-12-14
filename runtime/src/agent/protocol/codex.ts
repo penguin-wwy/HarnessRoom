@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { AgentUpdate, ExecutionResult } from '../../contracts/agent.js'
 import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
 import { reportedModel } from '../../contracts/model.js'
+import { supportedSelection } from '../../contracts/configuration.js'
 import { fields, RpcPeer, type Fields } from '../transport/json-rpc.js'
 import { ExternalProvider } from '../server/backend.js'
 
@@ -25,6 +26,7 @@ function decline(method: string): unknown {
 export function codexProvider(path = defaultSocket()): OpenSession {
   const provider = new ExternalProvider(path)
   return async (spec, resumeId, signal) => {
+    if (spec.kind !== 'codex' || !supportedSelection(spec)) throw new SessionError('unsupported')
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(false)
     const setup = { signal, timeoutMs: 30_000 }
@@ -35,7 +37,8 @@ export function codexProvider(path = defaultSocket()): OpenSession {
         capabilities: { experimentalApi: false, requestAttestation: false },
       }, setup)
       rpc.notify('initialized')
-      const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: 'never', sandbox: 'read-only' }
+      const sandbox = spec.permission ?? 'read-only'
+      const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: 'never', sandbox }
       const opened = resumeId
         ? await rpc.request('thread/resume', { ...settings, threadId: resumeId, excludeTurns: true }, setup)
         : await rpc.request('thread/start', { ...settings, developerInstructions: spec.instructions }, setup)
@@ -46,7 +49,8 @@ export function codexProvider(path = defaultSocket()): OpenSession {
       }
       if (fields(thread.status).type === 'active') throw new SessionError('busy')
       if (resumeId && fields(thread.status).type !== 'idle') throw new SessionError('resume_failed')
-      if (opened.sandbox && fields(opened.sandbox).type !== 'readOnly') throw new SessionError('unsupported')
+      const expected = sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite'
+      if ((opened.sandbox || spec.permission) && fields(opened.sandbox).type !== expected) throw new SessionError('unsupported')
       const models = new SessionModels()
       models.set(reportedModel(opened.model, opened.reasoningEffort))
       rpc.onNotification = (method, params) => {

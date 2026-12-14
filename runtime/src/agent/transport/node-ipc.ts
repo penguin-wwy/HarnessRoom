@@ -7,6 +7,8 @@ import { AgentServer } from '../server/agent-server.js'
 import type { OpenSession } from '../server/session.js'
 import { ProcessManager } from './process-manager.js'
 import { OwnedGroups } from '../host/owned-groups.js'
+import { workerEnvironment } from './launch-profiles.js'
+import type { KimiProfiles } from '../../contracts/configuration.js'
 
 /** The endpoint runs inside a forked child. Only a local, compiled entry point chooses drivers. */
 export function serve(kind: RemoteKind, generation: string, build: (processes: ProcessManager) => OpenSession): void {
@@ -52,9 +54,10 @@ export class ServerConnection {
   private stopping?: Promise<void>
   private readonly groups = new OwnedGroups()
 
-  constructor(entry: URL, kind: RemoteKind, controlMs: number) {
+  constructor(entry: URL, kind: RemoteKind, controlMs: number, profiles?: KimiProfiles) {
     this.controlMs = controlMs
     this.child = fork(entry, [kind, this.generation], {
+      env: workerEnvironment(kind === 'kimi' ? profiles : undefined),
       serialization: 'json', stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       execArgv: ['--unhandled-rejections=strict'],
     })

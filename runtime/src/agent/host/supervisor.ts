@@ -1,6 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { serverKey, type RemoteKind, type ServerKey, type ServerHealth, type ServerDiagnostics } from '../../contracts/agent.js'
 import { ServerConnection } from '../transport/node-ipc.js'
+import type { KimiProfiles } from '../../contracts/configuration.js'
 
 export interface SupervisionOptions {
   controlMs?: number
@@ -32,8 +33,10 @@ export class Supervisor {
   private readonly entry: URL
   private readonly policy: Required<SupervisionOptions>
   private readonly lifetime = new AbortController()
+  readonly #profiles: KimiProfiles
 
-  constructor(entry = new URL('../server/entry.js', import.meta.url), options: SupervisionOptions = {}) {
+  constructor(entry = new URL('../server/entry.js', import.meta.url), options: SupervisionOptions = {}, profiles: KimiProfiles = {}) {
+    this.#profiles = profiles
     this.entry = entry
     this.policy = { ...defaults, ...options }
     for (const ms of Object.values(this.policy)) {
@@ -67,7 +70,7 @@ export class Supervisor {
     slot.health = { key, state: 'starting', misses: 0, failures }
     let connection: ServerConnection
     try {
-      connection = new ServerConnection(this.entry, kind, this.policy.controlMs)
+      connection = new ServerConnection(this.entry, kind, this.policy.controlMs, this.#profiles)
     } catch (error) {
       // Allow acquire() to finish installing the failed promise.
       await Promise.resolve()

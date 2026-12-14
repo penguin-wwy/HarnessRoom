@@ -34,7 +34,7 @@ on demand. Dedupe and unacknowledged results are bounded, process-local state.
 
 Install and sign in to Kimi Code as the current OS user. The worker starts
 `kimi acp` with inherited configuration and the member's working directory.
-Each member owns one process. Permission requests are declined. Use a
+Each member owns one process. Permission requests are declined by default. Use a
 trusted directory since the agent can still use its built-in tools.
 
 ```sh
@@ -68,7 +68,7 @@ The first command creates a new empty member thread. The optional restart
 probe stops the runtime worker **between** turns, then resumes the original
 member thread in a fresh worker. A dropped connection **during** a turn
 returns interrupted, since detaching does not prove external work stopped.
-Do not retry until external activity is reconciled. This initial integration
+Do not retry until external activity is reconciled. By default the driver
 requests a read-only sandbox and declines interactive approval requests.
 It accepts final answers or completed unphased messages for routing, never
 an unfinished delta or commentary.
@@ -302,8 +302,9 @@ bindings. `history(id, since)` reads the log without opening the room.
 `runtime.rooms.importLegacy(directory, id, { contextMode: 'group' })`
 explicitly copies one room from the previous `state.json`. The original
 file is never modified. Old messages have no reliable segment boundaries
-and remain display-only. Old session IDs are never adopted. Routes with
-additional configuration need a trusted `mapMember` mapping. Stop the
+and remain display-only. Old session IDs are never adopted. Extra launch
+settings must match a trusted profile or be mapped by the host with
+`mapMember`. Stop the
 old dispatcher for that room before directing new work to the copy.
 
 An in-flight marker is written before dispatch. On restart this becomes
@@ -366,3 +367,61 @@ Use the target room's parser since handles can repeat across rooms.
 and remaining budget. Treat that lookup and the private binding table as
 host-only. Do not forward an entire feed to an agent or use HTTP fields
 to select its identity.
+
+## Integrating existing external members
+
+A trusted host can inspect a legacy descriptor **before** registering a
+member. Keep raw settings inside the host. Pass only the resulting spec
+to the registry. The public entry point exports the relevant types.
+
+```ts
+const { spec, bindingKey } = runtime.prepareRemoteMember({
+  memberId, kind, transport, cwd, model, permission, home, command, env,
+}, prior)
+const adapter = runtime.adapters.register(spec, prior)
+```
+
+Save `bindingKey` with the private session reference and pass it back in
+`prior.bindingKey`. An incompatible request raises a
+`RemoteConfigurationError` with a stable `code`. Do not retry it using a
+different backend. A session with a non-default identity must already have
+a matching key or be explicitly reset. Read `remoteCapabilities(kind)`
+for supported transport and permission values. CLI and native members
+continue to use their own routes.
+
+| Driver | Default | Explicit settings |
+| --- | --- | --- |
+| Kimi ACP | `reject` | `read-only` grants read, search and think once. `allow` permits a one-time grant for other tools as well. A persistent-only offer is declined. |
+| Codex app-server | `read-only` | `read-only` or `workspace-write` is sent on start and resume. An explicit selection requires matching sandbox confirmation before a turn. |
+
+An operator can configure a private, immutable catalog when constructing
+the runtime. Use absolute paths. A trusted host can select a profile with
+`profileRef` on the spec, or request a unique exact match to an old
+member's home, environment and executable via `prepareRemoteMember`.
+Never build the catalog from client payloads. Keep credentials in the
+backend's own configuration directory.
+
+```ts
+const runtime = createRuntime({
+  identityRef: 'work-account',
+  kimiProfiles: {
+    review: { identityRef: 'review-account', home: reviewHome, env: { LANG: 'en_US.UTF-8' } },
+  },
+})
+```
+
+The Kimi worker inherits the private catalog at launch. Each backend
+receives only its own environment overlay, without the catalog. The host
+environment is unchanged. Ordinary IPC carries the profile name and
+permission, never the override object. The public feed excludes binding
+keys, profile names and private settings. The JSON store records a private
+reference and fingerprint. A profile is a routing boundary, not an OS
+sandbox. Use a fresh runtime when changing accounts or profiles.
+
+Codex uses the existing daemon's environment. Per-member home, command,
+arguments, environment and profile overrides are refused. A binding key
+detects changes to the host-provided identity and effective configuration.
+The host must verify the daemon account and change its identity reference
+when the account changes. An old session ID without a key can be used
+only with the inherited identity and default policy. Do not stamp an old
+unverified conversation with a new key to force a resume.

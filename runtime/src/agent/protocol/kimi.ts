@@ -2,6 +2,7 @@ import type { ExecutionResult } from '../../contracts/agent.js'
 import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
 import { fields, type Fields } from '../transport/json-rpc.js'
 import { reportedModel } from '../../contracts/model.js'
+import { supportedSelection } from '../../contracts/configuration.js'
 import type { BackendProvider } from '../server/backend.js'
 
 function classify(stopReason: unknown, text: string): ExecutionResult {
@@ -35,12 +36,24 @@ function readSelection(models: SessionModels, response: Fields): void {
 export function kimiProvider(provider: BackendProvider): OpenSession {
   if (provider.ownership !== 'dedicated') throw new SessionError('unsupported')
   return async (spec, resumeId, signal, firstTurnPending = !resumeId) => {
+    if (spec.kind !== 'kimi' || !supportedSelection(spec)) throw new SessionError('unsupported')
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(true)
     const setup = { signal, timeoutMs: 30_000 }
-    // No capability to act on behalf of the user in this minimal runtime.
-    rpc.onRequest = method => method === 'session/request_permission'
-      ? { outcome: { outcome: 'cancelled' } } : undefined
+    let activeSession: string | undefined
+    rpc.onRequest = (method, request) => {
+      if (method !== 'session/request_permission') return undefined
+      const deny = { outcome: { outcome: 'cancelled' } }
+      if (!activeSession || request.sessionId !== activeSession) return deny
+      const kind = fields(request.toolCall).kind
+      const read = kind === 'read' || kind === 'search' || kind === 'think'
+      if (spec.permission !== 'allow' && !(read && spec.permission === 'read-only')) return deny
+      const options = Array.isArray(request.options) ? request.options.map(fields) : []
+      const once = options.find(option => option.kind === 'allow_once')
+      // A persistent grant could outlive this execution or a later permission change.
+      return typeof once?.optionId === 'string' && once.optionId
+        ? { outcome: { outcome: 'selected', optionId: once.optionId } } : deny
+    }
     try {
       const init = await rpc.request('initialize', {
         protocolVersion: 1, clientCapabilities: {},
@@ -87,7 +100,11 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
         async execute(request, abort, emit) {
           let draft = ''
           let overflow = false
-          const cancel = () => rpc.notify('session/cancel', { sessionId: id })
+          activeSession = id
+          const cancel = () => {
+            activeSession = undefined
+            rpc.notify('session/cancel', { sessionId: id })
+          }
           abort.addEventListener('abort', cancel, { once: true })
           activeUpdate = update => {
             if (abort.aborted || overflow) return
@@ -128,6 +145,7 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
             if (error instanceof SessionError && error.code === 'unavailable') return { status: 'interrupted' }
             throw error
           } finally {
+            activeSession = undefined
             activeUpdate = undefined
             abort.removeEventListener('abort', cancel)
           }

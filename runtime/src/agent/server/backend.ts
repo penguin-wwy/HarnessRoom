@@ -56,7 +56,7 @@ export class DedicatedProvider implements BackendProvider {
 
   async acquire(spec: RemoteAgentSpec, signal: AbortSignal): Promise<BackendLease> {
     signal.throwIfAborted()
-    return new BackendLease(this.ownership, stdio(this.processes, this.command, this.args, spec.cwd))
+    return new BackendLease(this.ownership, stdio(this.processes, this.command, this.args, spec.cwd, spec.profileRef))
   }
 }
 

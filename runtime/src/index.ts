@@ -1,4 +1,7 @@
 export * from './contracts/agent.js'
+export { RemoteConfigurationError, remoteCapabilities } from './contracts/configuration.js'
+export type { KimiProfile, KimiProfiles, PrepareRemoteMember, PreparedRemoteMember, RemoteConfigurationCode,
+  RemoteMemberInput } from './contracts/configuration.js'
 export { AdapterRegistry } from './agent/host/registry.js'
 export { createRuntime, type RuntimeOptions } from './agent/host/runtime.js'
 export * from './contracts/storage.js'

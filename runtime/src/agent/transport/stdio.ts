@@ -2,8 +2,8 @@ import type { Wire } from './json-rpc.js'
 import type { ProcessManager } from './process-manager.js'
 
 /** One owned process per ACP member. Never attach to an external process here. */
-export function stdio(processes: ProcessManager, executable: string, args: string[], cwd: string): Wire {
-  const { child, stdin, stdout, close } = processes.launch(executable, args, cwd)
+export function stdio(processes: ProcessManager, executable: string, args: string[], cwd: string, profileRef?: string): Wire {
+  const { child, stdin, stdout, close } = processes.launch(executable, args, cwd, profileRef)
   return {
     send(line) { stdin.write(line + '\n') },
     subscribe(receive, closed) {

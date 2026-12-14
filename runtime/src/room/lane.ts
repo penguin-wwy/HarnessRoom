@@ -89,11 +89,12 @@ export class MemberLane {
     const spec: AgentSpec = config.kind === 'dsh'
       ? { ...common, kind: config.kind, roomId: room.id, provider: config.provider,
           preset: config.preset, permission: config.permission }
-      : { ...common, kind: config.kind }
+      : { ...common, kind: config.kind, profileRef: config.profileRef, permission: config.permission }
     const adapter = this.adapter = adapters.register(spec, prior?.binding)
     this.acks = new Acknowledgements(adapter, () => hooks.wake(this))
     this.configured = configuredModel(config.model)
     try {
+      if (config.permission !== undefined) member.adapter.permission = config.permission
       if (adapter.unavailable) {
         member.status = 'error'
         member.lastError = adapter.unavailable
@@ -124,6 +125,7 @@ export class MemberLane {
     const pending = this.blocked?.delivery ?? (this.running?.delivery.state === 'running' ? this.running.delivery : undefined)
     const binding: StoredMember['binding'] = {
       roomId: this.member.roomId, owner: this.owner, memberId: this.member.id, kind: this.options.kind, cwd: this.cwd,
+      bindingKey: this.adapter.bindingKey,
       sessionId: this.priorSession ?? this.adapter.sessionId,
       firstTurnPending: this.firstTurnPending && (this.adapter.firstPromptPending ?? !this.adapter.sessionId),
       interruptedExecutionId: pending?.executionId ?? undefined,
