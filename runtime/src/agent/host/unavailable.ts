@@ -15,6 +15,7 @@ export function unavailable(memberId: string, saved?: AdapterBinding): AgentAdap
     async execute() { return { status: 'failed', code: disposed ? 'disposed' : 'unavailable' } },
     async cancel() { return false },
     async snapshot() { return null },
+    requiresAck() { return false },
     async ack() {},
     subscribe() { return () => {} },
     async dispose() { disposed = true },

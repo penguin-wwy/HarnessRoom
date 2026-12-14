@@ -135,8 +135,12 @@ test('an unconfirmed cancellation remains fenced while the original execution is
   const original = connection.call.bind(connection)
   const cancels: Command[] = []
   let accepted = 0
+  let acknowledgements = 0
+  let probes = 0
   connection.call = async (command, timeout) => {
     if (command.method === 'task.execute') accepted++
+    if (command.method === 'task.ack') acknowledgements++
+    if (command.method === 'task.snapshot') probes++
     if (command.method === 'task.cancel') {
       cancels.push(command)
       throw new Error('dropped cancel')
@@ -148,6 +152,8 @@ test('an unconfirmed cancellation remains fenced while the original execution is
   assert.equal(await adapter.cancel(hold.taskId), false)
   assert.deepEqual(await pending, { status: 'interrupted' })
   await assert.rejects(adapter.ack(hold.executionId), /ACK/)
+  assert.equal(probes, 1)
+  assert.equal(acknowledgements, 0)
   assert.equal(await adapter.recover(), false)
   assert.equal(adapter.status, 'interrupted')
   assert.equal((await supervisor.inspect())[0]?.worker?.running, 1)
@@ -157,9 +163,31 @@ test('an unconfirmed cancellation remains fenced while the original execution is
   assert.equal((await original(cancels[0]!)).status, 'ok')
   await until(() => ended)
   await adapter.ack(hold.executionId)
+  assert.equal(acknowledgements, 1)
   assert.equal(await adapter.recover(), true)
   assert.equal(accepted, 1)
   assert.equal((await supervisor.inspect())[0]?.worker?.awaitingAck, 0)
+})
+
+test('a lost submission with no worker record is never acknowledged or re-executed', bounds, async t => {
+  const { connection, registry } = await setup(t)
+  const member = registry.register(spec)
+  const queue = registry.acknowledgements(spec.memberId)
+  const original = connection.call.bind(connection)
+  const methods: string[] = []
+  connection.call = async (command, timeout) => {
+    methods.push(command.method)
+    if (command.method === 'task.execute') throw new Error('lost before admission')
+    return original(command, timeout)
+  }
+  const outcome = await member.execute(hold)
+  assert.equal(outcome.status, 'interrupted')
+  const confirm = queue.afterCommit(hold.executionId, outcome)
+  assert.deepEqual(methods, ['task.execute', 'task.snapshot'])
+  confirm()
+  await until(() => queue.size === 0)
+  assert.deepEqual(methods, ['task.execute', 'task.snapshot', 'task.snapshot'])
+  assert.equal(member.requiresAck?.(hold.executionId), false)
 })
 
 test('malformed IPC quarantines only the offending generation and retains the other worker', bounds, async t => {

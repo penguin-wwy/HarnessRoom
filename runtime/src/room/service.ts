@@ -9,6 +9,7 @@ import type {
 import type { RoomRecord, StoredMember } from '../contracts/storage.js'
 import type { ActiveExecution, ExecutionRef, ReadableMessage } from '../contracts/application.js'
 import { RoomEvents } from './events.js'
+import type { PostCommitAck } from './acknowledgements.js'
 import { readable, RoomWaiters, validateRange } from './reads.js'
 import { memberOptions } from '../storage/records.js'
 import { MemberLane as Lane, type Job, type RoomAdapters } from './lane.js'
@@ -535,14 +536,18 @@ export class RoomService {
       job.input = update + buildInput(this.room.contextMode, member.id, lane.after, this.messages, trigger, d.groupId)
     }
     let outcome: DispatchResult
+    let confirm: PostCommitAck | undefined
     try {
       const prefix = member.adapter.kind === 'dsh' && !adapter.usesSessionInstructions && lane.firstTurnPending
         ? instructions(this.room.name, member, this.roster) + '\n\n' : ''
       const verified = member.adapter.kind !== 'dsh' || !lane.priorSession || await lane.verifyNative()
       if (this.stopped || lane.retired || this.storageFailed) return
-      outcome = job.cancelling ? { status: 'cancelled' }
-        : !verified ? { status: 'failed', code: 'resume_failed' }
-        : await adapter.execute({ taskId: d.id, executionId, input: prefix + job.input })
+      if (job.cancelling) outcome = { status: 'cancelled' }
+      else if (!verified) outcome = { status: 'failed', code: 'resume_failed' }
+      else {
+        outcome = await adapter.execute({ taskId: d.id, executionId, input: prefix + job.input })
+        confirm = lane.acks.afterCommit(executionId, outcome)
+      }
     } catch {
       // An injected adapter can throw after handing work to a backend.
       // Without a terminal result the original execution remains uncertain.
@@ -574,18 +579,19 @@ export class RoomService {
       this.events.publish({ type: 'delivery', delivery: d })
       return
     }
-    this.events.batch(() => {
-      this.settle(lane, job, executionId, outcome)
+    const committed = this.events.batch(() => {
+      if (!this.settle(lane, job, executionId, outcome)) return false
       this.checkpoint()
+      return true
     })
     // The in-memory commit is complete. ACK retries must not block this lane.
-    lane.acks.commit(executionId)
+    if (committed) confirm?.()
   }
 
-  private settle(lane: Lane, job: Job, executionId: string, result: ExecutionResult): void {
+  private settle(lane: Lane, job: Job, executionId: string, result: ExecutionResult): boolean {
     const { member } = lane
     const d = job.delivery
-    if (d.executionId !== executionId || d.state !== 'running') return
+    if (d.executionId !== executionId || d.state !== 'running') return false
     this.waiters.close(member.id, executionId)
     if ('text' in result && result.modelInfo) member.modelInfo = projectModel(result.modelInfo) ?? member.modelInfo
     // Never route a locally clipped response or a backend's unfinished output.
@@ -624,6 +630,7 @@ export class RoomService {
       outcome: result.status, error: d.error })
     this.events.publish({ type: 'member', member })
     this.events.publish({ type: 'delivery', delivery: d })
+    return true
   }
 
   async cancel(taskId: string): Promise<boolean> {

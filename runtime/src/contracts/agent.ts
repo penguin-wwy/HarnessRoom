@@ -3,6 +3,9 @@ export type RemoteKind = 'kimi' | 'codex'
 export type AgentKind = RemoteKind | 'dsh'
 export type ServerKey = `${RemoteKind}:persistent`
 
+/** Worker retention and host-side backpressure share the same upper bound. */
+export const RESULT_CAPACITY = 256
+
 export interface ModelInfo {
   readonly model: string
   readonly reasoningEffort: string | null
@@ -143,6 +146,10 @@ export interface AgentAdapter {
   /** False if the task is no longer active. Await execute() for the terminal outcome. */
   cancel(taskId: string): Promise<boolean>
   snapshot(): Promise<ExecutionSnapshot | null>
+  /** Distinguishes a delivered result from a pre-admission refusal with the same ID. */
+  requiresAck?(executionId: string, result?: DispatchResult): boolean
+  /** Drop private confirmation handles when the original binding is retired. */
+  subscribeAckReset?(listener: () => void): () => void
   /** Acknowledge only after committing the result in the host. */
   ack(executionId: string): Promise<void>
   subscribe(listener: (event: AgentEvent) => void): () => void

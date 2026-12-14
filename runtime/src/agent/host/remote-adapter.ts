@@ -21,6 +21,12 @@ interface Active {
 
 type SessionControl = 'connect' | 'disconnect' | 'reconnect' | 'reset'
 
+interface PendingResult {
+  readonly taskId: string
+  readonly result: WeakRef<DispatchResult>
+  delivered: boolean
+}
+
 export class RemoteAdapter implements AgentAdapter {
   readonly memberId: string
   readonly bindingKey: string
@@ -31,7 +37,8 @@ export class RemoteAdapter implements AgentAdapter {
   private readonly modelListeners = new Set<(model: ModelInfo | undefined) => void>()
   private readonly bindingListeners = new Set<() => void>()
   private selected?: ModelInfo
-  private readonly unacked = new Set<string>()
+  private readonly unacked = new Map<string, PendingResult>()
+  private readonly ackResets = new Set<() => void>()
   private readonly retired = new RetiredIds()
   private generation = randomUUID()
   private connection?: ServerConnection
@@ -122,9 +129,11 @@ export class RemoteAdapter implements AgentAdapter {
       if (active.submitted && result.status !== 'busy') this.retired.add(active.request.executionId)
       if (result.status === 'interrupted') {
         this.uncertain = active.request.executionId
-        // A local control timeout can precede the worker's eventual result.
-        // The room ACK will then get busy until that result is available.
-        if (active.submitted && this.connection?.connected) this.unacked.add(this.uncertain)
+        // A local timeout can precede the worker's eventual result. Reconcile
+        // the original execution before sending any acknowledgement.
+        if (active.submitted && this.connection?.connected && !this.unacked.has(this.uncertain)) {
+          this.unacked.set(this.uncertain, { taskId: active.request.taskId, result: new WeakRef(result), delivered: false })
+        }
       } else this.latest = undefined
       this.phase = result.status === 'interrupted' ? 'interrupted'
         : this.connection?.connected ? 'ready' : 'disconnected'
@@ -137,7 +146,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.connection = undefined
       this.unsubscribe = undefined
       this.select()
-      this.unacked.clear()
+      this.resetAcks()
       if (this.active?.submitted) this.finish(this.active, { status: 'interrupted' })
       if (!['disposed', 'interrupted'].includes(this.phase)) this.phase = 'disconnected'
       return
@@ -159,11 +168,18 @@ export class RemoteAdapter implements AgentAdapter {
       if (frame.sessionId === this.resumeId) this.select(frame.modelInfo ?? undefined)
       return
     }
+    if (frame.type === 'task.result') {
+      const pending = this.unacked.get(frame.executionId)
+      if (pending?.taskId === frame.taskId) {
+        pending.delivered = true
+        return
+      }
+    }
     const active = this.active
     if (!active || frame.executionId !== active.request.executionId ||
         frame.taskId !== active.request.taskId || frame.sequence <= active.sequence) return
     if (frame.type === 'task.result') {
-      this.unacked.add(frame.executionId)
+      this.unacked.set(frame.executionId, { taskId: frame.taskId, result: new WeakRef(frame.result), delivered: true })
       this.finish(active, frame.result)
     } else if (!active.cancelling) {
       if (frame.sequence !== active.sequence + 1) {
@@ -254,7 +270,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.unsubscribe?.()
       this.unsubscribe = undefined
       this.connection = undefined
-      this.unacked.clear()
+      this.resetAcks()
       this.generation = randomUUID()
       this.select()
       if (operation === 'reset') {
@@ -379,11 +395,45 @@ export class RemoteAdapter implements AgentAdapter {
     }
   }
 
+  requiresAck(executionId: string, result?: DispatchResult): boolean {
+    const pending = this.unacked.get(executionId)
+    return !!pending && (!result || pending.result.deref() === result)
+  }
+
+  subscribeAckReset(listener: () => void): () => void {
+    this.ackResets.add(listener)
+    return () => this.ackResets.delete(listener)
+  }
+
+  private resetAcks(): void {
+    this.unacked.clear()
+    for (const listener of this.ackResets) {
+      try { listener() } catch { /* Keep invalidating the remaining observers. */ }
+    }
+  }
+
   async ack(executionId: string): Promise<void> {
-    if (!this.unacked.has(executionId) || !this.connection?.connected) return
-    const response = await this.connection.call({ method: 'task.ack', ...this.target, executionId })
+    const pending = this.unacked.get(executionId)
+    const connection = this.connection
+    if (!pending || !connection?.connected) return
+    const target = this.target
+    if (!pending.delivered) {
+      const state = await connection.call({ method: 'task.snapshot', ...target, executionId })
+      if (pending !== this.unacked.get(executionId)) return
+      if (state.status !== 'snapshot') throw new Error('ACK not confirmed')
+      if (!state.snapshot) {
+        this.unacked.delete(executionId)
+        return
+      }
+      if (state.snapshot.memberId !== this.memberId || state.snapshot.taskId !== pending.taskId ||
+          state.snapshot.executionId !== executionId || state.snapshot.status !== 'settled') {
+        throw new Error('ACK not confirmed')
+      }
+      pending.delivered = true
+    }
+    const response = await connection.call({ method: 'task.ack', ...target, executionId })
     if (response.status !== 'ok') throw new Error('ACK not confirmed')
-    this.unacked.delete(executionId)
+    if (this.unacked.get(executionId) === pending) this.unacked.delete(executionId)
   }
 
   async dispose(): Promise<void> {
@@ -395,7 +445,8 @@ export class RemoteAdapter implements AgentAdapter {
     this.modelListeners.clear()
     this.bindingListeners.clear()
     this.selected = undefined
-    this.unacked.clear()
+    this.resetAcks()
+    this.ackResets.clear()
     if (this.active) this.finish(this.active, { status: 'cancelled' })
     if (this.connection?.connected) {
       const response = await this.connection.call({ method: 'session.dispose', ...this.target })

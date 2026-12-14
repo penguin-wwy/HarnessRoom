@@ -9,6 +9,7 @@ import { invalid } from './segments.js'
 
 export interface RoomAdapters {
   register(spec: AgentSpec, binding?: AdapterBinding): AgentAdapter
+  acknowledgements?(memberId: string, wake?: () => void): Acknowledgements
   remove(memberId: string): Promise<void>
 }
 
@@ -91,7 +92,13 @@ export class MemberLane {
           preset: config.preset, permission: config.permission }
       : { ...common, kind: config.kind, profileRef: config.profileRef, permission: config.permission }
     const adapter = this.adapter = adapters.register(spec, prior?.binding)
-    this.acks = new Acknowledgements(adapter, () => hooks.wake(this))
+    const wake = () => hooks.wake(this)
+    try {
+      this.acks = adapters.acknowledgements?.(member.id, wake) ?? new Acknowledgements(adapter, wake)
+    } catch {
+      void adapters.remove(member.id).catch(() => {})
+      invalid('member-initialization-failed')
+    }
     this.configured = configuredModel(config.model)
     try {
       if (config.permission !== undefined) member.adapter.permission = config.permission

@@ -4,6 +4,7 @@ import type { RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, Executi
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
 import { SessionError, type AgentSession, type OpenSession } from './session.js'
 import { RetiredIds } from '../retired-ids.js'
+import { RESULT_CAPACITY } from '../../contracts/agent.js'
 import { reportedModel } from '../../contracts/model.js'
 
 type Binding = { spec: RemoteAgentSpec; sessionGeneration: string; resumeId?: string; firstTurnPending?: boolean }
@@ -201,7 +202,7 @@ export class AgentServer {
       }
       return { status: 'accepted' }
     }
-    if (this.runs.size >= 256) return { status: 'busy' }
+    if (this.runs.size >= RESULT_CAPACITY) return { status: 'busy' }
     const slot = this.bind(command)
     if (slot.uncertain) return { status: 'rejected', code: 'resume_failed' }
     if (slot.active || slot.opening) return { status: 'busy' }

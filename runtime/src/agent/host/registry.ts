@@ -1,9 +1,11 @@
 import { isAbsolute } from 'node:path'
+import { Acknowledgements } from '../../room/acknowledgements.js'
 import type { AdapterBinding, AdapterFactory, AgentAdapter, AgentSpec } from '../../contracts/agent.js'
 
 /** The application supplies the factory. No globals, host context or implicit backend. */
 export class AdapterRegistry {
   private readonly adapters = new Map<string, AgentAdapter>()
+  private readonly confirmations = new Map<string, Acknowledgements>()
   private readonly retiring = new Map<string, Promise<void>>()
   private readonly factory: AdapterFactory
   private shutdown?: Promise<void>
@@ -32,10 +34,21 @@ export class AdapterRegistry {
     return adapter
   }
 
+  /** A registry-owned queue is retired automatically with this member. */
+  acknowledgements(memberId: string, wake?: () => void): Acknowledgements {
+    const existing = this.confirmations.get(memberId)
+    if (existing) return existing
+    const queue = new Acknowledgements(this.get(memberId), wake)
+    this.confirmations.set(memberId, queue)
+    return queue
+  }
+
   remove(memberId: string): Promise<void> {
     const adapter = this.adapters.get(memberId)
     if (!adapter) return this.retiring.get(memberId) ?? Promise.resolve()
     this.adapters.delete(memberId)
+    this.confirmations.get(memberId)?.dispose()
+    this.confirmations.delete(memberId)
     const done = Promise.resolve().then(() => adapter.dispose())
       .finally(() => this.retiring.delete(memberId))
     this.retiring.set(memberId, done)

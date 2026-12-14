@@ -425,3 +425,47 @@ The host must verify the daemon account and change its identity reference
 when the account changes. An old session ID without a key can be used
 only with the inherited identity and default policy. Do not stamp an old
 unverified conversation with a new key to force a resume.
+
+## Confirming results in another host
+
+`RoomService` already confirms its own results. A host that calls
+`adapter.execute` directly must perform the equivalent step after its
+own commit. Always use the original result object before changing or
+mapping its status. Keep one queue for each registered member.
+
+```ts
+const adapter = runtime.adapters.get(memberId)
+const queue = runtime.adapters.acknowledgements(memberId)
+if (!await queue.waitForCapacity(signal)) return
+
+const result = await adapter.execute(request)
+if (result.status === 'busy') {
+  deferAdmission(request)
+  return
+}
+const confirm = queue.afterCommit(request.executionId, result)
+await commitResultOnce(request.executionId, result)
+confirm()
+```
+
+Here `deferAdmission` and `commitResultOnce` belong to the host. A
+bridge can return the private `confirm` callback to the transaction
+owner. Never invoke it on a failed write or in a blanket `finally`.
+A successful commit includes any reply, final delivery status and
+reply association. A cancellation or failure can have no reply text.
+The host remains responsible for deduplicating its own side effects.
+
+An inert callback is returned for non-admission or a result that
+does not belong to the given execution. A late callback cannot
+acknowledge a replacement binding. The queue retries ACKs only, with
+a delay starting at 50 ms and capped at 5 s. Until a locally interrupted
+turn is confirmed terminal, the adapter checks the original execution
+by snapshot. It never sends the prompt again.
+
+`size` includes in-flight acknowledgements. Pause serial dispatch at
+`full` (256) and wait for capacity, or supply a wake callback when
+first obtaining the queue. `waitForCapacity` resolves false on abort
+or disposal. Registry removal and runtime shutdown retire the queue.
+For independent lifetimes use `new Acknowledgements(adapter, wake)`
+and always call `dispose()` on removal. The low-level `commit(id)`
+method is for results already verified and committed by the host.
