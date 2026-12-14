@@ -235,3 +235,46 @@ test('a DSH Native member in a v2 room resumes its saved binding after a reload'
   assert.equal(again.dsh.creates, 0, 'a reload resumes the saved conversation')
   assert.equal(again.dsh.resumes, 1)
 })
+
+test('a v1 member on the Runtime path resumes its conversation after a reload', async t => {
+  const dir = workspace(t)
+  const fake = fakeContext()
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, entry: workerEntry })
+  const created = await fake.tool('harness_room_create').execute({ name: 'Legacy' }) as { room: { id: string } }
+  const added = await fake.tool('harness_room_add_member').execute({ room: created.room.id, name: 'Kimi', kind: 'kimi', transport: 'acp' }) as { member: { id: string } }
+  await fake.tool('harness_room_say').execute({ room: created.room.id, text: '@kimi hi' })
+  await waitUntil(async () => (await fake.tool('harness_room_history').execute({ room: created.room.id }) as { messages: unknown[] }).messages.length === 2)
+  const first = plugin.runtime.adapters.get(added.member.id).sessionId
+  assert.match(first ?? '', /^[0-9a-f-]{36}$/, 'the worker opened a session')
+  await plugin.dispose()
+
+  const again = fakeContext()
+  const reloaded = assembleRoomPlugin({ ctx: again.ctx, config: { dataDir: dir }, entry: workerEntry })
+  t.after(() => reloaded.dispose())
+  await again.tool('harness_room_say').execute({ room: created.room.id, text: '@kimi again' })
+  await waitUntil(async () => (await again.tool('harness_room_history').execute({ room: created.room.id }) as { messages: unknown[] }).messages.length === 4)
+  assert.equal(reloaded.runtime.adapters.get(added.member.id).sessionId, first, 'the saved binding is resumed, not replaced')
+})
+
+test('removing a v1 member releases its backend session and its host handle', async t => {
+  const dir = workspace(t)
+  const fake = fakeContext()
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, entry: workerEntry })
+  t.after(() => plugin.dispose())
+  const created = await fake.tool('harness_room_create').execute({ name: 'Legacy' }) as { room: { id: string } }
+  // The offline worker's receiver model answers without naming anyone, so no cascade starts.
+  const kimi = (await fake.tool('harness_room_add_member').execute({ room: created.room.id, name: 'Kimi', kind: 'kimi', transport: 'acp', model: 'receiver' }) as { member: { id: string } }).member
+  const native = (await fake.tool('harness_room_add_member').execute({ room: created.room.id, name: 'Native', kind: 'dsh', provider: 'p', model: 'm' }) as { member: { id: string } }).member
+  await fake.tool('harness_room_say').execute({ room: created.room.id, text: '@kimi @native hi' })
+  await waitUntil(async () => (await fake.tool('harness_room_history').execute({ room: created.room.id }) as { messages: unknown[] }).messages.length === 3)
+  const before = (await plugin.runtime.inspect())[0]?.worker
+  assert.equal(before?.sessions, 1, 'only the remote member lives in the worker')
+  assert.equal(before?.awaitingAck, 0, 'the handled result was acknowledged')
+
+  assert.equal((await fake.tool('harness_room_remove_member').execute({ room: created.room.id, member: kimi.id }) as { removed: boolean }).removed, true)
+  assert.equal((await fake.tool('harness_room_remove_member').execute({ room: created.room.id, member: native.id }) as { removed: boolean }).removed, true)
+  await waitUntil(() => fake.dsh.disposes === 1)
+  await waitUntil(async () => ((await plugin.runtime.inspect())[0]?.worker?.sessions ?? 0) === 0)
+  assert.throws(() => plugin.runtime.adapters.get(kimi.id), /Unknown member/)
+  assert.throws(() => plugin.runtime.adapters.get(native.id), /Unknown member/)
+})

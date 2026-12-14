@@ -14,7 +14,7 @@ interface MemberLike {
   id: string
   handle: string
   roomId?: string
-  adapter: { kind: string; transport?: string; cwd?: string; model?: string; preset?: string; provider?: string; permission?: string }
+  adapter: { kind: string; transport?: string; cwd?: string; model?: string; preset?: string; provider?: string; permission?: string; sessionId?: string }
 }
 
 export interface LegacyRunSpec {
@@ -40,6 +40,8 @@ export interface LegacyAdapters {
 
 export interface RoutingAdapters {
   run(spec: LegacyRunSpec): Promise<LegacyReply>
+  /** Retire one removed member's backend session on whichever path it ran. */
+  disposeMember(memberId: string): void
   dispose(): Promise<void>
   counts(): Record<Route, number>
 }
@@ -83,8 +85,14 @@ export function createRoutingAdapters(options: { legacy: LegacyAdapters; runtime
         ...(member.adapter.permission === undefined ? {} : { permission: member.adapter.permission }),
       }
       : { ...base, kind: member.adapter.kind as 'kimi' | 'codex' }
+    // A v1 room keeps its resume reference in the plugin store; the Runtime only accepts
+    // a prior binding of the same member, kind and directory.
+    const saved = member.adapter.sessionId
+    const prior = typeof saved === 'string' && saved !== ''
+      ? { memberId: member.id, kind: spec.kind, cwd: spec.cwd, sessionId: saved, firstTurnPending: false }
+      : undefined
     try {
-      const adapter = runtime.adapters.register(spec)
+      const adapter = runtime.adapters.register(spec, prior)
       adapters.set(member.id, adapter)
       return adapter
     } catch (error) {
@@ -112,6 +120,14 @@ export function createRoutingAdapters(options: { legacy: LegacyAdapters; runtime
     } finally {
       unsubscribe()
     }
+    // The worker keeps a result until it is acknowledged. A v1 room has no post-commit
+    // hook and never recovers a result by snapshot, so the single terminal state this
+    // call handled is acknowledged here, before the hub stores its reply.
+    try {
+      await adapter.ack(executionId)
+    } catch {
+      // An unacknowledged result is retired by the worker's own bound.
+    }
     const sessionId = adapter.sessionId ?? ''
     // Only a completed turn is routable; the hub routes mentions for status ok alone.
     if (result.status === 'completed') return { text: result.text, sessionId, status: 'ok' }
@@ -130,6 +146,12 @@ export function createRoutingAdapters(options: { legacy: LegacyAdapters; runtime
       if (route === 'compat') return legacy.run(spec)
       if (route === 'unavailable') throw publicFailure(label(spec.member), '', { category: '后端不可用' })
       return runOnRuntime(spec)
+    },
+    disposeMember(memberId) {
+      adapters.delete(memberId)
+      // The hub is synchronous; a failure to release must not block removing the member.
+      void runtime.adapters.remove(memberId).catch(() => {})
+      legacy.disposeMember?.(memberId)
     },
     async dispose() {
       // Runtime adapters are released with the Runtime itself, after rooms and storage close.
