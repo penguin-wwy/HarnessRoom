@@ -313,7 +313,6 @@ export class RoomApplication {
     listen = this.deps.legacy.subscribe(roomId, onEvent)
     this.waiters.add(finish)
     timer = setTimeout(() => finish([]), timeoutMs)
-    timer.unref?.()
     signal?.addEventListener('abort', onAbort, { once: true })
     try {
       await this.history(exec, { room: roomId, sinceSeq: since, limit: 1 })

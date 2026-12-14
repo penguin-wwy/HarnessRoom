@@ -855,7 +855,6 @@ export function createAdapters({ ctx, logger }) {
           pending.resolve()
         }
       }, timeoutMs)
-      timer.unref?.()
       if (task.cancelled) throw new Error(task.error)
       agent.followup(userMessage(promptText(context), context))
       await done

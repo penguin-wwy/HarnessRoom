@@ -137,7 +137,6 @@ export function createLineRpc({ input, output, label, onRequest, onNotification,
           error.kind = 'timeout'
           reject(error)
         }, options.timeoutMs ?? 120_000)
-        timer.unref?.()
         const entry = { resolve, reject, timer, signal: options.signal, abort: undefined }
         if (options.signal !== undefined) {
           entry.abort = () => {

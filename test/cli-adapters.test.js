@@ -279,19 +279,33 @@ test('keeps cleaning the process group after the CLI leader exits', async () => 
 
 test('kills the CLI process tree when a turn times out', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'harness-room-cli-'))
-  const member = slowMember(directory, 'timeout-member', { timeoutMs: 800 })
+  const member = slowMember(directory, 'timeout-member', {
+    timeoutMs: 3000,
+    env: { PARENT_LIFETIME_MS: '10000', GRANDCHILD_DONE_MS: '10000' },
+  })
   const grandchildStarted = member.adapter.env.GRANDCHILD_START_FILE
+  const pidFile = member.adapter.env.GRANDCHILD_PID_FILE
   const done = member.adapter.env.DONE_FILE
   const adapters = createAdapters({ ctx: fakeContext(), logger: silentLogger })
+  let pid
   try {
     const pending = adapters.run({ member, context: context(), message: { id: 'msg-1' } })
     const rejected = assert.rejects(pending, /超时/)
-    await waitUntil(() => existsSync(grandchildStarted))
+    await waitUntil(() => existsSync(grandchildStarted) && existsSync(pidFile))
+    pid = Number(readFileSync(pidFile, 'utf8'))
     await rejected
     await delay(1200)
+    assert.equal(isAlive(pid), false)
     assert.equal(existsSync(done), false)
   } finally {
     adapters.dispose()
+    if (pid !== undefined && isAlive(pid)) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // Already gone.
+      }
+    }
     rmSync(directory, { recursive: true, force: true })
   }
 })
@@ -388,11 +402,11 @@ test('rejects Codex, Kimi and mcode output when the CLI later fails', async () =
         const member = kind === 'codex'
           ? codexMember(directory, join(directory, 'capture.json'), {
             sessionId: undefined,
-            timeoutMs: 300,
+            timeoutMs: mode === 'timeout' ? 300 : 10_000,
             env: { FAKE_CODEX_MODE: mode, FAKE_CODEX_TEXT: 'partial @beta' },
           })
           : cliMember(directory, kind, {
-            timeoutMs: 300,
+            timeoutMs: mode === 'timeout' ? 300 : 10_000,
             env: { FAKE_CLI_MODE: mode, FAKE_OUTPUT: outputs[kind] },
           })
         await assert.rejects(
@@ -446,7 +460,7 @@ test('keeps every CLI output marker out of Host log arguments', async () => {
     const adapters = createAdapters({ ctx: fakeContext(), logger })
     try {
       const member = cliMember(directory, 'kimi', {
-        timeoutMs: 300,
+        timeoutMs: mode === 'timeout' ? 300 : 10_000,
         env: { FAKE_CLI_MODE: mode, FAKE_OUTPUT: stdout, FAKE_STDERR: stderr },
       })
       await assert.rejects(
