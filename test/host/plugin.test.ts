@@ -203,8 +203,10 @@ test('each execution takes exactly one path, and a refusal never falls back', as
   t.after(() => second.dispose())
   second.useNative((spec, binding) => createNativeAdapter({ ctx: bare.ctx }, spec, binding))
   const routing2 = createRoutingAdapters({ legacy, runtime: second })
-  await assert.rejects(routing2.run({ member: member('dsh'), context: {} }), /DSH Native 执行失败/)
-  assert.equal(legacyCalls.length, 2)
+  const unavailable = await routing2.run({ member: member('dsh'), context: {} })
+  assert.equal(unavailable.status, 'failed')
+  assert.match(unavailable.error ?? '', /DSH Native 执行失败/)
+  assert.equal(legacyCalls.length, 2, 'the unavailable native member never enters the legacy path')
   await routing2.dispose()
 })
 

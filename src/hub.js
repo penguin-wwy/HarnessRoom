@@ -5,6 +5,7 @@
  * budget), which is what lets members talk to each other with @handles.
  * @module dsh-harness-room/hub
  */
+import { randomUUID } from 'node:crypto'
 
 /** Maximum mention hops one message may trigger. */
 const MAX_HOPS = 6
@@ -194,6 +195,45 @@ export function createHub({ ctx, store, adapters, logger }) {
     })
   }
 
+  /** Invoke a private settlement confirmation once the Hub has committed. */
+  function confirmReply(confirm) {
+    if (typeof confirm !== 'function') return
+    try {
+      confirm()
+    } catch (error) {
+      logger?.warn('harness-room: result confirmation failed: %s', String(error?.message ?? error))
+    }
+  }
+
+  /**
+   * Settle a failed turn: member state, system notice and delivery receipt.
+   * Returns whether the Store write completed; a failed write must not confirm.
+   */
+  function failDelivery(roomId, member, delivery, hop, error, liveMember) {
+    const message = bounded(String(error ?? ''), 300)
+    liveMember.status = 'error'
+    liveMember.lastError = message
+    store.touch()
+    emitMember(roomId, liveMember)
+    let written = true
+    try {
+      const systemMessage = store.appendMessage(roomId, {
+        from: { kind: 'system', name: 'system' },
+        text: `@${member.handle} 运行失败：${message}`,
+        mentions: [],
+        hop: hop + 1,
+        kind: 'system',
+      })
+      emit(roomId, { type: 'message', message: systemMessage })
+    } catch {
+      // The room disappeared between the check and the write; the receipt is enough.
+      written = false
+    }
+    updateDelivery(delivery, { state: 'failed', completedAt: Date.now(), error: message })
+    logger?.warn('harness-room: member @%s failed: %s', member.handle, message)
+    return written
+  }
+
   /**
    * Resolve the @mentions in one message against the room roster.
    *
@@ -372,6 +412,7 @@ export function createHub({ ctx, store, adapters, logger }) {
     emitMember(room.id, member)
     updateDelivery(delivery, { state: 'running', startedAt: Date.now() })
     const startedAt = Date.now()
+    const executionId = randomUUID()
     try {
       const context = buildContext(room, member, message)
       const reply = await adapters.run({
@@ -379,6 +420,7 @@ export function createHub({ ctx, store, adapters, logger }) {
         member,
         context,
         message,
+        executionId,
         onModel(selection) {
           if (delivery.state !== 'running' || !deliveries.has(delivery.id)) return
           member.modelInfo = modelInfo(member, selection)
@@ -396,11 +438,30 @@ export function createHub({ ctx, store, adapters, logger }) {
           updateDelivery(delivery, { partial: String(text ?? '').slice(-DELTA_CAP) })
         },
       })
+      const confirm = typeof reply?.confirm === 'function' ? reply.confirm : undefined
+      const resultExecution = typeof reply?.executionId === 'string' ? reply.executionId : undefined
+      if (resultExecution !== undefined && resultExecution !== executionId) {
+        // A late terminal for another Hub turn must never be settled here.
+        logger?.warn('harness-room: ignored a terminal result for another execution')
+        return
+      }
+      if (delivery.state === 'cancelled') {
+        // The execution was admitted before the delivery was cancelled. It
+        // still needs its confirmation, but nothing may be published.
+        confirmReply(confirm)
+        return
+      }
       const liveRoom = store.getRoom(room.id)
       const liveMember = store.findMember(room.id, member.id)
-      if (delivery.state === 'cancelled') return
       if (liveRoom === undefined || liveMember === undefined) {
         updateDelivery(delivery, { state: 'cancelled', completedAt: Date.now() })
+        confirmReply(confirm)
+        return
+      }
+      const status = typeof reply?.status === 'string' ? reply.status : 'ok'
+      if (status === 'failed' || status === 'interrupted') {
+        const errorText = typeof reply?.error === 'string' && reply.error !== '' ? reply.error : '执行失败'
+        if (failDelivery(room.id, member, delivery, hop, errorText, liveMember)) confirmReply(confirm)
         return
       }
       liveMember.status = 'idle'
@@ -411,7 +472,6 @@ export function createHub({ ctx, store, adapters, logger }) {
       }
       store.touch()
       emitMember(room.id, liveMember)
-      const status = typeof reply?.status === 'string' ? reply.status : 'ok'
       if (status === 'cancelled') {
         // A backend-side cancellation is a valid terminal state, not a process
         // failure: clear the draft and never publish or route it.
@@ -421,6 +481,7 @@ export function createHub({ ctx, store, adapters, logger }) {
           partial: '',
           replyMessageId: null,
         })
+        confirmReply(confirm)
         return
       }
       const note = status === 'truncated'
@@ -456,13 +517,18 @@ export function createHub({ ctx, store, adapters, logger }) {
           return
         }
         emit(room.id, { type: 'message', message: replyMessage })
-        if (status === 'ok') void dispatch(room, replyMessage, hop + 1, budget)
       }
       updateDelivery(delivery, {
         state: 'replied',
         completedAt: Date.now(),
         replyMessageId: replyMessage?.id ?? null,
       })
+      if (text !== '' && status === 'ok') {
+        void dispatch(room, replyMessage, hop + 1, budget).catch(error => {
+          logger?.warn('harness-room: could not route a member reply: %s', String(error?.message ?? error))
+        })
+      }
+      confirmReply(confirm)
     } catch (error) {
       const liveRoom = store.getRoom(room.id)
       const liveMember = store.findMember(room.id, member.id)
@@ -471,28 +537,7 @@ export function createHub({ ctx, store, adapters, logger }) {
         updateDelivery(delivery, { state: 'cancelled', completedAt: Date.now() })
         return
       }
-      liveMember.status = 'error'
-      liveMember.lastError = bounded(String(error?.message ?? error), 300)
-      store.touch()
-      emitMember(room.id, liveMember)
-      try {
-        const systemMessage = store.appendMessage(room.id, {
-          from: { kind: 'system', name: 'system' },
-          text: `@${member.handle} 运行失败：${liveMember.lastError}`,
-          mentions: [],
-          hop: hop + 1,
-          kind: 'system',
-        })
-        emit(room.id, { type: 'message', message: systemMessage })
-      } catch {
-        // The room disappeared between the two writes; the receipt is enough.
-      }
-      updateDelivery(delivery, {
-        state: 'failed',
-        completedAt: Date.now(),
-        error: liveMember.lastError,
-      })
-      logger?.warn('harness-room: member @%s failed: %s', member.handle, liveMember.lastError)
+      failDelivery(room.id, member, delivery, hop, String(error?.message ?? error), liveMember)
     }
   }
 

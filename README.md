@@ -184,6 +184,10 @@ The room is its own message bus, not one agent session:
   transports keep one long-lived process and one session per member; a member
   that fails or times out is retired and reattached on its next turn. Removing
   a member or room terminates its per-turn CLI process as well.
+- A long-lived backend result is acknowledged only after the Host has
+  committed the reply and receipt. Dropped acknowledgements retry only the
+  original result through a bounded queue; a full unconfirmed window pauses
+  new work for that member instead of discarding existing results.
 - Routing is mention-only by default. A mention wakes the named members;
   broadcast applies to human messages only, and a member reply continues only
   when it mentions someone. Hops and a per-root call budget (24 deliveries)

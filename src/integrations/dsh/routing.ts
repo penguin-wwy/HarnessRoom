@@ -7,8 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { publicFailure } from '../../failure.js'
 import type {
-  AdapterBinding, AgentAdapter, AgentEvent, AgentKind, AgentSpec, PreparedRemoteMember,
-  RemoteConfigurationCode, RemoteKind, RemoteMemberInput,
+  AdapterBinding, AgentAdapter, AgentEvent, AgentKind, AgentSpec, DispatchResult, PostCommitAck,
+  PreparedRemoteMember, RemoteConfigurationCode, RemoteKind, RemoteMemberInput,
 } from '../../../vendor/agent-room-runtime/index.js'
 import type { Runtime } from './runtime.js'
 
@@ -40,6 +40,8 @@ interface MemberLike {
 export interface LegacyRunSpec {
   member: MemberLike
   context: unknown
+  /** Host-generated identity for this execution; the bridge echoes it back. */
+  executionId?: string
   onDelta?: (text: string) => void
   onReplace?: (text: string) => void
   onModel?: (selection: unknown) => void
@@ -49,6 +51,12 @@ export interface LegacyReply {
   text: string
   sessionId: string
   status?: string
+  /** Public terminal error for an admitted failed or interrupted execution. */
+  error?: string
+  /** The original execution id of this accepted terminal. */
+  executionId?: string
+  /** One-shot private confirmation for the settlement owner. Never persisted. */
+  confirm?: PostCommitAck
 }
 
 export interface LegacyAdapters {
@@ -144,6 +152,23 @@ function label(member: MemberLike): string {
   return kind
 }
 
+/** A bounded retry wait that releases its timer and listener on abort. */
+function waitForRetry(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false)
+  return new Promise(resolve => {
+    let timer: ReturnType<typeof setTimeout>
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 interface Registration {
   adapter: AgentAdapter
   spec: AgentSpec
@@ -159,7 +184,20 @@ export function createRoutingAdapters(options: {
 }): RoutingAdapters {
   const { legacy, runtime, persistBinding } = options
   const adapters = new Map<string, Registration>()
+  const controllers = new Map<string, AbortController>()
   const counts: Record<Route, number> = { runtime: 0, compat: 0, unavailable: 0 }
+
+  const begin = (memberId: string): { signal: AbortSignal; done: () => void } => {
+    controllers.get(memberId)?.abort()
+    const controller = new AbortController()
+    controllers.set(memberId, controller)
+    return {
+      signal: controller.signal,
+      done: () => {
+        if (controllers.get(memberId) === controller) controllers.delete(memberId)
+      },
+    }
+  }
 
   const forget = (memberId: string): Registration | undefined => {
     const registration = adapters.get(memberId)
@@ -290,39 +328,61 @@ export function createRoutingAdapters(options: {
   const runOnRuntime = async (spec: LegacyRunSpec): Promise<LegacyReply> => {
     const { member } = spec
     const adapter = await acquire(member)
-    const executionId = randomUUID()
+    const queue = runtime.adapters.acknowledgements(member.id)
+    const executionId = typeof spec.executionId === 'string' && spec.executionId !== ''
+      ? spec.executionId : randomUUID()
     const request = { taskId: `turn-${executionId}`, executionId, input: legacy.prompt(spec.context) }
+    const { signal, done } = begin(member.id)
     const unsubscribe = adapter.subscribe((event: AgentEvent) => {
       if (event.executionId !== executionId) return
       if (event.name === 'text.delta') spec.onDelta?.(event.text)
       else if (event.name === 'text.replace') spec.onReplace?.(event.text)
       else if (event.name === 'model.reported') spec.onModel?.({ model: event.model, reasoningEffort: event.reasoningEffort })
     })
-    let result: Awaited<ReturnType<AgentAdapter['execute']>>
+    let result: DispatchResult
     try {
-      result = await adapter.execute(request)
-    } catch (error) {
-      throw publicFailure(label(member), '执行', error)
+      let retryMs = 25
+      while (true) {
+        if (!await queue.waitForCapacity(signal)) {
+          throw publicFailure(label(member), '执行', { category: '已取消' })
+        }
+        try {
+          const outcome = await adapter.execute(request)
+          if (outcome.status !== 'busy') {
+            result = outcome
+            break
+          }
+        } catch (error) {
+          throw publicFailure(label(member), '执行', error)
+        }
+        // Busy is a pre-admission refusal. Reuse the same execution identity
+        // after a bounded backoff; no result exists to acknowledge.
+        if (!await waitForRetry(retryMs, signal)) {
+          throw publicFailure(label(member), '执行', { category: '已取消' })
+        }
+        retryMs = Math.min(retryMs * 2, 2000)
+      }
     } finally {
       unsubscribe()
+      done()
     }
-    // The worker keeps a result until it is acknowledged. A v1 room has no post-commit
-    // hook and never recovers a result by snapshot, so the single terminal state this
-    // call handled is acknowledged here, before the hub stores its reply.
-    try {
-      await adapter.ack(executionId)
-    } catch {
-      // An unacknowledged result is retired by the worker's own bound.
-    }
+    // Capture the private confirmation before mapping the original result. The
+    // Hub calls it only after its own receipt and reply commit.
+    const confirm = queue.afterCommit(executionId, result)
     const sessionId = adapter.sessionId ?? ''
-    // Only a completed turn is routable; the hub routes mentions for status ok alone.
-    if (result.status === 'completed') return { text: result.text, sessionId, status: 'ok' }
-    if (result.status === 'cancelled') return { text: '', sessionId, status: 'cancelled' }
-    if (result.status === 'truncated') return { text: result.text, sessionId, status: 'truncated' }
-    if (result.status === 'refused') return { text: result.text, sessionId, status: 'refused' }
-    throw publicFailure(label(member), '执行', {
-      category: result.status === 'interrupted' ? '连接中断' : result.status === 'busy' ? '请求被拒绝' : '执行失败',
+    const terminal = (status: string, text: string, error?: string): LegacyReply => ({
+      text, sessionId, status, executionId, confirm,
+      ...(error === undefined ? {} : { error }),
     })
+    // Only a completed turn is routable; the hub routes mentions for status ok alone.
+    if (result.status === 'completed') return terminal('ok', result.text)
+    if (result.status === 'cancelled') return terminal('cancelled', '')
+    if (result.status === 'truncated') return terminal('truncated', result.text)
+    if (result.status === 'refused') return terminal('refused', result.text)
+    if (result.status === 'interrupted') {
+      return terminal('interrupted', '', publicFailure(label(member), '执行', { category: '连接中断' }).message)
+    }
+    return terminal('failed', '', publicFailure(label(member), '执行', { category: '执行失败' }).message)
   }
 
   return {
@@ -334,6 +394,8 @@ export function createRoutingAdapters(options: {
       return runOnRuntime(spec)
     },
     disposeMember(memberId) {
+      controllers.get(memberId)?.abort()
+      controllers.delete(memberId)
       forget(memberId)
       // The hub is synchronous; a failure to release must not block removing the member.
       void runtime.adapters.remove(memberId).catch(() => {})
@@ -341,6 +403,8 @@ export function createRoutingAdapters(options: {
     },
     async dispose() {
       // Runtime adapters are released with the Runtime itself, after rooms and storage close.
+      for (const controller of controllers.values()) controller.abort()
+      controllers.clear()
       for (const registration of adapters.values()) {
         try {
           registration.stopBinding?.()
