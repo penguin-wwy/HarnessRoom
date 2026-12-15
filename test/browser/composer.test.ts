@@ -2,40 +2,36 @@
 import { backspace, click, composition, doubleClick, keyDown, pasteInto, run, setCaret, typeInto } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMockRoomHost } from '../../contracts/room-ui/mock.js'
 import { createMockRoomHostV2 } from '../../contracts/room-ui/mock-v2.js'
 import { scriptedReply } from '../../contracts/room-ui/scenarios-v2.js'
 import { createStaticDirectory } from '../../browser/src/host/sources.js'
-import type { RoomHostV1, RoomHostV2 } from '../../browser/src/types.js'
+import type { RoomHostV2 } from '../../browser/src/types.js'
 import { coded, controlled } from './fakes.js'
 import { mount } from './mount.js'
 
-type MockV1 = RoomHostV1 & { advance(): boolean }
 type MockV2 = RoomHostV2 & { roomId: string; advance(): boolean }
 
 async function open() {
   const mock = createMockRoomHostV2({ reply: scriptedReply }) as MockV2
-  const v1 = createMockRoomHost({ empty: true }) as MockV1
-  const v1Sent: unknown[] = []
-  const sayV1 = v1.say.bind(v1)
-  v1.say = async input => {
-    v1Sent.push(structuredClone(input))
-    return sayV1(input)
-  }
   const control = controlled(mock)
-  const other = (await v1.createRoom({ name: 'Other' })).room
+  const other = createMockRoomHostV2({ roomId: 'room-2', name: 'Other', roster: [] })
+  const feed = (id: string) => id === other.roomId ? other : control.host
   const { page } = await mount({
     directory: createStaticDirectory([
-      { id: mock.roomId, name: 'Compiler', protocol: 2 },
-      { id: other.id, name: 'Other', protocol: 1 },
+      { id: mock.roomId, name: 'Compiler', protocol: 2, contextMode: 'group' },
+      { id: other.roomId, name: 'Other', protocol: 2, contextMode: 'group' },
     ]),
-    admin: v1,
-    stream: { v1, v2: control.host },
+    stream: {
+      getState: id => feed(id).getState(id),
+      getHistory: (id, since) => feed(id).getHistory(id, since),
+      say: input => feed(input.room).say(input),
+      subscribe: (id, event, connected) => feed(id).subscribe(id, event, connected),
+    },
   })
   const container = page.container
   const editor = (): HTMLElement => container.querySelector<HTMLElement>('.sqr-editor')!
   return {
-    mock, v1, v1Sent, control, page,
+    mock, control, page,
     editor,
     handles: () => Array.from(container.querySelectorAll('.sqr-option-handle')).map(node => node.textContent),
     active: () => container.querySelector('.sqr-option[aria-selected="true"] .sqr-option-handle')?.textContent,
@@ -157,7 +153,7 @@ test('a removed or recreated member never rebinds an old token and a stale recip
   assert.equal(after.deliveries.length, 1)
 })
 
-test('a refused v2 send keeps the draft, adds no message and never falls back to v1', async t => {
+test('a refused v2 send keeps the draft, adds no message and never resends', async t => {
   const ui = await open()
   t.after(() => ui.page.unmount())
   const { editor, control } = ui
@@ -167,7 +163,6 @@ test('a refused v2 send keeps the draft, adds no message and never falls back to
   control.failSay(coded('unknown-recipient'))
   await click(ui.send())
   assert.equal(control.sent.length, 1)
-  assert.deepEqual(ui.v1Sent, [], 'v2 never resends through v1')
   assert.equal(ui.banner()?.includes('unknown-recipient'), true)
   assert.deepEqual(ui.tokens(), ['m1'], 'the draft survives a refusal')
   const state = await ui.mock.getState(ui.mock.roomId)
@@ -188,7 +183,7 @@ test('@all travels as ["all"] and a structured request cannot mix it with member
   await click(ui.send())
   assert.deepEqual(control.sent, [{ room: 'room-1', segments: [{ to: ['all'], text: '汇报进度' }] }])
   await run(() => { while (ui.mock.advance()) { /* play every frame */ } })
-  assert.deepEqual(ui.receipts(), ['@kimi 已回复', '@codex 已回复', '@minimax 已回复'], 'the host expanded the roster')
+  assert.deepEqual(ui.receipts(), ['@kimi 已回复', '@codex 已回复', '@tester 已回复'], 'the host expanded the roster')
 
   const before = await ui.mock.getState(ui.mock.roomId)
   await assert.rejects(control.host.say({ room: ui.mock.roomId, segments: [{ to: ['all', 'm1'], text: 'x' }] }), { code: 'ambiguous-all' })
@@ -202,7 +197,7 @@ test('arrows, Tab, Escape and the mouse drive the list; composition never sends 
   t.after(() => ui.page.unmount())
   const { editor, page } = ui
   await typeInto(editor(), '@')
-  assert.deepEqual(ui.handles(), ['@all', '@kimi', '@codex', '@minimax'])
+  assert.deepEqual(ui.handles(), ['@all', '@kimi', '@codex', '@tester'])
   await keyDown(editor(), 'ArrowDown')
   assert.equal(ui.active(), '@kimi')
   await keyDown(editor(), 'Tab')

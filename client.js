@@ -42,21 +42,13 @@
     "page.subtitle": "把不同后端放进同一个房间，用 @ 点名让谁回复",
     "rooms.title": "房间",
     "rooms.empty": "还没有房间",
-    "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi 或 MiniMax 成员。",
+    "rooms.emptyHint": "建一个房间，再加入 DSH、Codex 或 Kimi 成员。",
     "rooms.new": "新建房间",
     "rooms.namePlaceholder": "房间名字，例如 发布评审",
     "rooms.create": "创建",
     "rooms.cancel": "取消",
-    "rooms.remove": "删除房间",
     "rooms.archive": "归档房间",
-    "rooms.confirmDelete": "永久删除该房间及其消息",
     "rooms.confirmArchive": "归档该房间：历史保留，仅供只读查询",
-    "rooms.protocol": "协议",
-    "rooms.protocol.v1": "v1（旧版文本）",
-    "rooms.protocol.v2": "v2（显式寻址）",
-    "rooms.policy": "投递策略",
-    "rooms.policy.mention-only": "仅点名",
-    "rooms.policy.broadcast": "广播（仅 v1）",
     "rooms.contextMode": "上下文模式",
     "members.title": "成员",
     "members.add": "添加成员",
@@ -93,10 +85,6 @@
     "members.fieldRole": "角色",
     "members.fieldCwd": "工作目录",
     "members.fieldModel": "模型",
-    "members.fieldTransport": "连接方式",
-    "transport.cli": "CLI（每轮一次）",
-    "transport.acp": "ACP（长连接）",
-    "transport.appserver": "App server（持久线程）",
     "delivery.accepted": "已受理",
     "delivery.running": "运行中",
     "delivery.replied": "已回复",
@@ -107,22 +95,13 @@
     "delivery.uncertain": "结果不明，需先恢复",
     "members.fieldPermission": "权限",
     "permission.defaultDeny": "默认（拒绝工具请求）",
-    "permission.defaultSandbox": "默认（Codex 配置）",
-    "permission.defaultAppServer": "默认（workspace-write，不审批）",
-    "permission.defaultSmart": "默认（smart）",
+    "permission.defaultAppServer": "默认（只读）",
     "permission.allow": "自动允许工具",
     "permission.readOnly": "只读",
     "permission.reject": "拒绝工具",
     "permission.workspaceWrite": "workspace-write",
-    "permission.dangerFull": "danger-full-access",
-    "permission.smart": "smart",
-    "permission.full": "full",
-    "permission.off": "off",
-    "permission.approveForMe": "自动审批（approve-for-me）",
-    "composer.placeholder": "发消息；@成员 让它回复，例如 @codex 看下这个测试",
     "composer.send": "发送",
     "composer.sending": "发送中…",
-    "composer.hint": "Enter 发送，Shift+Enter 换行。点击成员名可以插入 @handle。",
     "composer.segmentsPlaceholder": "输入 @ 选择收件人，再写正文；只有蓝色标签可以寻址。",
     "composer.segmentsHint": "Enter 发送，Shift+Enter 换行。输入 @ 选择收件人。",
     "composer.ignoredPrefix": "首个收件人之前的文字不会发送：",
@@ -147,9 +126,8 @@
     "retry": "重试",
     "noRoom": "先选一个房间，或新建一个。",
     "kind.dsh": "DSH",
-    "kind.codex": "Codex",
-    "kind.kimi": "Kimi Code",
-    "kind.mcode": "MiniMax Code",
+    "kind.codex": "Codex · App Server",
+    "kind.kimi": "Kimi Code · ACP",
     "status.idle": "空闲",
     "status.running": "运行中",
     "status.error": "失败",
@@ -164,21 +142,13 @@
     "page.subtitle": "One room for different backends; @-mention the members that should answer",
     "rooms.title": "Rooms",
     "rooms.empty": "No rooms yet",
-    "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi or MiniMax members.",
+    "rooms.emptyHint": "Create a room, then add DSH, Codex or Kimi members.",
     "rooms.new": "New room",
     "rooms.namePlaceholder": "Room name, such as release review",
     "rooms.create": "Create",
     "rooms.cancel": "Cancel",
-    "rooms.remove": "Delete room",
     "rooms.archive": "Archive room",
-    "rooms.confirmDelete": "Permanently delete this room and its messages",
     "rooms.confirmArchive": "Archive this room: history stays, read-only",
-    "rooms.protocol": "Protocol",
-    "rooms.protocol.v1": "v1 (legacy text)",
-    "rooms.protocol.v2": "v2 (explicit addressing)",
-    "rooms.policy": "Delivery policy",
-    "rooms.policy.mention-only": "Mention only",
-    "rooms.policy.broadcast": "Broadcast (v1 only)",
     "rooms.contextMode": "Context mode",
     "members.title": "Members",
     "members.add": "Add member",
@@ -215,10 +185,6 @@
     "members.codexModelHint": "Enter any model ID or leave blank for the Codex default",
     "model.configured": "Configured, unconfirmed",
     "model.reasoning": "Reasoning effort",
-    "members.fieldTransport": "Transport",
-    "transport.cli": "CLI (per turn)",
-    "transport.acp": "ACP (long-lived)",
-    "transport.appserver": "App server (persistent thread)",
     "delivery.accepted": "accepted",
     "delivery.running": "running",
     "delivery.replied": "replied",
@@ -229,22 +195,13 @@
     "delivery.uncertain": "outcome unknown; recover first",
     "members.fieldPermission": "Permission",
     "permission.defaultDeny": "Default (deny tool requests)",
-    "permission.defaultSandbox": "Default (Codex config)",
-    "permission.defaultAppServer": "Default (workspace-write, no approvals)",
-    "permission.defaultSmart": "Default (smart)",
+    "permission.defaultAppServer": "Default (read-only)",
     "permission.allow": "Auto-allow tools",
     "permission.readOnly": "Read-only",
     "permission.reject": "Reject tools",
     "permission.workspaceWrite": "workspace-write",
-    "permission.dangerFull": "danger-full-access",
-    "permission.smart": "smart",
-    "permission.full": "full",
-    "permission.off": "off",
-    "permission.approveForMe": "Auto-approve (approve-for-me)",
-    "composer.placeholder": "Message the room; @member wakes it, such as @codex check this test",
     "composer.send": "Send",
     "composer.sending": "Sending…",
-    "composer.hint": "Enter sends, Shift+Enter adds a line. Click a member name to insert @handle.",
     "composer.segmentsPlaceholder": "Type @ to pick recipients, then write; only blue tags address.",
     "composer.segmentsHint": "Enter sends, Shift+Enter adds a line. Type @ to pick a recipient.",
     "composer.ignoredPrefix": "Text before the first recipient is not sent:",
@@ -269,9 +226,8 @@
     "retry": "Retry",
     "noRoom": "Select a room, or create one.",
     "kind.dsh": "DSH",
-    "kind.codex": "Codex",
-    "kind.kimi": "Kimi Code",
-    "kind.mcode": "MiniMax Code",
+    "kind.codex": "Codex · App Server",
+    "kind.kimi": "Kimi Code · ACP",
     "status.idle": "idle",
     "status.running": "running",
     "status.error": "failed",
@@ -371,36 +327,37 @@
 
   // browser/src/host/http.ts
   var API = "dsh-harness-room/api";
-  async function call(base, doFetch, path, init) {
-    const response = await doFetch(`${base}${path}`, {
-      headers: { accept: "application/json", "content-type": "application/json" },
-      ...init
-    });
-    let body;
-    try {
-      body = await response.json();
-    } catch {
-      throw new Error(`HTTP ${response.status}`);
+  function createHttpHostV2(options = {}) {
+    const base = (options.base ?? API) + "/v2";
+    const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    async function call(path, body) {
+      const response = await request(base + path, {
+        headers: { accept: "application/json", "content-type": "application/json" },
+        ...body === void 0 ? {} : { method: "POST", body: JSON.stringify(body) }
+      });
+      let payload;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const envelope = payload;
+      if (!response.ok || envelope?.ok === false) {
+        const message = typeof envelope?.error === "string" ? envelope.error : `HTTP ${response.status}`;
+        throw Object.assign(new Error(message), typeof envelope?.code === "string" ? { code: envelope.code } : {});
+      }
+      if (envelope?.version !== 2 || envelope.ok !== true) throw new Error("Unsupported room response");
+      return payload;
     }
-    const payload = body;
-    if (!response.ok || payload?.ok === false) {
-      const message = typeof payload?.error === "string" ? payload.error : `HTTP ${response.status}`;
-      throw Object.assign(new Error(message), typeof payload?.code === "string" ? { code: payload.code } : {});
-    }
-    return body;
-  }
-  function createHttpHost(options = {}) {
-    const base = options.base ?? API;
-    const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-    const post = (path, input) => call(base, doFetch, path, { method: "POST", body: JSON.stringify(input) });
     return {
-      getState: (room) => call(base, doFetch, room == null ? "/state" : `/state?room=${encodeURIComponent(room)}`),
-      getHistory: (room, since = 0) => call(base, doFetch, `/history?room=${encodeURIComponent(room)}&since=${since}`),
-      createRoom: (input) => post("/room", input),
-      removeRoom: (input) => post("/room/remove", input),
-      addMember: (input) => post("/member", input),
-      removeMember: (input) => post("/member/remove", input),
-      say: (input) => post("/say", input),
+      listRooms: () => call("/rooms"),
+      createRoom: (input) => call("/room", input),
+      archiveRoom: (input) => call("/room/archive", input),
+      addMember: (input) => call("/member", input),
+      removeMember: (input) => call("/member/remove", input),
+      getState: (room) => call(`/state?room=${encodeURIComponent(room)}`),
+      getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),
+      say: (input) => call("/say", input),
       subscribe(room, onEvent, onConnection) {
         const Source = options.eventSource ?? globalThis.EventSource;
         if (typeof Source === "undefined") return () => {
@@ -415,35 +372,7 @@
           } catch {
             return;
           }
-          onEvent(payload);
-        };
-        return () => source.close();
-      }
-    };
-  }
-  var httpHost = createHttpHost();
-  function createHttpHostV2(options = {}) {
-    const base = options.base ?? API;
-    const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-    return {
-      getState: (room) => call(base, doFetch, `/v2/state?room=${encodeURIComponent(room)}`),
-      getHistory: (room, since = 0) => call(base, doFetch, `/v2/history?room=${encodeURIComponent(room)}&since=${since}`),
-      say: (input) => call(base, doFetch, "/v2/say", { method: "POST", body: JSON.stringify(input) }),
-      subscribe(room, onEvent, onConnection) {
-        const Source = options.eventSource ?? globalThis.EventSource;
-        if (typeof Source === "undefined") return () => {
-        };
-        const source = new Source(`${base}/v2/events?room=${encodeURIComponent(room)}`);
-        source.onopen = () => onConnection(true);
-        source.onerror = () => onConnection(false);
-        source.onmessage = (event) => {
-          let payload;
-          try {
-            payload = JSON.parse(event.data);
-          } catch {
-            return;
-          }
-          onEvent(payload);
+          if (payload?.version === 2 && payload.roomId === room && Number.isSafeInteger(payload.cursor)) onEvent(payload);
         };
         return () => source.close();
       }
@@ -451,30 +380,8 @@
   }
 
   // browser/src/host/sources.ts
-  function defaultSources(roomHost, v2) {
-    const host = roomHost;
-    let declared;
-    return {
-      directory: {
-        async list() {
-          const state = await host.getState(null);
-          declared = state.capabilities;
-          return state.rooms.map((room) => {
-            const extra = room;
-            return {
-              id: room.id,
-              name: room.name,
-              protocol: extra.protocol === 2 ? 2 : 1,
-              ...extra.removal === "archive" ? { removal: "archive" } : {}
-            };
-          });
-        }
-      },
-      admin: { ...roomHost, get capabilities() {
-        return declared;
-      } },
-      stream: { v1: host, ...v2 === void 0 ? {} : { v2 } }
-    };
+  function defaultSources(host) {
+    return { directory: { list: async () => (await host.listRooms()).rooms }, admin: host, stream: host };
   }
 
   // browser/src/types.ts
@@ -501,8 +408,8 @@
 
   // browser/src/state/merge.ts
   var DRAFT_LIMIT = 4e3;
-  function emptyFeed(protocol) {
-    return { roomId: null, protocol, room: null, members: [], messages: [], deliveries: [], cursor: 0, connected: false };
+  function emptyFeed() {
+    return { roomId: null, room: null, members: [], messages: [], deliveries: [], cursor: 0, connected: false };
   }
   function bySeq(left, right) {
     return left.seq - right.seq;
@@ -515,36 +422,28 @@
     return next;
   }
   function applySnapshot(previous, snapshot) {
-    const v2 = "cursor" in snapshot;
     return {
-      roomId: snapshot.room?.id ?? null,
-      protocol: v2 ? 2 : 1,
+      roomId: snapshot.room.id,
       room: snapshot.room,
       members: [...snapshot.members],
       messages: [...snapshot.messages].sort(bySeq),
       deliveries: [...snapshot.deliveries],
-      cursor: v2 ? snapshot.cursor : 0,
+      cursor: snapshot.cursor,
       connected: previous.connected
     };
   }
   function acceptsDelta(entry, event) {
-    if (entry.id !== event.deliveryId || entry.state !== "running") return false;
-    if (!("executionId" in event)) return true;
-    return "executionId" in entry && entry.executionId === event.executionId;
-  }
-  function applyMember(members, event) {
-    if ("member" in event) return upsert(members, event.member);
-    return members.map((entry) => entry.id === event.memberId ? { ...entry, status: event.status, lastError: event.lastError ?? null, modelInfo: event.modelInfo ?? null } : entry);
+    return entry.id === event.deliveryId && entry.state === "running" && entry.executionId === event.executionId;
   }
   function applyEvent(state, event) {
-    const cursor = "cursor" in event ? Math.max(state.cursor, event.cursor) : state.cursor;
+    const cursor = Math.max(state.cursor, event.cursor);
     switch (event.type) {
       case "message":
         return { ...state, cursor, messages: upsert(state.messages, event.message).sort(bySeq) };
       case "delivery":
         return { ...state, cursor, deliveries: upsert(state.deliveries, event.delivery) };
       case "member":
-        return { ...state, cursor, members: applyMember(state.members, event) };
+        return { ...state, cursor, members: upsert(state.members, event.member) };
       case "delta":
         return {
           ...state,
@@ -558,11 +457,8 @@
 
   // browser/src/state/stream.ts
   var PENDING_LIMIT = 512;
-  function initialStream(protocol) {
-    return { feed: emptyFeed(protocol), ready: false, pending: [], resync: 0, removed: false };
-  }
-  function isV2(event) {
-    return "cursor" in event;
+  function initialStream() {
+    return { feed: emptyFeed(), ready: false, pending: [], resync: 0 };
   }
   function drain(pending, base) {
     const applied = [];
@@ -570,13 +466,12 @@
     let index = 0;
     for (; index < pending.length; index += 1) {
       const event = pending[index];
-      if (!isV2(event)) continue;
       if (event.cursor <= cursor) continue;
       if (event.cursor !== cursor + 1) break;
       applied.push(event);
       cursor = event.cursor;
     }
-    const rest = pending.slice(index).filter((event) => isV2(event) && event.cursor > base);
+    const rest = pending.slice(index).filter((event) => event.cursor > base);
     return { applied, rest };
   }
   function hold(state, event) {
@@ -585,7 +480,6 @@
   }
   function adopt(state, snapshot) {
     let feed = applySnapshot(state.feed, snapshot);
-    if (!("cursor" in snapshot)) return { ...state, feed, ready: true, pending: [] };
     const { applied, rest } = drain(state.pending, snapshot.cursor);
     for (const event of applied) feed = applyEvent(feed, event);
     return {
@@ -597,8 +491,6 @@
     };
   }
   function receive(state, event) {
-    if (event.type === "room-removed") return { ...state, removed: true };
-    if (!isV2(event)) return { ...state, feed: applyEvent(state.feed, event) };
     if (!state.ready) return hold(state, event);
     if (event.cursor <= state.feed.cursor) return state;
     if (event.cursor !== state.feed.cursor + 1) {
@@ -613,10 +505,10 @@
   function streamReducer(state, action) {
     switch (action.type) {
       case "reset":
-        return initialStream(action.protocol);
+        return initialStream();
       case "snapshot": {
-        if (state.ready && "cursor" in action.snapshot && action.snapshot.cursor < state.feed.cursor) return state;
-        if (state.ready && action.snapshot.room?.id !== state.feed.roomId) return state;
+        if (state.ready && action.snapshot.cursor < state.feed.cursor) return state;
+        if (state.ready && action.snapshot.room.id !== state.feed.roomId) return state;
         return adopt(state, action.snapshot);
       }
       case "event":
@@ -630,27 +522,21 @@
   // browser/src/state/useRoomFeed.ts
   function useRoomFeed(sources, selected) {
     const { useCallback, useEffect, useReducer, useRef, useState } = hooks;
-    const protocol = selected?.protocol ?? 1;
     const roomId = selected?.id ?? null;
-    const [stream, dispatch] = useReducer(streamReducer, protocol, initialStream);
+    const [stream, dispatch] = useReducer(streamReducer, void 0, initialStream);
     const [status, setStatus] = useState({ loading: true, error: null });
     const load = useRef(() => {
     });
-    const { resync, removed } = stream;
-    const { connected } = stream.feed;
+    const { resync } = stream;
     useEffect(() => {
-      dispatch({ type: "reset", protocol });
+      dispatch({ type: "reset" });
       load.current = () => {
       };
       if (roomId === null) {
         setStatus({ loading: false, error: null });
         return;
       }
-      const host = protocol === 2 ? sources.stream.v2 : sources.stream.v1;
-      if (host === void 0) {
-        setStatus({ loading: false, error: "This room speaks v2, but no v2 stream was provided." });
-        return;
-      }
+      const host = sources.stream;
       let live = true;
       let request = 0;
       let requested = false;
@@ -685,33 +571,25 @@
         };
         unsubscribe();
       };
-    }, [roomId, protocol, sources]);
-    useEffect(() => {
-      if (roomId === null || protocol !== 1) return;
-      const timer = window.setInterval(() => load.current(), connected ? 15e3 : 2500);
-      return () => window.clearInterval(timer);
-    }, [roomId, protocol, connected]);
+    }, [roomId, sources]);
     useEffect(() => {
       if (resync > 0) load.current();
     }, [resync]);
     const reload = useCallback(() => load.current(), []);
-    return { state: stream.feed, loading: status.loading, error: status.error, removed, reload };
+    return { state: stream.feed, loading: status.loading, error: status.error, reload };
   }
 
   // browser/src/components/RoomSidebar.ts
-  var POLICIES = ["mention-only", "broadcast"];
-  function RoomSidebar({ rooms, selected, create, onSelect, onCreate }) {
+  var MODES = ["full", "group", "direct"];
+  function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate }) {
     const { useState } = hooks;
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState("");
-    const [protocol, setProtocol] = useState(create.protocols.includes(1) ? 1 : create.protocols[0] ?? 1);
-    const [policy, setPolicy] = useState("mention-only");
     const [contextMode, setContextMode] = useState("group");
-    const canCreate = create.protocols.length > 0;
     const submit = () => {
       const trimmed = name.trim();
       if (trimmed === "") return;
-      onCreate(protocol === 1 ? { name: trimmed, protocol, policy } : { name: trimmed, protocol, ...create.contextModes.length === 0 ? {} : { contextMode } });
+      onCreate({ name: trimmed, contextMode });
       setName("");
       setCreating(false);
     };
@@ -741,46 +619,15 @@
           },
           autoFocus: true
         }),
-        create.protocols.length > 1 ? el(
-          "label",
-          { className: "sqr-field" },
-          el("span", { className: "sqr-field-label" }, t("rooms.protocol")),
-          el(
-            "select",
-            {
-              className: "sqr-input",
-              value: protocol,
-              onChange: (event) => setProtocol(Number(event.target.value) === 2 ? 2 : 1)
-            },
-            create.protocols.map((value) => el("option", { key: value, value }, t(`rooms.protocol.v${value}`)))
-          )
-        ) : null,
-        protocol === 1 ? el(
-          "label",
-          { className: "sqr-field" },
-          el("span", { className: "sqr-field-label" }, t("rooms.policy")),
-          el(
-            "select",
-            {
-              className: "sqr-input",
-              value: policy,
-              onChange: (event) => setPolicy(event.target.value === "broadcast" ? "broadcast" : "mention-only")
-            },
-            POLICIES.map((value) => el("option", { key: value, value }, t(`rooms.policy.${value}`)))
-          )
-        ) : create.contextModes.length === 0 ? null : el(
+        el(
           "label",
           { className: "sqr-field" },
           el("span", { className: "sqr-field-label" }, t("rooms.contextMode")),
-          el(
-            "select",
-            {
-              className: "sqr-input",
-              value: contextMode,
-              onChange: (event) => setContextMode(event.target.value)
-            },
-            create.contextModes.map((value) => el("option", { key: value, value }, t(`context.${value}`)))
-          )
+          el("select", {
+            className: "sqr-input",
+            value: contextMode,
+            onChange: (event) => setContextMode(event.target.value)
+          }, MODES.map((value) => el("option", { key: value, value }, t(`context.${value}`))))
         ),
         el(
           "div",
@@ -891,7 +738,6 @@
     handle: "",
     role: "",
     kind: "dsh",
-    transport: "cli",
     permission: "",
     cwd: "",
     model: "",
@@ -902,44 +748,19 @@
   var KIND_LABEL = {
     dsh: "kind.dsh",
     codex: "kind.codex",
-    kimi: "kind.kimi",
-    mcode: "kind.mcode"
+    kimi: "kind.kimi"
   };
-  var TRANSPORTS = {
-    codex: [["cli", "transport.cli"], ["app-server", "transport.appserver"]],
-    kimi: [["cli", "transport.cli"], ["acp", "transport.acp"]],
-    mcode: [["cli", "transport.cli"], ["acp", "transport.acp"]]
-  };
-  function permissionOptions(kind, transport) {
+  function permissionOptions(kind) {
     if (kind === "codex") {
-      const options = [
-        ["", transport === "app-server" ? "permission.defaultAppServer" : "permission.defaultSandbox"],
-        ["read-only", "permission.readOnly"],
-        ["workspace-write", "permission.workspaceWrite"],
-        ["danger-full-access", "permission.dangerFull"]
-      ];
-      if (transport === "app-server") options.push(["approve-for-me", "permission.approveForMe"]);
-      return options;
+      return [["", "permission.defaultAppServer"], ["read-only", "permission.readOnly"], ["workspace-write", "permission.workspaceWrite"]];
     }
-    if (kind === "mcode" && transport !== "acp") {
-      return [["", "permission.defaultSmart"], ["smart", "permission.smart"], ["full", "permission.full"], ["off", "permission.off"]];
-    }
-    if ((kind === "mcode" || kind === "kimi") && transport === "acp") {
+    if (kind === "kimi") {
       return [["", "permission.defaultDeny"], ["allow", "permission.allow"], ["read-only", "permission.readOnly"], ["reject", "permission.reject"]];
     }
     return [];
   }
-  function retarget(form, kind, transport) {
-    const next = transport ?? TRANSPORTS[kind]?.[0]?.[0] ?? "cli";
-    return {
-      ...form,
-      kind,
-      transport: next,
-      permission: "",
-      model: "",
-      preset: "",
-      provider: ""
-    };
+  function retarget(form, kind) {
+    return { ...form, kind, permission: "", model: "", preset: "", provider: "" };
   }
   var HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   function effectiveHandle(form) {
@@ -982,16 +803,14 @@
       if (preset !== void 0) input.preset = preset;
       if (provider !== void 0) input.provider = provider;
     } else {
-      const transport = optional(form.transport);
+      input.transport = form.kind === "codex" ? "app-server" : "acp";
       const permission = optional(form.permission);
-      if (transport !== void 0) input.transport = transport;
       if (permission !== void 0) input.permission = permission;
     }
     return input;
   }
   function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel }) {
-    const transports = TRANSPORTS[form.kind] ?? [];
-    const permissions = permissionOptions(form.kind, form.transport);
+    const permissions = permissionOptions(form.kind);
     const set = (patch) => onChange({ ...form, ...patch });
     return el(
       "div",
@@ -1013,15 +832,6 @@
             onChange: (event) => onChange(retarget(form, event.target.value))
           },
           Object.keys(KIND_LABEL).map((kind) => el("option", { key: kind, value: kind }, t(KIND_LABEL[kind])))
-        )),
-        transports.length === 0 ? null : h(Field, { label: t("members.fieldTransport") }, el(
-          "select",
-          {
-            className: "sqr-input",
-            value: form.transport,
-            onChange: (event) => onChange(retarget(form, form.kind, event.target.value))
-          },
-          transports.map(([value, key]) => el("option", { key: value, value }, t(key)))
         )),
         permissions.length === 0 ? null : h(Field, { label: t("members.fieldPermission") }, el(
           "select",
@@ -1089,16 +899,11 @@
   }
 
   // browser/src/components/MessageList.ts
-  function executionOf(delivery) {
-    return "executionId" in delivery ? delivery.executionId : null;
-  }
   function groupReceipts(message, deliveries) {
     const own = deliveries.filter((entry) => entry.messageId === message.id);
-    if (!("segments" in message)) return own.length === 0 ? [] : [{ groupId: null, label: "", receipts: own }];
     const order = [];
     const byGroup = /* @__PURE__ */ new Map();
     for (const entry of own) {
-      if (!("groupId" in entry)) continue;
       const group = byGroup.get(entry.groupId);
       if (group === void 0) {
         byGroup.set(entry.groupId, [entry]);
@@ -1111,7 +916,6 @@
       const receipts = byGroup.get(groupId) ?? [];
       const refs = [];
       for (const receipt of receipts) {
-        if (!("segmentIds" in receipt)) continue;
         for (const id of receipt.segmentIds) {
           const label = "S" + (message.segments.findIndex((segment) => segment.id === id) + 1);
           if (!refs.includes(label)) refs.push(label);
@@ -1127,7 +931,7 @@
     const active = entry.state === "running" || entry.state === "accepted";
     const cancelling = pending?.action === "cancel" && active;
     const uncertain = isUncertain(entry);
-    const executionId = executionOf(entry);
+    const executionId = entry.executionId;
     const retryable = (entry.state === "failed" || entry.state === "cancelled") && !uncertain;
     return el(
       "span",
@@ -1168,22 +972,19 @@
       onCancel: () => onCancel?.(entry),
       onRetry: () => onRetry?.(entry)
     });
-    if (groups.length === 1 && groups[0]?.groupId === null) {
-      return el("div", { className: "sqr-receipts" }, groups[0].receipts.map(receipt));
-    }
     return el(
       "div",
       { className: "sqr-groups" },
       groups.map((group) => el(
         "div",
-        { className: "sqr-group", key: group.groupId ?? "group", "data-group": group.groupId ?? void 0 },
+        { className: "sqr-group", key: group.groupId, "data-group": group.groupId },
         el("div", { className: "sqr-group-head" }, group.label),
         el("div", { className: "sqr-receipts" }, group.receipts.map(receipt))
       ))
     );
   }
   function ReplyLink({ message, messages, deliveries }) {
-    if (!("source" in message) || message.source === null) return null;
+    if (message.source === null) return null;
     const source = message.source;
     const trigger = messages.find((entry) => entry.id === source.messageId);
     if (trigger === void 0) return null;
@@ -1247,37 +1048,6 @@
       })),
       // Only a running task has a draft; a terminal state leaves none behind.
       deliveries.filter((entry) => entry.state === "running").map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
-    );
-  }
-
-  // browser/src/composer/TextComposer.ts
-  function TextComposer({ value, busy, inputRef, onChange, onSubmit }) {
-    return el(
-      "div",
-      { className: "sqr-editor-wrap" },
-      el("textarea", {
-        ref: inputRef,
-        className: "sqr-textarea",
-        value,
-        placeholder: t("composer.placeholder"),
-        onChange: (event) => onChange(event.target.value),
-        onKeyDown: (event) => {
-          if (event.key !== "Enter" || event.shiftKey) return;
-          event.preventDefault();
-          onSubmit();
-        }
-      }),
-      el(
-        "div",
-        { className: "sqr-composer-actions" },
-        el("span", { className: "sqr-hint" }, t("composer.hint")),
-        el("button", {
-          type: "button",
-          className: "sqr-button",
-          disabled: busy || value.trim() === "",
-          onClick: onSubmit
-        }, busy ? t("composer.sending") : t("composer.send"))
-      )
     );
   }
 
@@ -1593,7 +1363,7 @@
         suppressContentEditableWarning: true,
         role: "textbox",
         "aria-multiline": true,
-        "aria-label": t("composer.placeholder"),
+        "aria-label": t("composer.segmentsPlaceholder"),
         "aria-expanded": options.length > 0,
         "aria-controls": options.length === 0 ? void 0 : listId.current,
         "aria-activedescendant": current2 === void 0 ? void 0 : `${listId.current}-${current2.id}`,
@@ -1780,10 +1550,9 @@
 `;
 
   // browser/src/components/RoomPage.ts
-  var EMPTY_DRAFT = { text: "", tokens: [] };
-  function RoomPage({ roomHost = httpHost, sources } = {}) {
+  var httpSources = defaultSources(createHttpHostV2());
+  function RoomPage({ sources: resolved = httpSources } = {}) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
-    const resolved = useMemo(() => sources ?? defaultSources(roomHost, createHttpHostV2()), [roomHost, sources]);
     const [rooms, setRooms] = useState([]);
     const [selectedId, setSelectedId] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -1794,11 +1563,10 @@
     const [formError, setFormError] = useState(null);
     const [confirmRemove, setConfirmRemove] = useState(false);
     const [drafts, setDrafts] = useState({});
-    const [clearSignal, setClearSignal] = useState(0);
+    const [clearSignals, setClearSignals] = useState({});
     const [pendingTasks, setPendingTasks] = useState({});
     const [pendingMembers, setPendingMembers] = useState({});
     const listRef = useRef(null);
-    const inputRef = useRef(null);
     const editor = useRef(null);
     const stick = useRef(true);
     const sending = useRef(false);
@@ -1807,18 +1575,10 @@
     const selected = rooms.find((room2) => room2.id === selectedId) ?? null;
     const feed = useRoomFeed(resolved, selected);
     const actions = useMemo(() => TASK_ACTIONS.filter((action) => permitted(resolved.controls, action)), [resolved]);
-    const protocol = selected?.protocol ?? 1;
     const admin = resolved.admin;
-    const capabilities = admin.capabilities;
-    const create = useMemo(() => ({
-      protocols: capabilities?.create?.protocols ?? [1],
-      contextModes: capabilities?.create?.contextModes ?? []
-    }), [capabilities]);
-    const canManage = (capabilities?.manage ?? [1]).includes(protocol);
-    const canChangeMode = protocol === 2 && capabilities?.contextMode === true && admin.setContextMode !== void 0;
-    const archives = selected?.removal === "archive" || selected?.removal === void 0 && capabilities?.removeRoom === "archive";
+    const canManage = admin !== void 0;
     const state = feed.state;
-    const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? EMPTY_DRAFT;
+    const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? [];
     const refreshDirectory = useCallback(async (prefer) => {
       const request = ++directoryRequest.current;
       const list = await resolved.directory.list();
@@ -1837,9 +1597,6 @@
       });
     }, [refreshDirectory]);
     useEffect(() => {
-      if (feed.removed) refreshDirectory().catch((cause) => setError(errorText(cause)));
-    }, [feed.removed, refreshDirectory]);
-    useEffect(() => {
       if (feed.error !== null) setError(feed.error);
     }, [feed.error]);
     useEffect(() => {
@@ -1852,7 +1609,7 @@
         const next = {};
         for (const [taskId, mark] of Object.entries(current2)) {
           const delivery = state.deliveries.find((entry) => entry.id === taskId);
-          const executionId = delivery !== void 0 && "executionId" in delivery ? delivery.executionId : null;
+          const executionId = delivery?.executionId ?? null;
           if (delivery !== void 0 && delivery.state === mark.state && executionId === mark.executionId) next[taskId] = mark;
           else changed = true;
         }
@@ -1861,21 +1618,15 @@
     }, [state.deliveries]);
     const fail = (cause) => setError(errorText(cause));
     const createRoom = (input) => {
-      const request = {
-        name: input.name,
-        ...capabilities?.create === void 0 ? {} : { protocol: input.protocol },
-        ...input.protocol === 1 ? { policy: input.policy ?? "mention-only" } : {},
-        ...input.protocol === 2 && input.contextMode !== void 0 ? { contextMode: input.contextMode } : {}
-      };
-      admin.createRoom(request).then((result) => refreshDirectory(result.room.id)).catch(fail);
+      admin?.createRoom(input).then((result) => refreshDirectory(result.room.id)).catch(fail);
     };
     const removeRoom = () => {
       if (selected === null) return;
       setConfirmRemove(false);
-      admin.removeRoom({ room: selected.id }).then(() => refreshDirectory()).catch(fail);
+      admin?.archiveRoom({ room: selected.id }).then(() => refreshDirectory()).catch(fail);
     };
     const changeMode = (contextMode) => {
-      if (selected === null || admin.setContextMode === void 0) return;
+      if (selected === null || admin?.setContextMode === void 0) return;
       admin.setContextMode({ room: selected.id, contextMode }).then(() => feed.reload()).catch(fail);
     };
     const addMember = () => {
@@ -1885,7 +1636,7 @@
         setFormError(t(invalid));
         return;
       }
-      admin.addMember(toMemberInput(form, selected.id)).then(() => {
+      admin?.addMember(toMemberInput(form, selected.id)).then(() => {
         setForm(EMPTY_FORM);
         setFormError(null);
         setAdding(false);
@@ -1896,27 +1647,19 @@
     };
     const removeMember = (member) => {
       if (selected === null) return;
-      resolved.admin.removeMember({ room: selected.id, member: member.id }).then(() => feed.reload()).catch(fail);
+      admin?.removeMember({ room: selected.id, member: member.id }).then(() => feed.reload()).catch(fail);
     };
-    const setDraft = (patch) => {
-      if (selectedId === null) return;
-      setDrafts((current2) => ({ ...current2, [selectedId]: { ...current2[selectedId] ?? EMPTY_DRAFT, ...patch } }));
+    const setDraft = (tokens) => {
+      if (selectedId !== null) setDrafts((current2) => ({ ...current2, [selectedId]: tokens }));
     };
-    const send = async (payload) => {
+    const send = async (segments) => {
       if (selected === null || sending.current) return;
       sending.current = true;
       setBusy(true);
       try {
-        if ("segments" in payload) {
-          const host = resolved.stream.v2;
-          if (host === void 0) throw new Error("This room speaks v2, but no v2 stream was provided.");
-          await host.say({ room: selected.id, segments: payload.segments });
-          setDraft({ tokens: [] });
-          setClearSignal((value) => value + 1);
-        } else {
-          await resolved.stream.v1.say({ room: selected.id, text: payload.text });
-          setDraft({ text: "" });
-        }
+        await resolved.stream.say({ room: selected.id, segments });
+        setDraft([]);
+        setClearSignals((current2) => ({ ...current2, [selected.id]: (current2[selected.id] ?? 0) + 1 }));
       } catch (cause) {
         setError(errorText(cause));
       } finally {
@@ -1931,7 +1674,7 @@
       const mark = {
         action,
         state: delivery.state,
-        executionId: "executionId" in delivery ? delivery.executionId : null
+        executionId: delivery.executionId
       };
       const request = action === "cancel" ? controls.cancel?.({ room: selected.id, taskId: delivery.id, executionId: mark.executionId }) : controls.retry?.({ room: selected.id, taskId: delivery.id });
       if (request === void 0) return;
@@ -1951,11 +1694,11 @@
     const memberAction = (member, action) => {
       const controls = resolved.controls;
       if (selected === null || controls === void 0 || inFlight.current.has(member.id)) return;
-      const call2 = action === "recover" ? controls.recover : controls.reset;
-      if (call2 === void 0) return;
+      const call = action === "recover" ? controls.recover : controls.reset;
+      if (call === void 0) return;
       inFlight.current.add(member.id);
       setPendingMembers((current2) => ({ ...current2, [member.id]: action }));
-      call2.call(controls, { room: selected.id, memberId: member.id }).catch((cause) => setError(errorText(cause))).finally(() => {
+      call.call(controls, { room: selected.id, memberId: member.id }).catch((cause) => setError(errorText(cause))).finally(() => {
         inFlight.current.delete(member.id);
         setPendingMembers((current2) => {
           const next = { ...current2 };
@@ -1965,14 +1708,7 @@
       });
     };
     const pick = (member) => {
-      if (protocol === 2) {
-        editor.current?.insertMember(member);
-        return;
-      }
-      const text = draft.text;
-      const gap = text === "" || text.endsWith(" ") ? "" : " ";
-      setDraft({ text: `${text}${gap}@${member.handle} ` });
-      inputRef.current?.focus();
+      editor.current?.insertMember(member);
     };
     const select = (id) => {
       stick.current = true;
@@ -1987,7 +1723,7 @@
       "div",
       { className: "sqr-root" },
       el("style", null, CSS),
-      h(RoomSidebar, { rooms, selected: selectedId, create, onSelect: select, onCreate: createRoom }),
+      h(RoomSidebar, { rooms, selected: selectedId, canCreate: canManage, onSelect: select, onCreate: createRoom }),
       el(
         "main",
         { className: "sqr-main" },
@@ -2003,7 +1739,7 @@
               { className: "sqr-header-title" },
               h("h1", { className: "sqr-title" }, room.name),
               el("span", { className: "sqr-subtitle" }, t("page.subtitle")),
-              canChangeMode && "contextMode" in room ? el(
+              admin?.setContextMode !== void 0 ? el(
                 "label",
                 { className: "sqr-field sqr-mode" },
                 el("span", { className: "sqr-field-label" }, t("rooms.contextMode")),
@@ -2016,7 +1752,7 @@
                   },
                   ["full", "group", "direct"].map((mode) => el("option", { key: mode, value: mode }, t(`context.${mode}`)))
                 )
-              ) : "contextMode" in room ? el("span", { className: "sqr-badge" }, t(`context.${room.contextMode}`)) : null
+              ) : el("span", { className: "sqr-badge" }, t(`context.${room.contextMode}`))
             ),
             canManage ? el(
               "div",
@@ -2032,8 +1768,7 @@
               confirmRemove ? el(
                 "span",
                 { className: "sqr-confirm" },
-                // The legacy endpoint deletes; only a declared archive keeps history.
-                el("span", null, t(archives ? "rooms.confirmArchive" : "rooms.confirmDelete")),
+                el("span", null, t("rooms.confirmArchive")),
                 el("button", {
                   type: "button",
                   className: "sqr-action",
@@ -2050,7 +1785,7 @@
                 type: "button",
                 className: "sqr-ghost-button",
                 onClick: () => setConfirmRemove(true)
-              }, t(archives ? "rooms.archive" : "rooms.remove"))
+              }, t("rooms.archive"))
             ) : null
           ),
           h(MemberBar, {
@@ -2098,24 +1833,16 @@
           el(
             "div",
             { className: "sqr-composer" },
-            protocol === 2 ? h(SegmentEditor, {
+            h(SegmentEditor, {
               key: selectedId ?? "none",
               members: state.members,
-              initialTokens: draft.tokens,
-              clearSignal,
+              initialTokens: draft,
+              clearSignal: clearSignals[room.id] ?? 0,
               busy,
               controller: editor,
-              onChange: (tokens) => setDraft({ tokens }),
+              onChange: setDraft,
               onSubmit: (segments) => {
-                void send({ segments });
-              }
-            }) : h(TextComposer, {
-              value: draft.text,
-              busy,
-              inputRef,
-              onChange: (text) => setDraft({ text }),
-              onSubmit: () => {
-                void send({ text: draft.text.trim() });
+                void send(segments);
               }
             })
           )

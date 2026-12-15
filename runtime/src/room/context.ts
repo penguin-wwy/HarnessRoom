@@ -17,7 +17,8 @@ export function instructions(name: string, member: Member, roster: readonly Memb
 }
 
 export function visibleText(mode: ContextMode, memberId: string, message: Message): string {
-  if (message.legacy || message.from.kind === 'system') return ''
+  // A history entry with neither recipients nor an execution source is display-only.
+  if (message.from.kind === 'system' || (!message.segments.length && !message.source)) return ''
   if (message.from.kind === 'member' && message.from.id === memberId) return ''
   if (mode === 'full' || (mode === 'group' && message.source?.returnAudienceIds.includes(memberId))) {
     return message.text

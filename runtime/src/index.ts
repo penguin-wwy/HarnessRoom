@@ -11,7 +11,6 @@ export { Acknowledgements, type AcknowledgementTarget, type PostCommitAck } from
 export { RoomApplication, type CreateRoomCommand } from './room/application.js'
 export { RoomManager, type CreateRoomOptions, type DirectoryEvent } from './room/manager.js'
 export { JsonRoomStore } from './storage/json.js'
-export { readLegacyRoom, type LegacyImport } from './storage/legacy.js'
 export type { SupervisionOptions } from './agent/host/supervisor.js'
 export * from './contracts/room.js'
 export { RoomService } from './room/service.js'

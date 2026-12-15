@@ -13,13 +13,6 @@ export interface NativeClock {
   clearTimeout(handle: unknown): void
 }
 
-/** Private resume reference per member, for rooms the plugin still keeps in its own store. */
-export interface BindingStore {
-  get(memberId: string): string | undefined
-  set(memberId: string, sessionId: string): void
-  clear(memberId: string): void
-}
-
 export interface NativeServices {
   ctx: {
     // The host event bus carries untyped payloads; each handler narrows its own.
@@ -27,8 +20,6 @@ export interface NativeServices {
     get(name: string): unknown
   }
   logger?: { warn(...args: unknown[]): void }
-  /** v2 rooms receive the saved binding from the Runtime; v1 rooms use this store. */
-  bindings?: BindingStore
   clock?: NativeClock
   /** Bound for the backend to confirm that a cancelled turn stopped. */
   cancelConfirmMs?: number
@@ -140,7 +131,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
   let generation = 0
   let handle: Handle | undefined
   let agent: AgentLike | undefined
-  let sessionId: string | undefined = binding?.sessionId ?? services.bindings?.get(memberId)
+  let sessionId: string | undefined = binding?.sessionId
   let firstPrompt = binding?.firstTurnPending ?? true
   // An interrupted execution is a fence: nothing is sent until the binding is verified.
   let uncertain: string | undefined = binding?.interruptedExecutionId
@@ -223,7 +214,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
         if (presets?.mount !== undefined) await presets.mount(agentCtx, spec.preset)
       },
     }
-    const saved = sessionId ?? services.bindings?.get(memberId)
+    const saved = sessionId
     let owned: Handle
     if (saved !== undefined) {
       // Only a persisted conversation of this member is resumed, and a failed resume is never
@@ -240,7 +231,6 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
     handle = owned
     agent = owned.agent
     sessionId = owned.agent.session.id
-    services.bindings?.set(memberId, sessionId)
     bindingChanged()
     if (status === 'created' || status === 'disconnected') status = 'ready'
     return owned.agent
@@ -438,7 +428,6 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
       // A new generation cannot be reached by events of the old conversation.
       generation += 1
       sessionId = undefined
-      services.bindings?.clear(memberId)
       firstPrompt = true
       uncertain = undefined
       reported = undefined
@@ -448,7 +437,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
 
     async recover() {
       // Only the original binding is checked; nothing is sent.
-      const saved = sessionId ?? services.bindings?.get(memberId)
+      const saved = sessionId
       if (saved === undefined) return false
       const persistence = ctx.get('sessionPersistence') as { stat?: (id: string) => Promise<boolean> } | undefined
       const verified = handle !== undefined && sessionId === saved

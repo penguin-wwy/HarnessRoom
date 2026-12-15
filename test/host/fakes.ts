@@ -1,6 +1,5 @@
 /** Fake Cordis context with DSH services, and the offline Runtime the host tests use. */
 import type { PluginContext } from '../../src/integrations/dsh/plugin.js'
-import { createRuntime } from '../../src/integrations/dsh/runtime.js'
 
 export interface FakeContextOptions {
   /** Throw at this tool registration. */
@@ -95,7 +94,3 @@ export function fakeContext(options: FakeContextOptions = {}) {
 
 /** The Runtime's own offline worker fixture: no backend, no account, no network. */
 export const workerEntry = new URL('../../../runtime/dist/test/fixtures/worker.js', import.meta.url)
-
-export function offlineRuntime(dataDir: string) {
-  return createRuntime({ entry: workerEntry, dataDir })
-}

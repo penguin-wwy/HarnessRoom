@@ -20,7 +20,7 @@
     "dist/src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --unhandled-rejections=strict --test dist/test/*.test.js",
     "test:stress": "npm run build && node --expose-gc --unhandled-rejections=strict --test dist/test/stress.test.js dist/test/faults.test.js",

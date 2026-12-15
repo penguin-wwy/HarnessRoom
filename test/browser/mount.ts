@@ -1,6 +1,6 @@
 /** Mount the published panel with explicit sources, through the real client entry. */
 import { createPage, loadClient, React, type Page } from './harness.js'
-import type { PanelSources } from '../../browser/src/types.js'
+import type { PanelSources, RoomHostV2 } from '../../browser/src/types.js'
 
 export interface Mounted {
   page: Page
@@ -9,13 +9,10 @@ export interface Mounted {
 }
 
 /** Count live subscriptions; a released panel must leave none. */
-export function instrument<T extends object>(host: T): { host: T; active(): number } {
-  // The two protocols have different event types; the wrapper only counts calls.
-  type Loose = (room: string, onEvent: (event: any) => void, onConnection: (connected: boolean) => void) => () => void
-  const source = host as { subscribe: Loose }
-  const subscribe = source.subscribe.bind(source)
+export function instrument<T extends RoomHostV2>(host: T): { host: T; active(): number } {
+  const subscribe = host.subscribe.bind(host)
   let active = 0
-  source.subscribe = (room, onEvent, onConnection) => {
+  host.subscribe = (room, onEvent, onConnection) => {
     active += 1
     const off = subscribe(room, onEvent, onConnection)
     return () => {

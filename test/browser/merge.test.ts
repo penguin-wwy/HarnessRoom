@@ -3,13 +3,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyEvent, applySnapshot, emptyFeed, DRAFT_LIMIT } from '../../browser/src/state/merge.js'
 import { initialStream, streamReducer } from '../../browser/src/state/stream.js'
-import type { DeliveryV2, Member, RoomEventV1, RoomEventV2 } from '../../browser/src/types.js'
-import type { Snapshot as SnapshotV1 } from '../../contracts/room-ui/v1.js'
+import type { DeliveryV2, Member, RoomEventV2 } from '../../browser/src/types.js'
 import type { Snapshot as SnapshotV2 } from '../../contracts/room-ui/v2.js'
 import { delivery, member, message } from './fakes.js'
 
 const roomV2 = { id: 'room-1', name: 'Compiler', contextMode: 'group', cwd: '/example', nextSeq: 1, createdAt: new Date(0).toISOString() } as const
-const roomV1 = { id: 'room-1', name: 'Compiler', policy: 'mention-only', cwd: '/example', nextSeq: 1, createdAt: new Date(0).toISOString() } as const
 
 /** The single delivery of a v2 feed, typed with its v2 fields. */
 function only(state: { deliveries: readonly unknown[] }): DeliveryV2 {
@@ -28,7 +26,7 @@ function event(cursor: number, body: Body): RoomEventV2 {
 }
 
 test('a draft grows only for its own running execution, and a retry keeps the task with a new execution', () => {
-  let state = applySnapshot(emptyFeed(2), snapshot({ deliveries: [delivery('d1', { state: 'running', executionId: 'exec-1' })], cursor: 3 }))
+  let state = applySnapshot(emptyFeed(), snapshot({ deliveries: [delivery('d1', { state: 'running', executionId: 'exec-1' })], cursor: 3 }))
   state = applyEvent(state, event(4, { type: 'delta', deliveryId: 'd1', executionId: 'exec-1', text: 'old ' }))
   assert.equal(only(state).partial, 'old ')
 
@@ -47,7 +45,7 @@ test('a draft grows only for its own running execution, and a retry keeps the ta
 })
 
 test('a full delivery replaces the draft, a terminal delivery leaves none, and the tail stays bounded', () => {
-  let state = applySnapshot(emptyFeed(2), snapshot({ deliveries: [delivery('d1', { state: 'running', executionId: 'exec-1' })], cursor: 1 }))
+  let state = applySnapshot(emptyFeed(), snapshot({ deliveries: [delivery('d1', { state: 'running', executionId: 'exec-1' })], cursor: 1 }))
   state = applyEvent(state, event(2, { type: 'delta', deliveryId: 'd1', executionId: 'exec-1', text: 'a' }))
   state = applyEvent(state, event(3, { type: 'delta', deliveryId: 'd1', executionId: 'exec-1', text: 'b' }))
   assert.equal(only(state).partial, 'ab')
@@ -65,7 +63,7 @@ test('a full delivery replaces the draft, a terminal delivery leaves none, and t
 })
 
 test('messages upsert by id, stay ordered by seq, and a duplicate event changes nothing', () => {
-  let state = applySnapshot(emptyFeed(2), snapshot({ cursor: 0 }))
+  let state = applySnapshot(emptyFeed(), snapshot({ cursor: 0 }))
   state = applyEvent(state, event(1, { type: 'message', message: message('msg-2', 2) }))
   state = applyEvent(state, event(2, { type: 'message', message: message('msg-1', 1) }))
   assert.deepEqual(state.messages.map(entry => entry.id), ['msg-1', 'msg-2'])
@@ -76,19 +74,8 @@ test('messages upsert by id, stay ordered by seq, and a duplicate event changes 
   assert.deepEqual(again, state)
 })
 
-test('v1 member events patch fields and v2 member events replace the member', () => {
-  const v1: SnapshotV1 = {
-    rooms: [roomV1], room: roomV1, members: [member('m1', { modelInfo: { model: 'A', reasoningEffort: null, source: 'reported' } })],
-    messages: [], deliveries: [],
-  }
-  let state = applySnapshot(emptyFeed(1), v1)
-  assert.equal(state.protocol, 1)
-  const patch: RoomEventV1 = { version: 1, roomId: 'room-1', type: 'member', memberId: 'm1', status: 'running', lastError: null }
-  state = applyEvent(state, patch)
-  assert.equal(state.members[0]?.status, 'running')
-  assert.equal(state.members[0]?.modelInfo, null, 'an absent v1 label clears the previous one')
-
-  let v2 = applySnapshot(emptyFeed(2), snapshot({ members: [member('m1'), member('m2')], cursor: 0 }))
+test('member events replace the entire public member', () => {
+  let v2 = applySnapshot(emptyFeed(), snapshot({ members: [member('m1'), member('m2')], cursor: 0 }))
   v2 = applyEvent(v2, event(1, { type: 'member', member: member('m1', { status: 'running', role: 'changed' }) }))
   assert.equal(v2.members[0]?.role, 'changed')
   assert.equal(v2.members.length, 2)
@@ -97,7 +84,7 @@ test('v1 member events patch fields and v2 member events replace the member', ()
 })
 
 test('an event or snapshot for another room never enters the stream', () => {
-  let stream = initialStream(2)
+  let stream = initialStream()
   stream = streamReducer(stream, { type: 'snapshot', snapshot: snapshot({ cursor: 4 }) })
   const foreign = { ...event(5, { type: 'message', message: message('msg-9', 9) }), roomId: 'room-2' } as RoomEventV2
   const afterEvent = streamReducer(stream, { type: 'event', event: foreign })

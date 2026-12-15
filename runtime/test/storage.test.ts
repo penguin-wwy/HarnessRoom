@@ -146,33 +146,29 @@ test('reopen mid-turn never replays a prompt and fences work until explicit reco
   assert.equal(restored.getTasks()[0]?.retryable, false)
 })
 
-test('explicit v1 import keeps IDs and display history but never adopts a private thread or replays old input', bounds, async t => {
-  const { dataDir, start } = directory(t)
-  const stamp = new Date().toISOString()
-  const original = JSON.stringify({
-    rooms: { old: { id: 'old', name: 'V1', policy: 'broadcast', nextSeq: 8, createdAt: stamp, cwd: dataDir } },
-    members: { old: [{ id: 'mem', roomId: 'old', name: 'A', handle: 'a', status: 'running', createdAt: stamp,
-      adapter: { kind: 'codex', transport: 'app-server', sessionId: 'PRIVATE' } }] },
-    messages: { old: [{ id: 'msg', seq: 7, createdAt: stamp, text: 'past-broadcast',
-      from: { kind: 'human', name: 'User', privateField: 'PRIVATE' }, mentions: ['mem'] }] },
+test('only the runtime store is opened and unaddressed display history stays out of prompts', bounds, async t => {
+  const { dataDir, start, file } = directory(t)
+  const otherFile = join(dataDir, 'state.json')
+  writeFileSync(otherFile, 'not a room store')
+  const first = start()
+  const room = first.rooms.create({ name: 'new', cwd: dataDir, mode: 'full', members: [reviewer] })
+  await first.dispose()
+  const data = JSON.parse(readFileSync(file, 'utf8')) as { rooms: RoomRecord[] }
+  const record = data.rooms[0]!
+  record.room.nextSeq = 2
+  record.messages.push({
+    id: 'display', seq: 1, kind: 'chat', from: { kind: 'human', name: 'User' },
+    createdAt: new Date().toISOString(), text: 'display-only', segments: [], source: null, hop: 0,
   })
-  const legacy = join(dataDir, 'state.json')
-  writeFileSync(legacy, original)
-  const rt = start()
-  assert.equal(rt.rooms.list().length, 0)
-  const room = rt.rooms.importLegacy(dataDir, 'old', { contextMode: 'full' })
-  assert.equal(rt.servers().length, 0)
-  assert.equal(room.getSessions()[0]?.memberId, 'mem')
-  assert.equal(rt.adapters.get('mem').sessionId, undefined)
-  assert.throws(() => rt.rooms.importLegacy(dataDir, 'old', { contextMode: 'group' }), /duplicate-room/)
-  await room.send('@a new')
-  await room.waitForIdle()
-  const state = await room.getState('old')
-  assert.deepEqual(state.messages.map(m => m.seq), [7, 8, 9])
-  assert.equal(state.messages[0]?.id, 'msg')
-  assert.doesNotMatch(state.messages[2]!.text, /past-broadcast/)
-  assert.doesNotMatch(JSON.stringify(state), /PRIVATE/)
-  assert.equal(readFileSync(legacy, 'utf8'), original)
+  writeFileSync(file, JSON.stringify(data))
+  const second = start()
+  assert.deepEqual(second.rooms.list().map(r => r.id), [room.id])
+  assert.equal(second.rooms.history(room.id)[0]?.text, 'display-only')
+  const opened = second.rooms.open(room.id)
+  assert.deepEqual(opened.read(opened.getSessions()[0]!.memberId), [])
+  assert.equal(second.servers().length, 0)
+  await second.dispose()
+  assert.equal(readFileSync(otherFile, 'utf8'), 'not a room store')
 })
 
 test('invalid stores are never overwritten and a failed intent write prevents dispatch', bounds, async t => {

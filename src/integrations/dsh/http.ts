@@ -1,8 +1,5 @@
-/**
- * HTTP and SSE for the room. v1 paths keep the legacy handler; `/v2/*` binds the four
- * v2 methods of one room and answers only with whitelisted public fields.
- */
-import { EventEmitter } from 'node:events'
+/* One room protocol for the directory, administration, snapshots and events. */
+import type { RoomApplication } from './application.js'
 import { refusal, statusOf } from './errors.js'
 
 export const API_PREFIX = '/dsh-harness-room/api'
@@ -38,18 +35,10 @@ export interface V2Room {
 }
 
 export interface V2Rooms {
-  protocolOf(roomId: string): 1 | 2 | undefined
   get(roomId: string): V2Room | undefined
 }
 
-/** Management of v2 rooms for the trusted panel, backed by the Runtime's application. */
-export interface V2Admin {
-  list(): Array<{ id: string; name: string; contextMode: string; archivedAt?: string }>
-  createRoom(input: { name: string; cwd?: string; contextMode?: string }): Promise<{ id: string; name: string }>
-  archive(room: string): Promise<boolean>
-  addMember(room: string, input: Record<string, unknown>): Promise<unknown>
-  removeMember(room: string, member: string): Promise<boolean>
-}
+export type RoomAdmin = Pick<RoomApplication, 'listRooms' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember'>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -57,11 +46,9 @@ export interface HttpTimers {
 }
 
 export interface HttpOptions {
-  /** The legacy v1 route handler. */
-  v1: { handler(req: unknown, res: unknown): unknown }
   rooms: V2Rooms
-  /** Omitted when the host has no v2 rooms to manage. */
-  admin?: V2Admin
+  /** A feed-only host can omit administration. */
+  admin?: RoomAdmin
   heartbeatMs?: number
   /** Events a slow connection may fall behind before it is disconnected. */
   backlogLimit?: number
@@ -237,7 +224,7 @@ export function snapshotView(raw: unknown): Record<string, unknown> {
   }
 }
 
-/** v2 sends the whole public member; v1 keeps its partial fields. */
+/** Project the same public fields for snapshots and incremental events. */
 export function eventView(raw: unknown): Record<string, unknown> {
   const event = fields(raw)
   const view: Record<string, unknown> = {
@@ -354,7 +341,7 @@ function parseSay(body: unknown): Parsed {
   return { ok: true, room: input.room, segments }
 }
 
-const V1_POST = new Set(['/room', '/room/remove', '/member', '/member/remove'])
+const POST = new Set(['/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'anonymous'; handler(req: unknown, res: unknown): Promise<void> }
@@ -364,20 +351,11 @@ export function createRoomHttp(options: HttpOptions): {
   const heartbeatMs = options.heartbeatMs ?? 15_000
   const backlogLimit = options.backlogLimit ?? 256
   const timers = options.timers ?? { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: handle => clearInterval(handle as ReturnType<typeof setInterval>) }
-  const streams = new Set<() => void>()
+  const streams = new Map<() => void, string>()
 
   const resolveRoom = (res: ResponseLike, roomId: string | null): V2Room | undefined => {
     if (roomId === null || roomId === '') {
       refuse(res, 400, 'invalid-request', 'room is required')
-      return undefined
-    }
-    const protocol = options.rooms.protocolOf(roomId)
-    if (protocol === undefined) {
-      refuse(res, 404, 'unknown-room', 'this room does not exist')
-      return undefined
-    }
-    if (protocol !== 2) {
-      refuse(res, 409, 'unsupported-protocol', 'this room does not speak v2')
       return undefined
     }
     const room = options.rooms.get(roomId)
@@ -418,196 +396,78 @@ export function createRoomHttp(options: HttpOptions): {
     unsubscribe = room.subscribe(event => send(`data: ${JSON.stringify(eventView(event))}\n\n`))
     // A heartbeat is a comment line: it never carries or changes a cursor.
     heartbeat = timers.setInterval(() => send(': ping\n\n'), heartbeatMs)
-    streams.add(stop)
+    streams.set(stop, room.id)
     res.on('drain', () => { backlog = 0 })
     res.on('close', stop)
     req.on('close', stop)
   }
 
-  /** The v1 directory also lists v2 rooms, with their protocol and what removing them does. */
-  const mergeDirectory = (text: string): string => {
-    if (options.admin === undefined) return text
-    let body: Record<string, unknown>
-    try {
-      body = JSON.parse(text) as Record<string, unknown>
-    } catch {
-      return text
-    }
-    if (body.ok !== true || !Array.isArray(body.rooms)) return text
-    const rooms = [
-      ...body.rooms as Array<Record<string, unknown>>,
-      ...options.admin.list().map(room => ({
-        id: room.id, name: room.name, protocol: 2, contextMode: room.contextMode, removal: 'archive',
-        policy: 'mention-only', cwd: '', nextSeq: 1, createdAt: '',
-      })),
-    ]
-    return JSON.stringify({
-      ...body,
-      rooms,
-      capabilities: { create: { protocols: [1, 2], contextModes: ['full', 'group', 'direct'] }, manage: [1, 2], contextMode: false },
-    })
-  }
-
-  const writeV1 = (res: ResponseLike, status: number, body: Record<string, unknown>): void => {
-    res.writeHead(status, JSON_HEADERS)
-    res.end(JSON.stringify({ ...body, version: 1 }))
-  }
-
-  const v1Admin = async (route: string, body: Record<string, unknown>, res: ResponseLike): Promise<boolean> => {
-    const admin = options.admin
-    if (admin === undefined) return false
-    try {
-      if (route === '/room' && body.protocol === 2) {
-        const name = typeof body.name === 'string' ? body.name.trim() : ''
-        if (name === '') {
-          writeV1(res, 400, { ok: false, code: 'invalid-room', error: 'a room needs a name' })
-          return true
-        }
-        const contextMode = body.contextMode === 'full' || body.contextMode === 'direct' ? body.contextMode : 'group'
-        const room = await admin.createRoom({
-          name,
-          ...(typeof body.cwd === 'string' && body.cwd.trim() !== '' ? { cwd: body.cwd.trim() } : {}),
-          contextMode,
-        })
-        writeV1(res, 200, { ok: true, room: { id: room.id, name: room.name, protocol: 2, contextMode, policy: 'mention-only', cwd: '', nextSeq: 1, createdAt: '' } })
-        return true
-      }
-      const roomId = typeof body.room === 'string' ? body.room : ''
-      if (options.rooms.protocolOf(roomId) !== 2) return false
-      if (route === '/room/remove') {
-        writeV1(res, 200, { ok: true, removed: await admin.archive(roomId) })
-        return true
-      }
-      if (route === '/member') {
-        const member = await admin.addMember(roomId, body)
-        writeV1(res, 200, { ok: true, member: memberView(fields(member).member) })
-        return true
-      }
-      if (route === '/member/remove') {
-        writeV1(res, 200, { ok: true, removed: await admin.removeMember(roomId, typeof body.member === 'string' ? body.member : '') })
-        return true
-      }
-    } catch (cause) {
-      const safe = refusal(cause)
-      writeV1(res, statusOf(safe.code), { ok: false, code: safe.code, error: safe.message })
-      return true
-    }
-    return false
-  }
-
   const handler = async (rawReq: unknown, rawRes: unknown): Promise<void> => {
     const req = rawReq as RequestLike
     const res = rawRes as ResponseLike
-    const url = new URL(req.url ?? '/', 'http://localhost')
-    const route = url.pathname.startsWith(API_PREFIX) ? url.pathname.slice(API_PREFIX.length) || '/' : '/'
-    if (!route.startsWith('/v2/')) {
-      if (!isTrusted(req)) {
-        // The legacy handler repeats the same fence; this keeps v1 and v2 identical.
-        await options.v1.handler(rawReq, rawRes)
-        return
-      }
-      if (req.method === 'GET' && route === '/state') {
-        const proxy: ResponseLike = {
-          writeHead: (status, headers) => res.writeHead(status, headers),
-          write: chunk => res.write(chunk),
-          end: text => res.end(typeof text === 'string' ? mergeDirectory(text) : text),
-          on: (event, listener) => res.on(event, listener),
-        }
-        await options.v1.handler(rawReq, proxy)
-        return
-      }
-      if (req.method === 'POST' && V1_POST.has(route) && options.admin !== undefined) {
-        let buffer: Buffer
-        try {
-          buffer = await readBody(req)
-        } catch (cause) {
-          const code = fields(cause).code
-          writeV1(res, code === 'too-large' ? 413 : 400, { ok: false, code: code === 'too-large' ? 'too-large' : 'invalid-json', error: code === 'too-large' ? 'the request body is too large' : 'the request body is not valid JSON' })
-          return
-        }
-        let body: Record<string, unknown>
-        try {
-          body = fields(parseBody(buffer))
-        } catch {
-          writeV1(res, 400, { ok: false, code: 'invalid-json', error: 'the request body is not valid JSON' })
-          return
-        }
-        if (await v1Admin(route, body, res)) return
-        // A v1 room: replay the buffered body to the legacy handler.
-        const replay = Object.assign(new EventEmitter(), { url: req.url, method: req.method, headers: req.headers, socket: req.socket })
-        const done = Promise.resolve(options.v1.handler(replay, rawRes))
-        replay.emit('data', buffer)
-        replay.emit('end')
-        await done
-        return
-      }
-      await options.v1.handler(rawReq, rawRes)
-      return
-    }
     if (!isTrusted(req)) {
       refuse(res, 403, 'forbidden', 'this endpoint serves the local browser only')
       return
     }
-    if (req.method === 'GET' && route === '/v2/state') {
-      const room = resolveRoom(res, url.searchParams.get('room'))
-      if (room === undefined) return
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const path = url.pathname.startsWith(API_PREFIX) ? url.pathname.slice(API_PREFIX.length) : ''
+    const admin = options.admin
+    const unknown = () => refuse(res, 404, 'unknown-route', 'this room route does not exist')
+    try {
+      if (req.method === 'GET') {
+        if (path === '/v2/rooms' && admin) {
+          const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
+          return write(res, 200, { ok: true, rooms })
+        }
+        if (!['/v2/state', '/v2/history', '/v2/events'].includes(path)) return unknown()
+        const room = resolveRoom(res, url.searchParams.get('room'))
+        if (!room) return
+        if (path === '/v2/events') return stream(req, res, room)
+        if (path === '/v2/state') return write(res, 200, { ok: true, ...snapshotView(await room.getState()) })
+        const since = Number(url.searchParams.get('since') ?? 0)
+        if (!Number.isSafeInteger(since) || since < 0) return refuse(res, 400, 'invalid-history-range', 'invalid since')
+        const history = fields(await room.getHistory(since))
+        return write(res, 200, { ok: true, messages: Array.isArray(history.messages) ? history.messages.map(messageView) : [] })
+      }
+      if (req.method !== 'POST' || !POST.has(path)) return unknown()
+      let body: Record<string, unknown>
       try {
-        write(res, 200, { ok: true, ...snapshotView(await room.getState()) })
+        body = fields(parseBody(await readBody(req)))
       } catch (cause) {
-        refuseFromRoom(res, cause, options.logger)
+        return fields(cause).code === 'too-large'
+          ? refuse(res, 413, 'too-large', 'the request body is too large')
+          : refuse(res, 400, 'invalid-json', 'the request body is not valid JSON')
       }
-      return
-    }
-    if (req.method === 'GET' && route === '/v2/history') {
-      const room = resolveRoom(res, url.searchParams.get('room'))
-      if (room === undefined) return
-      const since = Number(url.searchParams.get('since') ?? 0)
-      try {
-        const history = fields(await room.getHistory(Number.isFinite(since) ? since : 0))
-        write(res, 200, { ok: true, messages: Array.isArray(history.messages) ? history.messages.map(messageView) : [] })
-      } catch (cause) {
-        refuseFromRoom(res, cause, options.logger)
-      }
-      return
-    }
-    if (req.method === 'POST' && route === '/v2/say') {
-      let body: unknown
-      try {
-        body = parseBody(await readBody(req))
-      } catch (cause) {
-        const code = fields(cause).code
-        refuse(res, code === 'too-large' ? 413 : 400, code === 'too-large' ? 'too-large' : 'invalid-json', code === 'too-large' ? 'the request body is too large' : 'the request body is not valid JSON')
-        return
-      }
-      const parsed = parseSay(body)
-      if (!parsed.ok) {
-        refuse(res, 400, parsed.code, parsed.message)
-        return
-      }
-      const room = resolveRoom(res, parsed.room)
-      if (room === undefined) return
-      try {
+      if (path === '/v2/say') {
+        const parsed = parseSay(body)
+        if (!parsed.ok) return refuse(res, 400, parsed.code, parsed.message)
+        const room = resolveRoom(res, parsed.room)
+        if (!room) return
         const result = fields(await room.say(parsed.segments))
-        write(res, 200, { ok: true, message: messageView(result.message) })
-      } catch (cause) {
-        refuseFromRoom(res, cause, options.logger)
+        return write(res, 200, { ok: true, message: messageView(result.message) })
       }
-      return
+      if (!admin) return unknown()
+      if (path === '/v2/room') {
+        const { room } = await admin.createRoom(undefined, body)
+        return write(res, 200, { ok: true, room: roomView(room) })
+      }
+      if (path === '/v2/room/archive') {
+        const { removed } = await admin.archiveRoom(body)
+        if (removed) for (const [stop, id] of streams) if (id === body.room) stop()
+        return write(res, 200, { ok: true, removed })
+      }
+      if (path === '/v2/member') return write(res, 200, { ok: true, ...await admin.addMember(undefined, body) })
+      if (path === '/v2/member/remove') return write(res, 200, { ok: true, ...await admin.removeMember(undefined, body) })
+      return unknown()
+    } catch (cause) {
+      refuseFromRoom(res, cause, options.logger)
     }
-    if (req.method === 'GET' && route === '/v2/events') {
-      const room = resolveRoom(res, url.searchParams.get('room'))
-      if (room === undefined) return
-      // Subscribing reads state only; it never sends a command.
-      stream(req, res, room)
-      return
-    }
-    refuse(res, 404, 'unknown-route', 'this v2 route does not exist')
   }
 
   return {
     route: { kind: 'prefix', path: API_PREFIX, auth: 'anonymous', handler },
     close() {
-      for (const stop of [...streams]) stop()
+      for (const stop of streams.keys()) stop()
     },
   }
 }

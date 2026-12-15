@@ -34,6 +34,7 @@ test('an offline tarball install runs the CLI and both production worker entry p
       assert.ok(runtime.files.includes('dist/src/' + file), 'Missing ' + file)
     }
     assert.ok(runtime.files.every(f => f.startsWith('dist/src/') || f === 'package.json' || f === 'README.md'))
+    assert.ok(!runtime.files.some(path => path.includes('storage/legacy.')))
     const modules = ['ws', 'zod'].map(name => pack('./node_modules/' + name).path)
     npm(consumer, 'install', '--offline', '--no-audit', '--ignore-scripts', '--legacy-peer-deps', runtime.path, ...modules)
 

@@ -4,14 +4,13 @@ import { t } from '../locale.js'
 import { errorCode, errorText, type Member, type MemberInput } from '../types.js'
 import { Field } from './primitives.js'
 
-export type MemberKind = 'dsh' | 'codex' | 'kimi' | 'mcode'
+export type MemberKind = MemberInput['kind']
 
 export interface MemberFormState {
   name: string
   handle: string
   role: string
   kind: MemberKind
-  transport: string
   permission: string
   cwd: string
   model: string
@@ -21,50 +20,25 @@ export interface MemberFormState {
 }
 
 export const EMPTY_FORM: MemberFormState = {
-  name: '', handle: '', role: '', kind: 'dsh', transport: 'cli', permission: '', cwd: '', model: '', preset: '', provider: '', brief: '',
+  name: '', handle: '', role: '', kind: 'dsh', permission: '', cwd: '', model: '', preset: '', provider: '', brief: '',
 }
 
 const KIND_LABEL: Record<MemberKind, string> = {
-  dsh: 'kind.dsh', codex: 'kind.codex', kimi: 'kind.kimi', mcode: 'kind.mcode',
+  dsh: 'kind.dsh', codex: 'kind.codex', kimi: 'kind.kimi',
 }
 
-/** Transport choices offered for each backend kind. */
-export const TRANSPORTS: Partial<Record<MemberKind, ReadonlyArray<readonly [string, string]>>> = {
-  codex: [['cli', 'transport.cli'], ['app-server', 'transport.appserver']],
-  kimi: [['cli', 'transport.cli'], ['acp', 'transport.acp']],
-  mcode: [['cli', 'transport.cli'], ['acp', 'transport.acp']],
-}
-
-/**
- * Permission choices for one backend and transport. An empty value keeps the
- * backend default; only an explicit choice enables auto-approval.
- */
-export function permissionOptions(kind: MemberKind, transport: string): Array<readonly [string, string]> {
+export function permissionOptions(kind: MemberKind): Array<readonly [string, string]> {
   if (kind === 'codex') {
-    const options: Array<readonly [string, string]> = [
-      ['', transport === 'app-server' ? 'permission.defaultAppServer' : 'permission.defaultSandbox'],
-      ['read-only', 'permission.readOnly'],
-      ['workspace-write', 'permission.workspaceWrite'],
-      ['danger-full-access', 'permission.dangerFull'],
-    ]
-    if (transport === 'app-server') options.push(['approve-for-me', 'permission.approveForMe'])
-    return options
+    return [['', 'permission.defaultAppServer'], ['read-only', 'permission.readOnly'], ['workspace-write', 'permission.workspaceWrite']]
   }
-  if (kind === 'mcode' && transport !== 'acp') {
-    return [['', 'permission.defaultSmart'], ['smart', 'permission.smart'], ['full', 'permission.full'], ['off', 'permission.off']]
-  }
-  if ((kind === 'mcode' || kind === 'kimi') && transport === 'acp') {
+  if (kind === 'kimi') {
     return [['', 'permission.defaultDeny'], ['allow', 'permission.allow'], ['read-only', 'permission.readOnly'], ['reject', 'permission.reject']]
   }
   return []
 }
 
-/** Switching product or transport drops values the new backend cannot take. */
-export function retarget(form: MemberFormState, kind: MemberKind, transport?: string): MemberFormState {
-  const next = transport ?? TRANSPORTS[kind]?.[0]?.[0] ?? 'cli'
-  return {
-    ...form, kind, transport: next, permission: '', model: '', preset: '', provider: '',
-  }
+export function retarget(form: MemberFormState, kind: MemberKind): MemberFormState {
+  return { ...form, kind, permission: '', model: '', preset: '', provider: '' }
 }
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -117,9 +91,8 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
     if (preset !== undefined) input.preset = preset
     if (provider !== undefined) input.provider = provider
   } else {
-    const transport = optional(form.transport)
+    input.transport = form.kind === 'codex' ? 'app-server' : 'acp'
     const permission = optional(form.permission)
-    if (transport !== undefined) input.transport = transport as MemberInput['transport']
     // Permission values keep their backend-native name and type.
     if (permission !== undefined) input.permission = permission
   }
@@ -138,8 +111,7 @@ export interface MemberFormProps {
 }
 
 export function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel }: MemberFormProps): ReactElement {
-  const transports = TRANSPORTS[form.kind] ?? []
-  const permissions = permissionOptions(form.kind, form.transport)
+  const permissions = permissionOptions(form.kind)
   const set = (patch: Partial<MemberFormState>): void => onChange({ ...form, ...patch })
   return el('div', { className: 'sqr-add' },
     el('div', { className: 'sqr-add-grid' },
@@ -155,13 +127,6 @@ export function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel 
         onChange: event => onChange(retarget(form, event.target.value as MemberKind)),
       },
       (Object.keys(KIND_LABEL) as MemberKind[]).map(kind => el('option', { key: kind, value: kind }, t(KIND_LABEL[kind]))),
-      )),
-      transports.length === 0 ? null : h(Field, { label: t('members.fieldTransport') }, el('select', {
-        className: 'sqr-input',
-        value: form.transport,
-        onChange: event => onChange(retarget(form, form.kind, event.target.value)),
-      },
-      transports.map(([value, key]) => el('option', { key: value, value }, t(key))),
       )),
       permissions.length === 0 ? null : h(Field, { label: t('members.fieldPermission') }, el('select', {
         className: 'sqr-input',

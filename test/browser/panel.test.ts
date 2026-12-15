@@ -1,81 +1,26 @@
-import { allByText, byText, click, run, setValue, typeInto } from './harness.js'
+import { allByText, click, run, typeInto } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMockRoomHost } from '../../contracts/room-ui/mock.js'
 import { createMockRoomHostV2 } from '../../contracts/room-ui/mock-v2.js'
 import { scriptedReply } from '../../contracts/room-ui/scenarios-v2.js'
-import { createStaticDirectory, defaultSources } from '../../browser/src/host/sources.js'
-import type { RoomHostV1, RoomHostV2 } from '../../browser/src/types.js'
+import { createStaticDirectory } from '../../browser/src/host/sources.js'
+import type { RoomHostV2 } from '../../browser/src/types.js'
 import { instrument, mount } from './mount.js'
 
-type MockV1 = RoomHostV1 & { advance(): boolean }
 type MockV2 = RoomHostV2 & { roomId: string; advance(): boolean; inspect(): unknown[] }
 
-test('v1 rooms: create, add a member, send text and read receipts without network access', async () => {
-  const { host, active } = instrument(createMockRoomHost({ empty: true }) as MockV1)
-  const { page, dispose, entries } = await mount(defaultSources(host))
-  try {
-    assert.equal(byText(page.container, '还没有房间').className, 'sqr-empty')
-    assert.equal(page.intervals(), 0, 'an empty room list polls nothing')
-
-    await click(byText(page.container, '＋ 新建房间'))
-    await setValue(page.container.querySelector('.sqr-create input')!, '发布评审')
-    await click(byText(page.container, '创建'))
-    assert.equal(page.container.querySelector('.sqr-title')?.textContent, '发布评审')
-    assert.equal(allByText(page.container, '还没有成员').length, 1)
-
-    await click(byText(page.container, '＋ 添加成员'))
-    await setValue(page.container.querySelector('.sqr-add input')!, 'Kimi')
-    await setValue(page.container.querySelectorAll('.sqr-add select')[0]!, 'kimi')
-    await setValue(page.container.querySelectorAll('.sqr-add select')[1]!, 'acp')
-    await click(byText(page.container, '加入房间'))
-    assert.equal(page.container.querySelectorAll('.sqr-chip').length, 1)
-    assert.equal(page.container.querySelector('.sqr-chip-name')?.textContent?.includes('@kimi'), true)
-
-    await setValue(page.container.querySelector('.sqr-composer textarea')!, '@kimi hello')
-    await click(page.container.querySelector('.sqr-composer .sqr-button')!)
-    assert.equal(page.container.querySelector('.sqr-mine .sqr-message-text')?.textContent, '@kimi hello')
-    assert.equal(page.container.querySelector('.sqr-receipt')?.textContent, '@kimi 已受理')
-    assert.equal(page.intervals(), 1, 'one poller while a v1 room is open')
-
-    await run(() => { while ((host as MockV1).advance()) { /* play every frame */ } })
-    assert.equal(page.container.querySelector('.sqr-receipt')?.childNodes[0]?.textContent, '@kimi 已回复')
-    const reply = page.container.querySelectorAll('.sqr-message')[1]
-    assert.equal(reply?.querySelector('.sqr-message-text')?.textContent, 'Kimi completed the review.')
-    assert.equal(reply?.querySelector('.sqr-model')?.textContent, 'demo-kimi')
-    assert.equal(page.container.querySelector('.sqr-stream'), null, 'no draft remains after the reply')
-    assert.equal(page.network(), 0)
-  } finally {
-    await page.unmount()
-    dispose()
-  }
-  assert.equal(active(), 0, 'subscriptions are released on unmount')
-  assert.equal(page.intervals(), 0, 'polling is released on unmount')
-  assert.equal(page.listeners(), 0, 'window listeners are balanced')
-  assert.equal(entries.length, 0, 'slots are released')
-  assert.equal(page.network(), 0)
-})
-
-test('v2 rooms: explicit segments reach the declared room and never fall back to v1', async () => {
+test('explicit segments reach only the selected room feed', async () => {
   const v2 = createMockRoomHostV2({ reply: scriptedReply }) as MockV2
-  const v1 = createMockRoomHost({ empty: true }) as MockV1
   const sent: unknown[] = []
-  const fallback: unknown[] = []
   const say = v2.say.bind(v2)
   v2.say = async input => {
     sent.push(structuredClone(input))
     return say(input)
   }
-  const sayV1 = v1.say.bind(v1)
-  v1.say = async input => {
-    fallback.push(structuredClone(input))
-    return sayV1(input)
-  }
   const { host, active } = instrument(v2)
   const { page } = await mount({
-    directory: createStaticDirectory([{ id: v2.roomId, name: 'Compiler', protocol: 2 }]),
-    admin: v1,
-    stream: { v1, v2: host },
+    directory: createStaticDirectory([{ id: v2.roomId, name: 'Compiler', protocol: 2, contextMode: 'group' }]),
+    stream: host,
   })
   try {
     assert.equal(page.container.querySelector('.sqr-title')?.textContent, 'Compiler')
@@ -86,6 +31,7 @@ test('v2 rooms: explicit segments reach the declared room and never fall back to
     assert.equal(page.intervals(), 0, 'v2 uses its cursor instead of polling')
 
     const editor = page.container.querySelector<HTMLElement>('.sqr-editor')!
+    assert.match(editor.getAttribute('aria-label') ?? '', /输入 @ 选择收件人/)
     const pick = (handle: string): Promise<void> => {
       const chip = Array.from(page.container.querySelectorAll<HTMLElement>('.sqr-chip-name'))
         .find(element => element.textContent?.includes('@' + handle))
@@ -104,7 +50,6 @@ test('v2 rooms: explicit segments reach the declared room and never fall back to
 
     await click(page.container.querySelector('.sqr-composer .sqr-button')!)
     assert.deepEqual(sent, [{ room: 'room-1', segments: [{ to: ['m1', 'm2'], text: '查日志' }, { to: ['m2'], text: '补测试' }] }])
-    assert.deepEqual(fallback, [], 'v2 never resends through v1')
     assert.equal(editor.childNodes.length, 0, 'the editor is empty after a committed send')
     assert.equal(page.container.querySelector('.sqr-hint')?.textContent?.includes('输入 @'), true)
     assert.equal(page.container.querySelector('.sqr-mine .sqr-message-text')?.textContent?.includes('查日志'), true)

@@ -1,5 +1,5 @@
 /** The seven room tools. Every call runs with the caller's identity through the room application. */
-import { Refusal, type RoomApplication, type ToolExec } from './application.js'
+import type { RoomApplication, ToolExec } from './application.js'
 import { refusal } from './errors.js'
 
 interface Field {
@@ -16,8 +16,8 @@ const MEMBER_FIELDS: Record<string, Field> = {
   role: { type: 'string', description: 'Short role label the room shows, such as reviewer or implementer.' },
   brief: { type: 'string', description: 'Role card for the member session: its responsibilities and constraints. It is set once per conversation, not repeated each turn.' },
   kind: {
-    type: 'string', required: true, enum: ['dsh', 'codex', 'kimi', 'mcode'],
-    description: 'Backend: dsh opens a DSH agent session; the others run the local product. A v2 room accepts dsh, kimi and codex only.',
+    type: 'string', required: true, enum: ['dsh', 'codex', 'kimi'],
+    description: 'Backend for the member. Choose DSH Native, Codex app-server or Kimi ACP.',
   },
   cwd: { type: 'string', description: 'Working directory for this member; defaults to the room directory.' },
   preset: { type: 'string', description: 'DSH agent preset id for kind=dsh. Defaults to standard.' },
@@ -25,11 +25,11 @@ const MEMBER_FIELDS: Record<string, Field> = {
   model: { type: 'string', description: 'Model override: provider/model for dsh, a model id for other members. Blank keeps the backend default.' },
   permission: {
     type: 'string',
-    description: 'Backend-native permission value, passed through unchanged: ACP (kimi/mcode) allow, read-only or reject; Codex app-server approve-for-me, read-only, workspace-write or danger-full-access; mcode CLI smart, full or off.',
+    description: 'Kimi ACP accepts allow, read-only or reject. Codex app-server accepts read-only or workspace-write.',
   },
   transport: {
-    type: 'string', enum: ['cli', 'acp', 'app-server'],
-    description: 'Backend transport. cli runs one process per turn; acp keeps a long-lived kimi/mcode ACP process; app-server keeps a long-lived Codex thread.',
+    type: 'string', enum: ['acp', 'app-server'],
+    description: 'Use acp for Kimi, app-server for Codex and omit this field for DSH.',
   },
 }
 
@@ -41,7 +41,7 @@ function schema(fields: Record<string, Field>): Record<string, unknown> {
     properties[key] = rest
     if (isRequired === true) required.push(key)
   }
-  return { type: 'object', properties, required }
+  return { type: 'object', properties, required, additionalProperties: false }
 }
 
 const OUTPUT = {
@@ -66,10 +66,9 @@ export function createRoomTools(options: {
     try {
       return { ok: true, ...await handler(exec) }
     } catch (error) {
-      if (error instanceof Refusal) return { ok: false, code: error.code, error: error.message }
       // A backend sentence never reaches the model; only its category is logged.
       const safe = refusal(error)
-      logger?.warn('harness-room: tool call failed with code %s', safe.code)
+      if (safe.code === 'internal') logger?.warn('harness-room: unexpected tool failure')
       return { ok: false, code: safe.code, error: safe.message }
     }
   }
@@ -82,12 +81,11 @@ export function createRoomTools(options: {
   })
   return [
     tool('harness_room_create',
-      'Create a room: one group-chat log whose members can be DSH sessions, Codex, Kimi Code or MiniMax Code. Only the room administrator may create rooms; rooms appear in the Squad rooms panel.',
+      'Create a room: one group-chat log whose members can be DSH sessions, Codex or Kimi Code. Only the room administrator may create rooms; rooms appear in the Squad rooms panel.',
       schema({
         name: { type: 'string', required: true, description: 'Room display name.' },
         cwd: { type: 'string', description: 'Default working directory for members; defaults to the Host process directory.' },
-        policy: { type: 'string', enum: ['mention-only', 'broadcast'], description: 'Legacy v1 delivery policy. mention-only wakes only @-mentioned members; broadcast wakes every member for a human message.' },
-        contextMode: { type: 'string', enum: ['full', 'group', 'direct'], description: 'Creates a v2 room with this context mode; omit it for a legacy v1 room.' },
+        contextMode: { type: 'string', enum: ['full', 'group', 'direct'], description: 'Room context mode. Defaults to group.' },
       }),
       (exec, input) => app.createRoom(exec, input)),
     tool('harness_room_add_member',

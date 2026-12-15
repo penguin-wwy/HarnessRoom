@@ -1,14 +1,13 @@
 /** F3.5 at the panel: gap reconciliation, room isolation, outage recovery and a restarted host. */
-import { click, run, setValue } from './harness.js'
+import { click, run, typeInto } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMockRoomHost } from '../../contracts/room-ui/mock.js'
 import { createStaticDirectory, defaultSources } from '../../browser/src/host/sources.js'
-import type { DeliveryV2, MessageV2, RoomEventV2, RoomHostV1, RoomHostV2 } from '../../browser/src/types.js'
+import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
+import type { PanelHost, DeliveryV2, MessageV2, RoomEventV2, RoomHostV2 } from '../../browser/src/types.js'
 import { delivery, member, message, scripted, type ScriptEvent } from './fakes.js'
 import { mount } from './mount.js'
 
-type MockV1 = RoomHostV1 & { advance(): boolean }
 
 /** A v2 host whose snapshots and event cursors the test writes by hand. */
 function cursorHost() {
@@ -73,15 +72,14 @@ function view(container: HTMLElement) {
   }
 }
 
-const v1Host = () => createMockRoomHost({ empty: true }) as MockV1
 
 test('a gap triggers one recheck, and the late event is applied once', async t => {
   const feed = cursorHost()
   const running = delivery('d1', { state: 'running', executionId: 'exec-1' })
   feed.setSnapshot(10, { messages: [message('msg-1', 1)], deliveries: [running] })
   const { page } = await mount({
-    directory: createStaticDirectory([{ id: 'room-1', name: 'Compiler', protocol: 2 }]),
-    admin: v1Host(), stream: { v1: v1Host(), v2: feed.host },
+    directory: createStaticDirectory([{ id: 'room-1', name: 'Compiler', protocol: 2, contextMode: 'group' }]),
+    stream: feed.host,
   })
   t.after(() => page.unmount())
   const ui = view(page.container)
@@ -106,11 +104,13 @@ test('a gap triggers one recheck, and the late event is applied once', async t =
 })
 
 test('a slow answer for room A never touches room B', async t => {
-  const host = createMockRoomHost() as MockV1
-  const slowId = (await host.getState(null)).rooms[0]!.id
+  const host = createMockPanelHost({ empty: true })
+  await host.createRoom({ name: 'Empty room' })
+  const { room: { id: slowId } } = await host.createRoom({ name: 'Slow' })
+  await host.addMember({ room: slowId, name: 'Other', kind: 'kimi' })
   let release: (() => void) | null = null
   let subscriptions = 0
-  const wrapped: RoomHostV1 = {
+  const wrapped: PanelHost = {
     ...host,
     getState: room => room === slowId
       ? new Promise(resolve => { release = () => { resolve(host.getState(room)) } })
@@ -126,13 +126,13 @@ test('a slow answer for room A never touches room B', async t => {
   const c = page.container
   await click(Array.from(c.querySelectorAll<HTMLElement>('.sqr-room')).find(node => node.textContent === 'Empty room')!)
   assert.equal(c.querySelector('.sqr-title')?.textContent, 'Empty room')
-  await setValue(c.querySelector('.sqr-composer textarea')!, 'B draft')
+  await typeInto(c.querySelector<HTMLElement>('.sqr-editor')!, 'B draft')
 
   await run(() => { release?.() })
   assert.equal(c.querySelector('.sqr-title')?.textContent, 'Empty room')
   assert.equal(c.querySelectorAll('.sqr-chip').length, 0)
   assert.deepEqual(view(c).texts(), [])
-  assert.equal(c.querySelector<HTMLTextAreaElement>('.sqr-composer textarea')?.value, 'B draft')
+  assert.equal(c.querySelector('.sqr-editor')?.textContent, 'B draft')
   assert.equal(subscriptions, 1, 'only room B stays subscribed')
 })
 
@@ -150,8 +150,8 @@ test('after an outage the panel matches the latest snapshot, without duplicates,
     },
   }
   const { page } = await mount({
-    directory: createStaticDirectory([{ id: script.roomId, name: 'Compiler', protocol: 2 }]),
-    admin: v1Host(), stream: { v1: v1Host(), v2: host },
+    directory: createStaticDirectory([{ id: script.roomId, name: 'Compiler', protocol: 2, contextMode: 'group' }]),
+    stream: host,
   })
   t.after(() => page.unmount())
   const ui = view(page.container)
@@ -185,8 +185,8 @@ test('a restarted host resets the cursor and its snapshot becomes the baseline',
   const feed = cursorHost()
   feed.setSnapshot(10, { messages: [message('msg-1', 1, { text: 'before' })] })
   const { page } = await mount({
-    directory: createStaticDirectory([{ id: 'room-1', name: 'Compiler', protocol: 2 }]),
-    admin: v1Host(), stream: { v1: v1Host(), v2: feed.host },
+    directory: createStaticDirectory([{ id: 'room-1', name: 'Compiler', protocol: 2, contextMode: 'group' }]),
+    stream: feed.host,
   })
   t.after(() => page.unmount())
   const ui = view(page.container)

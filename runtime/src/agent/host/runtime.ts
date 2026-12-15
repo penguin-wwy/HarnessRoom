@@ -51,7 +51,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   })
   const store = options.store ?? (options.dataDir === undefined ? undefined : new JsonRoomStore(options.dataDir))
   const prepareRemoteMember = configuration.prepare.bind(configuration)
-  const rooms = new RoomManager(adapters, store, options.identityRef, prepareRemoteMember)
+  const rooms = new RoomManager(adapters, store, options.identityRef)
   let closing: Promise<void> | undefined
   async function close(): Promise<void> {
     try {

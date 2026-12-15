@@ -33,7 +33,7 @@ const from = z.union([
   z.object({ kind: z.literal('member'), id, handle: id, name: z.string(), role: z.string(), modelInfo: selection.optional() }),
 ])
 const message = z.object({
-  id, seq: seq.positive(), kind: z.enum(['chat', 'system']), legacy: z.literal(true).optional(), from, text: z.string(),
+  id, seq: seq.positive(), kind: z.enum(['chat', 'system']), from, text: z.string(),
   segments: z.array(z.object({
     id, groupId: id, recipients: z.array(id), labels: z.array(z.string()), to: z.array(id), text: z.string(),
   })),

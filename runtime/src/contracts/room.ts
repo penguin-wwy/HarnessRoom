@@ -124,8 +124,6 @@ export interface Message {
   id: string
   seq: number
   kind: 'chat' | 'system'
-  /** Earlier, unsegmented messages are display-only. */
-  legacy?: true
   from: {kind: 'human' | 'system'; name: string}
     | {kind: 'member'; id: string; handle: string; name: string; role: string; modelInfo?: ModelInfo}
   text: string

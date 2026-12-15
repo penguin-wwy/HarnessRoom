@@ -2,13 +2,11 @@
 import { click, doubleClick, run } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMockRoomHost } from '../../contracts/room-ui/mock.js'
 import { createStaticDirectory } from '../../browser/src/host/sources.js'
-import type { RoomHostV1, TaskControls } from '../../browser/src/types.js'
+import type { TaskControls } from '../../browser/src/types.js'
 import { delivery, member, message, recordingControls, scripted, type ScriptedV2 } from './fakes.js'
 import { mount } from './mount.js'
 
-type MockV1 = RoomHostV1 & { advance(): boolean }
 
 const from = (id: string, handle: string, name: string, role: string, modelInfo?: { model: string; reasoningEffort: string | null; source: 'reported' | 'configured' }) =>
   ({ kind: 'member' as const, id, handle, name, role, ...(modelInfo === undefined ? {} : { modelInfo }) })
@@ -19,22 +17,14 @@ const source = (taskId: string, executionId: string, groupId = 'msg-1-g1') => ({
 })
 
 async function open(script: ScriptedV2, controls?: TaskControls) {
-  const v1 = createMockRoomHost({ empty: true }) as MockV1
-  const v1Sent: unknown[] = []
-  const sayV1 = v1.say.bind(v1)
-  v1.say = async input => {
-    v1Sent.push(structuredClone(input))
-    return sayV1(input)
-  }
   const { page } = await mount({
-    directory: createStaticDirectory([{ id: script.roomId, name: 'Compiler', protocol: 2 }]),
-    admin: v1,
-    stream: { v1, v2: script.host },
+    directory: createStaticDirectory([{ id: script.roomId, name: 'Compiler', protocol: 2, contextMode: 'group' }]),
+    stream: script.host,
     ...(controls === undefined ? {} : { controls }),
   })
   const c = page.container
   return {
-    page, v1Sent,
+    page,
     groups: () => Array.from(c.querySelectorAll('.sqr-group-head')).map(node => node.textContent),
     receipts: () => Array.from(c.querySelectorAll<HTMLElement>('.sqr-receipt')).map(node => ({
       task: node.dataset.task, text: node.textContent, state: node.className,
@@ -57,10 +47,10 @@ test('one member in two groups keeps two receipts with their own task and execut
   const ui = await open(script)
   t.after(() => ui.page.unmount())
   const user = message('msg-1', 1, {
-    text: '@kimi@codex 查日志\n@codex@minimax 补测试',
+    text: '@kimi@codex 查日志\n@codex@tester 补测试',
     segments: [
       { id: 'msg-1-s1', groupId: 'msg-1-g1', to: ['m1', 'm2'], recipients: ['m1', 'm2'], labels: ['@kimi', '@codex'], text: '查日志' },
-      { id: 'msg-1-s2', groupId: 'msg-1-g2', to: ['m2', 'm3'], recipients: ['m2', 'm3'], labels: ['@codex', '@minimax'], text: '补测试' },
+      { id: 'msg-1-s2', groupId: 'msg-1-g2', to: ['m2', 'm3'], recipients: ['m2', 'm3'], labels: ['@codex', '@tester'], text: '补测试' },
     ],
   })
   const group1 = { groupId: 'msg-1-g1', segmentIds: ['msg-1-s1'], returnAudienceIds: ['m1', 'm2'] }
@@ -70,7 +60,7 @@ test('one member in two groups keeps two receipts with their own task and execut
     script.emit({ type: 'delivery', delivery: delivery('d1', { memberId: 'm1', handle: 'kimi', ...group1, state: 'running', executionId: 'exec-a1' }) })
     script.emit({ type: 'delivery', delivery: delivery('d2', { memberId: 'm2', handle: 'codex', ...group1, state: 'running', executionId: 'exec-b1' }) })
     script.emit({ type: 'delivery', delivery: delivery('d3', { memberId: 'm2', handle: 'codex', ...group2, state: 'running', executionId: 'exec-b2' }) })
-    script.emit({ type: 'delivery', delivery: delivery('d4', { memberId: 'm3', handle: 'minimax', ...group2, state: 'running', executionId: 'exec-c1' }) })
+    script.emit({ type: 'delivery', delivery: delivery('d4', { memberId: 'm3', handle: 'tester', ...group2, state: 'running', executionId: 'exec-c1' }) })
   })
   assert.deepEqual(ui.groups(), ['G1 · S1', 'G2 · S2'], 'the host grouping is shown as returned')
   const codex = ui.receipts().filter(entry => entry.text?.startsWith('@codex'))
@@ -85,7 +75,7 @@ test('one member in two groups keeps two receipts with their own task and execut
     script.emit({ type: 'delivery', delivery: delivery('d3', { memberId: 'm2', handle: 'codex', ...group2, state: 'replied', executionId: 'exec-b2', replyMessageId: 'msg-3' }) })
     script.emit({ type: 'message', message: message('msg-3', 3, { from: from('m2', 'codex', 'Codex', '开发者'), text: '测试已补', hop: 1, source: source('d3', 'exec-b2', 'msg-1-g2') }) })
     script.emit({ type: 'delivery', delivery: delivery('d1', { memberId: 'm1', handle: 'kimi', ...group1, state: 'replied', executionId: 'exec-a1' }) })
-    script.emit({ type: 'delivery', delivery: delivery('d4', { memberId: 'm3', handle: 'minimax', ...group2, state: 'replied', executionId: 'exec-c1' }) })
+    script.emit({ type: 'delivery', delivery: delivery('d4', { memberId: 'm3', handle: 'tester', ...group2, state: 'replied', executionId: 'exec-c1' }) })
   })
   assert.deepEqual(ui.replyLinks(), ['回复 #1 · G1', '回复 #1 · G2'])
   assert.deepEqual(ui.drafts(), [])
@@ -145,7 +135,6 @@ test('no draft remains after a rollback, failure or cancellation, and a draft th
   await run(() => script.emit({ type: 'delivery', delivery: delivery('d2', { memberId: 'm2', handle: 'codex', state: 'failed', executionId: 'exec-2', error: 'backend_failure' }) }))
   assert.deepEqual(ui.drafts(), [])
   assert.equal(script.sent.length, 0)
-  assert.deepEqual(ui.v1Sent, [])
 })
 
 test('the formal reply appears once whatever the order of completion and message events', async t => {
@@ -278,10 +267,10 @@ test('a repeated click submits once, an accepted cancel waits for the event, and
   assert.equal(script.sent.length, 0)
 
   // An unknown outcome cannot be retried with one click.
-  await run(() => script.emit({ type: 'delivery', delivery: delivery('d3', { memberId: 'm3', handle: 'minimax', state: 'failed', executionId: 'exec-3', error: 'interrupted' }) }))
+  await run(() => script.emit({ type: 'delivery', delivery: delivery('d3', { memberId: 'm3', handle: 'tester', state: 'failed', executionId: 'exec-3', error: 'interrupted' }) }))
   assert.equal(ui.receipt('d3').querySelector('[data-action="retry"]'), null)
   assert.ok(ui.receipt('d3').textContent?.includes('结果不明'))
-  await run(() => script.emit({ type: 'delivery', delivery: delivery('d4', { memberId: 'm3', handle: 'minimax', state: 'failed', executionId: 'exec-4', error: 'backend_failure' }) }))
+  await run(() => script.emit({ type: 'delivery', delivery: delivery('d4', { memberId: 'm3', handle: 'tester', state: 'failed', executionId: 'exec-4', error: 'backend_failure' }) }))
   await click(ui.receipt('d4').querySelector('[data-action="retry"]')!)
   assert.deepEqual(controls.calls.at(-1), { action: 'retry', input: { room: 'room-1', taskId: 'd4' } })
 })
@@ -305,5 +294,4 @@ test('reset explains the abandoned binding and asks first; recover is offered fo
   await click(ui.chip('m1').querySelector('[data-action="recover"]')!)
   assert.deepEqual(controls.calls.at(-1), { action: 'recover', input: { room: 'room-1', memberId: 'm1' } })
   assert.equal(script.sent.length, 0, 'controls never travel through the chat')
-  assert.deepEqual(ui.v1Sent, [])
 })

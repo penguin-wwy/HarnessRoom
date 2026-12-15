@@ -11,7 +11,7 @@ import {
 import { kind, spec } from '../../contracts/ipc.js'
 import { validateProfiles } from '../transport/launch-profiles.js'
 
-const legacy = z.strictObject({
+const hostSettings = z.strictObject({
   memberId: z.string().min(1).max(256), cwd: z.string().refine(value => isAbsolute(value) && !value.includes('\0')), kind,
   model: z.string().optional(), instructions: z.string().optional(), transport: z.string().optional(),
   permission: z.string().optional(), profileRef: z.string().optional(),
@@ -53,7 +53,7 @@ export class RemoteConfiguration {
   }
 
   prepare(input: RemoteMemberInput, prior?: AdapterBinding): PreparedRemoteMember {
-    const checked = legacy.safeParse(input)
+    const checked = hostSettings.safeParse(input)
     if (!checked.success) throw new RemoteConfigurationError('invalid-configuration')
     const { kind, transport, home, env, command, args, permission, profileRef, ...common } = checked.data
     const caps = remoteCapabilities(kind)

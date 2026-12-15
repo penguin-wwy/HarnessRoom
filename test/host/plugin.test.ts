@@ -7,11 +7,9 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveDataDirectory } from '../../src/integrations/dsh/directory.js'
 import { Disposers } from '../../src/integrations/dsh/lifecycle.js'
-import { createNativeAdapter } from '../../src/integrations/dsh/native-adapter.js'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
-import { createRoutingAdapters, routeFor } from '../../src/integrations/dsh/routing.js'
-import { fakeContext, offlineRuntime, workerEntry } from './fakes.js'
-import { waitUntil } from '../helpers.js'
+import { fakeContext, workerEntry } from './fakes.js'
+import { waitUntil } from './helpers.js'
 
 const TOOLS = ['harness_room_create', 'harness_room_add_member', 'harness_room_remove_member',
   'harness_room_roster', 'harness_room_say', 'harness_room_history', 'harness_room_wait']
@@ -71,7 +69,9 @@ test('a successful mount has one route and seven unique tools, and releases them
   assert.equal(new Set(fake.tools.map(tool => tool.name)).size, 7)
 
   const create = fake.tool('harness_room_create')
-  await create.execute({ name: 'R' })
+  const created = await create.execute({ name: 'R' }) as { room: { id: string; contextMode: string } }
+  assert.equal(created.room.contextMode, 'group')
+  assert.equal(plugin.runtime.rooms.list()[0]?.id, created.room.id)
   await plugin.dispose()
   await plugin.dispose()
   assert.equal(fake.routes.length, 0)
@@ -80,7 +80,8 @@ test('a successful mount has one route and seven unique tools, and releases them
     'tool-harness_room_wait', 'tool-harness_room_history', 'tool-harness_room_say', 'tool-harness_room_roster',
     'tool-harness_room_remove_member', 'tool-harness_room_add_member', 'tool-harness_room_create', 'route-',
   ])
-  assert.equal(existsSync(join(dir, 'state.json')), true, 'storage is flushed before the Runtime goes')
+  assert.equal(existsSync(join(dir, 'state.json')), false)
+  assert.equal(existsSync(join(dir, 'runtime-v2.json')), true)
   assert.throws(() => plugin.runtime.rooms.list(), /directory-closed/, 'the Runtime is released with the plugin')
   await assert.rejects(create.execute({ name: 'late' }) as Promise<unknown>, /unloading/, 'a tool refuses work after unloading')
 })
@@ -160,56 +161,6 @@ test('an unavailable backend keeps the member, says so, and never leaks the raw 
   assert.doesNotMatch(JSON.stringify(state), /agent registry|no agent registry/)
 })
 
-test('each execution takes exactly one path, and a refusal never falls back', async t => {
-  const dir = workspace(t)
-  const fake = fakeContext()
-  const runtime = offlineRuntime(dir)
-  t.after(() => runtime.dispose())
-  runtime.useNative((spec, binding) => createNativeAdapter({ ctx: fake.ctx }, spec, binding))
-  const legacyCalls: string[] = []
-  const legacy = {
-    async run(spec: { member: { id: string } }) { legacyCalls.push(spec.member.id); return { text: 'legacy', sessionId: 's' } },
-    prompt: () => 'PROMPT',
-    dispose() {},
-  }
-  const routing = createRoutingAdapters({ legacy, runtime })
-  const member = (kind: string, transport?: string) => ({ id: `${kind}:${transport ?? ''}`, handle: 'h', adapter: { kind, transport } })
-
-  assert.equal(routeFor(member('kimi', 'acp')), 'runtime')
-  assert.equal(routeFor(member('kimi', 'cli')), 'compat')
-  assert.equal(routeFor(member('codex', 'app-server')), 'runtime')
-  assert.equal(routeFor(member('mcode', 'acp')), 'compat')
-  assert.equal(routeFor(member('dsh')), 'runtime')
-  assert.equal(routeFor(member('gemini')), 'unavailable')
-
-  const remote = await routing.run({ member: member('kimi', 'acp'), context: {} })
-  assert.equal(remote.status, 'ok')
-  assert.equal(remote.text, 'PROMPT')
-  assert.match(remote.sessionId, /^[0-9a-f-]{36}$/)
-  await routing.run({ member: member('kimi', 'cli'), context: {} })
-  await routing.run({ member: member('mcode', 'acp'), context: {} })
-  const native = await routing.run({ member: { ...member('dsh'), roomId: 'room-1' }, context: {} })
-  assert.equal(native.text, 'native reply')
-  assert.deepEqual(routing.counts(), { runtime: 2, compat: 2, unavailable: 0 })
-  assert.deepEqual(legacyCalls, ['kimi:cli', 'mcode:acp'])
-
-  await assert.rejects(routing.run({ member: member('gemini'), context: {} }), /后端不可用/)
-  assert.equal(legacyCalls.length, 2, 'a refusal on one path never enters the other')
-  await routing.dispose()
-
-  // A native member whose backend is unavailable fails on the Runtime path alone.
-  const bare = fakeContext({ agents: false })
-  const second = offlineRuntime(join(dir, 'second'))
-  t.after(() => second.dispose())
-  second.useNative((spec, binding) => createNativeAdapter({ ctx: bare.ctx }, spec, binding))
-  const routing2 = createRoutingAdapters({ legacy, runtime: second })
-  const unavailable = await routing2.run({ member: member('dsh'), context: {} })
-  assert.equal(unavailable.status, 'failed')
-  assert.match(unavailable.error ?? '', /DSH Native 执行失败/)
-  assert.equal(legacyCalls.length, 2, 'the unavailable native member never enters the legacy path')
-  await routing2.dispose()
-})
-
 test('a DSH Native member in a v2 room resumes its saved binding after a reload', async t => {
   const dir = workspace(t)
   const fake = fakeContext()
@@ -238,37 +189,18 @@ test('a DSH Native member in a v2 room resumes its saved binding after a reload'
   assert.equal(again.dsh.resumes, 1)
 })
 
-test('a v1 member on the Runtime path resumes its conversation after a reload', async t => {
-  const dir = workspace(t)
-  const fake = fakeContext()
-  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, entry: workerEntry })
-  const created = await fake.tool('harness_room_create').execute({ name: 'Legacy' }) as { room: { id: string } }
-  const added = await fake.tool('harness_room_add_member').execute({ room: created.room.id, name: 'Kimi', kind: 'kimi', transport: 'acp' }) as { member: { id: string } }
-  await fake.tool('harness_room_say').execute({ room: created.room.id, text: '@kimi hi' })
-  await waitUntil(async () => (await fake.tool('harness_room_history').execute({ room: created.room.id }) as { messages: unknown[] }).messages.length === 2)
-  const first = plugin.runtime.adapters.get(added.member.id).sessionId
-  assert.match(first ?? '', /^[0-9a-f-]{36}$/, 'the worker opened a session')
-  await plugin.dispose()
-
-  const again = fakeContext()
-  const reloaded = assembleRoomPlugin({ ctx: again.ctx, config: { dataDir: dir }, entry: workerEntry })
-  t.after(() => reloaded.dispose())
-  await again.tool('harness_room_say').execute({ room: created.room.id, text: '@kimi again' })
-  await waitUntil(async () => (await again.tool('harness_room_history').execute({ room: created.room.id }) as { messages: unknown[] }).messages.length === 4)
-  assert.equal(reloaded.runtime.adapters.get(added.member.id).sessionId, first, 'the saved binding is resumed, not replaced')
-})
-
-test('removing a v1 member releases its backend session and its host handle', async t => {
+test('removing a room member releases its backend session and its host handle', async t => {
   const dir = workspace(t)
   const fake = fakeContext()
   const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, entry: workerEntry })
   t.after(() => plugin.dispose())
-  const created = await fake.tool('harness_room_create').execute({ name: 'Legacy' }) as { room: { id: string } }
+  const created = await fake.tool('harness_room_create').execute({ name: 'Members' }) as { room: { id: string } }
   // The offline worker's receiver model answers without naming anyone, so no cascade starts.
   const kimi = (await fake.tool('harness_room_add_member').execute({ room: created.room.id, name: 'Kimi', kind: 'kimi', transport: 'acp', model: 'receiver' }) as { member: { id: string } }).member
   const native = (await fake.tool('harness_room_add_member').execute({ room: created.room.id, name: 'Native', kind: 'dsh', provider: 'p', model: 'm' }) as { member: { id: string } }).member
   await fake.tool('harness_room_say').execute({ room: created.room.id, text: '@kimi @native hi' })
   await waitUntil(async () => (await fake.tool('harness_room_history').execute({ room: created.room.id }) as { messages: unknown[] }).messages.length === 3)
+  await waitUntil(async () => (await plugin.runtime.inspect())[0]?.worker?.awaitingAck === 0)
   const before = (await plugin.runtime.inspect())[0]?.worker
   assert.equal(before?.sessions, 1, 'only the remote member lives in the worker')
   assert.equal(before?.awaitingAck, 0, 'the handled result was acknowledged')

@@ -25,24 +25,18 @@ export interface MessageListProps {
 }
 
 export interface ReceiptGroup {
-  groupId: string | null
-  /** Display label such as `G2 · S1 + S3`; empty for v1 messages. */
+  groupId: string
+  /** Display label such as `G2 · S1 + S3`. */
   label: string
   receipts: FeedDelivery[]
-}
-
-function executionOf(delivery: FeedDelivery): string | null {
-  return 'executionId' in delivery ? delivery.executionId : null
 }
 
 /** Group a message's receipts exactly as the host grouped them. The panel never merges tasks. */
 export function groupReceipts(message: FeedMessage, deliveries: readonly FeedDelivery[]): ReceiptGroup[] {
   const own = deliveries.filter(entry => entry.messageId === message.id)
-  if (!('segments' in message)) return own.length === 0 ? [] : [{ groupId: null, label: '', receipts: own }]
   const order: string[] = []
   const byGroup = new Map<string, FeedDelivery[]>()
   for (const entry of own) {
-    if (!('groupId' in entry)) continue
     const group = byGroup.get(entry.groupId)
     if (group === undefined) {
       byGroup.set(entry.groupId, [entry])
@@ -55,7 +49,6 @@ export function groupReceipts(message: FeedMessage, deliveries: readonly FeedDel
     const receipts = byGroup.get(groupId) ?? []
     const refs: string[] = []
     for (const receipt of receipts) {
-      if (!('segmentIds' in receipt)) continue
       for (const id of receipt.segmentIds) {
         const label = 'S' + (message.segments.findIndex(segment => segment.id === id) + 1)
         if (!refs.includes(label)) refs.push(label)
@@ -83,7 +76,7 @@ function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: Rec
   // An accepted cancellation is not a result: the receipt waits for the host's event.
   const cancelling = pending?.action === 'cancel' && active
   const uncertain = isUncertain(entry)
-  const executionId = executionOf(entry)
+  const executionId = entry.executionId
   const retryable = (entry.state === 'failed' || entry.state === 'cancelled') && !uncertain
   return el('span', {
     className: `sqr-receipt sqr-receipt-${entry.state}${cancelling ? ' sqr-receipt-cancelling' : ''}`,
@@ -137,11 +130,8 @@ function Receipts({ message, deliveries, pending, canCancel, canRetry, onCancel,
     onCancel: () => onCancel?.(entry),
     onRetry: () => onRetry?.(entry),
   })
-  if (groups.length === 1 && groups[0]?.groupId === null) {
-    return el('div', { className: 'sqr-receipts' }, groups[0].receipts.map(receipt))
-  }
   return el('div', { className: 'sqr-groups' },
-    groups.map(group => el('div', { className: 'sqr-group', key: group.groupId ?? 'group', 'data-group': group.groupId ?? undefined },
+    groups.map(group => el('div', { className: 'sqr-group', key: group.groupId, 'data-group': group.groupId },
       el('div', { className: 'sqr-group-head' }, group.label),
       el('div', { className: 'sqr-receipts' }, group.receipts.map(receipt)),
     )),
@@ -154,7 +144,7 @@ function ReplyLink({ message, messages, deliveries }: {
   messages: readonly FeedMessage[]
   deliveries: readonly FeedDelivery[]
 }): ReactElement | null {
-  if (!('source' in message) || message.source === null) return null
+  if (message.source === null) return null
   const source = message.source
   const trigger = messages.find(entry => entry.id === source.messageId)
   if (trigger === undefined) return null

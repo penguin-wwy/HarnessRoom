@@ -48,9 +48,36 @@ test('the v2 subscription reads the SSE route and closes with the returned funct
   assert.equal(connected, true)
   source.onmessage?.({ data: JSON.stringify({ version: 2, roomId: 'room-1', cursor: 4, type: 'delta' }) })
   source.onmessage?.({ data: 'not json' })
+  source.onmessage?.({ data: JSON.stringify({ version: 1, roomId: 'room-1', type: 'delta' }) })
+  source.onmessage?.({ data: JSON.stringify({ version: 2, roomId: 'other', type: 'message', cursor: 5 }) })
   assert.equal(events.length, 1, 'a malformed frame is ignored')
   source.onerror?.()
   assert.equal(connected, false)
   stop()
   assert.equal(source.closed, true)
+})
+
+test('all directory and administration requests use the v2 routes and refuse older envelopes', async () => {
+  const calls: Array<[string, string, unknown]> = []
+  let version = 2
+  const fetch: typeof globalThis.fetch = async (url, init) => {
+    calls.push([String(url), init?.method ?? 'GET', init?.body ? JSON.parse(String(init.body)) : null])
+    return Response.json({ ok: true, version, rooms: [] })
+  }
+  const host = createHttpHostV2({ base: 'api', fetch })
+  await host.listRooms()
+  await host.createRoom({ name: 'R', contextMode: 'direct' })
+  await host.addMember({ room: 'r', name: 'Kimi', kind: 'kimi', transport: 'acp' })
+  await host.removeMember({ room: 'r', member: 'm' })
+  await host.archiveRoom({ room: 'r' })
+  assert.deepEqual(calls, [
+    ['api/v2/rooms', 'GET', null],
+    ['api/v2/room', 'POST', { name: 'R', contextMode: 'direct' }],
+    ['api/v2/member', 'POST', { room: 'r', name: 'Kimi', kind: 'kimi', transport: 'acp' }],
+    ['api/v2/member/remove', 'POST', { room: 'r', member: 'm' }],
+    ['api/v2/room/archive', 'POST', { room: 'r' }],
+  ])
+  version = 1
+  await assert.rejects(host.listRooms(), /Unsupported room response/)
+  assert.equal(calls.length, 6)
 })

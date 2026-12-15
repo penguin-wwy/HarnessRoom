@@ -9,23 +9,22 @@ import { planMessage } from './segments.js'
 /** @typedef {import('./v2.js').MockReply} MockReply */
 
 /** One mock room per instance. Use a fresh instance when changing modes.
- * @param {{mode?:import('./v2.js').ContextMode,
+ * @param {{mode?:import('./v2.js').ContextMode, roomId?:string, name?:string, cwd?:string, roster?:Member[],
  *   reply?:(input:MockInput) => MockReply}} [options]
  * @returns {import('./v2.js').RoomHost & {
- *   roomId:string, advance():boolean, inspect():MockInput[]
+ *   roomId:string, advance():boolean, inspect():MockInput[], release(memberId:string):void
  * }}
  */
-export function createMockRoomHostV2({ mode = 'group', reply = () => ({ text: '任务已完成' }) } = {}) {
+export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name = 'Compiler', cwd = '/example', roster, reply = () => ({ text: '任务已完成' }) } = {}) {
   if (!['full', 'group', 'direct'].includes(mode)) throw new Error('invalid context mode')
-  const roomId = 'room-1'
   let clock = Date.UTC(2026, 0, 1)
   const now = () => new Date(++clock).toISOString()
-  const room = { id: roomId, name: 'Compiler', contextMode: mode, cwd: '/example', nextSeq: 1, createdAt: now() }
+  const room = { id: roomId, name, contextMode: mode, cwd, nextSeq: 1, createdAt: now() }
   /** @type {Member[]} */
-  const members = /** @type {const} */ ([
+  const members = roster ?? /** @type {const} */ ([
     { id: 'm1', handle: 'kimi', name: 'Kimi', role: '评审员', adapter: { kind: 'kimi', transport: 'acp' } },
     { id: 'm2', handle: 'codex', name: 'Codex', role: '开发者', adapter: { kind: 'codex', transport: 'app-server' } },
-    { id: 'm3', handle: 'minimax', name: 'MiniMax', role: '测试员', adapter: { kind: 'mcode', transport: 'acp' } },
+    { id: 'm3', handle: 'tester', name: 'Tester', role: '测试员', adapter: { kind: 'dsh' } },
   ]).map(m => ({ ...m, roomId, status: 'idle', lastError: null, brief: '', createdAt: now() }))
   /** @type {Message[]} */
   const messages = []
@@ -195,6 +194,17 @@ export function createMockRoomHostV2({ mode = 'group', reply = () => ({ text: '�
       if (lane.length) lanes.set(id, lane)
       step?.()
       return true
+    },
+    release(memberId) {
+      lanes.delete(memberId)
+      lastSeq.delete(memberId)
+      for (const delivery of deliveries) {
+        if (delivery.memberId !== memberId || !['running', 'accepted'].includes(delivery.state)) continue
+        delivery.state = 'cancelled'
+        delivery.partial = ''
+        delivery.completedAt = ++clock
+        emit({ version: 2, cursor: ++cursor, roomId, type: 'delivery', delivery })
+      }
     },
     inspect: () => structuredClone(inputs),
   }

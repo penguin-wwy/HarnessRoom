@@ -2,8 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { initialStream, PENDING_LIMIT, streamReducer, type StreamState } from '../../browser/src/state/stream.js'
-import type { FeedEvent, RoomEventV1 } from '../../browser/src/types.js'
-import type { Snapshot as SnapshotV1 } from '../../contracts/room-ui/v1.js'
+import type { FeedEvent } from '../../browser/src/types.js'
 import type { Snapshot as SnapshotV2 } from '../../contracts/room-ui/v2.js'
 import { delivery, member, message } from './fakes.js'
 
@@ -24,7 +23,7 @@ const texts = (state: StreamState): string[] => state.feed.messages.map(entry =>
 const draft = (state: StreamState): string | undefined => state.feed.deliveries[0]?.partial
 
 test('events before the first snapshot are buffered, and only a contiguous run after it is applied', () => {
-  let state = initialStream(2)
+  let state = initialStream()
   for (const cursor of [1, 2, 3]) state = streamReducer(state, { type: 'event', event: at(cursor, { type: 'message', message: message(`msg-${cursor}`, cursor) }) })
   assert.equal(state.ready, false)
   assert.equal(state.pending.length, 3)
@@ -39,7 +38,7 @@ test('events before the first snapshot are buffered, and only a contiguous run a
 
 test('cursor 10, then 11, 11 again and 13: one application, one recheck, and no second application', () => {
   const running = delivery('d1', { state: 'running', executionId: 'exec-1' })
-  let state = streamReducer(initialStream(2), { type: 'snapshot', snapshot: snapshot(10, { deliveries: [running] }) })
+  let state = streamReducer(initialStream(), { type: 'snapshot', snapshot: snapshot(10, { deliveries: [running] }) })
   state = streamReducer(state, { type: 'event', event: at(11, { type: 'delta', deliveryId: 'd1', executionId: 'exec-1', text: 'a' }) })
   assert.equal(draft(state), 'a')
   const once = state
@@ -62,7 +61,7 @@ test('cursor 10, then 11, 11 again and 13: one application, one recheck, and no 
 })
 
 test('a gap holds later events until the hole is filled, and a surviving hole asks again', () => {
-  let state = streamReducer(initialStream(2), { type: 'snapshot', snapshot: snapshot(0) })
+  let state = streamReducer(initialStream(), { type: 'snapshot', snapshot: snapshot(0) })
   for (const cursor of [1, 3, 4]) state = streamReducer(state, { type: 'event', event: at(cursor, { type: 'message', message: message(`msg-${cursor}`, cursor) }) })
   assert.deepEqual(texts(state), ['msg-1'])
   assert.equal(state.pending.length, 2)
@@ -72,7 +71,7 @@ test('a gap holds later events until the hole is filled, and a surviving hole as
   assert.deepEqual(texts(state), ['msg-1', 'msg-3', 'msg-4'])
   assert.equal(state.resync, 1)
 
-  let hole = streamReducer(initialStream(2), { type: 'snapshot', snapshot: snapshot(0) })
+  let hole = streamReducer(initialStream(), { type: 'snapshot', snapshot: snapshot(0) })
   for (const cursor of [2, 3]) hole = streamReducer(hole, { type: 'event', event: at(cursor, { type: 'message', message: message(`msg-${cursor}`, cursor) }) })
   hole = streamReducer(hole, { type: 'snapshot', snapshot: snapshot(0) })
   assert.equal(hole.resync, 2, 'the hole survives, so another check is due')
@@ -80,7 +79,7 @@ test('a gap holds later events until the hole is filled, and a surviving hole as
 })
 
 test('a full buffer is dropped and reconciled', () => {
-  let state = initialStream(2)
+  let state = initialStream()
   for (let cursor = 1; cursor <= PENDING_LIMIT + 1; cursor += 1) {
     state = streamReducer(state, { type: 'event', event: at(cursor, { type: 'message', message: message(`msg-${cursor}`, cursor) }) })
   }
@@ -89,7 +88,7 @@ test('a full buffer is dropped and reconciled', () => {
 })
 
 test('an older snapshot of the same epoch never rolls the feed back', () => {
-  let state = streamReducer(initialStream(2), { type: 'snapshot', snapshot: snapshot(5, { messages: [message('msg-1', 1)] }) })
+  let state = streamReducer(initialStream(), { type: 'snapshot', snapshot: snapshot(5, { messages: [message('msg-1', 1)] }) })
   state = streamReducer(state, { type: 'event', event: at(6, { type: 'message', message: message('msg-2', 2) }) })
   const current = state
   assert.deepEqual(streamReducer(state, { type: 'snapshot', snapshot: snapshot(5, { messages: [message('msg-1', 1)] }) }), current)
@@ -98,7 +97,7 @@ test('an older snapshot of the same epoch never rolls the feed back', () => {
 })
 
 test('a reconnect makes the next snapshot the baseline even when the cursor starts over', () => {
-  let state = streamReducer(initialStream(2), { type: 'snapshot', snapshot: snapshot(10, { messages: [message('msg-1', 1)] }) })
+  let state = streamReducer(initialStream(), { type: 'snapshot', snapshot: snapshot(10, { messages: [message('msg-1', 1)] }) })
   state = streamReducer(state, { type: 'event', event: at(11, { type: 'message', message: message('msg-2', 2) }) })
   state = streamReducer(state, { type: 'connection', connected: false })
   assert.equal(state.feed.connected, false)
@@ -115,7 +114,7 @@ test('a reconnect makes the next snapshot the baseline even when the cursor star
 })
 
 test('identical text at different cursors both count, and a stale execution only consumes its cursor', () => {
-  let state = streamReducer(initialStream(2), {
+  let state = streamReducer(initialStream(), {
     type: 'snapshot',
     snapshot: snapshot(0, { deliveries: [delivery('d1', { state: 'running', executionId: 'exec-1' })] }),
   })
@@ -126,22 +125,4 @@ test('identical text at different cursors both count, and a stale execution only
   state = streamReducer(state, { type: 'event', event: at(4, { type: 'delta', deliveryId: 'd1', executionId: 'exec-1', text: 'old' }) })
   assert.equal(draft(state), '')
   assert.equal(state.feed.cursor, 4)
-})
-
-test('v1 applies events at once, a snapshot replaces them, and a removed room is flagged', () => {
-  const v1: SnapshotV1 = {
-    rooms: [{ id: 'room-1', name: 'Old', policy: 'mention-only', cwd: '/x', nextSeq: 1, createdAt: new Date(0).toISOString() }],
-    room: { id: 'room-1', name: 'Old', policy: 'mention-only', cwd: '/x', nextSeq: 1, createdAt: new Date(0).toISOString() },
-    members: [], messages: [], deliveries: [],
-  }
-  let state = initialStream(1)
-  const event: RoomEventV1 = { version: 1, roomId: 'room-1', type: 'message', message: { id: 'm', seq: 1, kind: 'chat', from: { kind: 'human', name: 'User' }, text: 'before', mentions: [], hop: 0, createdAt: new Date(0).toISOString() } }
-  state = streamReducer(state, { type: 'event', event })
-  assert.deepEqual(texts(state), ['before'], 'v1 has no cursor to buffer against')
-  state = streamReducer(state, { type: 'snapshot', snapshot: v1 })
-  assert.deepEqual(texts(state), [])
-  state = streamReducer(state, { type: 'connection', connected: false })
-  assert.equal(state.feed.connected, false)
-  state = streamReducer(state, { type: 'event', event: { version: 1, roomId: 'room-1', type: 'room-removed' } })
-  assert.equal(state.removed, true)
 })

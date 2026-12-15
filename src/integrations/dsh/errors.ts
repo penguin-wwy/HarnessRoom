@@ -1,6 +1,7 @@
 /** Stable refusal codes with sentences that are safe to show. A backend sentence never passes. */
 
 const SAFE: Record<string, string> = {
+  'invalid-request': 'the request is malformed',
   forbidden: 'this caller may not do that',
   'unknown-room': 'this room does not exist',
   'unknown-member': 'no such member in this room',
@@ -9,6 +10,7 @@ const SAFE: Record<string, string> = {
   'missing-recipient': 'a segment addresses nobody in this room',
   'missing-address': 'the message addresses no member',
   'invalid-segment': 'a segment is empty or malformed',
+  'message-too-long': 'the message exceeds the room limit',
   'invalid-message': 'the message is empty or malformed',
   'ambiguous-all': 'all cannot be combined with member ids',
   'invalid-member': 'the member definition is not valid for this room',
@@ -36,8 +38,8 @@ const SAFE: Record<string, string> = {
   'storage-failed': 'the room could not be saved',
   'binding-owner-mismatch': 'the saved binding belongs to another host',
   'invalid-configuration': 'the saved member configuration is invalid; check its directory, transport and model',
-  'unsupported-transport': 'the saved transport is not supported by this backend; use a supported transport',
-  'unsupported-permission': 'the saved permission is not supported by this backend; choose a supported value',
+  'unsupported-transport': 'this backend does not support the selected transport',
+  'unsupported-permission': 'this backend does not support the selected permission',
   'external-override': 'the shared backend cannot apply per-member launch overrides; remove them',
   'unmatched-profile': 'the saved launch configuration does not match exactly one approved profile; align it with a profile or remove the override',
   'binding-mismatch': 'the saved binding does not match the current identity or configuration; restore it or start a new session',
@@ -52,7 +54,7 @@ export function codeOf(cause: unknown): string | undefined {
 /** A refusal for the client: the stable code, plus a sentence that carries no backend detail. */
 export function refusal(cause: unknown): { code: string; message: string } {
   const code = codeOf(cause)
-  if (code !== undefined && SAFE[code] !== undefined) return { code, message: SAFE[code]! }
+  if (code !== undefined && Object.hasOwn(SAFE, code)) return { code, message: SAFE[code]! }
   return { code: 'internal', message: 'the room could not process the request' }
 }
 

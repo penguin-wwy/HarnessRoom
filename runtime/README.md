@@ -1,7 +1,7 @@
 # Agent Room Runtime
 
 A standalone TypeScript package for member identity, execution and room routing.
-The V1 DSH plugin in the repository root remains independently runnable.
+The DSH plugin in the repository root uses the same room service.
 
 From this directory, use Node.js 22 or newer and run:
 
@@ -299,13 +299,8 @@ account changes. The host must verify the actual identity before reuse.
 A binding mismatch prevents reopening. `archive(id)` revokes active
 bindings. `history(id, since)` reads the log without opening the room.
 
-`runtime.rooms.importLegacy(directory, id, { contextMode: 'group' })`
-explicitly copies one room from the previous `state.json`. The original
-file is never modified. Old messages have no reliable segment boundaries
-and remain display-only. Old session IDs are never adopted. Extra launch
-settings must match a trusted profile or be mapped by the host with
-`mapMember`. Stop the
-old dispatcher for that room before directing new work to the copy.
+The Runtime reads only `runtime-v2.json`. Opening a data directory never
+imports other files or adopts sessions from a different store.
 
 An in-flight marker is written before dispatch. On restart this becomes
 an interrupted receipt that must be reconciled or reset. No historical
@@ -370,7 +365,7 @@ to select its identity.
 
 ## Integrating existing external members
 
-A trusted host can inspect a legacy descriptor **before** registering a
+A trusted host can inspect a private launch descriptor **before** registering a
 member. Keep raw settings inside the host. Pass only the resulting spec
 to the registry. The public entry point exports the relevant types.
 
@@ -386,8 +381,7 @@ Save `bindingKey` with the private session reference and pass it back in
 `RemoteConfigurationError` with a stable `code`. Do not retry it using a
 different backend. A session with a non-default identity must already have
 a matching key or be explicitly reset. Read `remoteCapabilities(kind)`
-for supported transport and permission values. CLI and native members
-continue to use their own routes.
+for supported transport and permission values. Native members use the host-provided adapter.
 
 | Driver | Default | Explicit settings |
 | --- | --- | --- |
@@ -396,7 +390,7 @@ continue to use their own routes.
 
 An operator can configure a private, immutable catalog when constructing
 the runtime. Use absolute paths. A trusted host can select a profile with
-`profileRef` on the spec, or request a unique exact match to an old
+`profileRef` on the spec, or request a unique exact match to a trusted
 member's home, environment and executable via `prepareRemoteMember`.
 Never build the catalog from client payloads. Keep credentials in the
 backend's own configuration directory.

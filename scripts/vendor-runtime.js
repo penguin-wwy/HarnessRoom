@@ -23,7 +23,7 @@ copy(vendor)
 if (process.argv.includes('--dist')) {
   const packaged = join(root, 'dist', 'vendor', 'agent-room-runtime')
   copy(packaged)
-  console.log(packaged)
+  console.error(packaged)
 } else {
-  console.log(vendor)
+  console.error(vendor)
 }

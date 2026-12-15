@@ -10,7 +10,7 @@ export interface KimiProfile {
 
 export type KimiProfiles = Readonly<Record<string, KimiProfile>>
 
-/** Private v1 configuration supplied for comparison only. */
+/** Trusted host configuration supplied for comparison only. */
 export interface RemoteMemberInput extends RemoteAgentSpec {
   readonly transport?: string
   readonly home?: string

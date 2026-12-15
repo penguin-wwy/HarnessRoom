@@ -1,12 +1,10 @@
 import type { Member, MemberOptions, RoomOptions } from '../contracts/room.js'
 import type { RoomRecord, RoomRef, RoomStore } from '../contracts/storage.js'
-import { readLegacyRoom, type LegacyImport } from '../storage/legacy.js'
 import { validateRecord } from '../storage/records.js'
 import type { RoomAdapters } from './lane.js'
 import { RoomService } from './service.js'
 import { invalid } from './segments.js'
 import { RoomFeed } from './feed.js'
-import type { PrepareRemoteMember } from '../contracts/configuration.js'
 
 export type DirectoryEvent = { roomId: string; type: 'created' | 'roster' | 'archived' | 'closed' }
 export type CreateRoomOptions = Omit<RoomOptions, 'members'> & { members?: MemberOptions[] }
@@ -16,16 +14,14 @@ export class RoomManager {
   private readonly adapters: RoomAdapters
   private readonly store?: RoomStore
   private readonly identityRef?: string
-  private readonly prepareRemoteMember?: PrepareRemoteMember
   private readonly records = new Map<string, RoomRecord>()
   private readonly active = new Map<string, RoomService>()
   private readonly retiring = new Map<string, Promise<void>>()
   private readonly listeners = new Set<(event: DirectoryEvent) => void>()
   private closing?: Promise<void>
 
-  constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string, prepareRemoteMember?: PrepareRemoteMember) {
+  constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string) {
     this.identityRef = identityRef
-    this.prepareRemoteMember = prepareRemoteMember
     this.adapters = adapters
     this.store = store
     for (const raw of store?.load() ?? []) {
@@ -67,7 +63,7 @@ export class RoomManager {
         contextMode: room.contextMode, ...(archivedAt && { archivedAt }) }))
   }
 
-  /** Room-scoped host feed. Omitted for v1 rooms and inactive archives. */
+  /** Room-scoped host feed. Archives expose only read-only history. */
   protocolOf(id: string): 2 | undefined {
     this.check()
     const record = this.records.get(id)
@@ -129,23 +125,6 @@ export class RoomManager {
     if (options.id && this.records.has(options.id)) invalid('duplicate-room')
     const service = this.mount({ ...options, members: options.members ?? [] })
     this.notify('created', service.id)
-    return service
-  }
-
-  /** Read v1 explicitly. Listing or opening a directory never migrates data. */
-  importLegacy(directory: string, id: string, options: LegacyImport): RoomService {
-    this.check()
-    const record = readLegacyRoom(directory, id, options, this.prepareRemoteMember)
-    this.checkIds(record)
-    const service = this.mount({ ...record.room, members: [] }, record)
-    try {
-      this.store?.save(structuredClone(record))
-      this.records.set(id, record)
-    } catch (error) {
-      void this.close(id).catch(() => {})
-      throw error
-    }
-    this.notify('created', id)
     return service
   }
 

@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { AdapterBinding, AgentAdapter, AgentEvent, DispatchResult, NativeAgentSpec } from '../../vendor/agent-room-runtime/index.js'
-import { createNativeAdapter, type BindingStore, type NativeClock } from '../../src/integrations/dsh/native-adapter.js'
+import { createNativeAdapter, type NativeClock } from '../../src/integrations/dsh/native-adapter.js'
 
 interface FakeAgent {
   session: { id: string; events: unknown[]; snapshotEvents(): unknown[] }
@@ -61,13 +61,7 @@ function fakeHost(options: { createGate?: Promise<void>; resumeGate?: Promise<vo
       return undefined
     },
   }
-  const bindings = new Map<string, string>()
-  const store: BindingStore = {
-    get: id => bindings.get(id),
-    set: (id, sessionId) => { bindings.set(id, sessionId) },
-    clear: id => { bindings.delete(id) },
-  }
-  return { ctx, emit, state, bindings, store, last: (): FakeAgent => live[live.length - 1]! }
+  return { ctx, emit, state, last: (): FakeAgent => live[live.length - 1]! }
 }
 
 function manualClock() {
@@ -132,7 +126,7 @@ const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
 test('a member creates its agent on the first execution only and sends the Runtime input once', async () => {
   const host = fakeHost()
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member)
+  const adapter = createNativeAdapter({ ctx: host.ctx }, member)
   const events = collect(adapter)
   assert.equal(adapter.status, 'created')
   assert.equal(await adapter.snapshot(), null, 'reading state starts nothing')
@@ -159,12 +153,12 @@ test('a member creates its agent on the first execution only and sends the Runti
   assert.equal(host.state.followups, 2)
   endTurn(host.emit, target, 2)
   assert.deepEqual(await second, { status: 'failed', code: 'backend_failure' }, 'an empty turn is not a reply')
-  assert.equal(host.bindings.get('m1'), (host.state.created[0] as { sessionId: string }).sessionId)
+  assert.equal(adapter.sessionId, (host.state.created[0] as { sessionId: string }).sessionId)
 })
 
 test('the followup keeps the room source and does not rebuild history', async () => {
   const host = fakeHost()
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member)
+  const adapter = createNativeAdapter({ ctx: host.ctx }, member)
   void adapter.execute(request('e1'))
   await tick()
   assert.equal(host.last().messages.length, 1)
@@ -176,7 +170,7 @@ test('the followup keeps the room source and does not rebuild history', async ()
 
 test('stream frames are checked by turn, step, attempt and revision; a tool step keeps the last text', async () => {
   const host = fakeHost()
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member)
+  const adapter = createNativeAdapter({ ctx: host.ctx }, member)
   const events = collect(adapter)
   const running = adapter.execute(request('e1'))
   await tick()
@@ -211,7 +205,7 @@ test('stream frames are checked by turn, step, attempt and revision; a tool step
 test('a cancelled turn never publishes, an unconfirmed stop is interrupted, and a late handle is released once', async () => {
   const host = fakeHost()
   const time = manualClock()
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store, clock: time.clock, cancelConfirmMs: 1000 }, member)
+  const adapter = createNativeAdapter({ ctx: host.ctx, clock: time.clock, cancelConfirmMs: 1000 }, member)
   const running = adapter.execute(request('e1'))
   await tick()
   const agent = host.last()
@@ -236,7 +230,7 @@ test('a cancelled turn never publishes, an unconfirmed stop is interrupted, and 
   let open: () => void = () => {}
   const gate = new Promise<void>(resolve => { open = resolve })
   const slow = fakeHost({ createGate: gate })
-  const late = createNativeAdapter({ ctx: slow.ctx, bindings: slow.store }, member)
+  const late = createNativeAdapter({ ctx: slow.ctx }, member)
   const creating = late.execute(request('e3'))
   await tick()
   assert.equal(await late.cancel('task-e3'), true)
@@ -249,7 +243,7 @@ test('a cancelled turn never publishes, an unconfirmed stop is interrupted, and 
 test('no turn timeout: a silent task keeps running past the old bound and a manual cancel still finishes it', async () => {
   const host = fakeHost()
   const time = manualClock()
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store, clock: time.clock, cancelConfirmMs: 1000 }, member)
+  const adapter = createNativeAdapter({ ctx: host.ctx, clock: time.clock, cancelConfirmMs: 1000 }, member)
   const running = adapter.execute(request('e1'))
   await tick()
   time.advance(10 * 60_000)
@@ -263,7 +257,7 @@ test('no turn timeout: a silent task keeps running past the old bound and a manu
 
 test('a saved binding is verified, a failed resume is never a new conversation, and reset starts a new one', async () => {
   const host = fakeHost({ persisted: true })
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member, savedBinding)
+  const adapter = createNativeAdapter({ ctx: host.ctx }, member, savedBinding)
   assert.equal(adapter.sessionId, 'session-1', 'the binding is the resume reference')
   assert.equal(adapter.firstPromptPending, false)
   assert.equal(await adapter.recover(), true, 'the original binding is checked without sending')
@@ -276,13 +270,12 @@ test('a saved binding is verified, a failed resume is never a new conversation, 
 
   // The saved conversation is gone: report it instead of quietly creating another.
   const lost = fakeHost()
-  const strict = createNativeAdapter({ ctx: lost.ctx, bindings: lost.store }, member, savedBinding)
+  const strict = createNativeAdapter({ ctx: lost.ctx }, member, savedBinding)
   assert.deepEqual(await strict.execute(request('e2')), { status: 'failed', code: 'resume_failed' })
   assert.equal(lost.state.creates, 0)
   assert.equal(await strict.recover(), false)
 
   await adapter.reset()
-  assert.equal(host.bindings.get('m1'), undefined)
   assert.equal(adapter.sessionId, undefined)
   const fresh = adapter.execute(request('e3'))
   await tick()
@@ -294,8 +287,8 @@ test('a saved binding is verified, a failed resume is never a new conversation, 
 
 test('disconnect keeps the reference, dispose releases only its own handle and stops listening', async () => {
   const host = fakeHost({ persisted: true })
-  const first = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member)
-  const second = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, { ...member, memberId: 'm2' })
+  const first = createNativeAdapter({ ctx: host.ctx }, member)
+  const second = createNativeAdapter({ ctx: host.ctx }, { ...member, memberId: 'm2' })
   const events = collect(first)
   const running = first.execute(request('e1'))
   await tick()
@@ -305,7 +298,7 @@ test('disconnect keeps the reference, dispose releases only its own handle and s
 
   await first.disconnect()
   assert.equal(host.state.disposes, 1)
-  assert.equal(host.bindings.get('m1'), agent.session.id, 'disconnect keeps the resume reference')
+  assert.equal(first.sessionId, agent.session.id, 'disconnect keeps the resume reference')
   assert.equal(first.status, 'disconnected')
   await first.reconnect()
   assert.equal(host.state.resumes, 1, 'reconnect resumes the same member')
@@ -324,7 +317,7 @@ test('disconnect keeps the reference, dispose releases only its own handle and s
 test('the model report projects two fields and a route is never half-guessed', async () => {
   const host = fakeHost()
   const events: AgentEvent[] = []
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member)
+  const adapter = createNativeAdapter({ ctx: host.ctx }, member)
   adapter.subscribe(event => events.push(event))
   const running = adapter.execute(request('e1'))
   await tick()
@@ -337,15 +330,15 @@ test('the model report projects two fields and a route is never half-guessed', a
   await running
 
   // An explicit route carries no default effort.
-  const custom = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, { ...member, memberId: 'm2', provider: 'p', model: 'm' })
+  const custom = createNativeAdapter({ ctx: host.ctx }, { ...member, memberId: 'm2', provider: 'p', model: 'm' })
   void custom.execute(request('e2'))
   await tick()
   assert.deepEqual((host.state.created[1] as { agentOptions: Record<string, unknown> }).agentOptions, { provider: 'p', model: 'm' })
 
   // A half route that does not match the default is refused instead of guessed.
-  const half = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, { ...member, memberId: 'm3', provider: 'other-provider' })
+  const half = createNativeAdapter({ ctx: host.ctx }, { ...member, memberId: 'm3', provider: 'other-provider' })
   assert.deepEqual(await half.execute(request('e3')), { status: 'failed', code: 'invalid_request' })
-  const matching = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, { ...member, memberId: 'm4', provider: 'default-provider' })
+  const matching = createNativeAdapter({ ctx: host.ctx }, { ...member, memberId: 'm4', provider: 'default-provider' })
   void matching.execute(request('e4'))
   await tick()
   assert.deepEqual((host.state.created[2] as { agentOptions: Record<string, unknown> }).agentOptions, { provider: 'default-provider', model: 'default-model', reasoningEffort: 'medium' })
@@ -353,7 +346,7 @@ test('the model report projects two fields and a route is never half-guessed', a
 
 test('ack only acknowledges a delivered result', async () => {
   const host = fakeHost()
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, member)
+  const adapter = createNativeAdapter({ ctx: host.ctx }, member)
   await adapter.ack('never-executed')
   const running = adapter.execute(request('e1'))
   await tick()
@@ -371,7 +364,7 @@ test('ack only acknowledges a delivered result', async () => {
 
 test('the fixed instructions are set once per session and a binding change is announced', async () => {
   const host = fakeHost()
-  const adapter = createNativeAdapter({ ctx: host.ctx, bindings: host.store }, { ...member, instructions: 'ROOM RULES' })
+  const adapter = createNativeAdapter({ ctx: host.ctx }, { ...member, instructions: 'ROOM RULES' })
   let announced = 0
   adapter.subscribeBinding?.(() => { announced += 1 })
   assert.equal(adapter.firstPromptPending, true)

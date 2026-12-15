@@ -1,4 +1,4 @@
-/** One room's snapshot, subscription and polling. Room switches and unmounts release everything. */
+/** One room's snapshot and live subscription. Room switches and unmounts release everything. */
 import { hooks } from '../react.js'
 import { errorText, type FeedState, type PanelSources, type RoomRef } from '../types.js'
 import { initialStream, streamReducer, type StreamState } from './stream.js'
@@ -7,32 +7,25 @@ export interface RoomFeed {
   state: FeedState
   loading: boolean
   error: string | null
-  removed: boolean
   reload(): void
 }
 
 export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): RoomFeed {
   const { useCallback, useEffect, useReducer, useRef, useState } = hooks
-  const protocol = selected?.protocol ?? 1
   const roomId = selected?.id ?? null
-  const [stream, dispatch] = useReducer(streamReducer, protocol, initialStream)
+  const [stream, dispatch] = useReducer(streamReducer, undefined, initialStream)
   const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({ loading: true, error: null })
   const load = useRef<() => void>(() => {})
-  const { resync, removed } = stream
-  const { connected } = stream.feed
+  const { resync } = stream
 
   useEffect(() => {
-    dispatch({ type: 'reset', protocol })
+    dispatch({ type: 'reset' })
     load.current = () => {}
     if (roomId === null) {
       setStatus({ loading: false, error: null })
       return
     }
-    const host = protocol === 2 ? sources.stream.v2 : sources.stream.v1
-    if (host === undefined) {
-      setStatus({ loading: false, error: 'This room speaks v2, but no v2 stream was provided.' })
-      return
-    }
+    const host = sources.stream
     let live = true
     let request = 0
     let requested = false
@@ -69,21 +62,14 @@ export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): Ro
       load.current = () => {}
       unsubscribe()
     }
-  }, [roomId, protocol, sources])
-
-  // v1 has no cursor and may lose events across a reconnect; polling heals the gap.
-  useEffect(() => {
-    if (roomId === null || protocol !== 1) return
-    const timer = window.setInterval(() => load.current(), connected ? 15000 : 2500)
-    return () => window.clearInterval(timer)
-  }, [roomId, protocol, connected])
+  }, [roomId, sources])
 
   useEffect(() => {
     if (resync > 0) load.current()
   }, [resync])
 
   const reload = useCallback(() => load.current(), [])
-  return { state: stream.feed, loading: status.loading, error: status.error, removed, reload }
+  return { state: stream.feed, loading: status.loading, error: status.error, reload }
 }
 
 /** Exposed for tests that assert release behaviour without rendering. */

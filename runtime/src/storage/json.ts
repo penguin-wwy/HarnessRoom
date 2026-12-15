@@ -7,7 +7,7 @@ import { validateRecord } from './records.js'
 
 const envelope = z.strictObject({ version: z.literal(2), rooms: z.array(z.unknown()) })
 
-/** A single host owns this file. Leave the original plugin state.json untouched. */
+/** A single host owns this file. */
 export class JsonRoomStore implements RoomStore {
   readonly file: string
   private readonly records = new Map<string, RoomRecord>()

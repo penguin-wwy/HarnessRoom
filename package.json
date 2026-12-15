@@ -1,7 +1,7 @@
 {
   "name": "dsh-harness-room",
   "version": "0.1.0",
-  "description": "Heterogeneous agent rooms for the DSH Web GUI: one group chat whose members can be DSH sessions, Codex, Kimi Code or MiniMax Code, with @-mention routing and per-member session continuation.",
+  "description": "Group chat for DSH Native, Codex App Server and Kimi ACP with explicit addressing and independent conversations.",
   "type": "module",
   "license": "MIT",
   "icon": "icon.svg",
@@ -12,8 +12,7 @@
     "agents",
     "group-chat",
     "codex",
-    "kimi-code",
-    "minimax-code"
+    "kimi-code"
   ],
   "engines": {
     "dsh": "^0.2.3-alpha.4"
@@ -28,11 +27,9 @@
   "files": [
     "index.js",
     "client.js",
-    "src/**/*.js",
     "dist/src/**/*.js",
     "dist/src/**/*.d.ts",
     "dist/vendor/**/*.js",
-    "contracts/room-ui/v1.d.ts",
     "contracts/room-ui/v2.d.ts",
     "cordis.patch.yml",
     "locale/*.json",
@@ -46,19 +43,18 @@
   "scripts": {
     "build": "npm run build:host && npm run build:browser",
     "vendor:runtime": "node scripts/vendor-runtime.js",
-    "build:host": "npm run vendor:runtime && tsc -p tsconfig.json && node scripts/vendor-runtime.js --dist",
-    "build:browser": "tsc -p tsconfig.browser.json",
+    "build:host": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && npm run vendor:runtime && tsc -p tsconfig.json && node scripts/vendor-runtime.js --dist",
+    "build:browser": "node -e \"require('node:fs').rmSync('dist-browser', { recursive: true, force: true })\" && tsc -p tsconfig.browser.json",
     "build:client": "node scripts/build-client.js",
     "check:ts": "npm run vendor:runtime && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.browser.json --noEmit",
-    "check": "npm run check:ts && node --check index.js && node --check client.js && node --check src/store.js && node --check src/hub.js && node --check src/adapters.js && node --check src/routes.js && node --check src/tools.js && node --check src/jsonrpc.js && node --check src/failure.js && node --check src/member-env.js && node --check src/acp-session.js && node --check src/codex-session.js && node --check test/dual-server/server.js && node --check test/dual-server/smoke.test.js && node --check src/room-view.js && node --check contracts/room-ui/mock.js && node --check contracts/room-ui/scenarios.js && node --check scripts/build-client.js && node --check scripts/vendor-runtime.js && node --check scripts/export-room-mocks.js && node --check scripts/room-preview/build.js && node --check scripts/room-preview/entry.js && node --check scripts/room-preview/v2.js && node --check contracts/room-ui/segments.js && node --check contracts/room-ui/mock-v2.js && node --check contracts/room-ui/scenarios-v2.js",
-    "test": "npm run build && node --test test/store.test.js test/hub.test.js test/jsonrpc.test.js test/adapters.test.js test/cli-adapters.test.js test/acp-session.test.js test/codex-session.test.js test/routes.test.js test/dual-server/smoke.test.js test/room-ui.test.js test/room-ui-v2.test.js \"dist/test/host/*.test.js\" \"dist-browser/test/browser/*.test.js\"",
+    "check": "npm run check:ts && node --check index.js && node --check client.js && node --check scripts/build-client.js && node --check scripts/vendor-runtime.js && node --check scripts/export-room-mocks.js && node --check scripts/room-preview/build.js && node --check scripts/room-preview/entry.js && node --check scripts/room-preview/v2.js && node --check contracts/room-ui/segments.js && node --check contracts/room-ui/mock-v2.js && node --check contracts/room-ui/scenarios-v2.js",
+    "test": "npm run build && node --test test/room-ui-v2.test.js \"dist/test/host/*.test.js\" \"dist-browser/test/browser/*.test.js\"",
     "test:browser": "npm run build:browser && node --test \"dist-browser/test/browser/*.test.js\"",
     "test:host": "npm run build:host && node --test \"dist/test/host/*.test.js\"",
     "setup:ui": "npm install --prefix .local/mock --no-package-lock --no-save --ignore-scripts --no-fund --no-audit esbuild@0.27.2 react@19.2.3 react-dom@19.2.3",
     "preview:ui": "node scripts/room-preview/build.js",
     "mock:ui": "node scripts/export-room-mocks.js",
-    "test:ui": "node --test test/room-ui.test.js test/room-ui-v2.test.js",
-    "test:dual-server": "node --test test/dual-server/smoke.test.js",
+    "test:ui": "node --test test/room-ui-v2.test.js",
     "prepack": "npm run build:host"
   },
   "dsh": {

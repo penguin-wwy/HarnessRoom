@@ -9,19 +9,16 @@
  body{font:14px system-ui;margin:0;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);display:flex;flex-direction:column;height:100vh}
  header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--dsw-alias-bg-layer-1);padding:12px}
  header button{cursor:pointer;background:var(--dsw-alias-bg-base);color:inherit;border:1px solid var(--dsw-alias-border-l1);padding:6px 10px;border-radius:5px}
- header button[aria-pressed="true"]{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
  header a{color:var(--dsw-alias-brand-primary)}
  #root{flex:1;min-height:0}
 </style>
 <header><b>RoomHost 面板 · 本地模拟</b>
-  <button data-version="v1" aria-pressed="false">v1 房间</button>
-  <button data-version="v2" aria-pressed="true">v2 房间</button>
   <a href="v2.html">v2 分组诊断页</a>
   <button id="advance">下一帧</button>
   <button id="finish">播放到结束</button>
   <button id="reset">重置</button>
   <button id="theme">深浅主题</button>
-  <span>v1：发送 @kimi hello、@kimi /fail 或 @kimi /cancel 后点下一帧</span>
+  <span>输入 @ 选择收件人，发送后点击下一帧查看回复。</span>
 </header>
 <div id="root"></div>
 <script src="panel.js"></script>

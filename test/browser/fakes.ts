@@ -169,7 +169,7 @@ export function scripted(): ScriptedV2 {
   const members: Member[] = [
     member('m1', { handle: 'kimi', name: 'Kimi', role: '评审员' }),
     member('m2', { handle: 'codex', name: 'Codex', role: '开发者', adapter: { kind: 'codex', transport: 'app-server' } }),
-    member('m3', { handle: 'minimax', name: 'MiniMax', role: '测试员', adapter: { kind: 'mcode', transport: 'acp' } }),
+    member('m3', { handle: 'tester', name: 'Tester', role: '测试员', adapter: { kind: 'dsh' } }),
   ]
   const messages: MessageV2[] = []
   const deliveries: DeliveryV2[] = []

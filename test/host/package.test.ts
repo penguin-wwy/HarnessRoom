@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
 import { fakeContext } from './fakes.js'
-import { waitUntil } from '../helpers.js'
+import { waitUntil } from './helpers.js'
 
 const run = promisify(execFile)
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -51,13 +51,14 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   const files = tree(installed)
 
   for (const entry of ['index.js', 'client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json',
-    'contracts/room-ui/v1.d.ts', 'contracts/room-ui/v2.d.ts', 'dist/src/integrations/dsh/plugin.js', 'dist/src/store.js',
+    'contracts/room-ui/v2.d.ts', 'dist/src/integrations/dsh/plugin.js',
     'dist/vendor/agent-room-runtime/index.js', 'dist/vendor/agent-room-runtime/agent/server/entry.js']) {
     assert.ok(files.includes(entry), `the package ships ${entry}`)
   }
   // No fixtures, mocks, design notes, local configuration or the Runtime checkout travel with it.
   for (const file of files) {
     assert.doesNotMatch(file, /^(test|scripts|browser|runtime|vendor|node_modules\/(?!ws|zod)|\.local)\//, file)
+    assert.doesNotMatch(file, /^(?:src\/|dist\/src\/[^/]+$)|room-ui\/v1|\/routing\.|storage\/legacy\./)
     assert.doesNotMatch(file, /mock|scenarios|\.test\.|\.spec\.|DESIGN|REVIEW|ARCHITECTURE/, file)
   }
   assert.equal(readFileSync(join(installed, 'client.js'), 'utf8'), readFileSync(join(root, 'client.js'), 'utf8'))
@@ -191,7 +192,7 @@ test('three mount, reload and unload cycles leave nothing behind', async t => {
     assert.deepEqual((await waiting as { messages: unknown[] }).messages, [], `cycle ${cycle}: the wait ends`)
     assert.equal(fake.dsh.disposes, 1, `cycle ${cycle}: the native handle is released`)
     assert.throws(() => plugin.runtime.rooms.list(), /directory-closed/, `cycle ${cycle}: the Runtime is closed`)
-    assert.equal(existsSync(join(dir, 'state.json')), true)
+    assert.equal(existsSync(join(dir, 'state.json')), false)
     assert.equal(existsSync(join(dir, 'runtime-v2.json')), true)
   }
 

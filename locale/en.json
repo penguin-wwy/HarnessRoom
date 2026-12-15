@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Squad room",
-    "description": "One shared group chat whose members can be DSH sessions, Codex, Kimi Code or MiniMax Code (mcode). Create a room in the Squad rooms panel, add members with a role and a role card, then message the room: written @handles wake exactly those members, and each member reply lands in the same room log where other members can read it and mention each other. DSH members run as real DSH agent sessions; CLI members run locally once per turn through codex exec, kimi -p or mcode exec and keep their own session id for continuation. Routing defaults to mention-only, and mention hops are bounded. CLI members need their own login (their own home directory can be set per member) and run with the permissions of the account that started DSH.",
+    "description": "Work with DSH, Codex and Kimi Code in one room. Type @ to select recipients, assign parts of a message to different members and follow streaming replies. Each member has a separate conversation. Choose Group, Direct or Full context and archive rooms to keep their history.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -1,24 +1,18 @@
 /** F3.4: room and member management. Only declared operations are offered, and a refusal keeps the form. */
-import { allByText, byText, click, run, setValue } from './harness.js'
+import { byText, click, run, setValue, typeInto } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMockRoomHost } from '../../contracts/room-ui/mock.js'
-import { createMockRoomHostV2 } from '../../contracts/room-ui/mock-v2.js'
+import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
 import { defaultSources } from '../../browser/src/host/sources.js'
-import type {
-  AdminCapabilities, PanelSources, RoomAdmin, RoomHostV1, RoomHostV2, RoomRef,
-} from '../../browser/src/types.js'
+import type { PanelHost } from '../../browser/src/types.js'
 import { mount } from './mount.js'
 
-type MockV1 = RoomHostV1 & { advance(): boolean }
-
-/** A v1 host whose management calls are recorded and can be made to fail. */
-function recording(host: MockV1) {
+function recording(host: PanelHost) {
   const inputs: Array<Record<string, unknown>> = []
   const created: Array<Record<string, unknown>> = []
   const removed: unknown[] = []
   let failure: Error | null = null
-  const admin: RoomAdmin = {
+  const admin: PanelHost = {
     ...host,
     async addMember(input) {
       inputs.push(structuredClone(input as Record<string, unknown>))
@@ -27,11 +21,11 @@ function recording(host: MockV1) {
     },
     async createRoom(input) {
       created.push(structuredClone(input as Record<string, unknown>))
-      return host.createRoom({ name: input.name, policy: input.policy })
+      return host.createRoom(input)
     },
-    async removeRoom(input) {
+    async archiveRoom(input) {
       removed.push(structuredClone(input))
-      return host.removeRoom(input)
+      return host.archiveRoom(input)
     },
   }
   return { admin, inputs, created, removed, fail(error: Error | null) { failure = error } }
@@ -52,7 +46,7 @@ function controls(container: HTMLElement) {
     hasField,
     room: (name: string): HTMLElement => Array.from(container.querySelectorAll<HTMLElement>('.sqr-room'))
       .find(node => node.textContent === name)!,
-    composer: () => container.querySelector<HTMLTextAreaElement>('.sqr-composer textarea')!,
+    composer: () => container.querySelector<HTMLElement>('.sqr-editor')!,
     send: () => container.querySelector<HTMLButtonElement>('.sqr-composer .sqr-button')!,
     formError: () => container.querySelector('.sqr-form-error')?.textContent ?? null,
     messageTexts: () => Array.from(container.querySelectorAll('.sqr-message-text')).map(node => node.textContent),
@@ -71,18 +65,18 @@ function controls(container: HTMLElement) {
 }
 
 test('two rooms with the same handle stay separate, keep their own drafts, and management never replays history', async t => {
-  const host = createMockRoomHost({ empty: true }) as MockV1
+  const host = createMockPanelHost({ empty: true })
   const { page } = await mount(defaultSources(host))
   t.after(() => page.unmount())
   const ui = controls(page.container)
 
   await ui.create('A')
-  const roomA = (await host.getState(null)).room!
+  const roomA = (await host.listRooms()).rooms[0]!
   await ui.openForm()
   await setValue(ui.field('名字'), 'Kimi')
   await ui.submit()
   await ui.create('B')
-  const roomB = (await host.getState(null)).room!
+  const roomB = (await host.listRooms()).rooms[0]!
   await ui.openForm()
   await setValue(ui.field('名字'), 'Kimi')
   await ui.submit()
@@ -91,16 +85,17 @@ test('two rooms with the same handle stay separate, keep their own drafts, and m
   assert.notEqual(kimiA.id, kimiB.id)
 
   // Drafts belong to their room.
-  await setValue(ui.composer(), 'B draft')
+  await typeInto(ui.composer(), 'B draft')
   await click(ui.room('A'))
-  assert.equal(ui.composer().value, '')
-  await setValue(ui.composer(), 'A draft')
+  assert.equal(ui.composer().textContent, '')
+  await typeInto(ui.composer(), 'A draft')
   await click(ui.room('B'))
-  assert.equal(ui.composer().value, 'B draft')
+  assert.equal(ui.composer().textContent, 'B draft')
   await click(ui.room('A'))
-  assert.equal(ui.composer().value, 'A draft')
+  assert.equal(ui.composer().textContent, 'A draft')
 
-  await setValue(ui.composer(), '@kimi hello')
+  await click(page.container.querySelector('.sqr-chip-name')!)
+  await typeInto(ui.composer(), 'hello')
   await click(ui.send())
   await run(() => { while (host.advance()) { /* play every frame */ } })
   const inA = await host.getState(roomA.id)
@@ -109,7 +104,8 @@ test('two rooms with the same handle stay separate, keep their own drafts, and m
 
   await click(ui.room('B'))
   assert.deepEqual(ui.messageTexts(), [], 'room B never sees room A')
-  await setValue(ui.composer(), '@kimi hi')
+  await click(page.container.querySelector('.sqr-chip-name')!)
+  await typeInto(ui.composer(), 'hi')
   await click(ui.send())
   await run(() => { while (host.advance()) { /* play every frame */ } })
   const inB = await host.getState(roomB.id)
@@ -130,27 +126,28 @@ test('two rooms with the same handle stay separate, keep their own drafts, and m
   t.after(() => again.page.unmount())
   const reloaded = controls(again.page.container)
   await click(reloaded.room('A'))
-  assert.deepEqual(reloaded.messageTexts(), ['@kimi hello', 'Kimi completed the review.'])
+  assert.deepEqual(reloaded.messageTexts(), ['@kimi hello', '任务已完成'])
   assert.equal(again.page.container.querySelectorAll('.sqr-chip').length, 1)
 })
 
 test('the member form drops incompatible values and sends backend-native permission names', async t => {
-  const host = createMockRoomHost({ empty: true }) as MockV1
+  const host = createMockPanelHost({ empty: true })
   const { admin, inputs } = recording(host)
   const { page } = await mount(defaultSources(admin))
   t.after(() => page.unmount())
   const ui = controls(page.container)
   await ui.create('R')
-  const room = (await host.getState(null)).room!.id
+  const room = (await host.listRooms()).rooms[0]!.id
 
   await ui.openForm()
   await setValue(ui.field('名字'), 'Codex')
   await setValue(ui.field('后端'), 'codex')
-  await setValue(ui.field('连接方式'), 'app-server')
-  await setValue(ui.field('权限'), 'approve-for-me')
+  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value), ['dsh', 'codex', 'kimi'])
+  assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'read-only', 'workspace-write'])
+  await setValue(ui.field('权限'), 'workspace-write')
   await setValue(ui.field('模型 ID（可自定义）'), 'private/alias')
   await ui.submit()
-  assert.deepEqual(inputs.at(-1), { room, name: 'Codex', kind: 'codex', model: 'private/alias', transport: 'app-server', permission: 'approve-for-me' })
+  assert.deepEqual(inputs.at(-1), { room, name: 'Codex', kind: 'codex', model: 'private/alias', transport: 'app-server', permission: 'workspace-write' })
 
   // A blank model keeps the backend default.
   await ui.openForm()
@@ -159,22 +156,20 @@ test('the member form drops incompatible values and sends backend-native permiss
   await ui.submit()
   assert.equal('model' in inputs.at(-1)!, false)
 
-  // Switching product or transport clears what the new backend cannot take.
+  // Switching product clears what the new backend cannot take.
   await ui.openForm()
   await setValue(ui.field('名字'), 'Kimi')
   await setValue(ui.field('后端'), 'codex')
-  await setValue(ui.field('连接方式'), 'app-server')
-  await setValue(ui.field('权限'), 'approve-for-me')
+  await setValue(ui.field('权限'), 'workspace-write')
   await setValue(ui.field('模型 ID（可自定义）'), 'x')
   await setValue(ui.field('后端'), 'kimi')
   assert.equal(ui.field('模型').value, '')
-  assert.equal(ui.field('连接方式').value, 'cli')
-  assert.equal(ui.hasField('权限'), false)
-  await setValue(ui.field('连接方式'), 'acp')
+  assert.equal(ui.hasField('连接方式'), false)
+  assert.equal(ui.field('权限').value, '')
+  assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'allow', 'read-only', 'reject'])
   await setValue(ui.field('权限'), 'read-only')
-  await setValue(ui.field('连接方式'), 'cli')
   await ui.submit()
-  assert.deepEqual(inputs.at(-1), { room, name: 'Kimi', kind: 'kimi', transport: 'cli' })
+  assert.deepEqual(inputs.at(-1), { room, name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' })
 
   // DSH members take a preset and a provider instead of a transport.
   await ui.openForm()
@@ -187,7 +182,7 @@ test('the member form drops incompatible values and sends backend-native permiss
 })
 
 test('an invalid member is refused with an actionable hint and the form is kept', async t => {
-  const host = createMockRoomHost({ empty: true }) as MockV1
+  const host = createMockPanelHost({ empty: true })
   const { admin, inputs, fail } = recording(host)
   const { page } = await mount(defaultSources(admin))
   t.after(() => page.unmount())
@@ -223,178 +218,77 @@ test('an invalid member is refused with an actionable hint and the form is kept'
   fail(new Error('backend unavailable: kimi acp'))
   await ui.submit()
   assert.equal(ui.formError(), '后端不可用：确认产品已安装并已登录后重试。')
-  assert.equal((await host.getState((await host.getState(null)).room!.id)).members.length, 1)
+  assert.equal((await host.getState((await host.listRooms()).rooms[0]!.id)).members.length, 1)
 
   fail(Object.assign(new Error('something odd'), { code: 'rejected' }))
   await ui.submit()
   assert.equal(ui.formError(), 'something odd', 'an unknown refusal keeps the host sentence')
 })
 
-test('creation, context mode and removal follow the declared capabilities', async t => {
-  const host = createMockRoomHost({ empty: true }) as MockV1
-  const v2Rooms = new Set<string>()
-  const v2 = createMockRoomHostV2() as RoomHostV2 & { roomId: string }
-  const v2Sent: unknown[] = []
-  const v2Stream: RoomHostV2 = {
-    getState: room => v2.getState(v2.roomId).then(state => ({ ...state, room: { ...state.room, id: room, name: 'V2 room' } })),
-    getHistory: () => v2.getHistory(v2.roomId),
-    subscribe: (_room, onEvent, onConnection) => v2.subscribe(v2.roomId, onEvent, onConnection),
-    say: input => {
-      v2Sent.push(structuredClone(input))
-      return Promise.reject(Object.assign(new Error('refused'), { code: 'rejected' }))
-    },
-  }
-  const modes: unknown[] = []
-  const removed: unknown[] = []
-  const created: Array<Record<string, unknown>> = []
-  const capabilities: AdminCapabilities = {
-    create: { protocols: [1, 2], contextModes: ['full', 'group', 'direct'] },
-    manage: [1, 2], contextMode: true, removeRoom: 'archive',
-  }
-  const admin: RoomAdmin = {
-    ...host,
-    capabilities,
-    async createRoom(input) {
-      created.push(structuredClone(input as Record<string, unknown>))
-      const room = await host.createRoom({ name: input.name, policy: input.policy })
-      if (input.protocol === 2) v2Rooms.add(room.room.id)
-      return room
-    },
-    async setContextMode(input) { modes.push(structuredClone(input)) },
-    async removeRoom(input) {
-      removed.push(structuredClone(input))
-      return host.removeRoom(input)
-    },
-  }
-  const directory = {
-    async list(): Promise<RoomRef[]> {
-      const state = await host.getState(null)
-      return state.rooms.map(room => ({ id: room.id, name: room.name, protocol: v2Rooms.has(room.id) ? 2 : 1 }))
-    },
-  }
-  const sources: PanelSources = { directory, admin, stream: { v1: host, v2: v2Stream } }
 
-  // A legacy host offers no protocol, mode or archive choices.
-  const legacy = await mount(defaultSources(host))
-  t.after(() => legacy.page.unmount())
-  await click(byText(legacy.page.container, '＋ 新建房间'))
-  assert.equal(legacy.page.container.querySelectorAll('.sqr-create select').length, 1, 'only the v1 policy')
-  await click(byText(legacy.page.container, '取消'))
-
-  const { page } = await mount(sources)
-  t.after(() => page.unmount())
+test('creation defaults to group, offers only context modes and always confirms archival', async t => {
+  const host = createMockPanelHost({ empty: true })
+  const { admin, created, removed } = recording(host)
+  const { page, entries, dispose } = await mount(defaultSources(admin))
+  t.after(async () => {
+    await page.unmount()
+    dispose()
+    assert.equal(entries.length, 0)
+    assert.equal(page.listeners(), 0)
+    assert.equal(page.intervals(), 0)
+  })
   const c = page.container
+  const ui = controls(c)
+  await ui.create('First')
+  assert.deepEqual(created, [{ name: 'First', contextMode: 'group' }])
   await click(byText(c, '＋ 新建房间'))
-  const selects = c.querySelectorAll<HTMLSelectElement>('.sqr-create select')
-  assert.equal(selects.length, 2, 'protocol and v1 policy')
-  await setValue(selects[0]!, '2')
-  assert.equal(c.querySelectorAll('.sqr-create select').length, 2, 'protocol and context mode')
-  assert.equal(c.querySelectorAll<HTMLSelectElement>('.sqr-create select')[1]?.value, 'group')
-  await setValue(c.querySelector('.sqr-create input')!, 'V2 room')
+  const modes = c.querySelectorAll<HTMLSelectElement>('.sqr-create select')
+  assert.equal(modes.length, 1)
+  assert.deepEqual(Array.from(modes[0]!.options, o => o.value), ['full', 'group', 'direct'])
+  await setValue(modes[0]!, 'direct')
+  await setValue(c.querySelector('.sqr-create input')!, 'Second')
   await click(byText(c, '创建'))
-  assert.deepEqual(created.at(-1), { name: 'V2 room', protocol: 2, contextMode: 'group' })
-
-  // The new room speaks v2: its mode can be changed, and unaddressed text is never sent.
-  assert.equal(c.querySelector('.sqr-title')?.textContent, 'V2 room')
-  const mode = c.querySelector<HTMLSelectElement>('.sqr-mode select')!
-  await setValue(mode, 'direct')
-  assert.deepEqual(modes, [{ room: (await host.getState(null)).room!.id, contextMode: 'direct' }])
-  assert.equal(c.querySelectorAll('[data-action="permission"], [data-action="approve"]').length, 0, 'no undeclared operations')
-  if (c.querySelector('.sqr-add') === null) await click(byText(c, '＋ 添加成员'))
-  assert.equal(c.querySelector('.sqr-add') !== null, true, 'declared management applies to v2 rooms')
-
-  // Archiving says what it does before it runs.
+  assert.deepEqual(created.at(-1), { name: 'Second', contextMode: 'direct' })
+  const second = (await host.listRooms()).rooms[0]!
+  assert.equal(second.contextMode, 'direct')
+  assert.equal(c.querySelector('.sqr-mode select'), null)
+  assert.equal(c.querySelector('.sqr-composer textarea'), null)
   await click(byText(c, '归档房间'))
-  assert.equal(c.querySelector('.sqr-confirm')?.textContent?.includes('归档该房间：历史保留，仅供只读查询'), true)
   await click(c.querySelector('[data-action="cancel-remove-room"]')!)
   assert.deepEqual(removed, [])
   await click(byText(c, '归档房间'))
   await click(c.querySelector('[data-action="confirm-remove-room"]')!)
-  assert.equal(removed.length, 1)
-
-  // Broadcast stays inside v1.
-  await click(byText(c, '＋ 新建房间'))
-  const v1Selects = c.querySelectorAll<HTMLSelectElement>('.sqr-create select')
-  await setValue(v1Selects[0]!, '1')
-  await setValue(c.querySelectorAll<HTMLSelectElement>('.sqr-create select')[1]!, 'broadcast')
-  await setValue(c.querySelector('.sqr-create input')!, 'Old room')
-  await click(byText(c, '创建'))
-  assert.deepEqual(created.at(-1), { name: 'Old room', protocol: 1, policy: 'broadcast' })
-  await addMembers(c)
-  await setValue(c.querySelector('.sqr-composer textarea')!, 'hello everyone')
-  await click(c.querySelector('.sqr-composer .sqr-button')!)
-  const old = await host.getState((await host.getState(null)).room!.id)
-  assert.equal(old.room?.policy, 'broadcast')
-  assert.equal(old.deliveries.length, old.members.length, 'the legacy room broadcasts')
-  assert.deepEqual(v2Sent, [], 'the v2 room received nothing')
+  assert.deepEqual(removed, [{ room: second.id }])
+  assert.equal(c.querySelector('.sqr-title')?.textContent, 'First')
+  assert.equal(page.network(), 0)
 })
 
-async function addMembers(container: HTMLElement): Promise<void> {
-  for (const name of ['Kimi', 'Codex']) {
-    if (container.querySelector('.sqr-add') === null) await click(byText(container, '＋ 添加成员'))
-    const input = container.querySelector<HTMLInputElement>('.sqr-add input')!
-    await setValue(input, name)
-    await click(byText(container, '加入房间'))
-  }
-}
-
-test('the legacy removal states that it deletes, and asks before it runs', async t => {
-  const host = createMockRoomHost({ empty: true }) as MockV1
-  const { admin, removed } = recording(host)
-  const { page } = await mount(defaultSources(admin))
+test('a slow send only clears the draft in the room that sent it', async t => {
+  const host = createMockPanelHost({ empty: true })
+  await host.createRoom({ name: 'B' })
+  const a = (await host.createRoom({ name: 'A' })).room
+  await host.addMember({ room: a.id, kind: 'kimi', name: 'Kimi' })
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  const { page } = await mount(defaultSources({
+    ...host,
+    async say(input) {
+      await ready
+      return host.say(input)
+    },
+  }))
   t.after(() => page.unmount())
   const ui = controls(page.container)
-  await ui.create('R')
-  await click(byText(page.container, '删除房间'))
-  assert.equal(page.container.querySelector('.sqr-confirm')?.textContent?.includes('永久删除该房间及其消息'), true)
-  await click(page.container.querySelector('[data-action="cancel-remove-room"]')!)
-  assert.deepEqual(removed, [])
-  await click(byText(page.container, '删除房间'))
-  await click(page.container.querySelector('[data-action="confirm-remove-room"]')!)
-  assert.equal(removed.length, 1)
-  assert.equal((await host.getState(null)).room, null)
-})
-
-test('the host directory declares protocol, removal and management capabilities', async t => {
-  const host = createMockRoomHost({ empty: true }) as MockV1
-  await host.createRoom({ name: 'Legacy' })
-  const modern = { id: 'room-v2', name: 'Modern', protocol: 2, removal: 'archive', policy: 'mention-only', cwd: '/x', nextSeq: 1, createdAt: '' }
-  const capabilities: AdminCapabilities = {
-    create: { protocols: [1, 2], contextModes: ['full', 'group', 'direct'] },
-    manage: [1, 2], contextMode: false,
-  }
-  const declared: RoomHostV1 = {
-    ...host,
-    async getState(room) {
-      const state = await host.getState(room)
-      return { ...state, rooms: [...state.rooms, modern], capabilities } as unknown as Awaited<ReturnType<RoomHostV1['getState']>>
-    },
-  }
-  const v2: RoomHostV2 = {
-    async getState() {
-      return { version: 2, ok: true, cursor: 0, room: { ...modern, contextMode: 'group' }, members: [], messages: [], deliveries: [] }
-    },
-    async getHistory() { return { version: 2, ok: true, messages: [] } },
-    async say() { throw new Error('not used') },
-    subscribe(_room, _onEvent, onConnection) { onConnection(true); return () => {} },
-  }
-  const { page } = await mount(defaultSources(declared, v2))
-  t.after(() => page.unmount())
-  const c = page.container
-  const room = (name: string) => Array.from(c.querySelectorAll<HTMLElement>('.sqr-room')).find(node => node.textContent === name)!
-
-  assert.equal(c.querySelector('.sqr-title')?.textContent, 'Legacy')
-  assert.equal(byText(c, '删除房间').textContent, '删除房间')
-  await click(room('Modern'))
-  assert.equal(c.querySelector('.sqr-title')?.textContent, 'Modern')
-  assert.equal(byText(c, '归档房间').textContent, '归档房间', 'the room declares that removal archives it')
-  assert.equal(allByText(c, '＋ 添加成员').length, 1, 'the host manages members of this room')
-  await click(byText(c, '归档房间'))
-  assert.equal(c.querySelector('.sqr-confirm')?.textContent?.includes('归档该房间'), true)
-
-  await click(byText(c, '＋ 新建房间'))
-  const selects = c.querySelectorAll<HTMLSelectElement>('.sqr-create select')
-  assert.equal(selects.length, 2, 'protocol and legacy policy')
-  await setValue(selects[0]!, '2')
-  assert.equal(c.querySelectorAll('.sqr-create select').length, 2, 'protocol and context mode')
+  await click(ui.room('B'))
+  await typeInto(ui.composer(), 'do not clear')
+  await click(ui.room('A'))
+  await click(page.container.querySelector('.sqr-chip-name')!)
+  await typeInto(ui.composer(), 'send')
+  await click(ui.send())
+  await click(ui.room('B'))
+  await run(release)
+  assert.equal(ui.composer().textContent, 'do not clear')
+  await click(ui.room('A'))
+  assert.equal(ui.composer().textContent, '')
+  assert.equal((await host.getState(a.id)).messages.length, 1)
 })

@@ -1,5 +1,5 @@
 /** Snapshot, cursor and buffering rules for one room stream. Pure reducer over one stream. */
-import type { FeedEvent, FeedState, Protocol } from '../types.js'
+import type { FeedEvent, FeedState } from '../types.js'
 import { applyEvent, applySnapshot, emptyFeed, type FeedSnapshot } from './merge.js'
 
 /** v2 events held while a snapshot is pending or a gap is being reconciled. */
@@ -12,28 +12,22 @@ export interface StreamState {
   pending: FeedEvent[]
   /** Incremented whenever the host must send a fresh snapshot. */
   resync: number
-  /** v1 only: the host reported that the room no longer exists. */
-  removed: boolean
 }
 
 export type StreamAction =
-  | { type: 'reset'; protocol: Protocol }
+  | { type: 'reset' }
   | { type: 'snapshot'; snapshot: FeedSnapshot }
   | { type: 'event'; event: FeedEvent }
   | { type: 'connection'; connected: boolean }
 
-export function initialStream(protocol: Protocol): StreamState {
-  return { feed: emptyFeed(protocol), ready: false, pending: [], resync: 0, removed: false }
+export function initialStream(): StreamState {
+  return { feed: emptyFeed(), ready: false, pending: [], resync: 0 }
 }
 
 interface Drained {
   applied: FeedEvent[]
   /** Buffered events the base does not cover yet. A non-empty list means a hole remains. */
   rest: FeedEvent[]
-}
-
-function isV2(event: FeedEvent): event is Extract<FeedEvent, { cursor: number }> {
-  return 'cursor' in event
 }
 
 /** The contiguous run after a base cursor. Anything past the first hole stays buffered. */
@@ -43,13 +37,12 @@ function drain(pending: readonly FeedEvent[], base: number): Drained {
   let index = 0
   for (; index < pending.length; index += 1) {
     const event = pending[index]!
-    if (!isV2(event)) continue
     if (event.cursor <= cursor) continue
     if (event.cursor !== cursor + 1) break
     applied.push(event)
     cursor = event.cursor
   }
-  const rest = pending.slice(index).filter(event => isV2(event) && event.cursor > base)
+  const rest = pending.slice(index).filter(event => event.cursor > base)
   return { applied, rest }
 }
 
@@ -60,7 +53,6 @@ function hold(state: StreamState, event: FeedEvent): StreamState {
 
 function adopt(state: StreamState, snapshot: FeedSnapshot): StreamState {
   let feed = applySnapshot(state.feed, snapshot)
-  if (!('cursor' in snapshot)) return { ...state, feed, ready: true, pending: [] }
   const { applied, rest } = drain(state.pending, snapshot.cursor)
   for (const event of applied) feed = applyEvent(feed, event)
   return {
@@ -73,9 +65,6 @@ function adopt(state: StreamState, snapshot: FeedSnapshot): StreamState {
 }
 
 function receive(state: StreamState, event: FeedEvent): StreamState {
-  if (event.type === 'room-removed') return { ...state, removed: true }
-  // v1 has no cursor: apply at once and let the next snapshot replace the feed.
-  if (!isV2(event)) return { ...state, feed: applyEvent(state.feed, event) }
   if (!state.ready) return hold(state, event)
   if (event.cursor <= state.feed.cursor) return state
   if (event.cursor !== state.feed.cursor + 1) {
@@ -92,12 +81,12 @@ function receive(state: StreamState, event: FeedEvent): StreamState {
 export function streamReducer(state: StreamState, action: StreamAction): StreamState {
   switch (action.type) {
     case 'reset':
-      return initialStream(action.protocol)
+      return initialStream()
     case 'snapshot': {
       // An older snapshot of the same stream never rolls the feed back.
-      if (state.ready && 'cursor' in action.snapshot && action.snapshot.cursor < state.feed.cursor) return state
+      if (state.ready && action.snapshot.cursor < state.feed.cursor) return state
       // A snapshot or event for another room never enters this stream.
-      if (state.ready && action.snapshot.room?.id !== state.feed.roomId) return state
+      if (state.ready && action.snapshot.room.id !== state.feed.roomId) return state
       return adopt(state, action.snapshot)
     }
     case 'event':

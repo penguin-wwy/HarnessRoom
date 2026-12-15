@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -155,37 +155,6 @@ test('profile approval is immutable and raw process settings cannot be registere
   assert.throws(() => createRuntime({ kimiProfiles: { bad: { ...approved, env: { NODE_OPTIONS: 'PRIVATE' } } } }),
     refusal('invalid-configuration'))
   assert.equal(runtime.health().length, 0)
-})
-
-test('the same checks govern v1 import, without copying secrets or adopting an old conversation', async t => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'legacy-profile-'))
-  const source = join(dataDir, 'state.json')
-  const runtime = createRuntime({ entry, dataDir, kimiProfiles: { verified: privateProfile } })
-  t.after(async () => {
-    try { await runtime.dispose() } finally { rmSync(dataDir, { recursive: true, force: true }) }
-  })
-  const createdAt = new Date().toISOString()
-  const fixture = (home: string) => JSON.stringify({
-    rooms: { r: { id: 'r', name: 'legacy', cwd: dataDir, nextSeq: 1, createdAt } },
-    members: { r: [{ id: 'a', roomId: 'r', name: 'A', handle: 'a', createdAt, adapter: {
-      kind: 'kimi', transport: 'acp', command: privateProfile.command, cwd: dataDir, home,
-      env: privateProfile.env, permission: 'read-only', sessionId: 'PRIVATE_SESSION',
-    } }] }, messages: { r: [] },
-  })
-  writeFileSync(source, fixture('/other'))
-  assert.throws(() => runtime.rooms.importLegacy(dataDir, 'r', { contextMode: 'group' }), refusal('unmatched-profile'))
-  assert.deepEqual(runtime.rooms.list(), [])
-  assert.equal(readFileSync(source, 'utf8'), fixture('/other'))
-  writeFileSync(source, fixture(privateProfile.home))
-  const room = runtime.rooms.importLegacy(dataDir, 'r', { contextMode: 'group' })
-  const snapshot = await room.getState('r')
-  assert.equal(snapshot.members[0]?.adapter.permission, 'read-only')
-  assert.equal(runtime.adapters.get('a').sessionId, undefined)
-  const persisted = readFileSync(join(dataDir, 'runtime-v2.json'), 'utf8')
-  assert.match(persisted, /"profileRef":"verified"/)
-  assert.doesNotMatch(persisted + JSON.stringify(snapshot), /PRIVATE_/)
-  assert.equal(readFileSync(source, 'utf8'), fixture(privateProfile.home))
-  assert.deepEqual(runtime.servers(), [])
 })
 
 test('environment drift prevents dispatch, reconnect and reset before an old binding can change', async t => {

@@ -209,7 +209,7 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
       suppressContentEditableWarning: true,
       role: 'textbox',
       'aria-multiline': true,
-      'aria-label': t('composer.placeholder'),
+      'aria-label': t('composer.segmentsPlaceholder'),
       'aria-expanded': options.length > 0,
       'aria-controls': options.length === 0 ? undefined : listId.current,
       'aria-activedescendant': current === undefined ? undefined : `${listId.current}-${current.id}`,
