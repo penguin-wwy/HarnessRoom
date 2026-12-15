@@ -81,6 +81,13 @@ const drivers: readonly RemoteBackend[] = [
   { kind: 'mcode', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
     permissionFields: [{ name: 'permissionMode', source: 'native', onCreate: true, updateAt: null,
       options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }] }] },
+  { kind: 'codex', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
+    permissionFields: [{ name: 'sandbox', source: 'native', onCreate: true, updateAt: null,
+      options: [{ value: 'read-only' }, { value: 'workspace-write' }, { value: 'danger-full-access' }] }] },
+  { kind: 'kimi', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
+    permissionFields: [] },
+  { kind: 'mcode', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
+    permissionFields: [choice('permission', 'native', 'smart', 'full', 'off')] },
 ]
 
 export function listRemoteBackends(): readonly RemoteBackend[] {

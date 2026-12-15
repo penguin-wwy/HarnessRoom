@@ -292,7 +292,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.checkAlive()
       const response = await connection.call({ method: 'session.ensure', ...this.binding }, 60_000)
       if (response.status !== 'ok') throw new Error(response.status === 'rejected' ? response.code : 'unavailable')
-      if (!connection.connected || this.status === 'disposed' || !this.resumeId) throw new Error('Disconnected')
+      if (!connection.connected || this.status === 'disposed' || (this.mode === 'persistent' && !this.resumeId)) throw new Error('Disconnected')
       this.phase = 'ready'
     } catch (error) {
       if (this.status !== 'disposed') this.phase = 'disconnected'
@@ -304,7 +304,7 @@ export class RemoteAdapter implements AgentAdapter {
     if (this.recovering) return this.recovering
     const executionId = this.uncertain
     const resumeId = this.resumeId
-    if (this.changing || this.phase !== 'interrupted' || !executionId || !resumeId) return Promise.resolve(false)
+    if (this.mode === 'oneshot' || this.changing || this.phase !== 'interrupted' || !executionId || !resumeId) return Promise.resolve(false)
     this.recovering = this.acquire().then(async connection => {
       if (this.status !== 'interrupted') return false
       const response = await connection.call({ method: 'session.recover', ...this.binding, resumeId, executionId }, 60_000)

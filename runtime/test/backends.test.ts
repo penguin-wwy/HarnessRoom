@@ -16,6 +16,9 @@ test('route discovery is read-only, non-probing and detached from private profil
   t.after(() => runtime.dispose())
   const catalog = runtime.listRemoteBackends()
   assert.deepEqual(catalog, listRemoteBackends())
+  assert.deepEqual(catalog.map(d => serverKey(d.kind, d.mode)).sort(), [
+    'codex:oneshot', 'codex:persistent', 'kimi:oneshot', 'kimi:persistent', 'mcode:oneshot', 'mcode:persistent',
+  ])
   assert.doesNotMatch(JSON.stringify(catalog), /PRIVATE|profileRef|sessionId|command|bindingKey/)
   assert.equal(new Set(catalog.map(b => serverKey(b.kind, b.mode))).size, catalog.length)
   for (const backend of catalog) {
@@ -44,7 +47,7 @@ test('unsupported selections cannot allocate a worker, including spoofed modes',
   for (const kind of ['dsh', 'unknown']) {
     assert.throws(() => runtime.resolveRemoteBackend({ kind }), { code: 'unsupported-backend' })
   }
-  for (const [kind, transport] of [['kimi', 'cli'], ['codex', 'cli'], ['codex', 'acp'], ['kimi', 'app-server']] as const) {
+  for (const [kind, transport] of [['mcode', 'app-server'], ['codex', 'acp'], ['kimi', 'app-server']] as const) {
     assert.throws(() => runtime.resolveRemoteBackend({ kind, transport }), { code: 'unsupported-transport' })
     assert.throws(() => runtime.adapters.register({ kind, transport, memberId: 'bad', cwd: process.cwd() }))
   }
@@ -53,7 +56,7 @@ test('unsupported selections cannot allocate a worker, including spoofed modes',
   assert.throws(() => runtime.resolveRemoteBackend({ kind: 'mcode' }), { code: 'unsupported-transport' })
   const supervisor = new Supervisor(entry)
   t.after(() => supervisor.dispose())
-  await assert.rejects(supervisor.acquire('codex', 'oneshot'), { code: 'unsupported-transport' })
+  await assert.rejects(supervisor.acquire('codex', 'invented' as never), { code: 'unsupported-transport' })
   assert.deepEqual(supervisor.health(), [])
   assert.deepEqual(runtime.servers(), [])
 })

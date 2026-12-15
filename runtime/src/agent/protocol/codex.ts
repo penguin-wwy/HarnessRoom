@@ -26,7 +26,7 @@ function decline(method: string): unknown {
 export function codexProvider(path = defaultSocket()): OpenSession {
   const provider = new ExternalProvider(path)
   return async (spec, resumeId, signal) => {
-    if (spec.kind !== 'codex' || !supportedSelection(spec)) throw new SessionError('unsupported')
+    if (spec.kind !== 'codex' || spec.transport === 'cli' || !supportedSelection(spec)) throw new SessionError('unsupported')
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(false)
     const setup = { signal, timeoutMs: 30_000 }

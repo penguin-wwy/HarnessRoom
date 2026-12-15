@@ -32,3 +32,11 @@ export class SessionModels {
 export type OpenSession = (
   spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean
 ) => Promise<AgentSession>
+
+/** One execution owns the process. A native conversation ID may outlive it. */
+export interface OneShotDriver {
+  runOnce(spec: RemoteAgentSpec, resumeId: string | undefined, firstTurnPending: boolean,
+    request: ExecutionRequest, signal: AbortSignal): Promise<{ result: ExecutionResult; sessionId?: string }>
+}
+
+export type SessionDriver = OpenSession | OneShotDriver

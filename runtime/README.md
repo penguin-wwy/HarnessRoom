@@ -46,6 +46,28 @@ a result. If a worker dies mid-turn, its active member becomes interrupted.
 Never resubmit an uncertain operation automatically. Idle members can resume
 on demand. Dedupe and unacknowledged results are bounded, process-local state.
 
+## Single-command backends
+
+Use `transport: 'cli'` explicitly on a Codex, Kimi or MiniMax member.
+For example, `agent-room --member build=codex:cli --member check=kimi:acp`
+creates a mixed room. Each one-shot worker owns a new process group per
+execution. An idle connection runs no CLI command. The Runtime publishes
+one final result after validating both process exit and structured output.
+It keeps a confirmed native conversation ID for subsequent invocations.
+
+| Product | Input and result | Optional permission |
+| --- | --- | --- |
+| Codex | `codex exec`, stdin and JSON events | `sandbox` accepts `read-only`, `workspace-write` or `danger-full-access` |
+| Kimi | `kimi --prompt` with stream-json output | No selectable permission |
+| MiniMax | `mcode exec`, stdin and JSON ExecResult | `permission` accepts `smart`, `full` or `off` |
+
+Omitting a CLI permission leaves the product's own settings in effect.
+Kimi prompt mode passes text as a process argument. Consider local process
+visibility before sending sensitive text. Only use trusted workspaces and
+accounts. A killed worker can leave an unknown outcome. CLI adapters cannot
+verify the old command through a live connection, so recovery stays blocked
+until an explicit reset.
+
 ## Kimi ACP
 
 Install and sign in to Kimi Code as the current OS user. The worker starts

@@ -92,7 +92,8 @@ export class RoomService {
       id: prior?.id ?? randomUUID(), roomId: this.id, handle, name: config.name ?? handle,
       role: config.role ?? '', brief: config.brief ?? '', createdAt: prior?.createdAt ?? timestamp(),
       status: 'idle', lastError: null,
-      adapter: config.kind === 'kimi' || config.kind === 'mcode' ? { kind: config.kind, transport: 'acp' }
+      adapter: config.kind !== 'dsh' && config.transport === 'cli' ? { kind: config.kind, transport: 'cli' }
+        : config.kind === 'kimi' || config.kind === 'mcode' ? { kind: config.kind, transport: 'acp' }
         : config.kind === 'codex' ? { kind: 'codex', transport: 'app-server' }
           : { kind: 'dsh', provider: config.provider, preset: config.preset, permission: config.permission },
     }

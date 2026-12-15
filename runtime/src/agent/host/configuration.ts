@@ -63,10 +63,10 @@ export class RemoteConfiguration {
     }
     if (!this.current(kind)) throw new RemoteConfigurationError('binding-mismatch')
     const custom = home !== undefined || command !== undefined || !!Object.keys(env ?? {}).length || args !== undefined
-    if (kind === 'mcode' && (custom || profileRef !== undefined)) throw new RemoteConfigurationError('unmatched-profile')
+    if ((caps.transport === 'cli' || kind === 'mcode') && (custom || profileRef !== undefined)) throw new RemoteConfigurationError('unmatched-profile')
     if (kind === 'codex' && (custom || profileRef !== undefined)) throw new RemoteConfigurationError('external-override')
     let ref = profileRef
-    if (kind === 'kimi') {
+    if (caps.supportsProfiles) {
       if (args !== undefined && !isDeepStrictEqual(args, ['acp'])) throw new RemoteConfigurationError('unmatched-profile')
       if (ref === undefined && profileRequired(checked.data)) {
         const candidates = Object.entries(this.#profiles).filter(([, profile]) => matches(profile, checked.data))
@@ -96,7 +96,7 @@ export class RemoteConfiguration {
             (typeof id !== 'string' || !id.trim() || id.length > 256))) {
         throw new RemoteConfigurationError('binding-mismatch')
       }
-      if (prior.sessionId && !prior.bindingKey && (kind === 'mcode' || ref || this.#identity || (permission && permission !== caps.defaultPermission))) {
+      if (prior.sessionId && !prior.bindingKey && (kind === 'mcode' || caps.transport === 'cli' || ref || this.#identity || (permission && permission !== caps.defaultPermission))) {
         throw new RemoteConfigurationError('binding-key-required')
       }
     }

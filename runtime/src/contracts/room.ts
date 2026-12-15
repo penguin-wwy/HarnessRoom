@@ -85,6 +85,7 @@ export interface Member {
   brief: string
   createdAt: string
   adapter: ({ kind: 'kimi' | 'mcode'; transport: 'acp' } | { kind: 'codex'; transport: 'app-server' } |
+    { kind: 'kimi' | 'codex' | 'mcode'; transport: 'cli' } |
     { kind: 'dsh'; transport?: never }) & { model?: string; provider?: string; preset?: string; permission?: string }
   status: 'idle' | 'running' | 'error'
   lastError: string | null

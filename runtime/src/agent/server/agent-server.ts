@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { resolveRemoteBackend } from '../../contracts/configuration.js'
 import type { Mode, RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
-import { SessionError, type AgentSession, type OpenSession } from './session.js'
+import { SessionError, type AgentSession, type SessionDriver } from './session.js'
 import { RetiredIds } from '../retired-ids.js'
 import { RESULT_CAPACITY } from '../../contracts/agent.js'
 import { reportedModel } from '../../contracts/model.js'
@@ -47,12 +47,12 @@ export class AgentServer {
   private readonly kind: RemoteKind
   private readonly mode: Mode
   private readonly generation: string
-  private readonly open: OpenSession
+  private readonly open: SessionDriver
   private readonly publish: (event: Notice) => void
   private ready = false
   private closing = false
 
-  constructor(kind: RemoteKind, mode: Mode, generation: string, open: OpenSession, publish: (event: Notice) => void, retryMs = 1000) {
+  constructor(kind: RemoteKind, mode: Mode, generation: string, open: SessionDriver, publish: (event: Notice) => void, retryMs = 1000) {
     this.retryMs = retryMs
     this.kind = kind
     this.mode = mode
@@ -121,6 +121,7 @@ export class AgentServer {
     // Never start a second writer while the previous lease is retiring.
     if (slot.session) await slot.session.dispose()
     signal.throwIfAborted()
+    if (typeof this.open !== 'function') throw new SessionError('unsupported')
     return this.open(slot.spec, slot.resumeId, signal, slot.firstTurnPending)
   }
 
@@ -145,25 +146,54 @@ export class AgentServer {
     this.publish({ ...this.identity(run), type: 'event', update })
   }
 
+  private async runPersistent(slot: Slot, run: Run): Promise<ExecutionResult> {
+    const { signal } = run.controller
+    const session = await this.ensure(slot, signal)
+    signal.throwIfAborted()
+    if (session.models?.current && !run.snapshot.modelInfo) {
+      const { model, reasoningEffort } = session.models.current
+      this.update(run, { name: 'model.reported', scope: 'session', model, reasoningEffort })
+    }
+    this.prompted(slot, session.id)
+    return session.execute(run.command.request, signal, event => this.update(run, event))
+  }
+
+  private prompted(slot: Slot, sessionId: string): void {
+    if (!slot.firstTurnPending) return
+    slot.firstTurnPending = false
+    this.publish({ version, type: 'session.prompted', serverGeneration: this.generation,
+      memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId })
+  }
+
+  private async runOnce(slot: Slot, run: Run): Promise<ExecutionResult> {
+    if (typeof this.open === 'function') throw new SessionError('unsupported')
+    const { signal } = run.controller
+    const { result: reply, sessionId } = await this.open.runOnce(
+      slot.spec, slot.resumeId, slot.firstTurnPending, run.command.request, signal)
+    if (signal.aborted || reply.status !== 'completed') return reply
+    if (!sessionId || (slot.resumeId && sessionId !== slot.resumeId)) throw new SessionError('resume_failed')
+    if (!slot.resumeId) {
+      slot.resumeId = sessionId
+      this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
+        memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId })
+    }
+    this.prompted(slot, sessionId)
+    if (reply.modelInfo) {
+      this.update(run, { name: 'model.reported', scope: 'turn', model: reply.modelInfo.model,
+        reasoningEffort: reply.modelInfo.reasoningEffort })
+    }
+    return reply
+  }
+
   private async execute(slot: Slot, run: Run): Promise<void> {
     const { signal } = run.controller
     let outcome: ExecutionResult
     try {
       this.update(run, { name: 'task.started' })
-      const session = await this.ensure(slot, signal)
       signal.throwIfAborted()
-      if (session.models?.current && !run.snapshot.modelInfo) {
-        const { model, reasoningEffort } = session.models.current
-        this.update(run, { name: 'model.reported', scope: 'session', model, reasoningEffort })
-      }
-      // Opening a conversation does not imply a prompt has been dispatched.
-      // Retain this distinction when the worker is replaced between turns.
-      if (slot.firstTurnPending) {
-        slot.firstTurnPending = false
-        this.publish({ version, type: 'session.prompted', serverGeneration: this.generation,
-          memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id })
-      }
-      const reply = await session.execute(run.command.request, signal, event => this.update(run, event))
+      const reply = this.mode === 'oneshot'
+        ? await this.runOnce(slot, run)
+        : await this.runPersistent(slot, run)
       const selection = run.snapshot.modelInfo
       outcome = result.parse(selection && 'text' in reply ? { ...reply, modelInfo: selection } : reply)
     } catch (error) {
@@ -277,10 +307,11 @@ export class AgentServer {
         case 'session.ensure': {
           const slot = this.bind(command)
           if (slot.uncertain) throw new SessionError('resume_failed')
-          await this.ensure(slot, slot.lifetime.signal)
+          if (this.mode === 'persistent') await this.ensure(slot, slot.lifetime.signal)
           return { status: 'ok' }
         }
         case 'session.recover': {
+          if (this.mode === 'oneshot') return { status: 'rejected', code: 'resume_failed' }
           const slot = this.bind(command)
           if (slot.active || slot.opening) return { status: 'busy' }
           if (slot.resumeId !== command.resumeId || (slot.uncertain && slot.uncertain !== command.executionId)) {

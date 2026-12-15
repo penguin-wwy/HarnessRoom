@@ -51,7 +51,7 @@ test('unsupported remote settings fail before worker startup and cannot reuse an
   assert.equal(remoteCapabilities('codex').ownership, 'external')
   assert.equal(remoteCapabilities('kimi').ownership, 'dedicated')
   assert.equal(runtime.prepareRemoteMember(kimi, prior).spec.profileRef, undefined)
-  assert.throws(() => runtime.prepareRemoteMember({ ...kimi, transport: 'cli' }), refusal('unsupported-transport'))
+  assert.throws(() => runtime.prepareRemoteMember({ ...kimi, transport: 'app-server' }), refusal('unsupported-transport'))
   assert.throws(() => runtime.prepareRemoteMember({ ...kimi, permission: 'PRIVATE' }), refusal('unsupported-permission'))
   assert.throws(() => runtime.prepareRemoteMember({ ...kimi, command: '/PRIVATE' }), refusal('unmatched-profile'))
   assert.throws(() => runtime.prepareRemoteMember({ ...kimi, profileRef: 'PRIVATE' }), refusal('unmatched-profile'))

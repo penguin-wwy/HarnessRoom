@@ -4,19 +4,19 @@ import { once } from 'node:events'
 import { version, mode as workerMode, incoming, outgoing, processGrant, type Command, type Notice, type Response } from '../../contracts/ipc.js'
 import type { Mode, RemoteKind } from '../../contracts/agent.js'
 import { AgentServer } from '../server/agent-server.js'
-import type { OpenSession } from '../server/session.js'
+import type { SessionDriver } from '../server/session.js'
 import { ProcessManager } from './process-manager.js'
 import { OwnedGroups } from '../host/owned-groups.js'
 import { workerEnvironment } from './launch-profiles.js'
 import { workerRoute, type KimiProfiles } from '../../contracts/configuration.js'
 
 /** The endpoint runs inside a forked child. Only a local, compiled entry point chooses drivers. */
-export function serve(kind: RemoteKind, generation: string, build: (processes: ProcessManager) => OpenSession): void {
+export function serve(kind: RemoteKind, generation: string, build: (processes: ProcessManager, mode: Mode) => SessionDriver): void {
   if (!process.send) throw new Error('Node IPC required')
   const processes = new ProcessManager(generation, event => send(event))
   const mode = workerMode.parse(process.argv[4])
   workerRoute(kind, mode)
-  const server = new AgentServer(kind, mode, generation, build(processes), event => send(event))
+  const server = new AgentServer(kind, mode, generation, build(processes, mode), event => send(event))
   function send(message: unknown, shutdown = false): void {
     if (!process.connected) return
     process.send!(message, (error: Error | null) => {
