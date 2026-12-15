@@ -1,6 +1,27 @@
 /** RoomHost v2. IDs are opaque. Receipt times are Unix ms, createdAt is ISO 8601. */
 export type ContextMode = 'full' | 'group' | 'direct'
 
+/** Backend capability catalog. Native permission names and JSON values are preserved. */
+export type Product = 'codex' | 'kimi' | 'mcode'
+export type Mode = 'persistent' | 'oneshot'
+export type BackendTransport = 'acp' | 'app-server' | 'cli'
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+export type PermissionValues = Readonly<Record<string, Json>>
+export type ApplyAt = 'immediate' | 'next-turn' | 'next-session'
+export interface PermissionOption {
+  readonly value: Json
+  readonly label?: string
+}
+export interface PermissionField {
+  readonly name: string
+  readonly source: 'native' | 'local-policy'
+  readonly options: readonly PermissionOption[]
+  readonly defaultValue?: Json
+  readonly onCreate: boolean
+  /** null means there is no authorized update operation for this field. */
+  readonly updateAt: ApplyAt | null
+}
+
 export interface Room {
   id: string
   name: string
@@ -10,12 +31,13 @@ export interface Room {
   createdAt: string
 }
 
-export type Backend =
+export type MemberBackend =
   | { kind: 'dsh', transport?: never }
-  | { kind: 'codex', transport?: 'app-server' }
-  | { kind: 'kimi', transport?: 'acp' }
+  | { kind: 'codex', transport?: 'app-server' | 'cli' }
+  | { kind: 'kimi', transport?: 'acp' | 'cli' }
+  | { kind: 'mcode', transport: 'acp' | 'cli' }
 
-export type MemberInput = Backend & {
+export type MemberInput = MemberBackend & {
   room: string
   name: string
   handle?: string
@@ -27,6 +49,25 @@ export type MemberInput = Backend & {
   preset?: string
   permission?: string
 }
+
+/** A public capability row. Runtime ownership, worker keys and private profile data never pass. */
+export type BackendRoute =
+  | { kind: 'dsh', mode: 'native', transport?: never }
+  | { kind: 'codex', mode: 'persistent', transport: 'app-server' }
+  | { kind: 'kimi' | 'mcode', mode: 'persistent', transport: 'acp' }
+  | { kind: Product, mode: 'oneshot', transport: 'cli' }
+
+export type Backend = BackendRoute & {
+  readonly streaming: boolean
+  readonly permissionFields: readonly PermissionField[]
+}
+
+/** M4.1 create input compatibility: current routes still accept one scalar permission. */
+export type AddNow = MemberInput & (
+  | { kind: 'dsh', permission?: never }
+  | { kind: 'kimi', transport?: 'acp', permission?: 'reject' | 'read-only' | 'allow' }
+  | { kind: 'codex', transport?: 'app-server', permission?: 'read-only' | 'workspace-write' }
+)
 
 // Reported by this session, or the explicitly requested model when a backend
 // does not expose runtime metadata. Null effort means unknown, never 'off'.
@@ -48,7 +89,7 @@ export interface Member {
   lastError: string | null
   createdAt: string
   /** Public settings only. Never expose env, command, home or session IDs. */
-  adapter: Backend & { model?: string, provider?: string, preset?: string, permission?: string }
+  adapter: MemberBackend & { model?: string, provider?: string, preset?: string, permission?: string }
 }
 
 export interface Message {
@@ -132,6 +173,7 @@ export type RoomEvent = { version: 2, roomId: string, cursor: number } & (
 )
 
 export type Success<T> = T & { version: 2, ok: true }
+export type ListBackends = Success<{ backends: readonly Backend[] }>
 
 /** A host validates recipients and derives groups and visibility. No plain
  * text fallback. Rejected commands throw Error with a stable code. Ignore
@@ -152,6 +194,8 @@ export type CreateRoomInput = { name: string, contextMode?: ContextMode, cwd?: s
 /** The directory lists active rooms without opening sessions. Archiving preserves history. */
 export interface RoomAdmin {
   listRooms(): Promise<Success<{ rooms: RoomRef[] }>>
+  /** Read-only capability catalog for one active room. Never starts a backend or session. */
+  listBackends(input: { room: string }): Promise<ListBackends>
   createRoom(input: CreateRoomInput): Promise<Success<{ room: Room }>>
   archiveRoom(input: { room: string }): Promise<Success<{ removed: boolean }>>
   addMember(input: MemberInput): Promise<Success<{ member: Member }>>
@@ -160,6 +204,29 @@ export interface RoomAdmin {
 
 /** A complete HTTP panel host. A standalone room may expose just the feed. */
 export type PanelHost = RoomHost & RoomAdmin
+
+/** M4.4 data contract only. A submitted change is not evidence that settings took effect. */
+export interface MemberPermissions {
+  readonly memberId: string
+  readonly configRevision: number
+  readonly desired: PermissionValues
+  readonly effective: PermissionValues | null
+  readonly effectiveRevision: number | null
+  readonly applyState: 'pending' | 'applied' | 'rejected' | 'unknown'
+  readonly error: string | null
+}
+export type Update = {
+  room: string
+  memberId: string
+  expectedRevision: number
+} & (
+  | { action: 'set', values: PermissionValues }
+  | { action: 'reset', values?: never }
+)
+export type MemberWithPermissions = Member & { permissions?: MemberPermissions }
+export interface RoomAdminM44 {
+  setPermissions(input: Update): Promise<Success<{ permissions: MemberPermissions }>>
+}
 
 /** Test instrumentation only. Never include in public snapshots or SSE. */
 export interface MockInput {

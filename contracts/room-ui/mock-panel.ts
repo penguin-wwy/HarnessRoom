@@ -1,6 +1,7 @@
 /** Deterministic directory and member administration for the offline panel. */
+import { todayBackends, validateBackend } from './m4-catalog.js'
 import { createMockRoomHostV2 } from './mock-v2.js'
-import type { Member, MockInput, MockReply, PanelHost, Room, RoomHost, RoomRef } from './v2.js'
+import type { Backend, Member, MockInput, MockReply, PanelHost, Room, RoomHost, RoomRef } from './v2.js'
 
 interface MockRoom {
   info: RoomRef
@@ -11,8 +12,11 @@ interface MockRoom {
 export function createMockPanelHost(options: {
   empty?: boolean
   reply?: (input: MockInput) => MockReply
+  /** Fixture catalog. Production hosts always supply the real Host catalog. */
+  backends?: readonly Backend[]
 } = {}): PanelHost & { advance(): boolean } {
   const rooms = new Map<string, MockRoom>()
+  const catalog = options.backends ?? todayBackends
   let nextRoom = 0
   let nextMember = 0
   const ok = <T extends object>(data: T) => ({ version: 2, ok: true, ...data } as const)
@@ -27,25 +31,45 @@ export function createMockPanelHost(options: {
   }
   const add = (input: Parameters<PanelHost['addMember']>[0]) => {
     const { room, kind, name, handle = name.toLowerCase(), role = '', brief = '', model, permission, provider, preset } = input
+    for (const key of ['mode', 'ownership', 'workerKey', 'serverKey', 'home', 'command', 'env', 'args',
+      'timeoutMs', 'profileRef', 'bindingKey', 'sessionId', 'firstTurnPending']) {
+      if (Object.hasOwn(input, key)) refuse('forbidden')
+    }
     const { members } = find(room)
     if (members.some(m => m.handle === handle)) refuse('invalid-handle')
-    const backend = kind === 'dsh' ? { kind, provider, preset } as const
-      : kind === 'codex' ? { kind, transport: 'app-server' } as const : { kind, transport: 'acp' } as const
-    if (input.transport && input.transport !== backend.transport) refuse('unsupported-transport')
+    const route = validateBackend(catalog, {
+      kind, ...(input.transport === undefined ? {} : { transport: input.transport }),
+      ...(permission === undefined ? {} : { permission }),
+    })
+    const common = { ...(model === undefined ? {} : { model }), ...(permission === undefined ? {} : { permission }) }
+    let adapter: Member['adapter']
+    if (route.kind === 'dsh') {
+      adapter = { kind: 'dsh', ...(provider === undefined ? {} : { provider }), ...(preset === undefined ? {} : { preset }) }
+    } else if (route.kind === 'codex') {
+      adapter = { kind: 'codex', transport: route.transport, ...common }
+    } else if (route.kind === 'kimi') {
+      adapter = { kind: 'kimi', transport: route.transport, ...common }
+    } else {
+      adapter = { kind: 'mcode', transport: route.transport, ...common }
+    }
     const member: Member = { id: 'm' + ++nextMember, roomId: room, handle, role, brief, name,
       status: 'idle', lastError: null, createdAt: new Date(Date.UTC(2026, 0, 1) + nextMember).toISOString(),
-      adapter: { ...backend, model, permission } }
+      adapter }
     members.push(member)
     return structuredClone(member)
   }
   if (!options.empty) {
     const room = create('Compiler')
-    add({ room, kind: 'kimi', name: 'Kimi', role: '评审员' })
-    add({ room, kind: 'codex', name: 'Codex', role: '开发者' })
-    add({ room, kind: 'dsh', name: 'Tester', role: '测试员' })
+    if (catalog.some(backend => backend.kind === 'kimi')) add({ room, kind: 'kimi', name: 'Kimi', role: '评审员' })
+    if (catalog.some(backend => backend.kind === 'codex')) add({ room, kind: 'codex', name: 'Codex', role: '开发者' })
+    if (catalog.some(backend => backend.kind === 'dsh')) add({ room, kind: 'dsh', name: 'Tester', role: '测试员' })
   }
   return {
     async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })) }) },
+    async listBackends({ room }) {
+      find(room)
+      return ok({ backends: structuredClone(catalog) })
+    },
     async createRoom(input) {
       const id = create(input.name, input.contextMode, input.cwd)
       return ok({ room: (await find(id).feed.getState(id)).room })

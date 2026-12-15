@@ -33,6 +33,7 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
   }
   return {
     listRooms: () => call('/rooms'),
+    listBackends: input => call(`/backends?room=${encodeURIComponent(input.room)}`),
     createRoom: input => call('/room', input),
     archiveRoom: input => call('/room/archive', input),
     addMember: input => call('/member', input),

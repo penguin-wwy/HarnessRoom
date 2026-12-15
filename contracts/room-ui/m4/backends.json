@@ -1,0 +1,61 @@
+{
+  "version": 2,
+  "ok": true,
+  "backends": [
+    {
+      "kind": "dsh",
+      "mode": "native",
+      "streaming": true,
+      "permissionFields": []
+    },
+    {
+      "kind": "kimi",
+      "mode": "persistent",
+      "transport": "acp",
+      "streaming": true,
+      "permissionFields": [
+        {
+          "name": "permission",
+          "source": "local-policy",
+          "onCreate": true,
+          "updateAt": null,
+          "defaultValue": "reject",
+          "options": [
+            {
+              "value": "reject"
+            },
+            {
+              "value": "read-only"
+            },
+            {
+              "value": "allow"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "codex",
+      "mode": "persistent",
+      "transport": "app-server",
+      "streaming": true,
+      "permissionFields": [
+        {
+          "name": "sandbox",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": null,
+          "defaultValue": "read-only",
+          "options": [
+            {
+              "value": "read-only"
+            },
+            {
+              "value": "workspace-write"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

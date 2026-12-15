@@ -1,0 +1,98 @@
+{
+  "exampleOnly": true,
+  "updates": [
+    {
+      "room": "demo",
+      "memberId": "demo-member",
+      "expectedRevision": 3,
+      "action": "set",
+      "values": {
+        "sandbox": "read-only"
+      }
+    },
+    {
+      "room": "demo",
+      "memberId": "demo-member",
+      "expectedRevision": 4,
+      "action": "reset"
+    }
+  ],
+  "states": {
+    "initial": {
+      "memberId": "demo-member",
+      "configRevision": 3,
+      "desired": {
+        "sandbox": "workspace-write"
+      },
+      "effective": {
+        "sandbox": "workspace-write"
+      },
+      "effectiveRevision": 3,
+      "applyState": "applied",
+      "error": null
+    },
+    "pending": {
+      "effective": {
+        "sandbox": "workspace-write"
+      },
+      "effectiveRevision": 3,
+      "memberId": "demo-member",
+      "configRevision": 4,
+      "desired": {
+        "sandbox": "read-only"
+      },
+      "applyState": "pending",
+      "error": null
+    },
+    "applied": {
+      "effective": {
+        "sandbox": "read-only"
+      },
+      "effectiveRevision": 4,
+      "memberId": "demo-member",
+      "configRevision": 4,
+      "desired": {
+        "sandbox": "read-only"
+      },
+      "applyState": "applied",
+      "error": null
+    },
+    "rejected": {
+      "effective": {
+        "sandbox": "workspace-write"
+      },
+      "effectiveRevision": 3,
+      "memberId": "demo-member",
+      "configRevision": 4,
+      "desired": {
+        "sandbox": "read-only"
+      },
+      "applyState": "rejected",
+      "error": "unsupported-permission"
+    },
+    "unknown": {
+      "effective": {
+        "sandbox": "workspace-write"
+      },
+      "effectiveRevision": 3,
+      "memberId": "demo-member",
+      "configRevision": 4,
+      "desired": {
+        "sandbox": "read-only"
+      },
+      "applyState": "unknown",
+      "error": "confirmation-unavailable"
+    },
+    "resetPending": {
+      "effective": {
+        "sandbox": "read-only"
+      },
+      "effectiveRevision": 4,
+      "memberId": "demo-member",
+      "configRevision": 5,
+      "desired": {},
+      "applyState": "pending",
+      "error": null
+    }
+  }
+}

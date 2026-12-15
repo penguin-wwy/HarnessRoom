@@ -4,7 +4,8 @@ import { t } from '../locale.js'
 import { errorCode, errorText, type Member, type MemberInput } from '../types.js'
 import { Field } from './primitives.js'
 
-export type MemberKind = MemberInput['kind']
+/** The legacy static form only knew the three shipped products. */
+export type MemberKind = 'dsh' | 'codex' | 'kimi'
 
 export interface MemberFormState {
   name: string

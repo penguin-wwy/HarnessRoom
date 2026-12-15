@@ -1,0 +1,78 @@
+{
+  "exampleOnly": true,
+  "add": [
+    {
+      "room": "demo",
+      "name": "Native",
+      "kind": "dsh"
+    },
+    {
+      "room": "demo",
+      "name": "Kimi",
+      "kind": "kimi",
+      "transport": "acp",
+      "permission": "read-only"
+    },
+    {
+      "room": "demo",
+      "name": "Codex",
+      "kind": "codex",
+      "transport": "app-server",
+      "permission": "read-only"
+    }
+  ],
+  "rejected": [
+    {
+      "kind": "dsh",
+      "permission": "read-only",
+      "code": "unsupported-permission"
+    },
+    {
+      "kind": "mcode",
+      "transport": "acp",
+      "code": "unsupported-backend"
+    },
+    {
+      "kind": "mcode",
+      "transport": "cli",
+      "code": "unsupported-backend"
+    },
+    {
+      "kind": "codex",
+      "transport": "cli",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "kimi",
+      "transport": "cli",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "kimi",
+      "transport": "app-server",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "codex",
+      "transport": "acp",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "dsh",
+      "transport": "cli",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "codex",
+      "transport": "app-server",
+      "permission": "allow",
+      "code": "unsupported-permission"
+    },
+    {
+      "kind": "kimi",
+      "transport": "acp",
+      "permission": "workspace-write",
+      "code": "unsupported-permission"
+    }
+  ]
+}
