@@ -78,6 +78,8 @@
     "members.error.duplicate": "该 handle 在本房间已被占用，请换一个。",
     "members.error.unavailable": "后端不可用：确认产品已安装并已登录后重试。",
     "members.error.transport": "该产品不支持所选连接方式。",
+    "members.error.backend": "该后端当前不可用，请重新加载能力或选择其他后端。",
+    "members.error.permission": "该后端不支持所选权限值。",
     "members.save": "加入房间",
     "members.fieldName": "名字",
     "members.fieldKind": "后端",
@@ -85,6 +87,12 @@
     "members.fieldRole": "角色",
     "members.fieldCwd": "工作目录",
     "members.fieldModel": "模型",
+    "members.fieldTransport": "连接方式",
+    "members.connectionPlaceholder": "选择连接方式",
+    "members.capabilitiesLoading": "正在读取后端能力…",
+    "members.capabilitiesError": "无法读取后端能力。",
+    "members.capabilitiesEmpty": "当前没有可用的后端。",
+    "members.capabilitiesRetry": "重新加载",
     "delivery.accepted": "已受理",
     "delivery.running": "运行中",
     "delivery.replied": "已回复",
@@ -96,10 +104,24 @@
     "members.fieldPermission": "权限",
     "permission.defaultDeny": "默认（拒绝工具请求）",
     "permission.defaultAppServer": "默认（只读）",
+    "permission.sourceNative": "后端原生权限",
+    "permission.sourceLocal": "插件本地审批策略",
+    "members.permissionDefault": "默认",
+    "members.permissionUnset": "未设置",
+    "members.permissionMultiple": "该后端需要同时配置多个权限字段，当前创建接口不支持。",
+    "members.permissionStringOnly": "当前创建接口只支持字符串权限值，其他类型的选项未显示。",
     "permission.allow": "自动允许工具",
     "permission.readOnly": "只读",
     "permission.reject": "拒绝工具",
-    "permission.workspaceWrite": "workspace-write",
+    "permission.workspaceWrite": "工作区写入",
+    "transport.acp": "ACP",
+    "transport.app-server": "App Server",
+    "transport.cli": "CLI",
+    "backend.mode.native": "宿主原生",
+    "backend.mode.persistent": "长连接",
+    "backend.mode.oneshot": "单次执行",
+    "backend.streaming": "流式",
+    "backend.resultOnly": "仅最终结果",
     "composer.send": "发送",
     "composer.sending": "发送中…",
     "composer.segmentsPlaceholder": "输入 @ 选择收件人，再写正文；只有蓝色标签可以寻址。",
@@ -126,8 +148,9 @@
     "retry": "重试",
     "noRoom": "先选一个房间，或新建一个。",
     "kind.dsh": "DSH",
-    "kind.codex": "Codex · App Server",
-    "kind.kimi": "Kimi Code · ACP",
+    "kind.codex": "Codex",
+    "kind.kimi": "Kimi Code",
+    "kind.mcode": "MiniMax Code",
     "status.idle": "空闲",
     "status.running": "运行中",
     "status.error": "失败",
@@ -174,6 +197,8 @@
     "members.error.duplicate": "That handle is already taken in this room; pick another.",
     "members.error.unavailable": "The backend is unavailable: install and sign in to the product, then retry.",
     "members.error.transport": "That product does not support the selected transport.",
+    "members.error.backend": "That backend is not available; reload capabilities or choose another backend.",
+    "members.error.permission": "The selected permission is not supported by this backend.",
     "members.save": "Join room",
     "members.fieldName": "Name",
     "members.fieldKind": "Backend",
@@ -181,6 +206,12 @@
     "members.fieldRole": "Role",
     "members.fieldCwd": "Working directory",
     "members.fieldModel": "Model",
+    "members.fieldTransport": "Connection",
+    "members.connectionPlaceholder": "Choose a connection",
+    "members.capabilitiesLoading": "Loading backend capabilities…",
+    "members.capabilitiesError": "Could not load backend capabilities.",
+    "members.capabilitiesEmpty": "No backends are available.",
+    "members.capabilitiesRetry": "Reload",
     "members.codexModel": "Model ID (custom allowed)",
     "members.codexModelHint": "Enter any model ID or leave blank for the Codex default",
     "model.configured": "Configured, unconfirmed",
@@ -196,10 +227,24 @@
     "members.fieldPermission": "Permission",
     "permission.defaultDeny": "Default (deny tool requests)",
     "permission.defaultAppServer": "Default (read-only)",
+    "permission.sourceNative": "Backend-native permission",
+    "permission.sourceLocal": "Plugin approval policy",
+    "members.permissionDefault": "Default",
+    "members.permissionUnset": "Not set",
+    "members.permissionMultiple": "This backend needs several permission fields at once; the current create operation does not support that.",
+    "members.permissionStringOnly": "The current create operation only accepts string permission values; other option types are hidden.",
     "permission.allow": "Auto-allow tools",
     "permission.readOnly": "Read-only",
     "permission.reject": "Reject tools",
-    "permission.workspaceWrite": "workspace-write",
+    "permission.workspaceWrite": "Workspace write",
+    "transport.acp": "ACP",
+    "transport.app-server": "App Server",
+    "transport.cli": "CLI",
+    "backend.mode.native": "Host-native",
+    "backend.mode.persistent": "Persistent",
+    "backend.mode.oneshot": "One-shot",
+    "backend.streaming": "Streaming",
+    "backend.resultOnly": "Final result only",
     "composer.send": "Send",
     "composer.sending": "Sending…",
     "composer.segmentsPlaceholder": "Type @ to pick recipients, then write; only blue tags address.",
@@ -226,8 +271,9 @@
     "retry": "Retry",
     "noRoom": "Select a room, or create one.",
     "kind.dsh": "DSH",
-    "kind.codex": "Codex · App Server",
-    "kind.kimi": "Kimi Code · ACP",
+    "kind.codex": "Codex",
+    "kind.kimi": "Kimi Code",
+    "kind.mcode": "MiniMax Code",
     "status.idle": "idle",
     "status.running": "running",
     "status.error": "failed",
@@ -739,6 +785,7 @@
     handle: "",
     role: "",
     kind: "dsh",
+    transport: "",
     permission: "",
     cwd: "",
     model: "",
@@ -746,22 +793,89 @@
     provider: "",
     brief: ""
   };
-  var KIND_LABEL = {
-    dsh: "kind.dsh",
-    codex: "kind.codex",
-    kimi: "kind.kimi"
+  var PERMISSION_LABELS = {
+    reject: "permission.reject",
+    "read-only": "permission.readOnly",
+    allow: "permission.allow",
+    "workspace-write": "permission.workspaceWrite"
   };
-  function permissionOptions(kind) {
-    if (kind === "codex") {
-      return [["", "permission.defaultAppServer"], ["read-only", "permission.readOnly"], ["workspace-write", "permission.workspaceWrite"]];
-    }
-    if (kind === "kimi") {
-      return [["", "permission.defaultDeny"], ["allow", "permission.allow"], ["read-only", "permission.readOnly"], ["reject", "permission.reject"]];
-    }
-    return [];
+  function kindLabel(kind) {
+    const key = "kind." + kind;
+    const label = t(key);
+    return label === key ? kind : label;
   }
-  function retarget(form, kind) {
-    return { ...form, kind, permission: "", model: "", preset: "", provider: "" };
+  function transportLabel(transport) {
+    const key = "transport." + transport;
+    const label = t(key);
+    return label === key ? transport : label;
+  }
+  function permissionLabel(value, label) {
+    if (label !== void 0) return label;
+    if (typeof value === "string") return t(PERMISSION_LABELS[value] ?? "") || value;
+    return JSON.stringify(value);
+  }
+  function availableKinds(backends) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const backend of backends) seen.add(backend.kind);
+    return [...seen];
+  }
+  function routesForKind(backends, kind) {
+    return backends.filter((backend) => backend.kind === kind);
+  }
+  function transportsForKind(backends, kind) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const route of routesForKind(backends, kind)) {
+      if (route.transport !== void 0) seen.add(route.transport);
+    }
+    return [...seen];
+  }
+  function selectedRoute(form, backends) {
+    const routes = routesForKind(backends, form.kind);
+    if (routes.length === 0) return void 0;
+    if (form.transport === "") {
+      return routes.length === 1 && routes[0].transport === void 0 ? routes[0] : void 0;
+    }
+    return routes.find((route) => route.transport === form.transport);
+  }
+  function ensureSelection(form, backends) {
+    if (backends.length === 0) return form;
+    const routes = routesForKind(backends, form.kind);
+    if (routes.length > 0) {
+      if (selectedRoute(form, backends) !== void 0) return form;
+      if (form.transport === "") {
+        if (routes.length !== 1) return form;
+        const transport = routes[0].transport ?? "";
+        return transport === form.transport ? form : { ...form, transport };
+      }
+      return { ...form, transport: routes.length === 1 ? routes[0].transport ?? "" : "" };
+    }
+    const route = backends[0];
+    return {
+      ...form,
+      kind: route.kind,
+      transport: route.transport ?? "",
+      permission: "",
+      model: "",
+      preset: "",
+      provider: ""
+    };
+  }
+  function selectKind(form, kind, backends) {
+    const routes = routesForKind(backends, kind);
+    if (routes.length === 0) return form;
+    return {
+      ...form,
+      kind,
+      transport: routes.length === 1 ? routes[0].transport ?? "" : "",
+      permission: "",
+      model: "",
+      preset: "",
+      provider: ""
+    };
+  }
+  function selectTransport(form, transport, backends) {
+    if (!routesForKind(backends, form.kind).some((route) => route.transport === transport)) return form;
+    return { ...form, transport, permission: "", model: "", preset: "", provider: "" };
   }
   var HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   function effectiveHandle(form) {
@@ -777,42 +891,144 @@
   }
   function memberErrorKey(cause) {
     const code = errorCode(cause);
+    if (code === "unsupported-permission") return "members.error.permission";
+    if (code === "unsupported-backend") return "members.error.backend";
+    if (code === "unsupported-transport") return "members.error.transport";
     const text = `${code ?? ""} ${errorText(cause)}`.toLowerCase();
     if (/taken|duplicate|already/.test(text)) return "members.error.duplicate";
     if (/reserved|\ball\b/.test(text)) return "members.error.reserved";
+    if (/permission/.test(text)) return "members.error.permission";
     if (/unavailable|not found|enoent|no such|not installed|authentication/.test(text)) return "members.error.unavailable";
     if (/transport/.test(text)) return "members.error.transport";
+    if (/backend/.test(text)) return "members.error.backend";
     if (/handle/.test(text)) return "members.error.handle";
     return null;
   }
+  function optional(value) {
+    return value.trim() === "" ? void 0 : value.trim();
+  }
   function toMemberInput(form, room) {
-    const input = { room, name: form.name.trim(), kind: form.kind };
-    const optional = (value) => value.trim() === "" ? void 0 : value.trim();
     const handle = optional(form.handle);
     const role = optional(form.role);
     const brief = optional(form.brief);
     const cwd = optional(form.cwd);
     const model = optional(form.model);
-    if (handle !== void 0) input.handle = handle;
-    if (role !== void 0) input.role = role;
-    if (brief !== void 0) input.brief = brief;
-    if (cwd !== void 0) input.cwd = cwd;
-    if (model !== void 0) input.model = model;
+    const common = {
+      room,
+      name: form.name.trim(),
+      ...handle === void 0 ? {} : { handle },
+      ...role === void 0 ? {} : { role },
+      ...brief === void 0 ? {} : { brief },
+      ...cwd === void 0 ? {} : { cwd },
+      // A blank model keeps the backend default; a private Codex alias passes through unchanged.
+      ...model === void 0 ? {} : { model }
+    };
     if (form.kind === "dsh") {
+      if (form.transport !== "") throw new Error("dsh does not accept a connection");
       const preset = optional(form.preset);
       const provider = optional(form.provider);
-      if (preset !== void 0) input.preset = preset;
-      if (provider !== void 0) input.provider = provider;
-    } else {
-      input.transport = form.kind === "codex" ? "app-server" : "acp";
-      const permission = optional(form.permission);
-      if (permission !== void 0) input.permission = permission;
+      return { ...common, kind: "dsh", ...preset === void 0 ? {} : { preset }, ...provider === void 0 ? {} : { provider } };
     }
-    return input;
+    const permission = optional(form.permission);
+    if (form.kind === "codex") {
+      if (form.transport !== "app-server" && form.transport !== "cli") throw new Error("codex requires a connection");
+      return { ...common, kind: "codex", transport: form.transport, ...permission === void 0 ? {} : { permission } };
+    }
+    if (form.kind === "kimi") {
+      if (form.transport !== "acp" && form.transport !== "cli") throw new Error("kimi requires a connection");
+      return { ...common, kind: "kimi", transport: form.transport, ...permission === void 0 ? {} : { permission } };
+    }
+    if (form.transport !== "acp" && form.transport !== "cli") {
+      throw new Error("mcode requires an explicit connection");
+    }
+    return { ...common, kind: "mcode", transport: form.transport, ...permission === void 0 ? {} : { permission } };
   }
-  function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel }) {
-    const permissions = permissionOptions(form.kind);
+  function createPermissionField(field, value, onChange) {
+    const defaultOption = field.defaultValue === void 0 ? void 0 : field.options.find((option) => JSON.stringify(option.value) === JSON.stringify(field.defaultValue));
+    const defaultLabel = field.defaultValue === void 0 ? t("members.permissionUnset") : `${t("members.permissionDefault")} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`;
+    const options = field.options.filter((option) => typeof option.value === "string");
+    const hasHidden = options.length !== field.options.length;
+    return h(
+      Field,
+      { label: t("members.fieldPermission") },
+      el(
+        "select",
+        {
+          className: "sqr-input",
+          value,
+          onChange: (event) => onChange(event.target.value)
+        },
+        el("option", { value: "" }, defaultLabel),
+        options.map((option) => el(
+          "option",
+          { key: option.value, value: option.value },
+          permissionLabel(option.value, option.label)
+        ))
+      ),
+      el(
+        "span",
+        { className: "sqr-field-note" },
+        `${field.name} · ${t(field.source === "native" ? "permission.sourceNative" : "permission.sourceLocal")}`
+      ),
+      hasHidden ? el("span", { className: "sqr-field-note" }, t("members.permissionStringOnly")) : null
+    );
+  }
+  function capabilityState(message, loading, error, onReload, onCancel) {
+    return el(
+      "div",
+      { className: "sqr-add" },
+      el(
+        "div",
+        { className: "sqr-add-state" },
+        el("div", { className: loading ? "sqr-muted" : "sqr-form-error", role: loading ? void 0 : "alert" }, message),
+        !loading && error !== null ? el("div", { className: "sqr-field-note" }, error) : null,
+        el(
+          "div",
+          { className: "sqr-create-actions" },
+          !loading && onReload !== void 0 ? el("button", { type: "button", className: "sqr-ghost-button", onClick: onReload }, t("members.capabilitiesRetry")) : null,
+          el("button", { type: "button", className: "sqr-ghost-button", onClick: onCancel }, t("rooms.cancel"))
+        )
+      )
+    );
+  }
+  function MemberForm({
+    form,
+    backends,
+    capabilitiesLoading = false,
+    capabilitiesError = null,
+    roomCwd,
+    error,
+    onChange,
+    onSubmit,
+    onCancel,
+    onReload
+  }) {
+    const { useEffect } = hooks;
+    useEffect(() => {
+      if (backends === null || backends.length === 0) return;
+      const next = ensureSelection(form, backends);
+      if (next !== form) onChange(next);
+    }, [backends, form, onChange]);
+    if (backends === null || backends.length === 0) {
+      const loading = capabilitiesLoading || backends === null && capabilitiesError === null;
+      const message = loading ? t("members.capabilitiesLoading") : backends === null ? t("members.capabilitiesError") : t("members.capabilitiesEmpty");
+      return capabilityState(message, loading, capabilitiesError, onReload, onCancel);
+    }
+    const kinds = availableKinds(backends);
+    const route = selectedRoute(form, backends);
+    const transports = transportsForKind(backends, form.kind);
+    const permissionFields = route?.permissionFields.filter((field) => field.onCreate) ?? [];
+    const permissionField = permissionFields.length === 1 ? permissionFields[0] : void 0;
+    const multiplePermissions = permissionFields.length > 1;
+    const canSubmit = route !== void 0 && !multiplePermissions;
+    const routeNote = route === void 0 ? null : [
+      route.transport === void 0 ? null : transportLabel(route.transport),
+      t(`backend.mode.${route.mode}`),
+      t(route.streaming ? "backend.streaming" : "backend.resultOnly")
+    ].filter((part) => part !== null).join(" · ");
     const set = (patch) => onChange({ ...form, ...patch });
+    const modelLabel = form.kind === "codex" ? t("members.codexModel") : form.kind === "dsh" ? t("members.modelDsh") : t("members.fieldModel");
+    const modelHint = form.kind === "codex" ? t("members.codexModelHint") : t("members.placeholderModel");
     return el(
       "div",
       { className: "sqr-add" },
@@ -825,24 +1041,27 @@
           placeholder: t("members.placeholderName"),
           onChange: (event) => set({ name: event.target.value })
         })),
-        h(Field, { label: t("members.fieldKind") }, el(
-          "select",
-          {
+        h(
+          Field,
+          { label: t("members.fieldKind") },
+          el("select", {
             className: "sqr-input",
             value: form.kind,
-            onChange: (event) => onChange(retarget(form, event.target.value))
-          },
-          Object.keys(KIND_LABEL).map((kind) => el("option", { key: kind, value: kind }, t(KIND_LABEL[kind])))
-        )),
-        permissions.length === 0 ? null : h(Field, { label: t("members.fieldPermission") }, el(
+            onChange: (event) => onChange(selectKind(form, event.target.value, backends))
+          }, kinds.map((kind) => el("option", { key: kind, value: kind }, kindLabel(kind)))),
+          routeNote === null ? null : el("span", { className: "sqr-field-note" }, routeNote)
+        ),
+        transports.length > 1 ? h(Field, { label: t("members.fieldTransport") }, el(
           "select",
           {
             className: "sqr-input",
-            value: form.permission,
-            onChange: (event) => set({ permission: event.target.value })
+            value: form.transport,
+            onChange: (event) => onChange(selectTransport(form, event.target.value, backends))
           },
-          permissions.map(([value, key]) => el("option", { key: value, value }, t(key)))
-        )),
+          el("option", { value: "" }, t("members.connectionPlaceholder")),
+          transports.map((transport) => el("option", { key: transport, value: transport }, transportLabel(transport)))
+        )) : null,
+        permissionField === void 0 ? multiplePermissions ? el("div", { className: "sqr-form-error", role: "alert" }, t("members.permissionMultiple")) : null : createPermissionField(permissionField, form.permission, (value) => set({ permission: value })),
         h(Field, { label: t("members.fieldHandle") }, el("input", {
           className: "sqr-input",
           value: form.handle,
@@ -861,13 +1080,13 @@
           placeholder: roomCwd === void 0 ? t("members.placeholderCwd") : `${t("members.cwdHint")}${roomCwd}`,
           onChange: (event) => set({ cwd: event.target.value })
         })),
-        h(Field, { label: t(form.kind === "codex" ? "members.codexModel" : form.kind === "dsh" ? "members.modelDsh" : "members.fieldModel") }, el("input", {
+        h(Field, { label: modelLabel }, el("input", {
           className: "sqr-input",
           value: form.model,
           spellCheck: false,
           autoCapitalize: "none",
           autoComplete: "off",
-          placeholder: t(form.kind === "codex" ? "members.codexModelHint" : "members.placeholderModel"),
+          placeholder: modelHint,
           onChange: (event) => set({ model: event.target.value })
         })),
         form.kind === "dsh" ? h(Field, { label: t("members.preset") }, el("input", {
@@ -893,7 +1112,7 @@
       el(
         "div",
         { className: "sqr-create-actions" },
-        el("button", { type: "button", className: "sqr-button", onClick: onSubmit }, t("members.save")),
+        el("button", { type: "button", className: "sqr-button", disabled: !canSubmit, onClick: onSubmit }, t("members.save")),
         el("button", { type: "button", className: "sqr-ghost-button", onClick: onCancel }, t("rooms.cancel"))
       )
     );
@@ -1489,6 +1708,8 @@
 .sqr-add-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sqr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .sqr-field-label { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.sqr-field-note { font-size: 10px; line-height: 1.35; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.sqr-add-state { display: flex; flex-direction: column; gap: 8px; }
 .sqr-input, .sqr-textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; padding: 7px 9px; outline: none; }
 .sqr-input:focus, .sqr-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
 .sqr-textarea { resize: none; min-height: 38px; max-height: 160px; }
@@ -1562,6 +1783,9 @@
     const [adding, setAdding] = useState(false);
     const [form, setForm] = useState(EMPTY_FORM);
     const [formError, setFormError] = useState(null);
+    const [backends, setBackends] = useState(null);
+    const [capabilitiesLoading, setCapabilitiesLoading] = useState(false);
+    const [capabilitiesError, setCapabilitiesError] = useState(null);
     const [confirmRemove, setConfirmRemove] = useState(false);
     const [drafts, setDrafts] = useState({});
     const [clearSignals, setClearSignals] = useState({});
@@ -1572,6 +1796,7 @@
     const stick = useRef(true);
     const sending = useRef(false);
     const directoryRequest = useRef(0);
+    const capabilityRequest = useRef(0);
     const inFlight = useRef(/* @__PURE__ */ new Set());
     const selected = rooms.find((room2) => room2.id === selectedId) ?? null;
     const feed = useRoomFeed(resolved, selected);
@@ -1601,6 +1826,15 @@
       if (feed.error !== null) setError(feed.error);
     }, [feed.error]);
     useEffect(() => {
+      capabilityRequest.current += 1;
+      setAdding(false);
+      setForm(EMPTY_FORM);
+      setFormError(null);
+      setBackends(null);
+      setCapabilitiesError(null);
+      setCapabilitiesLoading(false);
+    }, [selectedId]);
+    useEffect(() => {
       const element = listRef.current;
       if (element !== null && stick.current) element.scrollTop = element.scrollHeight;
     }, [state.messages, state.deliveries]);
@@ -1618,6 +1852,46 @@
       });
     }, [state.deliveries]);
     const fail = (cause) => setError(errorText(cause));
+    const loadCapabilities = useCallback(async (roomId) => {
+      const request = ++capabilityRequest.current;
+      setBackends(null);
+      setCapabilitiesError(null);
+      setCapabilitiesLoading(true);
+      try {
+        if (admin === void 0 || typeof admin.listBackends !== "function") {
+          throw Object.assign(new Error("backend capabilities are unavailable"), { code: "internal" });
+        }
+        const result = await admin.listBackends({ room: roomId });
+        if (request !== capabilityRequest.current) return;
+        setBackends(result.backends);
+        setForm((current2) => ensureSelection(current2, result.backends));
+      } catch (cause) {
+        if (request !== capabilityRequest.current) return;
+        setCapabilitiesError(errorText(cause));
+      } finally {
+        if (request === capabilityRequest.current) setCapabilitiesLoading(false);
+      }
+    }, [admin]);
+    const closeForm = useCallback(() => {
+      capabilityRequest.current += 1;
+      setAdding(false);
+      setForm(EMPTY_FORM);
+      setFormError(null);
+      setBackends(null);
+      setCapabilitiesError(null);
+      setCapabilitiesLoading(false);
+    }, []);
+    const openForm = () => {
+      if (adding) {
+        closeForm();
+        return;
+      }
+      if (selected === null) return;
+      setForm(EMPTY_FORM);
+      setFormError(null);
+      setAdding(true);
+      void loadCapabilities(selected.id);
+    };
     const createRoom = (input) => {
       admin?.createRoom(input).then((result) => refreshDirectory(result.room.id)).catch(fail);
     };
@@ -1631,20 +1905,26 @@
       admin.setContextMode({ room: selected.id, contextMode }).then(() => feed.reload()).catch(fail);
     };
     const addMember = () => {
-      if (selected === null) return;
+      if (selected === null || admin === void 0 || backends === null) return;
+      if (selectedRoute(form, backends) === void 0) {
+        setFormError(t("members.error.backend"));
+        return;
+      }
       const invalid = validateMember(form, state.members);
       if (invalid !== null) {
         setFormError(t(invalid));
         return;
       }
-      admin?.addMember(toMemberInput(form, selected.id)).then(() => {
-        setForm(EMPTY_FORM);
-        setFormError(null);
-        setAdding(false);
-        feed.reload();
-      }).catch((cause) => {
+      try {
+        admin.addMember(toMemberInput(form, selected.id)).then(() => {
+          closeForm();
+          feed.reload();
+        }).catch((cause) => {
+          setFormError(t(memberErrorKey(cause) ?? "") || errorText(cause));
+        });
+      } catch (cause) {
         setFormError(t(memberErrorKey(cause) ?? "") || errorText(cause));
-      });
+      }
     };
     const removeMember = (member) => {
       if (selected === null) return;
@@ -1713,8 +1993,7 @@
     };
     const select = (id) => {
       stick.current = true;
-      setAdding(false);
-      setFormError(null);
+      closeForm();
       setConfirmRemove(false);
       setSelectedId(id);
     };
@@ -1761,10 +2040,7 @@
               el("button", {
                 type: "button",
                 className: "sqr-ghost-button",
-                onClick: () => {
-                  setFormError(null);
-                  setAdding((value) => !value);
-                }
+                onClick: openForm
               }, `＋ ${t("members.add")}`),
               confirmRemove ? el(
                 "span",
@@ -1801,6 +2077,9 @@
           }),
           adding && canManage ? h(MemberForm, {
             form,
+            backends,
+            capabilitiesLoading,
+            capabilitiesError,
             roomCwd: room.cwd,
             error: formError,
             onChange: (next) => {
@@ -1808,10 +2087,9 @@
               setForm(next);
             },
             onSubmit: addMember,
-            onCancel: () => {
-              setAdding(false);
-              setForm(EMPTY_FORM);
-              setFormError(null);
+            onCancel: closeForm,
+            onReload: selected === null ? void 0 : () => {
+              void loadCapabilities(selected.id);
             }
           }) : null,
           state.connected ? null : el("div", { className: "sqr-offline" }, t("connection.offline")),

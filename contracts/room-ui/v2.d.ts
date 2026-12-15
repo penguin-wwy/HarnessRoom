@@ -3,6 +3,7 @@ export type ContextMode = 'full' | 'group' | 'direct'
 
 /** Backend capability catalog. Native permission names and JSON values are preserved. */
 export type Product = 'codex' | 'kimi' | 'mcode'
+export type BackendKind = 'dsh' | Product
 export type Mode = 'persistent' | 'oneshot'
 export type BackendTransport = 'acp' | 'app-server' | 'cli'
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }

@@ -62,14 +62,50 @@
       "mode": "persistent",
       "transport": "acp",
       "streaming": true,
-      "permissionFields": []
+      "permissionFields": [
+        {
+          "name": "permissionMode",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": null,
+          "options": [
+            {
+              "value": "default"
+            },
+            {
+              "value": "auto"
+            },
+            {
+              "value": "bypassPermissions"
+            }
+          ]
+        }
+      ]
     },
     {
-      "kind": "mcode",
+      "kind": "codex",
       "mode": "oneshot",
       "transport": "cli",
       "streaming": false,
-      "permissionFields": []
+      "permissionFields": [
+        {
+          "name": "sandbox",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": null,
+          "options": [
+            {
+              "value": "read-only"
+            },
+            {
+              "value": "workspace-write"
+            },
+            {
+              "value": "danger-full-access"
+            }
+          ]
+        }
+      ]
     },
     {
       "kind": "kimi",
@@ -79,11 +115,30 @@
       "permissionFields": []
     },
     {
-      "kind": "codex",
+      "kind": "mcode",
       "mode": "oneshot",
       "transport": "cli",
       "streaming": false,
-      "permissionFields": []
+      "permissionFields": [
+        {
+          "name": "permission",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": null,
+          "defaultValue": "smart",
+          "options": [
+            {
+              "value": "smart"
+            },
+            {
+              "value": "full"
+            },
+            {
+              "value": "off"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

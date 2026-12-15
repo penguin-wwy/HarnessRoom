@@ -1,13 +1,13 @@
 /** The panel speaks only the public room protocol. */
 import type {
-  AddNow, ApplyAt, Backend, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
+  AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, Message as MessageV2, Mode, ModelInfo,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, Room as RoomV2, RoomAdmin, RoomAdminM44,
   RoomEvent as RoomEventV2, RoomHost as RoomHostV2, RoomRef, SegmentInput, Update,
 } from '../../contracts/room-ui/v2.js'
 
 export type {
-  AddNow, ApplyAt, Backend, BackendTransport, ContextMode, CreateRoomInput, DeliveryV2, Json, ListBackends,
+  AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, MessageV2, Mode, ModelInfo,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, RoomAdmin, RoomAdminM44,
   RoomEventV2, RoomHostV2, RoomRef, RoomV2, SegmentInput, Update,

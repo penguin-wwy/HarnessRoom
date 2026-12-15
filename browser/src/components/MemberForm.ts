@@ -1,17 +1,20 @@
-/** Member form. Only backend-native values are offered; nothing is mapped across products. */
-import { el, h, type ReactElement } from '../react.js'
+/** Member form. Products, connections and permissions come from the Host catalog. */
+import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
-import { errorCode, errorText, type Member, type MemberInput } from '../types.js'
+import {
+  errorCode, errorText, type Backend, type BackendKind, type BackendTransport, type Json, type Member, type MemberInput,
+  type PermissionField,
+} from '../types.js'
 import { Field } from './primitives.js'
 
-/** The legacy static form only knew the three shipped products. */
-export type MemberKind = 'dsh' | 'codex' | 'kimi'
+export type MemberKind = BackendKind
 
 export interface MemberFormState {
   name: string
   handle: string
   role: string
   kind: MemberKind
+  transport: BackendTransport | ''
   permission: string
   cwd: string
   model: string
@@ -21,25 +24,95 @@ export interface MemberFormState {
 }
 
 export const EMPTY_FORM: MemberFormState = {
-  name: '', handle: '', role: '', kind: 'dsh', permission: '', cwd: '', model: '', preset: '', provider: '', brief: '',
+  name: '', handle: '', role: '', kind: 'dsh', transport: '', permission: '', cwd: '', model: '', preset: '', provider: '', brief: '',
 }
 
-const KIND_LABEL: Record<MemberKind, string> = {
-  dsh: 'kind.dsh', codex: 'kind.codex', kimi: 'kind.kimi',
+const PERMISSION_LABELS: Record<string, string> = {
+  reject: 'permission.reject', 'read-only': 'permission.readOnly', allow: 'permission.allow',
+  'workspace-write': 'permission.workspaceWrite',
 }
 
-export function permissionOptions(kind: MemberKind): Array<readonly [string, string]> {
-  if (kind === 'codex') {
-    return [['', 'permission.defaultAppServer'], ['read-only', 'permission.readOnly'], ['workspace-write', 'permission.workspaceWrite']]
+/** Product labels are localized; an unknown product falls back to its wire name. */
+export function kindLabel(kind: string): string {
+  const key = 'kind.' + kind
+  const label = t(key)
+  return label === key ? kind : label
+}
+
+export function transportLabel(transport: string): string {
+  const key = 'transport.' + transport
+  const label = t(key)
+  return label === key ? transport : label
+}
+
+export function permissionLabel(value: Json, label?: string): string {
+  if (label !== undefined) return label
+  if (typeof value === 'string') return t(PERMISSION_LABELS[value] ?? '') || value
+  return JSON.stringify(value)
+}
+
+export function availableKinds(backends: readonly Backend[]): BackendKind[] {
+  const seen = new Set<BackendKind>()
+  for (const backend of backends) seen.add(backend.kind)
+  return [...seen]
+}
+
+export function routesForKind(backends: readonly Backend[], kind: BackendKind): readonly Backend[] {
+  return backends.filter(backend => backend.kind === kind)
+}
+
+export function transportsForKind(backends: readonly Backend[], kind: BackendKind): BackendTransport[] {
+  const seen = new Set<BackendTransport>()
+  for (const route of routesForKind(backends, kind)) {
+    if (route.transport !== undefined) seen.add(route.transport)
   }
-  if (kind === 'kimi') {
-    return [['', 'permission.defaultDeny'], ['allow', 'permission.allow'], ['read-only', 'permission.readOnly'], ['reject', 'permission.reject']]
-  }
-  return []
+  return [...seen]
 }
 
-export function retarget(form: MemberFormState, kind: MemberKind): MemberFormState {
-  return { ...form, kind, permission: '', model: '', preset: '', provider: '' }
+/** The current route for the form, or undefined until a catalog-backed selection exists. */
+export function selectedRoute(form: MemberFormState, backends: readonly Backend[]): Backend | undefined {
+  const routes = routesForKind(backends, form.kind)
+  if (routes.length === 0) return undefined
+  if (form.transport === '') {
+    return routes.length === 1 && routes[0]!.transport === undefined ? routes[0] : undefined
+  }
+  return routes.find(route => route.transport === form.transport)
+}
+
+/** Pick the first catalog route when the form has no valid selection yet. */
+export function ensureSelection(form: MemberFormState, backends: readonly Backend[]): MemberFormState {
+  if (backends.length === 0) return form
+  const routes = routesForKind(backends, form.kind)
+  if (routes.length > 0) {
+    if (selectedRoute(form, backends) !== undefined) return form
+    if (form.transport === '') {
+      if (routes.length !== 1) return form
+      const transport = routes[0]!.transport ?? ''
+      return transport === form.transport ? form : { ...form, transport }
+    }
+    return { ...form, transport: routes.length === 1 ? routes[0]!.transport ?? '' : '' }
+  }
+  const route = backends[0]!
+  return {
+    ...form, kind: route.kind, transport: route.transport ?? '', permission: '', model: '', preset: '', provider: '',
+  }
+}
+
+/** Changing products clears every route-specific value; nothing is carried across a refusal or retarget. */
+export function selectKind(form: MemberFormState, kind: BackendKind, backends: readonly Backend[]): MemberFormState {
+  const routes = routesForKind(backends, kind)
+  if (routes.length === 0) return form
+  return {
+    ...form, kind, transport: routes.length === 1 ? routes[0]!.transport ?? '' : '',
+    permission: '', model: '', preset: '', provider: '',
+  }
+}
+
+export function selectTransport(
+  form: MemberFormState, transport: BackendTransport, backends: readonly Backend[],
+): MemberFormState {
+  if (!routesForKind(backends, form.kind).some(route => route.transport === transport)) return form
+  return { ...form, transport, permission: '', model: '', preset: '', provider: '' }
 }
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -62,46 +135,67 @@ export function validateMember(form: MemberFormState, members: readonly Member[]
 /** Turn a host refusal into an actionable hint. Unknown refusals keep the host's own sentence. */
 export function memberErrorKey(cause: unknown): string | null {
   const code = errorCode(cause)
+  if (code === 'unsupported-permission') return 'members.error.permission'
+  if (code === 'unsupported-backend') return 'members.error.backend'
+  if (code === 'unsupported-transport') return 'members.error.transport'
   const text = `${code ?? ''} ${errorText(cause)}`.toLowerCase()
   if (/taken|duplicate|already/.test(text)) return 'members.error.duplicate'
   if (/reserved|\ball\b/.test(text)) return 'members.error.reserved'
+  if (/permission/.test(text)) return 'members.error.permission'
   if (/unavailable|not found|enoent|no such|not installed|authentication/.test(text)) return 'members.error.unavailable'
   if (/transport/.test(text)) return 'members.error.transport'
+  if (/backend/.test(text)) return 'members.error.backend'
   if (/handle/.test(text)) return 'members.error.handle'
   return null
 }
 
+function optional(value: string): string | undefined {
+  return value.trim() === '' ? undefined : value.trim()
+}
+
 /** Only meaningful values travel; a blank optional field is omitted rather than sent as an empty string. */
 export function toMemberInput(form: MemberFormState, room: string): MemberInput {
-  const input: MemberInput = { room, name: form.name.trim(), kind: form.kind }
-  const optional = (value: string): string | undefined => value.trim() === '' ? undefined : value.trim()
   const handle = optional(form.handle)
   const role = optional(form.role)
   const brief = optional(form.brief)
   const cwd = optional(form.cwd)
   const model = optional(form.model)
-  if (handle !== undefined) input.handle = handle
-  if (role !== undefined) input.role = role
-  if (brief !== undefined) input.brief = brief
-  if (cwd !== undefined) input.cwd = cwd
-  // A blank model keeps the backend default; a private Codex alias passes through unchanged.
-  if (model !== undefined) input.model = model
+  const common = {
+    room, name: form.name.trim(),
+    ...(handle === undefined ? {} : { handle }),
+    ...(role === undefined ? {} : { role }),
+    ...(brief === undefined ? {} : { brief }),
+    ...(cwd === undefined ? {} : { cwd }),
+    // A blank model keeps the backend default; a private Codex alias passes through unchanged.
+    ...(model === undefined ? {} : { model }),
+  }
   if (form.kind === 'dsh') {
+    if (form.transport !== '') throw new Error('dsh does not accept a connection')
     const preset = optional(form.preset)
     const provider = optional(form.provider)
-    if (preset !== undefined) input.preset = preset
-    if (provider !== undefined) input.provider = provider
-  } else {
-    input.transport = form.kind === 'codex' ? 'app-server' : 'acp'
-    const permission = optional(form.permission)
-    // Permission values keep their backend-native name and type.
-    if (permission !== undefined) input.permission = permission
+    return { ...common, kind: 'dsh', ...(preset === undefined ? {} : { preset }), ...(provider === undefined ? {} : { provider }) }
   }
-  return input
+  const permission = optional(form.permission)
+  if (form.kind === 'codex') {
+    if (form.transport !== 'app-server' && form.transport !== 'cli') throw new Error('codex requires a connection')
+    return { ...common, kind: 'codex', transport: form.transport, ...(permission === undefined ? {} : { permission }) }
+  }
+  if (form.kind === 'kimi') {
+    if (form.transport !== 'acp' && form.transport !== 'cli') throw new Error('kimi requires a connection')
+    return { ...common, kind: 'kimi', transport: form.transport, ...(permission === undefined ? {} : { permission }) }
+  }
+  if (form.transport !== 'acp' && form.transport !== 'cli') {
+    throw new Error('mcode requires an explicit connection')
+  }
+  return { ...common, kind: 'mcode', transport: form.transport, ...(permission === undefined ? {} : { permission }) }
 }
 
 export interface MemberFormProps {
   form: MemberFormState
+  /** Host catalog. null while the read-only capability query is loading or failed. */
+  backends: readonly Backend[] | null
+  capabilitiesLoading?: boolean
+  capabilitiesError?: string | null
   /** Room directory used when the member leaves its working directory blank. */
   roomCwd?: string
   /** Actionable hint for the last refusal; the form stays open so it can be corrected. */
@@ -109,11 +203,83 @@ export interface MemberFormProps {
   onChange(form: MemberFormState): void
   onSubmit(): void
   onCancel(): void
+  onReload?(): void
 }
 
-export function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel }: MemberFormProps): ReactElement {
-  const permissions = permissionOptions(form.kind)
+function createPermissionField(
+  field: PermissionField, value: string, onChange: (value: string) => void,
+): ReactElement {
+  const defaultOption = field.defaultValue === undefined ? undefined
+    : field.options.find(option => JSON.stringify(option.value) === JSON.stringify(field.defaultValue))
+  const defaultLabel = field.defaultValue === undefined
+    ? t('members.permissionUnset')
+    : `${t('members.permissionDefault')} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`
+  const options = field.options.filter((option): option is { value: string, label?: string } => typeof option.value === 'string')
+  const hasHidden = options.length !== field.options.length
+  return h(Field, { label: t('members.fieldPermission') },
+    el('select', {
+      className: 'sqr-input',
+      value,
+      onChange: event => onChange(event.target.value),
+    },
+    el('option', { value: '' }, defaultLabel),
+    options.map(option => el('option', { key: option.value, value: option.value },
+      permissionLabel(option.value, option.label))),
+    ),
+    el('span', { className: 'sqr-field-note' },
+      `${field.name} · ${t(field.source === 'native' ? 'permission.sourceNative' : 'permission.sourceLocal')}`),
+    hasHidden ? el('span', { className: 'sqr-field-note' }, t('members.permissionStringOnly')) : null,
+  )
+}
+
+function capabilityState(
+  message: string, loading: boolean, error: string | null, onReload: (() => void) | undefined, onCancel: () => void,
+): ReactElement {
+  return el('div', { className: 'sqr-add' },
+    el('div', { className: 'sqr-add-state' },
+      el('div', { className: loading ? 'sqr-muted' : 'sqr-form-error', role: loading ? undefined : 'alert' }, message),
+      !loading && error !== null ? el('div', { className: 'sqr-field-note' }, error) : null,
+      el('div', { className: 'sqr-create-actions' },
+        !loading && onReload !== undefined
+          ? el('button', { type: 'button', className: 'sqr-ghost-button', onClick: onReload }, t('members.capabilitiesRetry'))
+          : null,
+        el('button', { type: 'button', className: 'sqr-ghost-button', onClick: onCancel }, t('rooms.cancel')),
+      ),
+    ),
+  )
+}
+
+export function MemberForm({
+  form, backends, capabilitiesLoading = false, capabilitiesError = null, roomCwd, error, onChange, onSubmit, onCancel, onReload,
+}: MemberFormProps): ReactElement {
+  const { useEffect } = hooks
+  useEffect(() => {
+    if (backends === null || backends.length === 0) return
+    const next = ensureSelection(form, backends)
+    if (next !== form) onChange(next)
+  }, [backends, form, onChange])
+  if (backends === null || backends.length === 0) {
+    const loading = capabilitiesLoading || (backends === null && capabilitiesError === null)
+    const message = loading
+      ? t('members.capabilitiesLoading')
+      : backends === null ? t('members.capabilitiesError') : t('members.capabilitiesEmpty')
+    return capabilityState(message, loading, capabilitiesError, onReload, onCancel)
+  }
+  const kinds = availableKinds(backends)
+  const route = selectedRoute(form, backends)
+  const transports = transportsForKind(backends, form.kind)
+  const permissionFields = route?.permissionFields.filter(field => field.onCreate) ?? []
+  const permissionField = permissionFields.length === 1 ? permissionFields[0] : undefined
+  const multiplePermissions = permissionFields.length > 1
+  const canSubmit = route !== undefined && !multiplePermissions
+  const routeNote = route === undefined ? null : [
+    route.transport === undefined ? null : transportLabel(route.transport),
+    t(`backend.mode.${route.mode}`),
+    t(route.streaming ? 'backend.streaming' : 'backend.resultOnly'),
+  ].filter((part): part is string => part !== null).join(' · ')
   const set = (patch: Partial<MemberFormState>): void => onChange({ ...form, ...patch })
+  const modelLabel = form.kind === 'codex' ? t('members.codexModel') : form.kind === 'dsh' ? t('members.modelDsh') : t('members.fieldModel')
+  const modelHint = form.kind === 'codex' ? t('members.codexModelHint') : t('members.placeholderModel')
   return el('div', { className: 'sqr-add' },
     el('div', { className: 'sqr-add-grid' },
       h(Field, { label: t('members.fieldName') }, el('input', {
@@ -122,20 +288,24 @@ export function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel 
         placeholder: t('members.placeholderName'),
         onChange: event => set({ name: event.target.value }),
       })),
-      h(Field, { label: t('members.fieldKind') }, el('select', {
+      h(Field, { label: t('members.fieldKind') },
+        el('select', {
+          className: 'sqr-input',
+          value: form.kind,
+          onChange: event => onChange(selectKind(form, event.target.value as BackendKind, backends)),
+        }, kinds.map(kind => el('option', { key: kind, value: kind }, kindLabel(kind)))),
+        routeNote === null ? null : el('span', { className: 'sqr-field-note' }, routeNote),
+      ),
+      transports.length > 1 ? h(Field, { label: t('members.fieldTransport') }, el('select', {
         className: 'sqr-input',
-        value: form.kind,
-        onChange: event => onChange(retarget(form, event.target.value as MemberKind)),
+        value: form.transport,
+        onChange: event => onChange(selectTransport(form, event.target.value as BackendTransport, backends)),
       },
-      (Object.keys(KIND_LABEL) as MemberKind[]).map(kind => el('option', { key: kind, value: kind }, t(KIND_LABEL[kind]))),
-      )),
-      permissions.length === 0 ? null : h(Field, { label: t('members.fieldPermission') }, el('select', {
-        className: 'sqr-input',
-        value: form.permission,
-        onChange: event => set({ permission: event.target.value }),
-      },
-      permissions.map(([value, key]) => el('option', { key: value, value }, t(key))),
-      )),
+      el('option', { value: '' }, t('members.connectionPlaceholder')),
+      transports.map(transport => el('option', { key: transport, value: transport }, transportLabel(transport))))) : null,
+      permissionField === undefined
+        ? multiplePermissions ? el('div', { className: 'sqr-form-error', role: 'alert' }, t('members.permissionMultiple')) : null
+        : createPermissionField(permissionField, form.permission, value => set({ permission: value })),
       h(Field, { label: t('members.fieldHandle') }, el('input', {
         className: 'sqr-input',
         value: form.handle,
@@ -154,13 +324,13 @@ export function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel 
         placeholder: roomCwd === undefined ? t('members.placeholderCwd') : `${t('members.cwdHint')}${roomCwd}`,
         onChange: event => set({ cwd: event.target.value }),
       })),
-      h(Field, { label: t(form.kind === 'codex' ? 'members.codexModel' : form.kind === 'dsh' ? 'members.modelDsh' : 'members.fieldModel') }, el('input', {
+      h(Field, { label: modelLabel }, el('input', {
         className: 'sqr-input',
         value: form.model,
         spellCheck: false,
         autoCapitalize: 'none',
         autoComplete: 'off',
-        placeholder: t(form.kind === 'codex' ? 'members.codexModelHint' : 'members.placeholderModel'),
+        placeholder: modelHint,
         onChange: event => set({ model: event.target.value }),
       })),
       form.kind === 'dsh' ? h(Field, { label: t('members.preset') }, el('input', {
@@ -186,7 +356,7 @@ export function MemberForm({ form, roomCwd, error, onChange, onSubmit, onCancel 
       ? null
       : el('div', { className: 'sqr-form-error', role: 'alert' }, error),
     el('div', { className: 'sqr-create-actions' },
-      el('button', { type: 'button', className: 'sqr-button', onClick: onSubmit }, t('members.save')),
+      el('button', { type: 'button', className: 'sqr-button', disabled: !canSubmit, onClick: onSubmit }, t('members.save')),
       el('button', { type: 'button', className: 'sqr-ghost-button', onClick: onCancel }, t('rooms.cancel')),
     ),
   )

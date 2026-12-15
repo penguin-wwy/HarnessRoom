@@ -13,6 +13,21 @@ const codexPermission: PermissionField = {
   options: [{ value: 'read-only' }, { value: 'workspace-write' }],
 }
 
+const mcodeModePermission: PermissionField = {
+  name: 'permissionMode', source: 'native', onCreate: true, updateAt: null,
+  options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }],
+}
+
+const codexCliPermission: PermissionField = {
+  name: 'sandbox', source: 'native', onCreate: true, updateAt: null,
+  options: [{ value: 'read-only' }, { value: 'workspace-write' }, { value: 'danger-full-access' }],
+}
+
+const mcodeCliPermission: PermissionField = {
+  name: 'permission', source: 'native', onCreate: true, updateAt: null, defaultValue: 'smart',
+  options: [{ value: 'smart' }, { value: 'full' }, { value: 'off' }],
+}
+
 export const dshBackend: Backend = {
   kind: 'dsh', mode: 'native', streaming: true, permissionFields: [],
 }
@@ -30,8 +45,9 @@ export const todayBackends: readonly Backend[] = [dshBackend, kimiBackend, codex
 export const todayCatalog: ListBackends = { version: 2, ok: true, backends: todayBackends }
 
 /**
- * Fixture-only combinations used by tests and the preview. mcode and cli are
- * not part of the production catalog until their Runtime drivers are enabled.
+ * M4.2/M4.3 preparation fixtures. The Runtime now installs MiniMax ACP and CLI
+ * drivers, but the M4.1 host deliberately keeps them out of the formal catalog
+ * until the corresponding frontend stages widen that gate.
  */
 export const futureBackends: readonly Backend[] = [
   dshBackend,
@@ -40,10 +56,10 @@ export const futureBackends: readonly Backend[] = [
     kind: 'codex', mode: 'persistent', transport: 'app-server', streaming: true,
     permissionFields: [{ ...codexPermission, updateAt: 'next-session' }],
   },
-  { kind: 'mcode', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [] },
-  { kind: 'mcode', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
+  { kind: 'mcode', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [mcodeModePermission] },
+  { kind: 'codex', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [codexCliPermission] },
   { kind: 'kimi', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
-  { kind: 'codex', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
+  { kind: 'mcode', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [mcodeCliPermission] },
 ]
 export const futureCatalog: ListBackends = { version: 2, ok: true, backends: futureBackends }
 

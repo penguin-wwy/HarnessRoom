@@ -3,17 +3,25 @@ import { byText, click, run, setValue, typeInto } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
+import { futureBackends } from '../../contracts/room-ui/m4-catalog.js'
 import { defaultSources } from '../../browser/src/host/sources.js'
-import type { PanelHost } from '../../browser/src/types.js'
+import type { Backend, PanelHost } from '../../browser/src/types.js'
 import { mount } from './mount.js'
 
 function recording(host: PanelHost) {
   const inputs: Array<Record<string, unknown>> = []
   const created: Array<Record<string, unknown>> = []
   const removed: unknown[] = []
+  const backendCalls: Array<{ room: string }> = []
   let failure: Error | null = null
+  let backendFailure: Error | null = null
   const admin: PanelHost = {
     ...host,
+    async listBackends(input) {
+      backendCalls.push({ ...input })
+      if (backendFailure !== null) throw backendFailure
+      return host.listBackends(input)
+    },
     async addMember(input) {
       inputs.push(structuredClone(input as Record<string, unknown>))
       if (failure !== null) throw failure
@@ -28,7 +36,11 @@ function recording(host: PanelHost) {
       return host.archiveRoom(input)
     },
   }
-  return { admin, inputs, created, removed, fail(error: Error | null) { failure = error } }
+  return {
+    admin, inputs, created, removed, backendCalls,
+    fail(error: Error | null) { failure = error },
+    failBackends(error: Error | null) { backendFailure = error },
+  }
 }
 
 function controls(container: HTMLElement) {
@@ -142,8 +154,12 @@ test('the member form drops incompatible values and sends backend-native permiss
   await ui.openForm()
   await setValue(ui.field('名字'), 'Codex')
   await setValue(ui.field('后端'), 'codex')
-  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value), ['dsh', 'codex', 'kimi'])
+  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value), ['dsh', 'kimi', 'codex'])
+  assert.equal(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value).includes('mcode') ?? false, false)
+  assert.equal(ui.hasField('连接方式'), false)
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'read-only', 'workspace-write'])
+  assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.textContent),
+    ['默认 · 只读', '只读', '工作区写入'])
   await setValue(ui.field('权限'), 'workspace-write')
   await setValue(ui.field('模型 ID（可自定义）'), 'private/alias')
   await ui.submit()
@@ -166,7 +182,9 @@ test('the member form drops incompatible values and sends backend-native permiss
   assert.equal(ui.field('模型').value, '')
   assert.equal(ui.hasField('连接方式'), false)
   assert.equal(ui.field('权限').value, '')
-  assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'allow', 'read-only', 'reject'])
+  assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'reject', 'read-only', 'allow'])
+  assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.textContent),
+    ['默认 · 拒绝工具', '拒绝工具', '只读', '自动允许工具'])
   await setValue(ui.field('权限'), 'read-only')
   await ui.submit()
   assert.deepEqual(inputs.at(-1), { room, name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' })
@@ -174,6 +192,8 @@ test('the member form drops incompatible values and sends backend-native permiss
   // DSH members take a preset and a provider instead of a transport.
   await ui.openForm()
   await setValue(ui.field('名字'), 'Native')
+  assert.equal(ui.hasField('权限'), false)
+  assert.equal(ui.hasField('连接方式'), false)
   await setValue(ui.field('预设'), 'reviewer')
   await setValue(ui.field('Provider'), 'prov')
   await setValue(ui.field('模型（provider/model）'), 'prov/model')
@@ -291,4 +311,129 @@ test('a slow send only clears the draft in the room that sent it', async t => {
   await click(ui.room('A'))
   assert.equal(ui.composer().textContent, '')
   assert.equal((await host.getState(a.id)).messages.length, 1)
+})
+
+test('a failed capability query keeps the room readable and retries in place', async t => {
+  const host = createMockPanelHost({ empty: true })
+  const { admin, inputs, backendCalls, failBackends } = recording(host)
+  const { page } = await mount(defaultSources(admin))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.create('Readable')
+  failBackends(new Error('capability query failed'))
+
+  await ui.openForm()
+  await page.settle()
+  assert.equal(ui.formError(), '无法读取后端能力。')
+  assert.equal(page.container.querySelector('.sqr-title')?.textContent, 'Readable')
+  assert.equal(ui.hasField('名字'), false)
+  assert.equal(backendCalls.length, 1)
+  assert.equal(inputs.length, 0, 'opening the form never adds a member')
+
+  failBackends(null)
+  await click(byText(page.container, '重新加载'))
+  await page.settle()
+  assert.equal(backendCalls.length, 2)
+  assert.equal(ui.hasField('名字'), true)
+  assert.equal(ui.field('后端').value, 'dsh')
+  assert.equal(ui.hasField('权限'), false)
+  assert.equal(inputs.length, 0)
+})
+
+test('the host catalog supplies connection choices, and route switches clear route-specific settings', async t => {
+  const host = createMockPanelHost({ empty: true, backends: futureBackends })
+  const { admin, inputs } = recording(host)
+  const { page } = await mount(defaultSources(admin))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.create('Future')
+  const room = (await host.listRooms()).rooms[0]!.id
+  await ui.openForm()
+  await page.settle()
+  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value),
+    ['dsh', 'kimi', 'codex', 'mcode'])
+  assert.equal(ui.hasField('连接方式'), false)
+
+  await setValue(ui.field('后端'), 'codex')
+  assert.deepEqual(Array.from((ui.field('连接方式') as HTMLSelectElement).options, o => o.value), ['', 'app-server', 'cli'])
+  assert.equal(ui.field('连接方式').value, '')
+  assert.equal(ui.hasField('权限'), false)
+  await setValue(ui.field('连接方式'), 'app-server')
+  const codexPermission = ui.field('权限')
+  assert.deepEqual(Array.from((codexPermission as HTMLSelectElement).options, o => o.value),
+    ['', 'read-only', 'workspace-write'])
+  assert.match(codexPermission.closest('label')?.textContent ?? '', /sandbox/)
+  assert.match(codexPermission.closest('label')?.textContent ?? '', /后端原生权限/)
+  await setValue(codexPermission, 'workspace-write')
+  await setValue(ui.field('模型 ID（可自定义）'), 'private/alias')
+  await setValue(ui.field('连接方式'), 'cli')
+  const codexCli = ui.field('权限') as HTMLSelectElement
+  assert.deepEqual(Array.from(codexCli.options, o => o.value),
+    ['', 'read-only', 'workspace-write', 'danger-full-access'])
+  assert.equal(codexCli.options[0]?.textContent, '未设置')
+  assert.equal(codexCli.value, '')
+  assert.equal(ui.field('模型 ID（可自定义）').value, '')
+
+  await setValue(ui.field('后端'), 'kimi')
+  assert.deepEqual(Array.from((ui.field('连接方式') as HTMLSelectElement).options, o => o.value), ['', 'acp', 'cli'])
+  assert.equal(ui.field('连接方式').value, '')
+  assert.equal(ui.hasField('权限'), false)
+  await setValue(ui.field('连接方式'), 'acp')
+  const kimiPermission = ui.field('权限')
+  assert.match(kimiPermission.closest('label')?.textContent ?? '', /permission/)
+  assert.match(kimiPermission.closest('label')?.textContent ?? '', /插件本地审批策略/)
+  assert.equal(ui.field('模型').value, '')
+  await setValue(ui.field('连接方式'), 'cli')
+  assert.equal(ui.hasField('权限'), false)
+
+  await setValue(ui.field('后端'), 'mcode')
+  assert.deepEqual(Array.from((ui.field('连接方式') as HTMLSelectElement).options, o => o.value), ['', 'acp', 'cli'])
+  assert.equal(ui.field('连接方式').value, '')
+  assert.equal(ui.hasField('权限'), false)
+  assert.equal(ui.field('模型').value, '')
+  await setValue(ui.field('连接方式'), 'acp')
+  const mcodeMode = ui.field('权限') as HTMLSelectElement
+  assert.deepEqual(Array.from(mcodeMode.options, o => o.value), ['', 'default', 'auto', 'bypassPermissions'])
+  assert.equal(mcodeMode.options[0]?.textContent, '未设置')
+  assert.match(mcodeMode.closest('label')?.textContent ?? '', /permissionMode/)
+  await setValue(ui.field('连接方式'), 'cli')
+  const mcodeCli = ui.field('权限') as HTMLSelectElement
+  assert.deepEqual(Array.from(mcodeCli.options, o => o.value), ['', 'smart', 'full', 'off'])
+  assert.equal(mcodeCli.options[0]?.textContent, '默认 · smart')
+  assert.match(mcodeCli.closest('label')?.textContent ?? '', /permission/)
+  await setValue(ui.field('名字'), 'Mini')
+  await ui.submit()
+  assert.deepEqual(inputs.at(-1), { room, name: 'Mini', kind: 'mcode', transport: 'cli' })
+})
+
+test('the form preserves a native permission value and uses the host-provided local label', async t => {
+  const custom: Backend = {
+    kind: 'codex', mode: 'persistent', transport: 'app-server', streaming: true,
+    permissionFields: [{
+      name: 'ExampleSetting', source: 'native', onCreate: true, updateAt: null, defaultValue: 'READ-ONLY',
+      options: [{ value: 'READ-ONLY', label: '自定义只读' }, { value: 'ALLOW', label: '自定义允许' }],
+    }],
+  }
+  const host = createMockPanelHost({ empty: true, backends: [custom] })
+  const { admin, inputs } = recording(host)
+  const { page } = await mount(defaultSources(admin))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.create('Labels')
+  const room = (await host.listRooms()).rooms[0]!.id
+  await ui.openForm()
+  await page.settle()
+  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value), ['codex'])
+  assert.equal(ui.hasField('连接方式'), false)
+  const permission = ui.field('权限') as HTMLSelectElement
+  assert.deepEqual(Array.from(permission.options, o => o.value), ['', 'READ-ONLY', 'ALLOW'])
+  assert.deepEqual(Array.from(permission.options, o => o.textContent),
+    ['默认 · 自定义只读', '自定义只读', '自定义允许'])
+  assert.match(permission.closest('label')?.textContent ?? '', /ExampleSetting/)
+  assert.match(permission.closest('label')?.textContent ?? '', /后端原生权限/)
+  await setValue(ui.field('名字'), 'NativeValue')
+  await setValue(permission, 'READ-ONLY')
+  await ui.submit()
+  assert.deepEqual(inputs.at(-1),
+    { room, name: 'NativeValue', kind: 'codex', transport: 'app-server', permission: 'READ-ONLY' })
 })

@@ -26,6 +26,14 @@ test('the current catalog and its JSON sample agree, and future-only products st
   assert.equal(futureBackends.some(backend => backend.kind === 'mcode' && backend.transport === 'cli'), true)
   assert.equal(futureBackends.some(backend => backend.kind === 'codex' && backend.mode === 'persistent'
     && backend.permissionFields[0]?.updateAt === 'next-session'), true)
+  const mcodeMode = futureBackends.find(backend => backend.kind === 'mcode' && backend.mode === 'persistent')!
+  assert.equal(mcodeMode.permissionFields[0]?.name, 'permissionMode')
+  assert.equal(mcodeMode.permissionFields[0]?.defaultValue, undefined)
+  assert.deepEqual(mcodeMode.permissionFields[0]?.options.map(option => option.value),
+    ['default', 'auto', 'bypassPermissions'])
+  assert.equal(futureBackends.find(backend => backend.kind === 'codex' && backend.mode === 'oneshot')
+    ?.permissionFields[0]?.options.some(option => option.value === 'danger-full-access'), true)
+  assert.deepEqual(futureBackends.find(backend => backend.kind === 'kimi' && backend.mode === 'oneshot')?.permissionFields, [])
   assert.equal(todayBackends.find(backend => backend.kind === 'kimi')?.permissionFields[0]?.source, 'local-policy')
   assert.equal(todayBackends.find(backend => backend.kind === 'codex')?.permissionFields[0]?.source, 'native')
   assert.deepEqual(todayBackends.find(backend => backend.kind === 'codex')?.permissionFields[0]?.options,
@@ -70,7 +78,7 @@ test('a future fixture can select mcode and one-shot transports without changing
     assert.equal(member.adapter.transport, input.transport)
   }
   assert.deepEqual((await host.listBackends({ room })).backends.map(backend => backend.mode + ':' + backend.kind),
-    ['native:dsh', 'persistent:kimi', 'persistent:codex', 'persistent:mcode', 'oneshot:mcode', 'oneshot:kimi', 'oneshot:codex'])
+    ['native:dsh', 'persistent:kimi', 'persistent:codex', 'persistent:mcode', 'oneshot:codex', 'oneshot:kimi', 'oneshot:mcode'])
 })
 
 test('native permission names and JSON value types survive the public projection', async () => {

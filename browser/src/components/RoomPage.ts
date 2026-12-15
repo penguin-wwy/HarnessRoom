@@ -6,13 +6,16 @@ import { defaultSources } from '../host/sources.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
 import {
   errorText, permitted, TASK_ACTIONS,
-  type ContextMode, type CreateRoomInput, type FeedDelivery, type Member, type PanelSources,
+  type Backend, type ContextMode, type CreateRoomInput, type FeedDelivery, type Member, type PanelSources,
   type RoomRef, type SegmentInput,
 } from '../types.js'
 import { Banner } from './primitives.js'
 import { RoomSidebar } from './RoomSidebar.js'
 import { MemberBar } from './MemberBar.js'
-import { EMPTY_FORM, memberErrorKey, MemberForm, toMemberInput, validateMember, type MemberFormState } from './MemberForm.js'
+import {
+  EMPTY_FORM, ensureSelection, memberErrorKey, MemberForm, selectedRoute, toMemberInput, validateMember,
+  type MemberFormState,
+} from './MemberForm.js'
 import { MessageList, type PendingTask } from './MessageList.js'
 import { SegmentEditor, type SegmentEditorHandle } from '../composer/SegmentEditor.js'
 import type { EditorToken } from '../composer/tokens.js'
@@ -34,6 +37,9 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState<MemberFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
+  const [backends, setBackends] = useState<readonly Backend[] | null>(null)
+  const [capabilitiesLoading, setCapabilitiesLoading] = useState(false)
+  const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, EditorToken[]>>({})
   const [clearSignals, setClearSignals] = useState<Record<string, number>>({})
@@ -44,6 +50,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const stick = useRef(true)
   const sending = useRef(false)
   const directoryRequest = useRef(0)
+  const capabilityRequest = useRef(0)
   const inFlight = useRef(new Set<string>())
 
   const selected = rooms.find(room => room.id === selectedId) ?? null
@@ -78,6 +85,17 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     if (feed.error !== null) setError(feed.error)
   }, [feed.error])
 
+  // The member form and its capability query belong to one selected room.
+  useEffect(() => {
+    capabilityRequest.current += 1
+    setAdding(false)
+    setForm(EMPTY_FORM)
+    setFormError(null)
+    setBackends(null)
+    setCapabilitiesError(null)
+    setCapabilitiesLoading(false)
+  }, [selectedId])
+
   useEffect(() => {
     const element = listRef.current
     if (element !== null && stick.current) element.scrollTop = element.scrollHeight
@@ -100,6 +118,49 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
 
   const fail = (cause: unknown): void => setError(errorText(cause))
 
+  const loadCapabilities = useCallback(async (roomId: string): Promise<void> => {
+    const request = ++capabilityRequest.current
+    setBackends(null)
+    setCapabilitiesError(null)
+    setCapabilitiesLoading(true)
+    try {
+      if (admin === undefined || typeof admin.listBackends !== 'function') {
+        throw Object.assign(new Error('backend capabilities are unavailable'), { code: 'internal' })
+      }
+      const result = await admin.listBackends({ room: roomId })
+      if (request !== capabilityRequest.current) return
+      setBackends(result.backends)
+      setForm(current => ensureSelection(current, result.backends))
+    } catch (cause) {
+      if (request !== capabilityRequest.current) return
+      setCapabilitiesError(errorText(cause))
+    } finally {
+      if (request === capabilityRequest.current) setCapabilitiesLoading(false)
+    }
+  }, [admin])
+
+  const closeForm = useCallback((): void => {
+    capabilityRequest.current += 1
+    setAdding(false)
+    setForm(EMPTY_FORM)
+    setFormError(null)
+    setBackends(null)
+    setCapabilitiesError(null)
+    setCapabilitiesLoading(false)
+  }, [])
+
+  const openForm = (): void => {
+    if (adding) {
+      closeForm()
+      return
+    }
+    if (selected === null) return
+    setForm(EMPTY_FORM)
+    setFormError(null)
+    setAdding(true)
+    void loadCapabilities(selected.id)
+  }
+
   const createRoom = (input: CreateRoomInput): void => {
     admin?.createRoom(input).then(result => refreshDirectory(result.room.id)).catch(fail)
   }
@@ -116,21 +177,27 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   }
 
   const addMember = (): void => {
-    if (selected === null) return
+    if (selected === null || admin === undefined || backends === null) return
+    if (selectedRoute(form, backends) === undefined) {
+      setFormError(t('members.error.backend'))
+      return
+    }
     const invalid = validateMember(form, state.members)
     if (invalid !== null) {
       setFormError(t(invalid))
       return
     }
-    admin?.addMember(toMemberInput(form, selected.id)).then(() => {
-      setForm(EMPTY_FORM)
-      setFormError(null)
-      setAdding(false)
-      feed.reload()
-    }).catch((cause: unknown) => {
-      // The form stays open with its values so the refusal can be corrected.
+    try {
+      admin.addMember(toMemberInput(form, selected.id)).then(() => {
+        closeForm()
+        feed.reload()
+      }).catch((cause: unknown) => {
+        // The form stays open with its values so the refusal can be corrected.
+        setFormError(t(memberErrorKey(cause) ?? '') || errorText(cause))
+      })
+    } catch (cause) {
       setFormError(t(memberErrorKey(cause) ?? '') || errorText(cause))
-    })
+    }
   }
 
   const removeMember = (member: Member): void => {
@@ -210,8 +277,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
 
   const select = (id: string): void => {
     stick.current = true
-    setAdding(false)
-    setFormError(null)
+    closeForm()
     setConfirmRemove(false)
     setSelectedId(id)
   }
@@ -250,7 +316,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                   el('button', {
                     type: 'button',
                     className: 'sqr-ghost-button',
-                    onClick: () => { setFormError(null); setAdding(value => !value) },
+                    onClick: openForm,
                   }, `＋ ${t('members.add')}`),
                   confirmRemove
                     ? el('span', { className: 'sqr-confirm' },
@@ -288,11 +354,15 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
             adding && canManage
               ? h(MemberForm, {
                 form,
+                backends,
+                capabilitiesLoading,
+                capabilitiesError,
                 roomCwd: room.cwd,
                 error: formError,
                 onChange: next => { setFormError(null); setForm(next) },
                 onSubmit: addMember,
-                onCancel: () => { setAdding(false); setForm(EMPTY_FORM); setFormError(null) },
+                onCancel: closeForm,
+                onReload: selected === null ? undefined : () => { void loadCapabilities(selected.id) },
               })
               : null,
             state.connected ? null : el('div', { className: 'sqr-offline' }, t('connection.offline')),
