@@ -120,6 +120,7 @@ export function memberView(raw: unknown): Record<string, unknown> {
     modelInfo: modelView(member.modelInfo),
   }
   for (const key of ['transport', 'model', 'provider', 'preset', 'permission'] as const) {
+    if (key === 'permission' && adapter.kind === 'dsh') continue
     if (typeof adapter[key] === 'string') (view.adapter as Record<string, unknown>)[key] = adapter[key]
   }
   return view

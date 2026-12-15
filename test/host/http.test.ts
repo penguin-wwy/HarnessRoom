@@ -392,6 +392,8 @@ test('the panel manages rooms only through the v2 directory and Runtime', async 
     [{ transport: 'cli' }, 'unsupported-transport'],
     [{ kind: 'codex', transport: 'cli' }, 'unsupported-transport'],
     [{ kind: 'dsh', transport: 'acp' }, 'unsupported-transport'],
+    [{ kind: 'dsh', permission: 'read-only' }, 'unsupported-permission'],
+    [{ kind: 'dsh', permission: 'PRIVATE_POLICY' }, 'unsupported-permission'],
     [{ kind: 'mcode', transport: 'acp' }, 'unsupported-backend'],
     [{ kind: 'mcode', transport: 'cli' }, 'unsupported-backend'],
     [{ kind: 'codex', permission: 'danger-full-access' }, 'unsupported-permission'],

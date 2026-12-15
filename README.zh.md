@@ -25,11 +25,13 @@ dsh plugin --profile web add <path-to-this-repository>
 
 | 成员 | 连接方式 | 准备工作与权限 |
 | --- | --- | --- |
-| DSH Native | 宿主管理的 Agent 会话 | 使用部署默认模型，或配置 Provider 和模型。可以指定 DSH 预设 |
+| DSH Native | 宿主管理的 Agent 会话 | 使用部署默认模型，或配置 Provider、模型和可选预设。权限由宿主管理，省略 `permission` |
 | Codex | 连接已有 App Server，每名成员独立使用一条 Thread | 确保宿主可访问 `CODEX_HOME` 或 `~/.codex` 下的服务。沙箱默认 `read-only`，可选 `workspace-write` |
 | Kimi Code | 每名成员独占一个 `kimi acp` 进程 | 确保宿主能找到 `kimi` 并已使用对应账号登录。工具请求默认 `reject`，选择 `read-only` 或 `allow` 时只对符合条件的请求单次授权 |
 
 Runtime 通过独立 Worker 管理各类外部后端。移除成员会释放其会话资源。卸载插件时，自有 Worker 和 Kimi 进程会退出，外部 Codex 服务继续运行。不支持的产品、传输方式和权限会被拒绝。面板和工具均不能提交可执行文件路径、凭证或私有会话 ID。
+
+旧版保存的 DSH Native 成员如果带有显式 `permission`，房间会保留它的历史和会话绑定，标记为 `unsupported` 并停止执行。其他成员可继续工作。需要新会话时，添加一名省略该字段的 Native 成员即可。
 
 ## 上下文与存储
 

@@ -3,6 +3,7 @@
  * The agent stays in the Node host; no external process is involved.
  */
 import { randomUUID } from 'node:crypto'
+import { unavailableAdapter } from '../../../vendor/agent-room-runtime/index.js'
 import type {
   AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, AgentUpdate, DispatchResult, ExecutionRequest,
   ExecutionSnapshot, ModelInfo, NativeAgentSpec,
@@ -120,6 +121,9 @@ function lastAssistantText(events: readonly unknown[], fromIndex: number, afterT
 }
 
 export function createNativeAdapter(services: NativeServices, spec: NativeAgentSpec, binding?: AdapterBinding): AgentAdapter {
+  // Earlier hosts could persist a permission that DSH never applied. Preserve
+  // that member without opening a session or granting it room access.
+  if (spec.permission !== undefined) return unavailableAdapter(spec.memberId, binding, 'unsupported')
   const { ctx } = services
   const memberId = spec.memberId
   const clock = services.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) }

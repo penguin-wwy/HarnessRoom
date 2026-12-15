@@ -25,7 +25,7 @@ const MEMBER_FIELDS: Record<string, Field> = {
   model: { type: 'string', description: 'Model override: provider/model for dsh, a model id for other members. Blank keeps the backend default.' },
   permission: {
     type: 'string',
-    description: 'Kimi ACP accepts allow, read-only or reject. Codex app-server accepts read-only or workspace-write.',
+    description: 'Omit for DSH Native. Kimi ACP accepts allow, read-only or reject. Codex app-server accepts read-only or workspace-write.',
   },
   transport: {
     type: 'string', enum: ['acp', 'app-server'],

@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveDataDirectory } from '../../src/integrations/dsh/directory.js'
@@ -187,6 +187,60 @@ test('a DSH Native member in a v2 room resumes its saved binding after a reload'
   await waitUntil(async () => (await reloaded.runtime.rooms.get(created.room.id)!.getState()).messages.length === 4)
   assert.equal(again.dsh.creates, 0, 'a reload resumes the saved conversation')
   assert.equal(again.dsh.resumes, 1)
+})
+
+test('an unsupported saved Native permission blocks only that member and preserves its binding', async t => {
+  const dir = workspace(t)
+  const original = assembleRoomPlugin({ ctx: fakeContext().ctx, config: { dataDir: dir } })
+  t.after(() => original.dispose())
+  const room = original.runtime.rooms.create({ name: 'Saved', cwd: dir, members: [
+    { kind: 'dsh', handle: 'blocked' }, { kind: 'dsh', handle: 'peer' },
+  ] })
+  await room.send('@blocked first')
+  await room.waitForIdle()
+  const memberId = room.getSessions()[0]!.memberId
+  const saved = original.runtime.adapters.get(memberId).sessionId
+  assert.ok(saved)
+  await original.dispose()
+
+  // Reproduce a record accepted by the previous DSH host.
+  const file = join(dir, 'runtime-v2.json')
+  const stored = () => JSON.parse(readFileSync(file, 'utf8')) as {
+    rooms: Array<{ members: Array<{ options: { permission?: string }; binding?: { sessionId?: string } }> }>
+  }
+  const data = stored()
+  data.rooms[0]!.members[0]!.options.permission = 'PRIVATE_POLICY'
+  writeFileSync(file, JSON.stringify(data))
+  const fake = fakeContext()
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir } })
+  t.after(() => plugin.dispose())
+  const restored = plugin.runtime.rooms.open(room.id)
+  const publicState = await call(fake.routes[0]!, '/v2/state?room=' + room.id)
+  assert.equal(publicState.members?.length, 2)
+  assert.doesNotMatch(JSON.stringify(publicState), /PRIVATE_POLICY/)
+  assert.deepEqual((await restored.getState(room.id)).members.map(m => m.lastError), ['unsupported', null])
+  const adapter = plugin.runtime.adapters.get(memberId)
+  assert.equal(adapter.unavailable, 'unsupported')
+  assert.equal(adapter.sessionId, saved)
+  assert.equal(plugin.runtime.rooms.sessionMember(saved), undefined)
+  await assert.rejects(adapter.connect())
+  await assert.rejects(adapter.reconnect())
+  assert.equal(await adapter.recover(), false)
+  await restored.send('@blocked do not execute')
+  await restored.waitForIdle()
+  const state = await restored.getState(room.id)
+  assert.equal(state.deliveries[0]?.error, 'unsupported')
+  assert.equal(state.deliveries[0]?.replyMessageId, null)
+  assert.equal(fake.dsh.creates + fake.dsh.resumes + fake.dsh.followups, 0)
+
+  await restored.send('@peer continue')
+  await restored.waitForIdle()
+  assert.equal((await restored.getState(room.id)).deliveries.at(-1)?.state, 'replied')
+  assert.equal(fake.dsh.followups, 1)
+  await plugin.dispose()
+  const retained = stored().rooms[0]!.members[0]!
+  assert.equal(retained.options.permission, 'PRIVATE_POLICY')
+  assert.equal(retained.binding?.sessionId, saved)
 })
 
 test('removing a room member releases its backend session and its host handle', async t => {

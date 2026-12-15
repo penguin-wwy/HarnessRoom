@@ -85,7 +85,7 @@ export class RoomApplication {
     const spec = parsed.data
     const handle = (spec.handle ?? spec.name).replace(/^@+/, '').toLowerCase()
     if (handle === 'all' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(handle)) reject('invalid-handle')
-    if (caps && spec.permission !== undefined && !caps.permissions.includes(spec.permission)) reject('unsupported-permission')
+    if (spec.permission !== undefined && !caps?.permissions.includes(spec.permission)) reject('unsupported-permission')
     const { member } = await this.runtime.application.addMember(caller, { ...spec, handle })
     return { member: memberView(member) }
   }

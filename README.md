@@ -42,7 +42,7 @@ interrupted or truncated results never trigger handoffs.
 
 | Member | Connection | Requirements and permissions |
 | --- | --- | --- |
-| DSH Native | Host agent session | Configure a provider and model or use the deployment default. A DSH preset is optional. |
+| DSH Native | Host agent session | Use the deployment default or choose a provider, model and optional preset. Omit `permission`. DSH manages permissions. |
 | Codex | Existing App Server, one thread per member | Run an accessible server under `CODEX_HOME` or `~/.codex`. The default sandbox is `read-only`. You may select `workspace-write`. |
 | Kimi Code | Dedicated `kimi acp` process per member | Make `kimi` available on the host path and sign in under the host account. Tool requests default to `reject`. `read-only` and `allow` grant eligible requests once. |
 
@@ -51,6 +51,11 @@ member releases its session resources. Closing the plugin releases its own
 workers and Kimi processes and leaves the external Codex service running.
 Unsupported products, transports and permissions are rejected. The panel
 and tools cannot supply executable paths, secrets or private session IDs.
+
+If an older DSH Native member has an explicit `permission`, the room keeps
+its history and binding but reports `unsupported` for that member. Other
+members can continue. Add a new Native member without this field to start
+a separate session.
 
 ## Context and storage
 
