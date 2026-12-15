@@ -223,7 +223,9 @@ export function MessageList(props: MessageListProps): ReactElement {
         onCancel,
         onRetry,
       })),
-    // Only a running task has a draft; a terminal state leaves none behind.
-    deliveries.filter(entry => entry.state === 'running').map(entry => h(Draft, { key: `stream-${entry.id}`, entry, members })),
+    // One-shot jobs report progress via their receipt and only publish a final message.
+    deliveries.filter(entry => entry.state === 'running'
+      && !members.some(member => member.id === entry.memberId && member.adapter.transport === 'cli'))
+      .map(entry => h(Draft, { key: `stream-${entry.id}`, entry, members })),
   )
 }

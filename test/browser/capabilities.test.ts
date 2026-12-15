@@ -1,11 +1,11 @@
-/** M4.1 public catalog, sample fixtures and Mock administration. */
+/** Public catalog, sample fixtures and Mock administration. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
 import {
-  futureBackends, futureCatalog, permissionStates, permissionUpdates, sampleAdds, sampleRejects,
+  permissionStates, permissionUpdates, sampleAdds, sampleRejects,
   todayBackends, todayCatalog,
 } from '../../contracts/room-ui/m4-catalog.js'
 import type { Backend, MemberInput } from '../../contracts/room-ui/v2.js'
@@ -13,27 +13,23 @@ import type { Backend, MemberInput } from '../../contracts/room-ui/v2.js'
 const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(process.cwd(), 'contracts/room-ui/m4', name), 'utf8')) as unknown
 
-test('the current catalog and its JSON sample agree, and future-only products stay out of it', () => {
+test('the public catalog and its JSON sample agree on transports, modes and product-specific options', () => {
   assert.deepEqual(todayCatalog, sample('backends.json'))
-  assert.deepEqual(futureCatalog, sample('future-backends.json'))
   const inputs = sample('inputs.json') as { add?: unknown; rejected?: unknown }
   assert.deepEqual({ add: sampleAdds, rejected: sampleRejects }, { add: inputs.add, rejected: inputs.rejected })
   const permissions = sample('permissions.json') as { updates?: unknown; states?: unknown }
   assert.deepEqual({ updates: permissionUpdates, states: permissionStates },
     { updates: permissions.updates, states: permissions.states })
-  assert.deepEqual(todayBackends.map(backend => backend.kind), ['dsh', 'kimi', 'codex', 'mcode'])
-  assert.equal(todayBackends.some(backend => backend.mode === 'oneshot'), false)
-  assert.equal(futureBackends.some(backend => backend.kind === 'mcode' && backend.transport === 'cli'), true)
-  assert.equal(futureBackends.some(backend => backend.kind === 'codex' && backend.mode === 'persistent'
-    && backend.permissionFields[0]?.updateAt === 'next-session'), true)
+  assert.deepEqual(todayBackends.filter(row => !row.streaming).map(row => row.kind), ['codex', 'kimi', 'mcode'])
+  assert.ok(todayBackends.every(row => (row.transport === 'cli') === !row.streaming))
   const mcodeMode = todayBackends.find(backend => backend.kind === 'mcode' && backend.mode === 'persistent')!
   assert.equal(mcodeMode.permissionFields[0]?.name, 'permissionMode')
   assert.equal(mcodeMode.permissionFields[0]?.defaultValue, undefined)
   assert.deepEqual(mcodeMode.permissionFields[0]?.options.map(option => option.value),
     ['default', 'auto', 'bypassPermissions'])
-  assert.equal(futureBackends.find(backend => backend.kind === 'codex' && backend.mode === 'oneshot')
+  assert.equal(todayBackends.find(backend => backend.kind === 'codex' && backend.mode === 'oneshot')
     ?.permissionFields[0]?.options.some(option => option.value === 'danger-full-access'), true)
-  assert.deepEqual(futureBackends.find(backend => backend.kind === 'kimi' && backend.mode === 'oneshot')?.permissionFields, [])
+  assert.deepEqual(todayBackends.find(backend => backend.kind === 'kimi' && backend.mode === 'oneshot')?.permissionFields, [])
   assert.equal(todayBackends.find(backend => backend.kind === 'kimi')?.permissionFields[0]?.source, 'local-policy')
   assert.equal(todayBackends.find(backend => backend.kind === 'codex')?.permissionFields[0]?.source, 'native')
   assert.deepEqual(todayBackends.find(backend => backend.kind === 'codex')?.permissionFields[0]?.options,
@@ -64,9 +60,9 @@ test('the Mock catalog is room-scoped, read-only and rejects undeclared selectio
   assert.equal((await host.getState(room)).members.length, sampleAdds.length)
 })
 
-test('a future fixture can select mcode and one-shot transports without changing the default catalog', async () => {
-  const host = createMockPanelHost({ empty: true, backends: futureBackends })
-  const room = (await host.createRoom({ name: 'Future' })).room.id
+test('the default mock selects persistent and one-shot transports independently', async () => {
+  const host = createMockPanelHost({ empty: true })
+  const room = (await host.createRoom({ name: 'Transports' })).room.id
   for (const input of [
     { room, name: 'MiniMax', kind: 'mcode', transport: 'acp' },
     { room, name: 'MiniMax CLI', kind: 'mcode', transport: 'cli' },

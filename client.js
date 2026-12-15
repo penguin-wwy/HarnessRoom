@@ -737,6 +737,7 @@
           },
           el("span", { className: `sqr-dot sqr-dot-${member.status ?? "idle"}` }),
           el("span", null, memberLabel(member)),
+          member.adapter.transport === "cli" ? el("span", { className: "sqr-chip-role", title: t("backend.resultOnly") }, t("transport.cli")) : null,
           h(ModelTags, { info: member.modelInfo }),
           member.role === "" ? null : el("span", { className: "sqr-chip-role" }, member.role)
         ),
@@ -853,18 +854,9 @@
         const transport = routes[0].transport ?? "";
         return transport === form.transport ? form : { ...form, transport };
       }
-      return { ...form, transport: routes.length === 1 ? routes[0].transport ?? "" : "" };
+      return selectKind(form, form.kind, backends);
     }
-    const route = backends[0];
-    return {
-      ...form,
-      kind: route.kind,
-      transport: route.transport ?? "",
-      permission: "",
-      model: "",
-      preset: "",
-      provider: ""
-    };
+    return selectKind(form, backends[0].kind, backends);
   }
   function selectKind(form, kind, backends) {
     const routes = routesForKind(backends, kind);
@@ -935,7 +927,7 @@
       const provider = optional(form.provider);
       return { ...common, kind: "dsh", ...preset === void 0 ? {} : { preset }, ...provider === void 0 ? {} : { provider } };
     }
-    const permission = optional(form.permission);
+    const permission = form.permission === "" ? void 0 : form.permission;
     if (form.kind === "codex") {
       if (form.transport !== "app-server" && form.transport !== "cli") throw new Error("codex requires a connection");
       return { ...common, kind: "codex", transport: form.transport, ...permission === void 0 ? {} : { permission } };
@@ -1278,8 +1270,8 @@
         onCancel,
         onRetry
       })),
-      // Only a running task has a draft; a terminal state leaves none behind.
-      deliveries.filter((entry) => entry.state === "running").map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
+      // One-shot jobs report progress via their receipt and only publish a final message.
+      deliveries.filter((entry) => entry.state === "running" && !members.some((member) => member.id === entry.memberId && member.adapter.transport === "cli")).map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
     );
   }
 

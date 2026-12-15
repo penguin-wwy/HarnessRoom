@@ -2,11 +2,12 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.ts'
-import { futureBackends, todayBackends } from '../../contracts/room-ui/m4-catalog.ts'
+import { todayBackends } from '../../contracts/room-ui/m4-catalog.ts'
 import { defaultSources } from '../../browser/src/host/sources.ts'
 import { scriptedReply } from '../../contracts/room-ui/scenarios-v2.js'
 
-const catalog = new URLSearchParams(location.search).get('catalog') === 'future' ? futureBackends : todayBackends
+const catalog = new URLSearchParams(location.search).get('catalog') === 'persistent'
+  ? todayBackends.filter(row => row.mode !== 'oneshot') : todayBackends
 const host = createMockPanelHost({ reply: scriptedReply, backends: catalog })
 const sources = defaultSources(host)
 window.__preview = { host }

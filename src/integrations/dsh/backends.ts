@@ -45,12 +45,10 @@ export interface BackendCatalog {
 }
 
 export function listPublicBackends(runtime: BackendCatalog): Backend[] {
-  return [NATIVE_BACKEND, ...runtime.listRemoteBackends()
-    .filter(backend => backend.mode === 'persistent')
-    .map(projectRemoteBackend)]
+  return [NATIVE_BACKEND, ...runtime.listRemoteBackends().map(projectRemoteBackend)]
 }
 
-/** M4.1 create input: at most one onCreate field and only its declared values. */
+/** Creation accepts at most one onCreate field and only its declared values. */
 export function allowedCreatePermission(fields: readonly PermissionField[], permission: unknown): boolean {
   if (permission === undefined) return true
   const create = fields.filter(field => field.onCreate)

@@ -3,7 +3,7 @@ import { byText, click, run, setValue, typeInto } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
-import { futureBackends } from '../../contracts/room-ui/m4-catalog.js'
+import { todayBackends } from '../../contracts/room-ui/m4-catalog.js'
 import { defaultSources } from '../../browser/src/host/sources.js'
 import type { Backend, PanelHost } from '../../browser/src/types.js'
 import { mount } from './mount.js'
@@ -142,8 +142,8 @@ test('two rooms with the same handle stay separate, keep their own drafts, and m
   assert.equal(again.page.container.querySelectorAll('.sqr-chip').length, 1)
 })
 
-test('the member form drops incompatible values and sends backend-native permission names', async t => {
-  const host = createMockPanelHost({ empty: true })
+test('the member form auto-selects a single available transport and sends native permission values', async t => {
+  const host = createMockPanelHost({ empty: true, backends: todayBackends.filter(row => row.mode !== 'oneshot') })
   const { admin, inputs } = recording(host)
   const { page } = await mount(defaultSources(admin))
   t.after(() => page.unmount())
@@ -348,12 +348,12 @@ test('a failed capability query keeps the room readable and retries in place', a
 })
 
 test('the host catalog supplies connection choices, and route switches clear route-specific settings', async t => {
-  const host = createMockPanelHost({ empty: true, backends: futureBackends })
+  const host = createMockPanelHost({ empty: true })
   const { admin, inputs } = recording(host)
   const { page } = await mount(defaultSources(admin))
   t.after(() => page.unmount())
   const ui = controls(page.container)
-  await ui.create('Future')
+  await ui.create('Transports')
   const room = (await host.listRooms()).rooms[0]!.id
   await ui.openForm()
   await page.settle()
@@ -456,7 +456,7 @@ test('a late capability answer for another room never replaces the open room cat
     async listBackends(input) {
       if (input.room === roomA) {
         await new Promise<void>(resolve => { release = resolve })
-        return { version: 2, ok: true, backends: futureBackends.filter(row => row.kind === 'dsh') }
+        return { version: 2, ok: true, backends: todayBackends.filter(row => row.kind === 'dsh') }
       }
       assert.equal(input.room, roomB)
       return host.listBackends(input)

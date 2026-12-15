@@ -296,6 +296,38 @@ test('reset explains the abandoned binding and asks first; recover is offered fo
   assert.equal(script.sent.length, 0, 'controls never travel through the chat')
 })
 
+test('CLI has running and terminal receipts without a draft or a fabricated reply', async t => {
+  const script = scripted()
+  const ui = await open(script)
+  t.after(() => ui.page.unmount())
+  const products = ['kimi', 'codex', 'mcode'] as const
+  await run(() => {
+    script.emit({ type: 'message', message: message('msg-1', 1) })
+    for (const kind of products) {
+      script.emit({ type: 'member', member: member(kind, { handle: kind, adapter: { kind, transport: 'cli' } }) })
+      script.emit({ type: 'delivery', delivery: delivery(kind, { memberId: kind, handle: kind, state: 'running',
+        executionId: kind, partial: 'incomplete output' }) })
+      script.emit({ type: 'delta', deliveryId: kind, executionId: kind, text: 'late chunk' })
+    }
+  })
+  for (const kind of products) {
+    assert.match(ui.chip(kind).textContent ?? '', /CLI/)
+    assert.match(ui.receipt(kind).textContent ?? '', /运行中/)
+  }
+  assert.deepEqual(ui.drafts(), [])
+  await run(() => {
+    script.emit({ type: 'delivery', delivery: delivery('kimi', { memberId: 'kimi', state: 'cancelled', executionId: 'kimi' }) })
+    script.emit({ type: 'delivery', delivery: delivery('codex', { memberId: 'codex', state: 'failed', executionId: 'codex', error: 'backend_failure' }) })
+    script.emit({ type: 'delivery', delivery: delivery('mcode', { memberId: 'mcode', state: 'replied', executionId: 'mcode', replyMessageId: 'final' }) })
+    script.emit({ type: 'message', message: message('final', 2, { from: from('mcode', 'mini', 'Mini', ''), text: 'Done', source: source('mcode', 'mcode') }) })
+  })
+  assert.match(ui.receipt('kimi').textContent ?? '', /已取消/)
+  assert.match(ui.receipt('codex').textContent ?? '', /失败/)
+  assert.deepEqual(ui.messages(), ['msg-1', 'final'])
+  assert.doesNotMatch(ui.page.container.textContent ?? '', /incomplete output|late chunk/)
+  assert.equal(script.sent.length, 0)
+})
+
 test('MiniMax ACP shows a live draft, its model and sign-in or session errors on the affected receipt', async t => {
   const script = scripted()
   const ui = await open(script)

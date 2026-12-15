@@ -90,12 +90,9 @@ export function ensureSelection(form: MemberFormState, backends: readonly Backen
       const transport = routes[0]!.transport ?? ''
       return transport === form.transport ? form : { ...form, transport }
     }
-    return { ...form, transport: routes.length === 1 ? routes[0]!.transport ?? '' : '' }
+    return selectKind(form, form.kind, backends)
   }
-  const route = backends[0]!
-  return {
-    ...form, kind: route.kind, transport: route.transport ?? '', permission: '', model: '', preset: '', provider: '',
-  }
+  return selectKind(form, backends[0]!.kind, backends)
 }
 
 /** Changing products clears every route-specific value; nothing is carried across a refusal or retarget. */
@@ -175,7 +172,7 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
     const provider = optional(form.provider)
     return { ...common, kind: 'dsh', ...(preset === undefined ? {} : { preset }), ...(provider === undefined ? {} : { provider }) }
   }
-  const permission = optional(form.permission)
+  const permission = form.permission === '' ? undefined : form.permission
   if (form.kind === 'codex') {
     if (form.transport !== 'app-server' && form.transport !== 'cli') throw new Error('codex requires a connection')
     return { ...common, kind: 'codex', transport: form.transport, ...(permission === undefined ? {} : { permission }) }

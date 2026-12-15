@@ -26,6 +26,26 @@
       "kind": "mcode",
       "transport": "acp",
       "permission": "auto"
+    },
+    {
+      "room": "demo",
+      "name": "CodexCLI",
+      "kind": "codex",
+      "transport": "cli",
+      "permission": "read-only"
+    },
+    {
+      "room": "demo",
+      "name": "KimiCLI",
+      "kind": "kimi",
+      "transport": "cli"
+    },
+    {
+      "room": "demo",
+      "name": "MiniCLI",
+      "kind": "mcode",
+      "transport": "cli",
+      "permission": "smart"
     }
   ],
   "rejected": [
@@ -57,17 +77,26 @@
     {
       "kind": "mcode",
       "transport": "cli",
-      "code": "unsupported-transport"
+      "permission": "auto",
+      "code": "unsupported-permission"
     },
     {
       "kind": "codex",
       "transport": "cli",
-      "code": "unsupported-transport"
+      "permission": "allow",
+      "code": "unsupported-permission"
     },
     {
       "kind": "kimi",
       "transport": "cli",
-      "code": "unsupported-transport"
+      "permission": "reject",
+      "code": "unsupported-permission"
+    },
+    {
+      "kind": "codex",
+      "transport": "app-server",
+      "permission": "danger-full-access",
+      "code": "unsupported-permission"
     },
     {
       "kind": "kimi",

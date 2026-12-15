@@ -52,7 +52,7 @@ test('the host lists Native plus the Runtime catalog without starting work or ex
   assert.equal(projectRemoteBackend(live).permissionFields[0]?.updateAt, null,
     'the host must not advertise updates it cannot accept')
   assert.equal(plugin.runtime.listRemoteBackends().some(backend => backend.kind === 'mcode'), true)
-  assert.equal((result.payload.backends as unknown[]).length, 4)
+  assert.equal((result.payload.backends as unknown[]).length, 7)
   assert.doesNotMatch(JSON.stringify(result.payload),
     /\b(ownership|workerKey|serverKey|command|env|home|profileRef|sessionId|bindingKey|firstTurnPending)\b/)
   assert.deepEqual(plugin.runtime.servers(), [])
@@ -135,6 +135,33 @@ test('HTTP and the add-member tool reject the same unsupported selections and pr
   assert.doesNotMatch(JSON.stringify(state.payload), /PRIVATE|sessionId|bindingKey|profileRef|command|home/)
   assert.deepEqual(plugin.runtime.servers(), [])
   assert.equal(fake.dsh.creates + fake.dsh.resumes + fake.dsh.followups, 0)
+})
+
+test('CLI routes are explicit and the add-member tool uses the public catalog', async t => {
+  const { dir, fake, plugin, request } = mountHost(t)
+  const room = plugin.runtime.rooms.create({ name: 'CLI', cwd: dir })
+  const tool = fake.tool('harness_room_add_member')
+  const { properties } = tool.parameters as { properties: Record<string, { enum: string[], description: string }> }
+  assert.deepEqual(properties.kind!.enum, ['dsh', 'kimi', 'codex', 'mcode'])
+  assert.deepEqual(properties.transport!.enum, ['acp', 'app-server', 'cli'])
+  assert.match(properties.permission!.description, /mcode\/cli \(permission\) = smart, full, off/)
+  assert.doesNotMatch(properties.permission!.description, /kimi\/cli/)
+  for (const adapter of [
+    { kind: 'mcode', transport: 'cli', permission: 'off' },
+    { kind: 'codex', transport: 'cli', permission: 'danger-full-access' },
+    { kind: 'kimi', transport: 'cli' },
+  ]) {
+    const http = await request('POST', '/v2/member', { ...adapter, room: room.id, name: adapter.kind })
+    assert.equal(http.status, 200)
+    assert.deepEqual((http.payload.member as { adapter: unknown }).adapter, adapter)
+    const added = await tool.execute({ ...adapter, room: room.id, name: adapter.kind + 'tool' }) as { member?: { adapter: unknown } }
+    assert.deepEqual(added.member?.adapter, adapter)
+  }
+  for (const [kind, expected] of [['codex', 'app-server'], ['kimi', 'acp']]) {
+    const http = await request('POST', '/v2/member', { kind, room: room.id, name: kind + 'legacy' })
+    assert.equal((http.payload.member as { adapter: { transport: string } }).adapter.transport, expected)
+  }
+  assert.deepEqual(plugin.runtime.servers(), [])
 })
 
 test('three persistent products keep independent sessions across two panel and tool turns', async t => {

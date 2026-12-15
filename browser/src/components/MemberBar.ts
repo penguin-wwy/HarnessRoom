@@ -40,6 +40,9 @@ export function MemberBar(props: MemberBarProps): ReactElement {
       },
       el('span', { className: `sqr-dot sqr-dot-${member.status ?? 'idle'}` }),
       el('span', null, memberLabel(member)),
+      member.adapter.transport === 'cli'
+        ? el('span', { className: 'sqr-chip-role', title: t('backend.resultOnly') }, t('transport.cli'))
+        : null,
       h(ModelTags, { info: member.modelInfo }),
       member.role === '' ? null : el('span', { className: 'sqr-chip-role' }, member.role),
       ),

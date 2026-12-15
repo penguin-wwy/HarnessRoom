@@ -1,6 +1,7 @@
 /** Plugin assembly: one Runtime per instance, one route, seven tools, released newest first. */
 import type { KimiProfiles } from '../../../vendor/agent-room-runtime/index.js'
 import { RoomApplication, type ToolExec } from './application.js'
+import { listPublicBackends } from './backends.js'
 import { resolveDataDirectory } from './directory.js'
 import { createRoomHttp } from './http.js'
 import { Disposers } from './lifecycle.js'
@@ -91,7 +92,7 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
         return http.route.handler(req, res)
       },
     }))
-    for (const tool of createRoomTools({ app, logger: ctx.logger })) {
+    for (const tool of createRoomTools({ app, backends: listPublicBackends(runtime), logger: ctx.logger })) {
       disposers.add(`tool:${tool.name}`, ctx.tools.register({
         ...tool,
         execute: async (args: unknown, exec: unknown) => {

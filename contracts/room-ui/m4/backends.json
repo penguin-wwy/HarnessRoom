@@ -81,6 +81,64 @@
           ]
         }
       ]
+    },
+    {
+      "kind": "codex",
+      "mode": "oneshot",
+      "transport": "cli",
+      "streaming": false,
+      "permissionFields": [
+        {
+          "name": "sandbox",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": null,
+          "options": [
+            {
+              "value": "read-only"
+            },
+            {
+              "value": "workspace-write"
+            },
+            {
+              "value": "danger-full-access"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "kimi",
+      "mode": "oneshot",
+      "transport": "cli",
+      "streaming": false,
+      "permissionFields": []
+    },
+    {
+      "kind": "mcode",
+      "mode": "oneshot",
+      "transport": "cli",
+      "streaming": false,
+      "permissionFields": [
+        {
+          "name": "permission",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": null,
+          "defaultValue": "smart",
+          "options": [
+            {
+              "value": "smart"
+            },
+            {
+              "value": "full"
+            },
+            {
+              "value": "off"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

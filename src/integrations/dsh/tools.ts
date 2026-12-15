@@ -1,5 +1,6 @@
 /** The seven room tools. Every call runs with the caller's identity through the room application. */
 import type { RoomApplication, ToolExec } from './application.js'
+import type { Backend } from '../../../contracts/room-ui/v2.js'
 import { refusal } from './errors.js'
 
 interface Field {
@@ -15,22 +16,33 @@ const MEMBER_FIELDS: Record<string, Field> = {
   handle: { type: 'string', description: 'Mention handle without @; defaults to the lower-cased name. Must be unique in the room; all is reserved.' },
   role: { type: 'string', description: 'Short role label the room shows, such as reviewer or implementer.' },
   brief: { type: 'string', description: 'Role card for the member session: its responsibilities and constraints. It is set once per conversation, not repeated each turn.' },
-  kind: {
-    type: 'string', required: true, enum: ['dsh', 'codex', 'kimi', 'mcode'],
-    description: 'Backend for the member. Choose DSH Native, Codex, Kimi or MiniMax Code (mcode).',
-  },
   cwd: { type: 'string', description: 'Working directory for this member; defaults to the room directory.' },
   preset: { type: 'string', description: 'DSH agent preset id for kind=dsh. Defaults to standard.' },
   provider: { type: 'string', description: 'Model provider route for kind=dsh, paired with model.' },
   model: { type: 'string', description: 'Model override: provider/model for dsh, a model id for other members. Blank keeps the backend default.' },
-  permission: {
-    type: 'string',
-    description: 'Omit for DSH Native. Kimi ACP accepts allow, read-only or reject. Codex app-server accepts read-only or workspace-write. MiniMax ACP accepts default, auto or bypassPermissions.',
-  },
-  transport: {
-    type: 'string', enum: ['acp', 'app-server'],
-    description: 'Use acp for MiniMax (required) or Kimi, app-server for Codex and omit this field for DSH.',
-  },
+}
+
+/** Derive the tool's choices from the same public catalog used by the panel. */
+function memberFields(backends: readonly Backend[]): Record<string, Field> {
+  const remote = backends.filter(row => row.transport !== undefined)
+  const transports = remote.map(row => `${row.kind}/${row.transport}`)
+  const permissions = remote.flatMap(row => row.permissionFields.filter(field => field.onCreate).map(field =>
+    `${row.kind}/${row.transport} (${field.name}) = ${field.options.map(option => option.value).join(', ')}`))
+  return {
+    ...MEMBER_FIELDS,
+    kind: {
+      type: 'string', required: true, enum: [...new Set(backends.map(row => row.kind))],
+      description: 'Backend for the member. MiniMax Code uses mcode.',
+    },
+    transport: {
+      type: 'string', enum: [...new Set(remote.map(row => row.transport))],
+      description: `Omit for DSH. Select a product/transport pair from ${transports.join(', ')}. CLI returns a final result only.`,
+    },
+    permission: {
+      type: 'string',
+      description: `Optional. Omit for unlisted routes. ${permissions.join('. ')}.`,
+    },
+  }
 }
 
 function schema(fields: Record<string, Field>): Record<string, unknown> {
@@ -59,6 +71,7 @@ export interface RoomTool {
 
 export function createRoomTools(options: {
   app: RoomApplication
+  backends: readonly Backend[]
   logger?: { warn(...args: unknown[]): void }
 }): RoomTool[] {
   const { app, logger } = options
@@ -90,7 +103,7 @@ export function createRoomTools(options: {
       (exec, input) => app.createRoom(exec, input)),
     tool('harness_room_add_member',
       'Add one member to a room. Only the room administrator may add members; private process settings cannot be set through this tool.',
-      schema(MEMBER_FIELDS),
+      schema(memberFields(options.backends)),
       (exec, input) => app.addMember(exec, input)),
     tool('harness_room_remove_member',
       'Remove one member from a room by id, handle or unique name. Waiting work is cancelled and the history stays. Only the room administrator may remove members.',

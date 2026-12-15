@@ -13,7 +13,7 @@ export interface FakeContextOptions {
 export function fakeContext(options: FakeContextOptions = {}) {
   const events: string[] = []
   const routes: Array<{ handler(req: unknown, res: unknown): unknown }> = []
-  const tools: Array<{ name: string; execute(args: unknown, exec?: unknown): unknown }> = []
+  const tools: Array<{ name: string; parameters: Record<string, unknown>; execute(args: unknown, exec?: unknown): unknown }> = []
   const handlers = new Map<string, Set<(...args: unknown[]) => void>>()
   const emit = (event: string, ...args: unknown[]): void => { for (const listener of handlers.get(event) ?? []) listener(...args) }
   const dsh = { creates: 0, resumes: 0, followups: 0, disposes: 0, inputs: [] as string[] }
@@ -65,7 +65,7 @@ export function fakeContext(options: FakeContextOptions = {}) {
       register(tool) {
         calls += 1
         if (calls === options.failTool) throw new Error('tool registration failed')
-        const entry = tool as { name: string; execute(args: unknown, exec?: unknown): unknown }
+        const entry = tool as { name: string; parameters: Record<string, unknown>; execute(args: unknown, exec?: unknown): unknown }
         tools.push(entry)
         events.push(`tool+${entry.name}`)
         return () => { tools.splice(tools.indexOf(entry), 1); events.push(`tool-${entry.name}`) }

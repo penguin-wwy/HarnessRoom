@@ -8,11 +8,11 @@ for (const [name, data] of Object.entries(await scenariosV2())) {
   console.log(`.local/mock/room-ui/v2/${name}.json`)
 }
 
-// The M4.1 contract samples are tracked. Keep a generated-side copy beside the message captures.
+// Keep a generated-side copy of the contract samples beside the message captures.
 const m4Source = new URL('../contracts/room-ui/m4/', import.meta.url)
 const m4Output = new URL('../.local/mock/room-ui/m4/', import.meta.url)
 await mkdir(m4Output, { recursive: true })
-for (const name of ['backends.json', 'future-backends.json', 'inputs.json', 'permissions.json']) {
+for (const name of ['backends.json', 'inputs.json', 'permissions.json']) {
   await copyFile(new URL(name, m4Source), new URL(name, m4Output))
   console.log(`.local/mock/room-ui/m4/${name}`)
 }

@@ -69,6 +69,9 @@ export type AddNow = MemberInput & (
   | { kind: 'kimi', transport?: 'acp', permission?: 'reject' | 'read-only' | 'allow' }
   | { kind: 'codex', transport?: 'app-server', permission?: 'read-only' | 'workspace-write' }
   | { kind: 'mcode', transport: 'acp', permission?: 'default' | 'auto' | 'bypassPermissions' }
+  | { kind: 'codex', transport: 'cli', permission?: 'read-only' | 'workspace-write' | 'danger-full-access' }
+  | { kind: 'kimi', transport: 'cli', permission?: never }
+  | { kind: 'mcode', transport: 'cli', permission?: 'smart' | 'full' | 'off' }
 )
 
 // Reported by this session, or the explicitly requested model when a backend

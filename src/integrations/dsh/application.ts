@@ -24,7 +24,7 @@ const memberInput = z.strictObject({
   role: z.string().trim().max(256).optional(), brief: z.string().trim().max(4000).optional(),
   kind: z.enum(['dsh', 'kimi', 'codex', 'mcode']), cwd: directory.optional(),
   model: value.optional(), provider: value.optional(), preset: value.optional(),
-  transport: z.enum(['acp', 'app-server']).optional(), permission: value.optional(),
+  transport: z.enum(['acp', 'app-server', 'cli']).optional(), permission: z.string().min(1).max(256).optional(),
 })
 const removeInput = z.strictObject({ room: value, member: value })
 const archiveInput = z.strictObject({ room: value })
@@ -98,9 +98,7 @@ export class RoomApplication {
     } else if (typeof kind === 'string') {
       const transport = input.transport
       if (transport !== undefined && typeof transport !== 'string') reject('unsupported-transport')
-      const backend = this.runtime.resolveRemoteBackend({ kind, transport })
-      if (backend.mode !== 'persistent') reject('unsupported-transport')
-      route = projectRemoteBackend(backend)
+      route = projectRemoteBackend(this.runtime.resolveRemoteBackend({ kind, transport }))
     } else {
       reject('unsupported-backend')
     }

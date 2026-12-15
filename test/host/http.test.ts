@@ -389,13 +389,13 @@ test('the panel manages rooms only through the v2 directory and Runtime', async 
   const member = { room: room.id, name: 'Kimi', kind: 'kimi' }
   for (const [patch, code] of [
     [{ env: { K: 'PRIVATE_ENV' }, command: 'PRIVATE_CMD', home: 'PRIVATE_HOME' }, 'forbidden'],
-    [{ transport: 'cli' }, 'unsupported-transport'],
-    [{ kind: 'codex', transport: 'cli' }, 'unsupported-transport'],
+    [{ transport: 'cli', permission: 'allow' }, 'unsupported-permission'],
+    [{ kind: 'codex', transport: 'cli', permission: ' read-only ' }, 'unsupported-permission'],
     [{ kind: 'dsh', transport: 'acp' }, 'unsupported-transport'],
     [{ kind: 'dsh', permission: 'read-only' }, 'unsupported-permission'],
     [{ kind: 'dsh', permission: 'PRIVATE_POLICY' }, 'unsupported-permission'],
     [{ kind: 'mcode' }, 'unsupported-transport'],
-    [{ kind: 'mcode', transport: 'cli' }, 'unsupported-transport'],
+    [{ kind: 'mcode', transport: 'cli', permission: 'auto' }, 'unsupported-permission'],
     [{ kind: 'unknown', transport: 'acp' }, 'unsupported-backend'],
     [{ kind: 'codex', permission: 'danger-full-access' }, 'unsupported-permission'],
   ] as const) {

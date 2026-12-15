@@ -44,29 +44,20 @@ export const codexBackend: Backend = {
 export const todayBackends: readonly Backend[] = [
   dshBackend, kimiBackend, codexBackend,
   { kind: 'mcode', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [mcodeModePermission] },
-]
-export const todayCatalog: ListBackends = { version: 2, ok: true, backends: todayBackends }
-
-/** Preview of single-turn transports and permission updates. */
-export const futureBackends: readonly Backend[] = [
-  dshBackend,
-  kimiBackend,
-  {
-    kind: 'codex', mode: 'persistent', transport: 'app-server', streaming: true,
-    permissionFields: [{ ...codexPermission, updateAt: 'next-session' }],
-  },
-  { kind: 'mcode', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [mcodeModePermission] },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [codexCliPermission] },
   { kind: 'kimi', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
   { kind: 'mcode', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [mcodeCliPermission] },
 ]
-export const futureCatalog: ListBackends = { version: 2, ok: true, backends: futureBackends }
+export const todayCatalog: ListBackends = { version: 2, ok: true, backends: todayBackends }
 
 export const sampleAdds: readonly AddNow[] = [
   { room: 'demo', name: 'Native', kind: 'dsh' },
   { room: 'demo', name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' },
   { room: 'demo', name: 'Codex', kind: 'codex', transport: 'app-server', permission: 'read-only' },
   { room: 'demo', name: 'MiniMax', kind: 'mcode', transport: 'acp', permission: 'auto' },
+  { room: 'demo', name: 'CodexCLI', kind: 'codex', transport: 'cli', permission: 'read-only' },
+  { room: 'demo', name: 'KimiCLI', kind: 'kimi', transport: 'cli' },
+  { room: 'demo', name: 'MiniCLI', kind: 'mcode', transport: 'cli', permission: 'smart' },
 ]
 
 export interface RejectedSelection {
@@ -82,9 +73,10 @@ export const sampleRejects: readonly RejectedSelection[] = [
   { kind: 'mcode', code: 'unsupported-transport' },
   { kind: 'mcode', transport: 'app-server', code: 'unsupported-transport' },
   { kind: 'mcode', transport: 'acp', permission: 'smart', code: 'unsupported-permission' },
-  { kind: 'mcode', transport: 'cli', code: 'unsupported-transport' },
-  { kind: 'codex', transport: 'cli', code: 'unsupported-transport' },
-  { kind: 'kimi', transport: 'cli', code: 'unsupported-transport' },
+  { kind: 'mcode', transport: 'cli', permission: 'auto', code: 'unsupported-permission' },
+  { kind: 'codex', transport: 'cli', permission: 'allow', code: 'unsupported-permission' },
+  { kind: 'kimi', transport: 'cli', permission: 'reject', code: 'unsupported-permission' },
+  { kind: 'codex', transport: 'app-server', permission: 'danger-full-access', code: 'unsupported-permission' },
   { kind: 'kimi', transport: 'app-server', code: 'unsupported-transport' },
   { kind: 'codex', transport: 'acp', code: 'unsupported-transport' },
   { kind: 'dsh', transport: 'cli', code: 'unsupported-transport' },
@@ -135,7 +127,7 @@ export function selectBackend(backends: readonly Backend[], kind: string, transp
   return matches[0]!
 }
 
-/** Match the M4.1 create rule: at most one onCreate field and only its declared values. */
+/** Match the create rule: at most one onCreate field and only its declared values. */
 export function validateBackend(backends: readonly Backend[], input: {
   kind: string
   transport?: string
