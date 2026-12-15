@@ -437,3 +437,39 @@ test('the form preserves a native permission value and uses the host-provided lo
   assert.deepEqual(inputs.at(-1),
     { room, name: 'NativeValue', kind: 'codex', transport: 'app-server', permission: 'READ-ONLY' })
 })
+
+test('a late capability answer for another room never replaces the open room catalog', async t => {
+  const host = createMockPanelHost({ empty: true })
+  await host.createRoom({ name: 'A' })
+  const roomB = (await host.createRoom({ name: 'B' })).room.id
+  const roomA = (await host.listRooms()).rooms.find(room => room.name === 'A')!.id
+  let release: (() => void) | undefined
+  const wrapped: PanelHost = {
+    ...host,
+    async listBackends(input) {
+      if (input.room === roomA) {
+        await new Promise<void>(resolve => { release = resolve })
+        return { version: 2, ok: true, backends: futureBackends }
+      }
+      assert.equal(input.room, roomB)
+      return host.listBackends(input)
+    },
+  }
+  const { page } = await mount(defaultSources(wrapped))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await click(ui.room('A'))
+  await ui.openForm()
+  await page.settle()
+  assert.equal(ui.hasField('名字'), false, 'the held catalog keeps the form in its loading state')
+  assert.ok(release !== undefined)
+  await click(ui.room('B'))
+  await ui.openForm()
+  await page.settle()
+  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, option => option.value),
+    ['dsh', 'kimi', 'codex'])
+  release?.()
+  await page.settle()
+  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, option => option.value),
+    ['dsh', 'kimi', 'codex'], 'the stale room A answer is ignored')
+})
