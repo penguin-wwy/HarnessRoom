@@ -56,6 +56,31 @@
           ]
         }
       ]
+    },
+    {
+      "kind": "mcode",
+      "mode": "persistent",
+      "transport": "acp",
+      "streaming": true,
+      "permissionFields": [
+        {
+          "name": "permissionMode",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": null,
+          "options": [
+            {
+              "value": "default"
+            },
+            {
+              "value": "auto"
+            },
+            {
+              "value": "bypassPermissions"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

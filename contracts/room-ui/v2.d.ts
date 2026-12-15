@@ -63,11 +63,12 @@ export type Backend = BackendRoute & {
   readonly permissionFields: readonly PermissionField[]
 }
 
-/** M4.1 create input compatibility: current routes still accept one scalar permission. */
+/** Public creation examples use each route's own scalar permission values. */
 export type AddNow = MemberInput & (
   | { kind: 'dsh', permission?: never }
   | { kind: 'kimi', transport?: 'acp', permission?: 'reject' | 'read-only' | 'allow' }
   | { kind: 'codex', transport?: 'app-server', permission?: 'read-only' | 'workspace-write' }
+  | { kind: 'mcode', transport: 'acp', permission?: 'default' | 'auto' | 'bypassPermissions' }
 )
 
 // Reported by this session, or the explicitly requested model when a backend

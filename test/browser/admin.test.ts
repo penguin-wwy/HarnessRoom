@@ -154,8 +154,7 @@ test('the member form drops incompatible values and sends backend-native permiss
   await ui.openForm()
   await setValue(ui.field('名字'), 'Codex')
   await setValue(ui.field('后端'), 'codex')
-  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value), ['dsh', 'kimi', 'codex'])
-  assert.equal(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value).includes('mcode') ?? false, false)
+  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value), ['dsh', 'kimi', 'codex', 'mcode'])
   assert.equal(ui.hasField('连接方式'), false)
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'read-only', 'workspace-write'])
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.textContent),
@@ -188,6 +187,14 @@ test('the member form drops incompatible values and sends backend-native permiss
   await setValue(ui.field('权限'), 'read-only')
   await ui.submit()
   assert.deepEqual(inputs.at(-1), { room, name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' })
+
+  await ui.openForm()
+  await setValue(ui.field('名字'), 'Mini')
+  await setValue(ui.field('后端'), 'mcode')
+  assert.match(ui.field('权限').closest('label')?.textContent ?? '', /permissionMode/)
+  await setValue(ui.field('权限'), 'bypassPermissions')
+  await ui.submit()
+  assert.deepEqual(inputs.at(-1), { room, name: 'Mini', kind: 'mcode', transport: 'acp', permission: 'bypassPermissions' })
 
   // DSH members take a preset and a provider instead of a transport.
   await ui.openForm()
@@ -449,7 +456,7 @@ test('a late capability answer for another room never replaces the open room cat
     async listBackends(input) {
       if (input.room === roomA) {
         await new Promise<void>(resolve => { release = resolve })
-        return { version: 2, ok: true, backends: futureBackends }
+        return { version: 2, ok: true, backends: futureBackends.filter(row => row.kind === 'dsh') }
       }
       assert.equal(input.room, roomB)
       return host.listBackends(input)
@@ -467,9 +474,9 @@ test('a late capability answer for another room never replaces the open room cat
   await ui.openForm()
   await page.settle()
   assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, option => option.value),
-    ['dsh', 'kimi', 'codex'])
+    ['dsh', 'kimi', 'codex', 'mcode'])
   release?.()
   await page.settle()
   assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, option => option.value),
-    ['dsh', 'kimi', 'codex'], 'the stale room A answer is ignored')
+    ['dsh', 'kimi', 'codex', 'mcode'], 'the stale room A answer is ignored')
 })

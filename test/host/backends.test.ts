@@ -1,4 +1,4 @@
-/** M4.1 host capability projection and the shared panel/tool member validation. */
+/** Host capability projection and shared panel/tool member validation. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -9,7 +9,8 @@ import { RoomApplication } from '../../src/integrations/dsh/application.js'
 import { projectRemoteBackend } from '../../src/integrations/dsh/backends.js'
 import { API_PREFIX } from '../../src/integrations/dsh/http.js'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
-import { fakeContext } from './fakes.js'
+import { fakeContext, workerEntry } from './fakes.js'
+import { waitUntil } from './helpers.js'
 
 const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(process.cwd(), 'contracts/room-ui/m4', name), 'utf8')) as unknown
@@ -18,7 +19,7 @@ function mountHost(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(join(tmpdir(), 'room-m41-backends-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const fake = fakeContext()
-  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir, identityRef: 'offline' } })
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir, identityRef: 'offline' }, entry: workerEntry })
   t.after(() => plugin.dispose())
   const request = async (method: string, path: string, body?: unknown, remote = '127.0.0.1') => {
     const req = Object.assign(new EventEmitter(), { url: API_PREFIX + path, method, headers: {}, socket: { remoteAddress: remote } })
@@ -51,8 +52,7 @@ test('the host lists Native plus the Runtime catalog without starting work or ex
   assert.equal(projectRemoteBackend(live).permissionFields[0]?.updateAt, null,
     'the host must not advertise updates it cannot accept')
   assert.equal(plugin.runtime.listRemoteBackends().some(backend => backend.kind === 'mcode'), true)
-  assert.equal((result.payload.backends as unknown[]).length, 3,
-    'the M4.1 formal catalog keeps later Runtime drivers futureOnly')
+  assert.equal((result.payload.backends as unknown[]).length, 4)
   assert.doesNotMatch(JSON.stringify(result.payload),
     /\b(ownership|workerKey|serverKey|command|env|home|profileRef|sessionId|bindingKey|firstTurnPending)\b/)
   assert.deepEqual(plugin.runtime.servers(), [])
@@ -120,11 +120,51 @@ test('HTTP and the add-member tool reject the same unsupported selections and pr
   assert.equal((await request('POST', '/v2/member', {
     room, name: 'Codex', kind: 'codex', transport: 'app-server', permission: 'read-only',
   })).status, 200)
+  for (const permission of ['default', 'auto', 'bypassPermissions']) {
+    const adapter = { kind: 'mcode', transport: 'acp', permission, model: 'MiniMax-Mock' }
+    const added = await request('POST', '/v2/member', { room, name: permission, ...adapter })
+    assert.equal(added.status, 200)
+    assert.deepEqual((added.payload.member as { adapter: unknown }).adapter, adapter)
+  }
+  const mini = await fake.tool('harness_room_add_member').execute({
+    room, name: 'Mini', kind: 'mcode', transport: 'acp',
+  }) as { member?: { adapter?: unknown } }
+  assert.deepEqual(mini.member?.adapter, { kind: 'mcode', transport: 'acp' })
   const state = await request('GET', '/v2/state?room=' + room)
-  assert.equal((state.payload.members as unknown[]).length, 3)
+  assert.equal((state.payload.members as unknown[]).length, 7)
   assert.doesNotMatch(JSON.stringify(state.payload), /PRIVATE|sessionId|bindingKey|profileRef|command|home/)
   assert.deepEqual(plugin.runtime.servers(), [])
   assert.equal(fake.dsh.creates + fake.dsh.resumes + fake.dsh.followups, 0)
+})
+
+test('three persistent products keep independent sessions across two panel and tool turns', async t => {
+  const { dir, fake, plugin, request } = mountHost(t)
+  const room = plugin.runtime.rooms.create({ name: 'Persistent', cwd: dir })
+  const ids: string[] = []
+  for (const [kind, transport] of [['mcode', 'acp'], ['codex', 'app-server'], ['kimi', 'acp']]) {
+    const result = await request('POST', '/v2/member', { room: room.id, name: kind, kind, transport, model: 'stress' })
+    assert.equal(result.status, 200)
+    ids.push((result.payload.member as { id: string }).id)
+  }
+  const sessions = () => ids.map(id => plugin.runtime.adapters.get(id).sessionId)
+  const first = await request('POST', '/v2/say', { room: room.id, segments: [{ to: ['all'], text: 'first' }] })
+  assert.equal(first.payload.ok, true)
+  await room.waitForIdle()
+  const initial = sessions()
+  assert.ok(initial.every(Boolean))
+  assert.equal(new Set(initial).size, 3)
+  await fake.tool('harness_room_say').execute({ room: room.id, text: '@all second' })
+  await room.waitForIdle()
+  assert.deepEqual(sessions(), initial)
+  const snapshot = await room.getState(room.id)
+  assert.equal(snapshot.deliveries.length, 6)
+  assert.ok(snapshot.deliveries.every(row => row.state === 'replied'))
+  for (const id of ids) {
+    const replies = snapshot.messages.filter(row => row.from.kind === 'member' && row.from.id === id)
+    assert.deepEqual(replies.map(row => row.text.split(' ')[0]), ['turn-1', 'turn-2'])
+  }
+  await waitUntil(async () => (await plugin.runtime.inspect()).every(row => row.worker?.awaitingAck === 0))
+  assert.equal(fake.dsh.creates, 0)
 })
 
 test('the public projection drops Runtime ownership and unknown permission fields', () => {

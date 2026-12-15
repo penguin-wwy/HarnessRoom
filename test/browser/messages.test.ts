@@ -295,3 +295,28 @@ test('reset explains the abandoned binding and asks first; recover is offered fo
   assert.deepEqual(controls.calls.at(-1), { action: 'recover', input: { room: 'room-1', memberId: 'm1' } })
   assert.equal(script.sent.length, 0, 'controls never travel through the chat')
 })
+
+test('MiniMax ACP shows a live draft, its model and sign-in or session errors on the affected receipt', async t => {
+  const script = scripted()
+  const ui = await open(script)
+  t.after(() => ui.page.unmount())
+  const mini = member('m1', { handle: 'mini', name: 'Mini', adapter: { kind: 'mcode', transport: 'acp' },
+    modelInfo: { model: 'MiniMax-Mock', reasoningEffort: null, source: 'reported' } })
+  const active = delivery('mini', { memberId: mini.id, handle: 'mini', state: 'running', executionId: 'acp' })
+  await run(() => {
+    script.emit({ type: 'member', member: mini })
+    script.emit({ type: 'message', message: message('msg-1', 1) })
+    script.emit({ type: 'delivery', delivery: active })
+    script.emit({ type: 'delta', deliveryId: active.id, executionId: 'acp', text: 'progress' })
+  })
+  assert.deepEqual(ui.drafts(), ['progress'])
+  assert.deepEqual(ui.draftTags(), ['MiniMax-Mock'])
+  for (const [error, hint] of [['authentication_required', '需要登录'], ['resume_failed', '无法恢复原会话'], ['unavailable', '无法连接']] as const) {
+    await run(() => script.emit({ type: 'delivery', delivery: { ...active, state: 'failed', error } }))
+    assert.ok(ui.receipt(active.id).textContent?.includes(hint))
+    assert.equal(ui.receipt(active.id).title, error)
+    assert.deepEqual(ui.drafts(), [])
+  }
+  assert.deepEqual(ui.messages(), ['msg-1'])
+  assert.equal(script.sent.length, 0)
+})

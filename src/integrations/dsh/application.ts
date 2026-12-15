@@ -22,7 +22,7 @@ const roomInput = z.strictObject({
 const memberInput = z.strictObject({
   room: value, name: value, handle: value.optional(),
   role: z.string().trim().max(256).optional(), brief: z.string().trim().max(4000).optional(),
-  kind: z.enum(['dsh', 'kimi', 'codex']).default('dsh'), cwd: directory.optional(),
+  kind: z.enum(['dsh', 'kimi', 'codex', 'mcode']), cwd: directory.optional(),
   model: value.optional(), provider: value.optional(), preset: value.optional(),
   transport: z.enum(['acp', 'app-server']).optional(), permission: value.optional(),
 })
@@ -95,12 +95,12 @@ export class RoomApplication {
     if (kind === 'dsh') {
       if (input.transport !== undefined) reject('unsupported-transport')
       route = NATIVE_BACKEND
-    } else if (kind === 'kimi' || kind === 'codex') {
-      const expected = kind === 'kimi' ? 'acp' : 'app-server'
-      if (input.transport !== undefined && (typeof input.transport !== 'string' || input.transport !== expected)) {
-        reject('unsupported-transport')
-      }
-      route = projectRemoteBackend(this.runtime.resolveRemoteBackend({ kind, transport: expected }))
+    } else if (typeof kind === 'string') {
+      const transport = input.transport
+      if (transport !== undefined && typeof transport !== 'string') reject('unsupported-transport')
+      const backend = this.runtime.resolveRemoteBackend({ kind, transport })
+      if (backend.mode !== 'persistent') reject('unsupported-transport')
+      route = projectRemoteBackend(backend)
     } else {
       reject('unsupported-backend')
     }

@@ -44,20 +44,9 @@ export interface BackendCatalog {
   listRemoteBackends(): readonly RemoteBackend[]
 }
 
-/**
- * The M4.1 frontend formally supports the two long connections that predate
- * this stage. The Runtime already installs MiniMax ACP and CLI drivers; those
- * remain futureOnly until the M4.2/M4.3 frontend stages widen this gate.
- */
-const M41_REMOTE_ROUTES: ReadonlySet<string> = new Set(['kimi:acp', 'codex:app-server'])
-
-export function isM41RemoteRoute(kind: string, transport: string | undefined): boolean {
-  return transport !== undefined && M41_REMOTE_ROUTES.has(`${kind}:${transport}`)
-}
-
 export function listPublicBackends(runtime: BackendCatalog): Backend[] {
   return [NATIVE_BACKEND, ...runtime.listRemoteBackends()
-    .filter(backend => isM41RemoteRoute(backend.kind, backend.transport))
+    .filter(backend => backend.mode === 'persistent')
     .map(projectRemoteBackend)]
 }
 

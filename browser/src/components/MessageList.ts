@@ -71,6 +71,14 @@ interface ReceiptProps {
   onRetry?(): void
 }
 
+/** Explain stable execution failures without guessing from a backend's output. */
+function failureHint(error: string): string {
+  if (error === 'authentication_required') return t('delivery.signIn')
+  if (error === 'resume_failed') return t('delivery.resumeFailed')
+  if (error === 'unavailable') return t('delivery.unavailable')
+  return error
+}
+
 function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: ReceiptProps): ReactElement {
   const active = entry.state === 'running' || entry.state === 'accepted'
   // An accepted cancellation is not a result: the receipt waits for the host's event.
@@ -84,7 +92,7 @@ function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: Rec
     'data-task': entry.id,
   },
   `@${entry.handle} ${cancelling ? t('delivery.cancelling') : t(`delivery.${entry.state}`)}`,
-  entry.error ? ` · ${entry.error}` : null,
+  entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
   executionId === null ? null : el('span', { className: 'sqr-receipt-exec', title: executionId }, executionId.slice(0, 8)),
   uncertain ? el('span', { className: 'sqr-uncertain' }, t('delivery.uncertain')) : null,
   canCancel && active

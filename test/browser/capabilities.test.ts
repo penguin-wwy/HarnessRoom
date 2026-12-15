@@ -21,12 +21,12 @@ test('the current catalog and its JSON sample agree, and future-only products st
   const permissions = sample('permissions.json') as { updates?: unknown; states?: unknown }
   assert.deepEqual({ updates: permissionUpdates, states: permissionStates },
     { updates: permissions.updates, states: permissions.states })
-  assert.deepEqual(todayBackends.map(backend => backend.kind), ['dsh', 'kimi', 'codex'])
-  assert.equal(todayBackends.some(backend => backend.kind === 'mcode' || backend.mode === 'oneshot'), false)
+  assert.deepEqual(todayBackends.map(backend => backend.kind), ['dsh', 'kimi', 'codex', 'mcode'])
+  assert.equal(todayBackends.some(backend => backend.mode === 'oneshot'), false)
   assert.equal(futureBackends.some(backend => backend.kind === 'mcode' && backend.transport === 'cli'), true)
   assert.equal(futureBackends.some(backend => backend.kind === 'codex' && backend.mode === 'persistent'
     && backend.permissionFields[0]?.updateAt === 'next-session'), true)
-  const mcodeMode = futureBackends.find(backend => backend.kind === 'mcode' && backend.mode === 'persistent')!
+  const mcodeMode = todayBackends.find(backend => backend.kind === 'mcode' && backend.mode === 'persistent')!
   assert.equal(mcodeMode.permissionFields[0]?.name, 'permissionMode')
   assert.equal(mcodeMode.permissionFields[0]?.defaultValue, undefined)
   assert.deepEqual(mcodeMode.permissionFields[0]?.options.map(option => option.value),

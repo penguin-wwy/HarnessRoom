@@ -42,7 +42,7 @@
     "page.subtitle": "把不同后端放进同一个房间，用 @ 点名让谁回复",
     "rooms.title": "房间",
     "rooms.empty": "还没有房间",
-    "rooms.emptyHint": "建一个房间，再加入 DSH、Codex 或 Kimi 成员。",
+    "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi 或 MiniMax 成员。",
     "rooms.new": "新建房间",
     "rooms.namePlaceholder": "房间名字，例如 发布评审",
     "rooms.create": "创建",
@@ -101,6 +101,9 @@
     "delivery.streaming": "正在回复…",
     "delivery.cancelling": "正在取消",
     "delivery.uncertain": "结果不明，需先恢复",
+    "delivery.signIn": "需要登录。请在运行 DSH 的环境中登录对应的 Agent 后重试。",
+    "delivery.resumeFailed": "无法恢复原会话。请检查登录账号和会话是否仍可用。",
+    "delivery.unavailable": "无法连接。请检查本机的 Agent 程序或服务是否可用。",
     "members.fieldPermission": "权限",
     "permission.defaultDeny": "默认（拒绝工具请求）",
     "permission.defaultAppServer": "默认（只读）",
@@ -165,7 +168,7 @@
     "page.subtitle": "One room for different backends; @-mention the members that should answer",
     "rooms.title": "Rooms",
     "rooms.empty": "No rooms yet",
-    "rooms.emptyHint": "Create a room, then add DSH, Codex or Kimi members.",
+    "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi or MiniMax members.",
     "rooms.new": "New room",
     "rooms.namePlaceholder": "Room name, such as release review",
     "rooms.create": "Create",
@@ -224,6 +227,9 @@
     "delivery.streaming": "replying…",
     "delivery.cancelling": "cancelling",
     "delivery.uncertain": "outcome unknown; recover first",
+    "delivery.signIn": "Sign in to this agent in the environment running DSH, then retry.",
+    "delivery.resumeFailed": "Could not resume the session. Check the account and the saved session.",
+    "delivery.unavailable": "Could not connect. Check the local agent installation or service.",
     "members.fieldPermission": "Permission",
     "permission.defaultDeny": "Default (deny tool requests)",
     "permission.defaultAppServer": "Default (read-only)",
@@ -1147,6 +1153,12 @@
   function time(createdAt) {
     return new Date(createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
+  function failureHint(error) {
+    if (error === "authentication_required") return t("delivery.signIn");
+    if (error === "resume_failed") return t("delivery.resumeFailed");
+    if (error === "unavailable") return t("delivery.unavailable");
+    return error;
+  }
   function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }) {
     const active = entry.state === "running" || entry.state === "accepted";
     const cancelling = pending?.action === "cancel" && active;
@@ -1161,7 +1173,7 @@
         "data-task": entry.id
       },
       `@${entry.handle} ${cancelling ? t("delivery.cancelling") : t(`delivery.${entry.state}`)}`,
-      entry.error ? ` · ${entry.error}` : null,
+      entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
       executionId === null ? null : el("span", { className: "sqr-receipt-exec", title: executionId }, executionId.slice(0, 8)),
       uncertain ? el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
       canCancel && active ? el("button", {

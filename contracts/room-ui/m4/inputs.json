@@ -19,6 +19,13 @@
       "kind": "codex",
       "transport": "app-server",
       "permission": "read-only"
+    },
+    {
+      "room": "demo",
+      "name": "MiniMax",
+      "kind": "mcode",
+      "transport": "acp",
+      "permission": "auto"
     }
   ],
   "rejected": [
@@ -28,14 +35,29 @@
       "code": "unsupported-permission"
     },
     {
-      "kind": "mcode",
+      "kind": "missing",
       "transport": "acp",
       "code": "unsupported-backend"
     },
     {
       "kind": "mcode",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "mcode",
+      "transport": "app-server",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "mcode",
+      "transport": "acp",
+      "permission": "smart",
+      "code": "unsupported-permission"
+    },
+    {
+      "kind": "mcode",
       "transport": "cli",
-      "code": "unsupported-backend"
+      "code": "unsupported-transport"
     },
     {
       "kind": "codex",

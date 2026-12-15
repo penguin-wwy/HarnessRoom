@@ -16,8 +16,8 @@ const MEMBER_FIELDS: Record<string, Field> = {
   role: { type: 'string', description: 'Short role label the room shows, such as reviewer or implementer.' },
   brief: { type: 'string', description: 'Role card for the member session: its responsibilities and constraints. It is set once per conversation, not repeated each turn.' },
   kind: {
-    type: 'string', required: true, enum: ['dsh', 'codex', 'kimi'],
-    description: 'Backend for the member. Choose DSH Native, Codex app-server or Kimi ACP.',
+    type: 'string', required: true, enum: ['dsh', 'codex', 'kimi', 'mcode'],
+    description: 'Backend for the member. Choose DSH Native, Codex, Kimi or MiniMax Code (mcode).',
   },
   cwd: { type: 'string', description: 'Working directory for this member; defaults to the room directory.' },
   preset: { type: 'string', description: 'DSH agent preset id for kind=dsh. Defaults to standard.' },
@@ -25,11 +25,11 @@ const MEMBER_FIELDS: Record<string, Field> = {
   model: { type: 'string', description: 'Model override: provider/model for dsh, a model id for other members. Blank keeps the backend default.' },
   permission: {
     type: 'string',
-    description: 'Omit for DSH Native. Kimi ACP accepts allow, read-only or reject. Codex app-server accepts read-only or workspace-write.',
+    description: 'Omit for DSH Native. Kimi ACP accepts allow, read-only or reject. Codex app-server accepts read-only or workspace-write. MiniMax ACP accepts default, auto or bypassPermissions.',
   },
   transport: {
     type: 'string', enum: ['acp', 'app-server'],
-    description: 'Use acp for Kimi, app-server for Codex and omit this field for DSH.',
+    description: 'Use acp for MiniMax (required) or Kimi, app-server for Codex and omit this field for DSH.',
   },
 }
 
@@ -81,7 +81,7 @@ export function createRoomTools(options: {
   })
   return [
     tool('harness_room_create',
-      'Create a room: one group-chat log whose members can be DSH sessions, Codex or Kimi Code. Only the room administrator may create rooms; rooms appear in the Squad rooms panel.',
+      'Create a group chat for DSH, Codex, Kimi and MiniMax members. Only the room administrator may create rooms. Rooms appear in the Squad rooms panel.',
       schema({
         name: { type: 'string', required: true, description: 'Room display name.' },
         cwd: { type: 'string', description: 'Default working directory for members; defaults to the Host process directory.' },

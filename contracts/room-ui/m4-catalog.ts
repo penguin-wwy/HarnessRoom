@@ -1,4 +1,4 @@
-/** Offline M4.1 catalog and M4.4 data samples. Never used as a production capability source. */
+/** Offline capability catalog and data samples. Never used as a production capability source. */
 import type {
   AddNow, Backend, ListBackends, MemberPermissions, PermissionField, Update,
 } from './v2.js'
@@ -41,14 +41,13 @@ export const codexBackend: Backend = {
 }
 
 /** The catalog that a host with the current Runtime drivers exposes. */
-export const todayBackends: readonly Backend[] = [dshBackend, kimiBackend, codexBackend]
+export const todayBackends: readonly Backend[] = [
+  dshBackend, kimiBackend, codexBackend,
+  { kind: 'mcode', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [mcodeModePermission] },
+]
 export const todayCatalog: ListBackends = { version: 2, ok: true, backends: todayBackends }
 
-/**
- * M4.2/M4.3 preparation fixtures. The Runtime now installs MiniMax ACP and CLI
- * drivers, but the M4.1 host deliberately keeps them out of the formal catalog
- * until the corresponding frontend stages widen that gate.
- */
+/** Preview of single-turn transports and permission updates. */
 export const futureBackends: readonly Backend[] = [
   dshBackend,
   kimiBackend,
@@ -67,6 +66,7 @@ export const sampleAdds: readonly AddNow[] = [
   { room: 'demo', name: 'Native', kind: 'dsh' },
   { room: 'demo', name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' },
   { room: 'demo', name: 'Codex', kind: 'codex', transport: 'app-server', permission: 'read-only' },
+  { room: 'demo', name: 'MiniMax', kind: 'mcode', transport: 'acp', permission: 'auto' },
 ]
 
 export interface RejectedSelection {
@@ -78,8 +78,11 @@ export interface RejectedSelection {
 
 export const sampleRejects: readonly RejectedSelection[] = [
   { kind: 'dsh', permission: 'read-only', code: 'unsupported-permission' },
-  { kind: 'mcode', transport: 'acp', code: 'unsupported-backend' },
-  { kind: 'mcode', transport: 'cli', code: 'unsupported-backend' },
+  { kind: 'missing', transport: 'acp', code: 'unsupported-backend' },
+  { kind: 'mcode', code: 'unsupported-transport' },
+  { kind: 'mcode', transport: 'app-server', code: 'unsupported-transport' },
+  { kind: 'mcode', transport: 'acp', permission: 'smart', code: 'unsupported-permission' },
+  { kind: 'mcode', transport: 'cli', code: 'unsupported-transport' },
   { kind: 'codex', transport: 'cli', code: 'unsupported-transport' },
   { kind: 'kimi', transport: 'cli', code: 'unsupported-transport' },
   { kind: 'kimi', transport: 'app-server', code: 'unsupported-transport' },
