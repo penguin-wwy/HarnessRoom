@@ -3,6 +3,7 @@ import type { Delivery, Member, MemberControl, MemberOptions, MemberSession, Mes
 import type { StoredMember } from '../contracts/storage.js'
 import { configuredModel, projectModel } from '../contracts/model.js'
 import { bindingOwner } from '../storage/records.js'
+import { MemberPolicy } from './permissions.js'
 import { Acknowledgements } from './acknowledgements.js'
 import { instructions } from './context.js'
 import { invalid } from './segments.js'
@@ -39,6 +40,7 @@ interface LaneOptions {
   current: (lane: MemberLane) => boolean
   preview: (event: AgentEvent) => void
   model: (lane: MemberLane) => void
+  policy: (lane: MemberLane) => void
   checkpoint: () => void
   wake: (lane: MemberLane) => void
 }
@@ -46,6 +48,8 @@ interface LaneOptions {
 /** One member's transport, binding, resume fence and queue share a lifetime. */
 export class MemberLane {
   readonly member: Member
+  readonly policy: MemberPolicy
+  applying?: Promise<void>
   readonly adapter: AgentAdapter
   readonly options: MemberOptions
   readonly instructionPeers: string[]
@@ -92,6 +96,7 @@ export class MemberLane {
           preset: config.preset, permission: config.permission }
       : { ...common, kind: config.kind, transport: config.transport, profileRef: config.profileRef, permission: config.permission }
     const adapter = this.adapter = adapters.register(spec, prior?.binding)
+    this.policy = new MemberPolicy(member, config, adapter, prior?.permissions)
     const wake = () => hooks.wake(this)
     try {
       this.acks = adapters.acknowledgements?.(member.id, wake) ?? new Acknowledgements(adapter, wake)
@@ -120,6 +125,7 @@ export class MemberLane {
       if (adapter.subscribeBinding) this.stops.push(adapter.subscribeBinding(() => {
         if (!hooks.current(this)) return
         if (!this.priorSession || this.control === 'reset') this.priorSession = adapter.sessionId
+        if (this.policy.observe()) hooks.policy(this)
         hooks.checkpoint()
       }))
     } catch {
@@ -132,13 +138,13 @@ export class MemberLane {
     const pending = this.blocked?.delivery ?? (this.running?.delivery.state === 'running' ? this.running.delivery : undefined)
     const binding: StoredMember['binding'] = {
       roomId: this.member.roomId, owner: this.owner, memberId: this.member.id, kind: this.options.kind, cwd: this.cwd,
-      bindingKey: this.adapter.bindingKey,
+      bindingKey: this.policy.bindingKey,
       sessionId: this.priorSession ?? this.adapter.sessionId,
       firstTurnPending: this.firstTurnPending && (this.adapter.firstPromptPending ?? !this.adapter.sessionId),
       interruptedExecutionId: pending?.executionId ?? undefined,
     }
-    return { id: this.member.id, createdAt: this.member.createdAt, options: this.options, lastSeq: this.after,
-      peerIds: this.peerIds, paused: this.paused, binding, pending: pending && { ...pending, partial: '' } }
+    return { id: this.member.id, createdAt: this.member.createdAt, options: { ...this.options }, lastSeq: this.after,
+      permissions: this.member.permissions, peerIds: this.peerIds, paused: this.paused, binding, pending: pending && { ...pending, partial: '' } }
   }
 
   session(): MemberSession {

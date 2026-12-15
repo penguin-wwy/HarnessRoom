@@ -1,3 +1,4 @@
+import type { MemberPermissions } from './permissions.js'
 import type { RemoteTransport, AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot, ModelInfo } from './agent.js'
 
 /** The in-memory room implements the v2 room-scoped feed, independent of any UI. */
@@ -76,6 +77,7 @@ export interface RoomOptions {
 }
 
 export interface Member {
+  permissions?: MemberPermissions
   modelInfo?: ModelInfo | null
   id: string
   roomId: string

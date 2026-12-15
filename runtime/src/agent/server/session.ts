@@ -12,6 +12,9 @@ export class SessionError extends Error {
 export interface AgentSession {
   readonly id: string
   readonly models?: SessionModels
+  /** Confirmed by the native server or the installed local policy. */
+  readonly permission?: string
+  setLocalPermission?(value: string | undefined): void
   readonly closed: boolean
   execute(request: ExecutionRequest, signal: AbortSignal, emit: (event: AgentUpdate) => void): Promise<ExecutionResult>
   dispose(): Promise<void>

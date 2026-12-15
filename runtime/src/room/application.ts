@@ -1,3 +1,4 @@
+import type { PermissionUpdate } from '../contracts/permissions.js'
 import type { ExecutionRef, HistoryQuery, RoomCaller, SayCommand, WaitQuery } from '../contracts/application.js'
 import type { ContextMode, MemberControl, MemberOptions, RoomEvent, SegmentInput } from '../contracts/room.js'
 import type { RoomManager } from './manager.js'
@@ -82,6 +83,11 @@ export class RoomApplication {
     if (input.profileRef !== undefined) invalid('forbidden-setting')
     const { room, ...config } = input
     return { member: this.rooms.addMember(room, config) }
+  }
+
+  async setPermissions(caller: RoomCaller, input: PermissionUpdate) {
+    human(caller, 'manage', input.room)
+    return { permissions: await this.rooms.open(input.room).setPermissions(input) }
   }
 
   async removeMember(caller: RoomCaller, input: { room: string; member: string }) {

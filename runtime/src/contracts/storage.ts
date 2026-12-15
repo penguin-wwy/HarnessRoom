@@ -1,3 +1,4 @@
+import type { MemberPermissions } from './permissions.js'
 import type { AdapterBinding } from './agent.js'
 import type { Delivery, MemberOptions, Message, Room } from './room.js'
 
@@ -5,6 +6,7 @@ export interface StoredMember {
   id: string
   createdAt: string
   options: MemberOptions
+  permissions?: MemberPermissions
   lastSeq: number
   peerIds?: string[]
   paused: boolean

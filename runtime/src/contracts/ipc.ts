@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { permissionValues } from './permissions.js'
 import { supportedSelection } from './configuration.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, ModelInfo, WorkerStats } from './agent.js'
 
@@ -54,6 +55,7 @@ const command = z.discriminatedUnion('method', [
   z.strictObject({ method: z.literal('server.status') }),
   z.strictObject({ method: z.literal('server.shutdown') }),
   z.strictObject({ method: z.literal('session.ensure'), ...binding }),
+  z.strictObject({ method: z.literal('session.configure'), ...binding, configRevision: z.int().positive(), values: permissionValues }),
   z.strictObject({ method: z.literal('session.recover'), ...binding, resumeId: id, executionId: id }),
   z.strictObject({ method: z.literal('session.dispose'), ...target }),
   z.strictObject({ method: z.literal('task.execute'), ...binding, request }),
@@ -70,6 +72,8 @@ const response = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('stats'), stats }),
   z.strictObject({ status: z.literal('ready'), kind, mode, pid: z.int().positive() }),
   z.strictObject({ status: z.literal('ok') }),
+  z.strictObject({ status: z.literal('configured'), ...target, configRevision: z.int().positive(),
+    effective: permissionValues.nullable(), sessionId: id.optional() }),
   z.strictObject({ status: z.literal('accepted') }),
   z.strictObject({ status: z.literal('busy') }),
   z.strictObject({ status: z.literal('rejected'), code }),
@@ -83,7 +87,7 @@ export const outgoing = z.discriminatedUnion('type', [
   z.strictObject({ ...lease, type: z.literal('process.claim'), pid: z.int().min(2).max(2_147_483_647) }),
   z.strictObject({ ...lease, type: z.literal('process.release') }),
   z.strictObject({ ...header, type: z.literal('response'), requestId: id, response }),
-  z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id }),
+  z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id, permission: id.optional() }),
   z.strictObject({ ...header, type: z.literal('session.model'), ...target, sessionId: id, modelInfo: modelInfo.nullable() }),
   z.strictObject({ ...header, type: z.literal('session.prompted'), ...target, sessionId: id }),
   z.strictObject({ ...header, type: z.literal('event'), ...run, taskId: id, sequence: z.int().positive(), update }),

@@ -67,27 +67,27 @@ export interface BackendSelection {
   readonly transport?: string
 }
 
-function choice(name: string, source: PermissionField['source'], defaultValue: string, ...others: string[]): PermissionField {
-  return { name, source, onCreate: true, updateAt: null, defaultValue,
+function choice(name: string, source: PermissionField['source'], updateAt: ApplyAt, defaultValue: string, ...others: string[]): PermissionField {
+  return { name, source, onCreate: true, updateAt, defaultValue,
     options: [defaultValue, ...others].map(value => ({ value })) }
 }
 
 // One entry per installed driver. Listing or resolving a route never contacts a backend.
 const drivers: readonly RemoteBackend[] = [
   { kind: 'kimi', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
-    permissionFields: [choice('permission', 'local-policy', 'reject', 'read-only', 'allow')] },
+    permissionFields: [choice('permission', 'local-policy', 'immediate', 'reject', 'read-only', 'allow')] },
   { kind: 'codex', mode: 'persistent', transport: 'app-server', ownership: 'external', streaming: true,
-    permissionFields: [choice('sandbox', 'native', 'read-only', 'workspace-write')] },
+    permissionFields: [choice('sandbox', 'native', 'next-session', 'read-only', 'workspace-write')] },
   { kind: 'mcode', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
-    permissionFields: [{ name: 'permissionMode', source: 'native', onCreate: true, updateAt: null,
+    permissionFields: [{ name: 'permissionMode', source: 'native', onCreate: true, updateAt: 'next-turn',
       options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }] }] },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
-    permissionFields: [{ name: 'sandbox', source: 'native', onCreate: true, updateAt: null,
+    permissionFields: [{ name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-turn',
       options: [{ value: 'read-only' }, { value: 'workspace-write' }, { value: 'danger-full-access' }] }] },
   { kind: 'kimi', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [] },
   { kind: 'mcode', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
-    permissionFields: [choice('permission', 'native', 'smart', 'full', 'off')] },
+    permissionFields: [choice('permission', 'native', 'next-turn', 'smart', 'full', 'off')] },
 ]
 
 export function listRemoteBackends(): readonly RemoteBackend[] {

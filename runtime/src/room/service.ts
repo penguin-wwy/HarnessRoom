@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { AgentEvent, DispatchResult, ExecutionResult } from '../contracts/agent.js'
+import { permissionUpdate, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
 import { projectModel, reportedModel } from '../contracts/model.js'
 import type {
   Delivery, Member, MemberControl, MemberOptions, MemberSession, Message, Room, RoomEvent, RoomOptions,
@@ -104,6 +105,7 @@ export class RoomService {
       room: this.room, roster: this.roster, member, config, prior, identityRef: this.lifecycle.identityRef,
       adapters: this.adapters, current: target => !this.stopped && this.lanes.get(member.id) === target,
       preview: event => this.preview(event), model: target => this.displayModel(target),
+      policy: target => this.events.publish({ type: 'member', member: target.member }),
       checkpoint: () => this.checkpoint(), wake: target => this.drain(target),
     })
     this.lanes.set(member.id, lane)
@@ -298,7 +300,7 @@ export class RoomService {
   private summary(job: Job): TaskSummary {
     const d = job.delivery
     const lane = this.lanes.get(d.memberId)!
-    const state = d.state === 'accepted' ? (job.busyDelay ? 'deferred' : 'queued')
+    const state = d.state === 'accepted' ? (job.busyDelay || lane?.policy.blocked ? 'deferred' : 'queued')
       : d.state === 'running' ? (job.cancelling ? 'cancelling' : 'running') : d.outcome ?? 'failed'
     return {
       taskId: d.id, handle: d.handle, messageSeq: d.seq, executionId: d.executionId, state, error: d.error,
@@ -333,13 +335,40 @@ export class RoomService {
     return details
   }
 
+  /** Store the user's intent before any driver RPC. A pending setting never interrupts an active turn. */
+  async setPermissions(input: PermissionUpdate): Promise<MemberPermissions> {
+    const checked = permissionUpdate.safeParse(input)
+    if (!checked.success) invalid('invalid-configuration')
+    this.check(checked.data.room)
+    const lane = this.memberLane(checked.data.memberId)
+    if (lane.blocked) invalid('recovery-required')
+    if (lane.member.permissions && lane.member.permissions.configRevision !== checked.data.expectedRevision) {
+      invalid('stale-configuration')
+    }
+    if (lane.control || lane.applying) invalid('member-busy')
+    lane.policy.request(checked.data)
+    this.publishPolicy(lane)
+    this.drain(lane)
+    if (lane.policy.immediate && lane.applying) await lane.applying
+    this.check(this.id)
+    if (lane.retired) invalid('unknown-member')
+    return structuredClone(lane.member.permissions!)
+  }
+
+  private publishPolicy(lane: Lane): void {
+    this.events.batch(() => {
+      this.events.publish({ type: 'member', member: lane.member })
+      this.checkpoint()
+    })
+  }
+
   /** Controls serialize with dispatch. Explicit cancellation precedes any destructive switch. */
   async control(memberId: string, operation: MemberControl): Promise<void> {
     this.check(this.id)
     const lane = this.lanes.get(memberId)
     if (!lane) invalid('unknown-member')
     if (!['disconnect', 'reconnect', 'recover', 'reset'].includes(operation)) invalid('unknown-control')
-    if (lane.running || lane.control) invalid('member-busy')
+    if (lane.running || lane.control || lane.applying) invalid('member-busy')
     if (lane.blocked && operation !== 'recover' && operation !== 'reset') invalid('recovery-required')
     if (operation === 'recover' && !lane.blocked) invalid('no-interrupted-task')
     const boundary = this.room.nextSeq - 1
@@ -501,7 +530,27 @@ export class RoomService {
   }
 
   private drain(lane: Lane): void {
-    if (this.storageFailed || lane.retired || lane.running || lane.blocked || lane.paused || lane.control || lane.wake || lane.acks.full || this.stopped) return
+    if (this.storageFailed || lane.retired || lane.blocked || lane.paused || lane.control || lane.wake ||
+        lane.acks.full || lane.applying || lane.policy.blocked || this.stopped) return
+    if (lane.policy.pending) {
+      if (lane.running && (!lane.policy.immediate || !lane.adapter.sessionId || lane.adapter.status !== 'running')) return
+      if (!lane.policy.immediate && !lane.queue.length) return
+      lane.applying = Promise.resolve().then(async () => {
+        if (lane.retired || this.stopped) return
+        await lane.policy.apply()
+        if (lane.retired || this.stopped) return
+        lane.priorSession ??= lane.adapter.sessionId
+        this.publishPolicy(lane)
+      }).catch(() => {
+        this.storageFailed = true
+      }).finally(() => {
+        lane.applying = undefined
+        this.drain(lane)
+        this.notifyIdle()
+      })
+      return
+    }
+    if (lane.running) return
     const job = lane.queue.shift()
     if (!job) return
     lane.running = job
@@ -599,6 +648,7 @@ export class RoomService {
     if (result.status === 'completed' && result.text.trim().length > 16_000) {
       result = { status: 'truncated', reason: 'max_tokens', text: result.text }
     }
+    lane.policy.onResult(result)
     d.outcome = result.status
     d.partial = ''
     d.completedAt = Date.now()
@@ -686,7 +736,7 @@ export class RoomService {
 
   private hasRunnable(): boolean {
     return !this.stopped && !this.storageFailed && [...this.lanes.values()].some(lane =>
-      lane.running || lane.control || (!lane.blocked && !lane.paused && lane.queue.length))
+      lane.running || lane.control || lane.applying || (!lane.blocked && !lane.paused && !lane.policy.blocked && lane.queue.length))
   }
 
   private notifyIdle(): void {

@@ -20,6 +20,7 @@ Use a trusted workspace. Server processes start lazily.
   @kimi review @codex implement     two distinct groups
   @all introduce yourselves         address this room's roster
   /status   /servers   /sessions    inspect queues, worker health and member sessions
+  /permissions @HANDLE [JSON|reset] inspect or change native permission settings
   /tasks [TASK-ID]                  list tasks or check live progress and past attempts
   /cancel @kimi | TASK-ID           cancel a running or queued task
   /retry TASK-ID                    explicitly retry a known failed or cancelled task
@@ -141,6 +142,10 @@ async function main() {
       return
     }
     const [verb = '', arg = '', extra] = line.split(/\s+/)
+    if (verb === '/permissions') {
+      print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
+      return
+    }
     if (extra || (arg && ['/quit', '/help', '/status', '/servers', '/sessions', '/history'].includes(verb))) {
       throw new Error('Unexpected argument. Use /help')
     }

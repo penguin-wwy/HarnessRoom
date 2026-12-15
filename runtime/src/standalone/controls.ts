@@ -1,4 +1,4 @@
-import type { createRuntime, MemberControl, Message, RoomService } from '../index.js'
+import type { createRuntime, PermissionValues, MemberControl, Message, RoomService } from '../index.js'
 
 type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'>
 
@@ -15,13 +15,26 @@ export function formatMessage(message: Message): string {
 export async function controlCommand(
   room: RoomService, runtime: Runtime, verb: string, arg: string,
 ): Promise<string> {
-  const member = () => {
-    const handle = arg.toLowerCase()
+  const member = (address = arg) => {
+    const handle = address.toLowerCase()
     const session = room.getSessions().find(s => '@' + s.handle === handle)
     if (!session) throw new Error('Expected a member handle such as @kimi')
     return session
   }
   switch (verb) {
+    case '/permissions': {
+      const [address] = arg.split(/\s+/)
+      const { memberId } = member(address)
+      const settings = (await room.getState(room.id)).members.find(m => m.id === memberId)?.permissions
+      if (!settings) throw new Error('unsupported-permission')
+      const payload = arg.slice(address!.length).trim()
+      if (!payload) return encode(settings)
+      const target = { room: room.id, memberId, expectedRevision: settings.configRevision }
+      if (payload === 'reset') return encode(await room.setPermissions({ ...target, action: 'reset' }))
+      let values: PermissionValues
+      try { values = JSON.parse(payload) as PermissionValues } catch { throw new Error('Expected permission JSON or reset') }
+      return encode(await room.setPermissions({ ...target, action: 'set', values }))
+    }
     case '/status':
       return encode({ room: room.id, members: room.getSessions(), tasks: room.getTasks().length })
     case '/servers': return encode(await runtime.inspect())

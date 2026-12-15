@@ -159,3 +159,16 @@ test('queued cancellation while paused and a failed reconnect never start queued
   await room.waitForIdle()
   assert.equal(prompts().length, 2)
 })
+
+test('standalone permission changes retain native values and support explicit reset', bounds, async t => {
+  const { command } = setup(t)
+  const before = JSON.parse(await command('/permissions', '@a'))
+  assert.equal(before.configRevision, 0)
+  const after = JSON.parse(await command('/permissions', '@a {"permission": "read-only"}'))
+  assert.deepEqual(after.effective, { permission: 'read-only' })
+  assert.equal(after.applyState, 'applied')
+  await assert.rejects(command('/permissions', '@a {"permission": true}'), /unsupported-permission/)
+  const reset = JSON.parse(await command('/permissions', '@a reset'))
+  assert.deepEqual(reset.desired, {})
+  assert.deepEqual(reset.effective, { permission: 'reject' })
+})

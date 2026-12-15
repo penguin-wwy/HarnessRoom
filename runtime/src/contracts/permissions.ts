@@ -1,0 +1,72 @@
+import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
+import { RemoteConfigurationError, type PermissionField, type PermissionValues } from './configuration.js'
+
+export interface MemberPermissions {
+  readonly memberId: string
+  readonly configRevision: number
+  readonly desired: PermissionValues
+  readonly effective: PermissionValues | null
+  readonly effectiveRevision: number | null
+  readonly applyState: 'pending' | 'applied' | 'rejected' | 'unknown'
+  readonly error: string | null
+}
+
+export type PermissionUpdate = {
+  room: string
+  memberId: string
+  expectedRevision: number
+} & (
+  | { action: 'set'; values: PermissionValues }
+  | { action: 'reset'; values?: never }
+)
+
+export interface PermissionChange {
+  configRevision: number
+  values: PermissionValues
+}
+
+export interface PermissionReceipt {
+  memberId: string
+  configRevision: number
+  /** A CLI flag is staged until its process successfully completes. */
+  effective: PermissionValues | null
+}
+
+const id = z.string().min(1).max(256)
+const revision = z.int().nonnegative()
+export const permissionValues = z.record(id, z.json())
+const target = { room: id, memberId: id, expectedRevision: revision }
+export const permissionUpdate = z.discriminatedUnion('action', [
+  z.strictObject({ ...target, action: z.literal('set'), values: permissionValues.refine(v => Object.keys(v).length > 0) }),
+  z.strictObject({ ...target, action: z.literal('reset') }),
+]) satisfies z.ZodType<PermissionUpdate>
+
+export const permissionState = z.strictObject({
+  memberId: id, configRevision: revision, desired: permissionValues,
+  effective: permissionValues.nullable(), effectiveRevision: revision.nullable(),
+  applyState: z.enum(['pending', 'applied', 'rejected', 'unknown']),
+  error: z.enum(['unsupported-permission', 'confirmation-unavailable']).nullable(),
+}).refine(s => (s.effective === null) === (s.effectiveRevision === null)
+  && (s.effectiveRevision === null || s.effectiveRevision <= s.configRevision)
+  && (s.applyState !== 'applied' || (s.effectiveRevision === s.configRevision && !s.error))
+  && (s.applyState !== 'pending' || !s.error)
+  && (s.applyState !== 'rejected' || !!s.error)) satisfies z.ZodType<MemberPermissions>
+
+/** Preserve JSON types and case. Only advertised option values may enter a driver. */
+export function acceptsValues(fields: readonly PermissionField[], values: PermissionValues): boolean {
+  return Object.entries(values).every(([name, value]) => fields.some(field =>
+    field.name === name && field.options.some(option => isDeepStrictEqual(option.value, value))))
+}
+
+/** All currently editable routes have a single scalar option. Empty values restore inheritance. */
+export function scalarPermission(fields: readonly PermissionField[], values: PermissionValues): string | undefined {
+  const field = fields[0]
+  if (fields.length !== 1 || !field?.updateAt || !acceptsValues(fields, values)) {
+    throw new RemoteConfigurationError('unsupported-permission')
+  }
+  if (!Object.hasOwn(values, field.name)) return undefined
+  const value = values[field.name]
+  if (typeof value !== 'string') throw new RemoteConfigurationError('unsupported-permission')
+  return value
+}

@@ -1,0 +1,124 @@
+import type { AgentAdapter, ExecutionResult } from '../contracts/agent.js'
+import { resolveRemoteBackend, type PermissionField, type PermissionValues } from '../contracts/configuration.js'
+import { acceptsValues, scalarPermission, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
+import type { Member, MemberOptions } from '../contracts/room.js'
+import { invalid } from './segments.js'
+
+/** One member's desired settings and last confirmed private binding move together. */
+export class MemberPolicy {
+  private readonly field?: PermissionField
+  private readonly cli: boolean
+  private prepared?: number
+  private key?: string
+  private readonly member: Member
+  private readonly options: MemberOptions
+  private readonly adapter: AgentAdapter
+
+  constructor(member: Member, options: MemberOptions, adapter: AgentAdapter, saved?: MemberPermissions) {
+    this.member = member
+    this.options = options
+    this.adapter = adapter
+    this.cli = options.transport === 'cli'
+    this.key = adapter.bindingKey
+    if (options.kind === 'dsh' || !adapter.applyPermissions) return
+    const field = resolveRemoteBackend({ kind: options.kind, transport: options.transport }).permissionFields[0]
+    if (!field?.updateAt) return
+    this.field = field
+    if (saved) {
+      member.permissions = structuredClone(saved)
+      return
+    }
+    const desired = options.permission === undefined ? {} : { [field.name]: options.permission }
+    const local = field.source === 'local-policy'
+    member.permissions = {
+      memberId: member.id, configRevision: 0, desired, error: null,
+      effective: local ? { [field.name]: options.permission ?? field.defaultValue! } : null,
+      effectiveRevision: local ? 0 : null, applyState: local ? 'applied' : 'unknown',
+    }
+  }
+
+  get bindingKey(): string | undefined { return this.field ? this.key : this.adapter.bindingKey }
+  get blocked(): boolean { return !!this.member.permissions?.error }
+  get pending(): boolean {
+    const state = this.member.permissions
+    return state?.applyState === 'pending' && state.configRevision !== this.prepared
+  }
+  get immediate(): boolean { return this.field?.updateAt === 'immediate' }
+
+  request(update: PermissionUpdate): MemberPermissions {
+    const state = this.member.permissions
+    if (!state || !this.field || !this.adapter.applyPermissions) invalid('unsupported-permission')
+    if (state.configRevision !== update.expectedRevision || !Number.isSafeInteger(state.configRevision + 1)) {
+      invalid('stale-configuration')
+    }
+    const desired = update.action === 'reset' ? {} : structuredClone(update.values)
+    scalarPermission([this.field], desired)
+    this.prepared = undefined
+    return this.member.permissions = { ...state, desired, configRevision: state.configRevision + 1,
+      applyState: 'pending', error: null }
+  }
+
+  /** A native session may report its initial selection before the first result. */
+  observe(): boolean {
+    const state = this.member.permissions
+    const value = this.adapter.confirmedPermission
+    if (!state || state.configRevision !== 0 || this.cli || value === undefined || !this.field) return false
+    const effective = { [this.field.name]: value }
+    if (!acceptsValues([this.field], effective) || state.effective?.[this.field.name] === value) return false
+    this.member.permissions = { ...state, effective, effectiveRevision: 0, applyState: 'applied', error: null }
+    return true
+  }
+
+  async apply(): Promise<void> {
+    const state = this.member.permissions!
+    const field = this.field!
+    const { configRevision, desired } = state
+    try {
+      const reply = await this.adapter.applyPermissions!({ configRevision, values: structuredClone(desired) })
+      if (state !== this.member.permissions) return
+      if (reply.configRevision !== configRevision || reply.memberId !== this.member.id) {
+        throw new Error('confirmation-unavailable')
+      }
+      if (reply.effective === null && this.cli) {
+        this.prepared = configRevision
+        return
+      }
+      if (!reply.effective || !acceptsValues([field], reply.effective) ||
+          !Object.hasOwn(reply.effective, field.name)) throw new Error('confirmation-unavailable')
+      const requested = desired[field.name] ?? field.defaultValue
+      if (requested !== undefined && reply.effective[field.name] !== requested) throw new Error('confirmation-unavailable')
+      this.confirm(reply.effective)
+    } catch (cause) {
+      if (state !== this.member.permissions) return
+      const refused = (cause as { code?: string } | null)?.code === 'unsupported-permission'
+      this.member.permissions = { ...state, applyState: refused ? 'rejected' : 'unknown',
+        error: refused ? 'unsupported-permission' : 'confirmation-unavailable' }
+    }
+  }
+
+  /** Command flags have no effect before invocation. Never promote a failed command. */
+  onResult(result: ExecutionResult): void {
+    const state = this.member.permissions
+    if (!this.cli || !state || (this.prepared !== state.configRevision && state.configRevision !== 0)) return
+    if (result.status === 'completed') this.confirm(state.desired)
+    else if (this.prepared !== undefined) {
+      this.member.permissions = { ...state, applyState: 'unknown', error: 'confirmation-unavailable' }
+    }
+    this.prepared = undefined
+  }
+
+  private confirm(effective: PermissionValues): void {
+    const state = this.member.permissions!
+    const permission = scalarPermission([this.field!], state.desired)
+    if (permission === undefined) {
+      delete this.options.permission
+      delete this.member.adapter.permission
+    } else {
+      this.options.permission = permission
+      this.member.adapter.permission = permission
+    }
+    this.key = this.adapter.bindingKey
+    this.member.permissions = { ...state, effective: structuredClone(effective), effectiveRevision: state.configRevision,
+      applyState: 'applied', error: null }
+  }
+}

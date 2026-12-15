@@ -1,4 +1,5 @@
 export * from './contracts/agent.js'
+export type { MemberPermissions, PermissionChange, PermissionReceipt, PermissionUpdate } from './contracts/permissions.js'
 export { RemoteConfigurationError, remoteCapabilities, listRemoteBackends, resolveRemoteBackend } from './contracts/configuration.js'
 export type { ApplyAt, BackendSelection, Json, PermissionField, PermissionValues, RemoteBackend, RemoteRoute,
   KimiProfile, KimiProfiles, PrepareRemoteMember, PreparedRemoteMember, RemoteConfigurationCode,

@@ -4,7 +4,8 @@ import { homedir } from 'node:os'
 import { z } from 'zod'
 import type { MemberOptions, Message } from '../contracts/room.js'
 import type { RoomRecord } from '../contracts/storage.js'
-import { supportedSelection } from '../contracts/configuration.js'
+import { acceptsValues, permissionState } from '../contracts/permissions.js'
+import { resolveRemoteBackend, supportedSelection } from '../contracts/configuration.js'
 import { profileRef, transport } from '../contracts/ipc.js'
 
 const id = z.string().min(1).max(256)
@@ -57,7 +58,7 @@ const record = z.strictObject({
     contextMode: z.enum(['full', 'group', 'direct']), createdAt: stamp }),
   members: z.array(z.strictObject({
     id, createdAt: stamp, options: memberOptions, lastSeq: seq, peerIds: z.array(id).optional(), paused: z.boolean(),
-    binding: binding.optional(), pending: pending.optional(),
+    binding: binding.optional(), pending: pending.optional(), permissions: permissionState.optional(),
   })),
   messages: z.array(message), cursor: seq, queueLimit: seq.positive(), archivedAt: stamp.optional(),
 }) satisfies z.ZodType<RoomRecord>
@@ -76,7 +77,16 @@ export function validateRecord(input: unknown): RoomRecord {
   const members = new Set<string>()
   const handles = new Set<string>()
   for (const member of data.members) {
-    const { binding, pending, options } = member
+    const { binding, pending, options, permissions } = member
+    if (permissions) {
+      if (options.kind === 'dsh' || permissions.memberId !== member.id) throw new Error('Invalid permission owner')
+      const fields = resolveRemoteBackend({ kind: options.kind, transport: options.transport }).permissionFields
+      if (!fields.length || !acceptsValues(fields, permissions.desired) ||
+          (permissions.effective && !acceptsValues(fields, permissions.effective)) ||
+          (permissions.applyState === 'applied' && permissions.desired[fields[0]!.name] !== options.permission)) {
+        throw new Error('Invalid permission state')
+      }
+    }
     if (members.has(member.id) || handles.has(options.handle) || member.lastSeq >= data.room.nextSeq) {
       throw new Error('Invalid member record')
     }

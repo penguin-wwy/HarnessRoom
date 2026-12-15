@@ -61,6 +61,7 @@ export function codexProvider(path = defaultSocket()): OpenSession {
       }
       return {
         id, models,
+        permission: fields(opened.sandbox).type === expected ? sandbox : undefined,
         get closed() { return lease.closed },
         async execute(request, abort, emit) {
           const outcome = await turn(rpc, id, request.input, abort, emit)

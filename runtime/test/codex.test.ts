@@ -88,7 +88,7 @@ async function setup(t: TestContext, testPermissions = false) {
       if (input === 'bad-id') return reply({})
       if (input === 'denied') return send({ id, error: { code: -1, message: 'PRIVATE' } })
       if (input !== 'early') start()
-      if (input === 'hold') {
+      if (input === 'hold' || input.endsWith('hold-change')) {
         finishHeld = () => {
           send({ method: 'item/completed', params: { threadId, turnId,
             item: { type: 'agentMessage', phase: 'final_answer', text: 'continued' } } })
@@ -401,4 +401,48 @@ test('three persistent products share a room and isolate a MiniMax worker failur
   assert.equal(http.listening, true)
   assert.equal(rt.servers().length, 2)
   for (const s of rt.servers()) assert.equal(before.find(item => item.key === s.key)?.generation, s.generation)
+})
+
+test('sandbox updates wait for the current turn, resume only this thread, and fence an unverifiable resume', bounds, async t => {
+  const { rt, cwd, sandboxes, prompts, trace, http, completeHeld, setRejectResume } = await setup(t, true)
+  const room = rt.rooms.create({ name: 'Policy', cwd, members: [{ kind: 'codex', handle: 'dev' }] })
+  const memberId = room.getSessions()[0]!.memberId
+  const current = () => rt.adapters.get(memberId)
+  await room.send('@dev hold-change')
+  await until(() => prompts.length === 1)
+  const id = current().sessionId
+  const key = current().bindingKey
+  assert(id)
+  const pending = await room.setPermissions({ room: room.id, memberId, expectedRevision: 0,
+    action: 'set', values: { sandbox: 'workspace-write' } })
+  assert.equal(pending.applyState, 'pending')
+  assert.deepEqual(pending.effective, { sandbox: 'read-only' })
+  assert.equal(current().bindingKey, key)
+  await room.send('@dev after-change')
+  assert.deepEqual(sandboxes, ['read-only'])
+  assert.equal(prompts.length, 1)
+  completeHeld()
+  await room.waitForIdle()
+  const after = await room.getState(room.id)
+  assert.deepEqual(sandboxes, ['read-only', 'workspace-write'])
+  assert.deepEqual(after.members[0]?.permissions?.effective, { sandbox: 'workspace-write' })
+  assert.equal(after.members[0]?.permissions?.applyState, 'applied')
+  assert.equal(current().sessionId, id)
+  assert.notEqual(current().bindingKey, key)
+  assert.equal(trace.filter(e => e.method === 'thread/start').length, 1)
+  assert.equal(trace.find(e => e.method === 'thread/resume')?.threadId, id)
+  assert.equal(trace.some(e => e.method === 'turn/interrupt'), false)
+  assert.equal(prompts.length, 2)
+  const updated = current().bindingKey
+  setRejectResume()
+  await room.setPermissions({ room: room.id, memberId, expectedRevision: 1, action: 'reset' })
+  await room.send('@dev held')
+  await room.waitForIdle()
+  const blocked = (await room.getState(room.id)).members[0]!.permissions!
+  assert.equal(blocked.applyState, 'unknown')
+  assert.equal(blocked.effectiveRevision, 1)
+  assert.equal(current().bindingKey, updated)
+  assert.equal(prompts.length, 2)
+  assert.equal(room.getTasks().at(-1)?.state, 'deferred')
+  assert(http.listening)
 })

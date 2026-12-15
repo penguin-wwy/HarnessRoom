@@ -7,7 +7,8 @@ import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
 import { reportedModel } from '../../contracts/model.js'
 import type { Supervisor } from './supervisor.js'
-import { resolveRemoteBackend } from '../../contracts/configuration.js'
+import { acceptsValues, scalarPermission, type PermissionChange, type PermissionReceipt } from '../../contracts/permissions.js'
+import { resolveRemoteBackend, RemoteConfigurationError } from '../../contracts/configuration.js'
 import { RemoteConfiguration } from './configuration.js'
 
 interface Active {
@@ -30,9 +31,13 @@ interface PendingResult {
 
 export class RemoteAdapter implements AgentAdapter {
   readonly memberId: string
-  readonly bindingKey: string
+  private key: string
+  private stagedKey?: string
+  private observed?: string
+  private configuring = false
+  private revision = 0
   private readonly configuration: RemoteConfiguration
-  private readonly spec: RemoteAgentSpec
+  private spec: RemoteAgentSpec
   private readonly mode: Mode
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
@@ -59,7 +64,7 @@ export class RemoteAdapter implements AgentAdapter {
     const checked = configuration.register(spec, prior)
     this.spec = checked.spec
     this.mode = resolveRemoteBackend({ kind: this.spec.kind, transport: this.spec.transport }).mode
-    this.bindingKey = checked.bindingKey
+    this.key = checked.bindingKey
     this.memberId = spec.memberId
     this.supervisor = supervisor
     if (prior) {
@@ -76,6 +81,8 @@ export class RemoteAdapter implements AgentAdapter {
     }
   }
 
+  get bindingKey(): string { return this.key }
+  get confirmedPermission(): string | undefined { return this.observed }
   get status(): AdapterStatus { return this.phase }
   get sessionId(): string | undefined { return this.resumeId }
   get firstPromptPending(): boolean { return this.firstTurnPending }
@@ -130,6 +137,10 @@ export class RemoteAdapter implements AgentAdapter {
       // The adapter outlives the worker's own dedupe window. Only an
       // explicit non-admission is safe to resubmit with this identity.
       if (active.submitted && result.status !== 'busy') this.retired.add(active.request.executionId)
+      if (this.stagedKey && result.status === 'completed') {
+        this.key = this.stagedKey
+        this.stagedKey = undefined
+      }
       if (result.status === 'interrupted') {
         this.uncertain = active.request.executionId
         // A local timeout can precede the worker's eventual result. Reconcile
@@ -156,7 +167,9 @@ export class RemoteAdapter implements AgentAdapter {
     }
     if (frame.memberId !== this.memberId || frame.sessionGeneration !== this.generation) return
     if (frame.type === 'session.bound') {
+      if (this.resumeId && this.resumeId !== frame.sessionId) return
       this.resumeId ??= frame.sessionId
+      this.observed = frame.permission
       this.bindingChanged()
       return
     }
@@ -243,6 +256,64 @@ export class RemoteAdapter implements AgentAdapter {
     return connection
   }
 
+  /** The member's identity is checked before changing options. A late control
+   * response never changes the binding of another worker or session. */
+  async applyPermissions(change: PermissionChange): Promise<PermissionReceipt> {
+    this.checkAlive()
+    const { kind, transport } = this.spec
+    const fields = resolveRemoteBackend({ kind, transport }).permissionFields
+    const value = scalarPermission(fields, change.values)
+    const field = fields[0]!
+    const local = field.source === 'local-policy'
+    if (this.configuring || this.changing || this.recovering || this.uncertain ||
+        (this.active && (!local || !this.active.submitted))) throw new Error('Member busy')
+    const revision = change.configRevision
+    if (!Number.isSafeInteger(revision) || revision <= this.revision) throw new Error('stale-configuration')
+    if (!this.configuration.current(kind)) throw new RemoteConfigurationError('binding-mismatch')
+    const next = this.configuration.register({ ...this.spec, permission: value })
+    const generation = this.generation
+    this.configuring = true
+    try {
+      let effective: PermissionReceipt['effective']
+      if (local && !this.connection?.connected && !this.active) {
+        // No client is serving permission requests. The policy will accompany the first binding.
+        effective = { [field.name]: value ?? field.defaultValue! }
+      } else {
+        const connection = await this.acquire()
+        const reply = await connection.call({ method: 'session.configure', ...this.binding,
+          configRevision: revision, values: change.values }, 60_000)
+        this.checkAlive()
+        if (!connection.connected || this.connection !== connection || this.generation !== generation ||
+            !this.configuration.current(kind)) throw new Error('confirmation-unavailable')
+        if (reply.status === 'rejected' && ['unsupported', 'rejected', 'invalid_request'].includes(reply.code)) {
+          throw new RemoteConfigurationError('unsupported-permission')
+        }
+        if (reply.status !== 'configured' || reply.memberId !== this.memberId ||
+            reply.sessionGeneration !== generation || reply.configRevision !== revision ||
+            (reply.sessionId !== undefined && this.resumeId && this.resumeId !== reply.sessionId)) {
+          throw new Error('confirmation-unavailable')
+        }
+        effective = reply.effective
+        const expected = value ?? field.defaultValue
+        if (this.mode === 'oneshot' ? effective !== null :
+          !effective || !acceptsValues(fields, effective) || typeof effective[field.name] !== 'string' ||
+            (expected !== undefined && effective[field.name] !== expected)) {
+          throw new Error('confirmation-unavailable')
+        }
+        this.resumeId ??= reply.sessionId
+      }
+      this.spec = next.spec
+      if (this.mode === 'oneshot') this.stagedKey = next.bindingKey
+      else this.key = next.bindingKey
+      this.revision = revision
+      const confirmed = effective?.[field.name]
+      this.observed = typeof confirmed === 'string' ? confirmed : undefined
+      return { memberId: this.memberId, configRevision: revision, effective }
+    } finally {
+      this.configuring = false
+    }
+  }
+
   connect(): Promise<void> { return this.change('connect') }
   disconnect(): Promise<void> { return this.change('disconnect') }
   reconnect(): Promise<void> { return this.change('reconnect') }
@@ -256,7 +327,7 @@ export class RemoteAdapter implements AgentAdapter {
       return Promise.reject(new Error(this.phase))
     }
     if (this.changing?.operation === operation) return this.changing.done
-    if (this.active || this.changing || this.recovering) return Promise.reject(new Error('Member busy'))
+    if (this.active || this.changing || this.recovering || this.configuring) return Promise.reject(new Error('Member busy'))
     const done = this.transition(operation).finally(() => { this.changing = undefined })
     this.changing = { operation, done }
     return done
@@ -304,7 +375,7 @@ export class RemoteAdapter implements AgentAdapter {
     if (this.recovering) return this.recovering
     const executionId = this.uncertain
     const resumeId = this.resumeId
-    if (this.mode === 'oneshot' || this.changing || this.phase !== 'interrupted' || !executionId || !resumeId) return Promise.resolve(false)
+    if (this.mode === 'oneshot' || this.configuring || this.changing || this.phase !== 'interrupted' || !executionId || !resumeId) return Promise.resolve(false)
     this.recovering = this.acquire().then(async connection => {
       if (this.status !== 'interrupted') return false
       const response = await connection.call({ method: 'session.recover', ...this.binding, resumeId, executionId }, 60_000)
@@ -322,7 +393,7 @@ export class RemoteAdapter implements AgentAdapter {
     if (this.phase === 'disposed') return { status: 'failed', code: 'disposed' }
     if (this.phase === 'interrupted') return { status: 'interrupted' }
     if (!this.configuration.current(this.spec.kind)) return { status: 'failed', code: 'resume_failed' }
-    if (this.active || this.changing || this.recovering) return { status: 'failed', code: 'busy' }
+    if (this.active || this.changing || this.recovering || this.configuring) return { status: 'failed', code: 'busy' }
     const request = requestSchema.parse(input)
     if (this.unacked.has(request.executionId) || this.retired.has(request.executionId)) {
       return { status: 'failed', code: 'invalid_request' }

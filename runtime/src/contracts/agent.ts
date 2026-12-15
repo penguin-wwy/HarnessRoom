@@ -1,3 +1,5 @@
+import type { PermissionChange, PermissionReceipt } from './permissions.js'
+
 /** Public contracts. A member owns one logical conversation across executions. */
 export type RemoteKind = 'kimi' | 'codex' | 'mcode'
 export type AgentKind = RemoteKind | 'dsh'
@@ -125,6 +127,9 @@ export interface AgentAdapter {
   readonly memberId: string
   /** Host-private fingerprint. Keep it alongside the session ID. */
   readonly bindingKey?: string
+  /** Last observed value for the current session, if the driver can confirm it. */
+  readonly confirmedPermission?: string
+  applyPermissions?(change: PermissionChange): Promise<PermissionReceipt>
   readonly unavailable?: FailureCode
   /** A native adapter that sets its own system instructions can opt out of the first-turn prefix. */
   readonly usesSessionInstructions?: boolean

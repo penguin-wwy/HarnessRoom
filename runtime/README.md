@@ -31,10 +31,50 @@ respectively. An explicit unsupported combination cannot select a fallback.
 Use the field source to distinguish an ACP client approval policy from a
 backend's own sandbox setting.
 
+## Changing member permissions
+
+A trusted host can call `runtime.application.setPermissions(caller, input)`
+for an authorized human administrator. Read `member.permissions` from the
+room snapshot or a full member event. A missing setting descriptor means
+the corresponding operation is unavailable. The host should project
+`updateAt: null` until its own permission endpoint and authorization checks
+are in place.
+
+```ts
+const { permissions } = await runtime.application.setPermissions(caller, {
+  room: room.id, memberId: member.id, expectedRevision: current.configRevision,
+  action: 'set', values: { sandbox: 'read-only' },
+})
+```
+
+Use `action: 'reset'` without `values` to restore inheritance. Each accepted
+change increments `configRevision`. A stale write fails with
+`stale-configuration`. The last confirmed value and revision stay in
+`effective` and `effectiveRevision` until the new configuration is verified.
+An empty map means the driver omitted the override. It cannot reveal an
+inherited option that the backend did not report.
+
+- Kimi ACP updates its local policy immediately. Existing approval decisions
+  stay unchanged.
+- Codex App Server reopens only the member's thread before the next turn.
+  MiniMax ACP reloads its own conversation in a dedicated process. Both
+  require the backend to confirm the requested option before dispatch.
+- CLI flags take effect on the next invocation. The Runtime records them
+  as applied only when that process returns a valid successful result.
+  Kimi prompt mode has no editable permission field.
+- A rejected change or an unknown result with an error holds new work for
+  that member. Submit a corrected value or an explicit reset. Other members
+  remain available. A new backend with no observations yet may have
+  `applyState: 'unknown'` and no error.
+
+Use `/permissions @kimi`, `/permissions @kimi {"permission":"read-only"}`
+or `/permissions @kimi reset` in the standalone terminal.
+
 ## IPC lifecycle
 
 `createRuntime()` owns a supervisor and a member registry. One worker per
-product and connection mode hosts distinct member sessions. The host calls `execute` with a
+product and connection mode hosts distinct member sessions. The host
+calls `execute` with a
 unique execution ID, handles the returned terminal state exactly once, then
 calls `ack(executionId)` after commit. A pending execution has no total
 time limit. Controls, session setup and cleanup have independent bounds.
@@ -160,7 +200,7 @@ from another host identity may require that host to reopen it.
 From inside `runtime/`, use `npm run dev:standalone -- --help` to list the
 commands. Sending a message or explicitly opening a connection uses the
 local backend. Session controls on their own do not send model prompts.
-The two members use your local Kimi login and Codex daemon respectively.
+The two default members use your local Kimi login and Codex daemon respectively.
 Prompts and room context go to the selected agents, which may use paid
 model quota. The runtime does not forward interactive approvals.
 

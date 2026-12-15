@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { scalarPermission } from '../../contracts/permissions.js'
 import { resolveRemoteBackend } from '../../contracts/configuration.js'
 import type { Mode, RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
@@ -17,6 +18,8 @@ type Slot = {
   resumeId?: string
   session?: AgentSession
   opening?: Promise<AgentSession>
+  configuring?: Promise<Response>
+  configRevision?: number
   lifetime: AbortController
   active?: Run
   uncertain?: string
@@ -94,26 +97,30 @@ export class AgentServer {
         await session.dispose()
         throw new SessionError('resume_failed')
       }
-      slot.resumeId = session.id
-      slot.session = session
-      this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
-        memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id })
-      if (session.models) {
-        session.models.onChange = modelInfo => {
-          if (slot.session !== session || session.closed || slot.lifetime.signal.aborted) return
-          this.publish({ version, type: 'session.model', serverGeneration: this.generation,
-            memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id,
-            modelInfo: modelInfo ?? null })
-          if (slot.active && !slot.active.rerouted && modelInfo) {
-            this.update(slot.active, { name: 'model.reported', scope: 'session',
-              model: modelInfo.model, reasoningEffort: modelInfo.reasoningEffort })
-          }
-        }
-        session.models.onChange(session.models.current)
-      }
+      this.attach(slot, session, true)
       return session
     }).finally(() => { slot.opening = undefined })
     return slot.opening
+  }
+
+  private attach(slot: Slot, session: AgentSession, announce: boolean): void {
+    slot.resumeId = session.id
+    slot.session = session
+    if (announce) this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
+      memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id, permission: session.permission })
+    if (session.models) {
+      session.models.onChange = modelInfo => {
+        if (slot.session !== session || session.closed || slot.lifetime.signal.aborted) return
+        this.publish({ version, type: 'session.model', serverGeneration: this.generation,
+          memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id,
+          modelInfo: modelInfo ?? null })
+        if (slot.active && !slot.active.rerouted && modelInfo) {
+          this.update(slot.active, { name: 'model.reported', scope: 'session',
+            model: modelInfo.model, reasoningEffort: modelInfo.reasoningEffort })
+        }
+      }
+      if (announce) session.models.onChange(session.models.current)
+    }
   }
 
   private async reopen(slot: Slot, signal: AbortSignal): Promise<AgentSession> {
@@ -123,6 +130,61 @@ export class AgentServer {
     signal.throwIfAborted()
     if (typeof this.open !== 'function') throw new SessionError('unsupported')
     return this.open(slot.spec, slot.resumeId, signal, slot.firstTurnPending)
+  }
+
+  /** Changes carry the old binding. No preview or model request is issued by this control. */
+  private async configure(slot: Slot, command: Extract<Command, { method: 'session.configure' }>): Promise<Response> {
+    const { configRevision, values } = command
+    const { kind, transport, memberId } = slot.spec
+    const { permissionFields } = resolveRemoteBackend({ kind, transport })
+    const field = permissionFields[0]
+    if (!field?.updateAt || configRevision <= (slot.configRevision ?? 0) || slot.uncertain) {
+      throw new SessionError('invalid_request')
+    }
+    let value: string | undefined
+    try { value = scalarPermission(permissionFields, values) } catch { throw new SessionError('unsupported') }
+    const { permission: _prior, ...base } = slot.spec
+    const next = value === undefined ? base : { ...base, permission: value }
+    const receipt = { status: 'configured' as const, memberId, sessionGeneration: slot.generation, configRevision }
+    const signal = slot.lifetime.signal
+    if (field.source === 'local-policy') {
+      if (slot.opening) await slot.opening
+      signal.throwIfAborted()
+      if (slot.session && !slot.session.closed) {
+        if (!slot.session.setLocalPermission) throw new SessionError('unsupported')
+        slot.session.setLocalPermission(value)
+      }
+      slot.spec = next
+      slot.configRevision = configRevision
+      return { ...receipt, effective: { [field.name]: value ?? field.defaultValue! } }
+    }
+    if (slot.active || slot.opening) return { status: 'busy' }
+    if (this.mode === 'oneshot') {
+      slot.spec = next
+      slot.configRevision = configRevision
+      return { ...receipt, effective: null }
+    }
+    if (typeof this.open !== 'function') throw new SessionError('unsupported')
+    // Close only this member's lease. Reopen the same conversation and verify
+    // native settings before replacing the confirmed binding or dispatching.
+    const old = slot.session
+    slot.session = undefined
+    await old?.dispose()
+    signal.throwIfAborted()
+    const session = await this.open(next, slot.resumeId, signal, slot.firstTurnPending)
+    try {
+      signal.throwIfAborted()
+      if (slot.resumeId && slot.resumeId !== session.id) throw new SessionError('resume_failed')
+      if (session.closed || !session.permission || (value !== undefined && value !== session.permission) ||
+          !field.options.some(o => o.value === session.permission)) throw new SessionError('unsupported')
+      slot.spec = next
+      slot.configRevision = configRevision
+      this.attach(slot, session, false)
+      return { ...receipt, effective: { [field.name]: session.permission }, sessionId: session.id }
+    } catch (error) {
+      await session.dispose()
+      throw error
+    }
   }
 
   private identity(run: Run) {
@@ -241,7 +303,7 @@ export class AgentServer {
     if (this.runs.size >= RESULT_CAPACITY) return { status: 'busy' }
     const slot = this.bind(command)
     if (slot.uncertain) return { status: 'rejected', code: 'resume_failed' }
-    if (slot.active || slot.opening) return { status: 'busy' }
+    if (slot.active || slot.opening || slot.configuring) return { status: 'busy' }
     const now = Date.now()
     const run: Run = {
       command, controller: new AbortController(),
@@ -268,7 +330,7 @@ export class AgentServer {
   private async release(memberId: string, slot: Slot): Promise<void> {
     slot.lifetime.abort()
     slot.active?.controller.abort()
-    await Promise.allSettled([slot.opening, slot.active?.done])
+    await Promise.allSettled([slot.opening, slot.configuring, slot.active?.done])
     await slot.session?.dispose()
     for (const [id, run] of this.runs) {
       if (run.snapshot.memberId === memberId && run.command.sessionGeneration === slot.generation) this.retire(id)
@@ -304,8 +366,15 @@ export class AgentServer {
         case 'server.shutdown':
           await this.dispose()
           return { status: 'ok' }
+        case 'session.configure': {
+          const slot = this.bind(command)
+          if (slot.configuring) return { status: 'busy' }
+          slot.configuring = this.configure(slot, command)
+          try { return await slot.configuring } finally { slot.configuring = undefined }
+        }
         case 'session.ensure': {
           const slot = this.bind(command)
+          if (slot.configuring) return { status: 'busy' }
           if (slot.uncertain) throw new SessionError('resume_failed')
           if (this.mode === 'persistent') await this.ensure(slot, slot.lifetime.signal)
           return { status: 'ok' }
@@ -313,7 +382,7 @@ export class AgentServer {
         case 'session.recover': {
           if (this.mode === 'oneshot') return { status: 'rejected', code: 'resume_failed' }
           const slot = this.bind(command)
-          if (slot.active || slot.opening) return { status: 'busy' }
+          if (slot.active || slot.opening || slot.configuring) return { status: 'busy' }
           if (slot.resumeId !== command.resumeId || (slot.uncertain && slot.uncertain !== command.executionId)) {
             throw new SessionError('resume_failed')
           }

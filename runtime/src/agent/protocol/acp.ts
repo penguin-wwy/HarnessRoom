@@ -40,6 +40,7 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(true)
     const setup = { signal, timeoutMs: 30_000 }
+    let policy = spec.permission ?? 'reject'
     let activeSession: string | undefined
     rpc.onRequest = (method, request) => {
       if (method !== 'session/request_permission') return undefined
@@ -47,7 +48,7 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
       if (product !== 'kimi' || !activeSession || request.sessionId !== activeSession) return deny
       const kind = fields(request.toolCall).kind
       const read = kind === 'read' || kind === 'search' || kind === 'think'
-      if (spec.permission !== 'allow' && !(read && spec.permission === 'read-only')) return deny
+      if (policy !== 'allow' && !(read && policy === 'read-only')) return deny
       const options = Array.isArray(request.options) ? request.options.map(fields) : []
       const once = options.find(option => option.kind === 'allow_once')
       // A persistent grant could outlive this execution or a later permission change.
@@ -98,9 +99,9 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
         if (Array.isArray(changed.configOptions)) settings = changed
       }
       // MiniMax exposes permissionMode at process scope. Each member owns a separate process.
+      const option = (source: Fields) => Array.isArray(source.configOptions)
+        ? source.configOptions.map(fields).find(field => field.id === 'permissionMode') : undefined
       if (product === 'mcode' && spec.permission !== undefined) {
-        const option = (source: Fields) => Array.isArray(source.configOptions)
-          ? source.configOptions.map(fields).find(field => field.id === 'permissionMode') : undefined
         const current = option(settings)
         if (!Array.isArray(current?.options) || !current.options.some(item => fields(item).value === spec.permission)) {
           throw new SessionError('unsupported')
@@ -110,12 +111,18 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
             sessionId: id, configId: 'permissionMode', value: spec.permission,
           }, setup)
           if (option(changed)?.currentValue !== spec.permission) throw new SessionError('unsupported')
+          settings = changed
           readSelection(models, changed)
         }
       }
+      const nativeMode = option(settings)?.currentValue
+      const confirmed = typeof nativeMode === 'string' &&
+        supportedSelection({ kind: 'mcode', transport: 'acp', permission: nativeMode }) ? nativeMode : undefined
       let needsInstructions = firstTurnPending && !!spec.instructions
       return {
         id, models,
+        get permission() { return product === 'kimi' ? policy : confirmed },
+        setLocalPermission: product === 'kimi' ? value => { policy = value ?? 'reject' } : undefined,
         get closed() { return lease.closed },
         dispose: () => lease.release(),
         async execute(request, abort, emit) {
