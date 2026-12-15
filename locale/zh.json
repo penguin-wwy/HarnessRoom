@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "小队群聊",
-    "description": "在同一个房间里与 DSH、Codex 和 Kimi Code 协作。输入 @ 选择收件人，按段分配任务，查看流式回复和分组回执。每名成员保留独立会话，支持聚合、独立和全量上下文。归档后保留聊天记录。",
+    "description": "在同一个房间里与 DSH、Codex、Kimi Code 和 MiniMax Code 协作。输入 @ 分配任务，查看长连接的流式回复或 CLI 的单次执行结果。按成员配置权限，支持聚合、独立和全量上下文。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

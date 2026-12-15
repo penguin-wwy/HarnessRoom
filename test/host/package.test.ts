@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
 import { fakeContext } from './fakes.js'
+import { clientFor } from './mount.js'
+import type { Backend, Member } from '../../contracts/room-ui/v2.js'
 import { waitUntil } from './helpers.js'
 
 const run = promisify(execFile)
@@ -79,9 +81,50 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   const created = await fake.tool('harness_room_create').execute({ name: 'Installed', contextMode: 'group' }) as { room: { id: string } }
   const state = await fake.tool('harness_room_history').execute({ room: created.room.id }) as { ok: boolean }
   assert.equal(state.ok, true)
+  const request = clientFor(fake)
+  const room = created.room.id
+  const catalog = (await request('GET', '/v2/backends?room=' + room)).payload.backends as Backend[]
+  assert.deepEqual(catalog.map(row => [row.kind, row.transport]), [
+    ['dsh', undefined], ['kimi', 'acp'], ['codex', 'app-server'], ['mcode', 'acp'],
+    ['codex', 'cli'], ['kimi', 'cli'], ['mcode', 'cli'],
+  ])
+  const stream = await request('GET', '/v2/events?room=' + room)
+  for (const { kind, transport, permissionFields } of catalog) {
+    const input = { room, name: kind + (transport ?? ''), kind, transport }
+    const response = transport === 'cli'
+      ? await fake.tool('harness_room_add_member').execute(input) as { member: Member }
+      : (await request('POST', '/v2/member', input)).payload as unknown as { member: Member }
+    const { member } = response
+    assert.equal(member.adapter.transport, transport)
+    const field = permissionFields.find(field => field.updateAt !== null)
+    if (!field) {
+      assert.equal(member.permissions, undefined)
+      continue
+    }
+    const updated = await request('POST', '/v2/member/permissions', {
+      room, memberId: member.id, expectedRevision: 0, action: 'set', values: { [field.name]: field.options[0]!.value },
+    })
+    assert.equal(updated.status, 200)
+    const event = stream.events.at(-1)
+    assert.ok(event?.type === 'member')
+    assert.equal(event.member.id, member.id)
+    assert.deepEqual(event.member.permissions, updated.payload.permissions)
+  }
+  const before = (await request('GET', '/v2/state?room=' + room)).payload.members as Member[]
+  assert.equal(before.filter(member => member.permissions?.configRevision === 1).length, 5)
+  assert.equal(before.filter(member => member.permissions?.applyState === 'pending').length, 4)
+  stream.close()
   await dispose()
   assert.equal(fake.routes.length, 0)
   assert.equal(fake.tools.length, 0)
+  const unload = entry.apply(fake.ctx, { dataDir: join(dir, 'data') })
+  try {
+    const after = (await request('GET', '/v2/state?room=' + room)).payload.members as Member[]
+    assert.deepEqual(after, before, 'an installed host reload preserves routes and permission revisions')
+    assert.equal(fake.dsh.creates, 0)
+  } finally {
+    await unload()
+  }
 
   // A Host row owns the cleanup through its Cordis fiber. Releasing that effect
   // must release the route and tools even though no apply return value is used.

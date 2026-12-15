@@ -1,7 +1,7 @@
 {
   "name": "dsh-harness-room",
   "version": "0.1.0",
-  "description": "Group chat for DSH Native, Codex App Server and Kimi ACP with explicit addressing and independent conversations.",
+  "description": "Group chat for DSH Native, Codex, Kimi and MiniMax with persistent sessions, one-shot CLI tasks and per-member permissions.",
   "type": "module",
   "license": "MIT",
   "icon": "icon.svg",
@@ -12,7 +12,8 @@
     "agents",
     "group-chat",
     "codex",
-    "kimi-code"
+    "kimi-code",
+    "minimax-code"
   ],
   "engines": {
     "dsh": "^0.2.3-alpha.4"

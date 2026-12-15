@@ -3,7 +3,7 @@
 [中文说明](README.zh.md)
 
 Squad rooms adds multi-agent group chat to the DeepSeek Harness (DSH) Web
-sidebar. Invite DSH Native, Codex and Kimi Code to the same room. Each member
+sidebar. Invite DSH Native, Codex, Kimi Code and MiniMax Code to the same room. Each member
 keeps a separate conversation and receives the parts of the discussion
 selected by the room's context mode.
 
@@ -19,12 +19,12 @@ dsh plugin --profile web add <path-to-this-repository>
 ```
 
 1. Open **Squad rooms** and create a room. The default context mode is **Group**.
-2. Add a member. Give it a unique handle, choose a backend and optionally set
-   its role, instructions, working directory and model.
+2. Add a member. Give it a unique handle and choose a backend and connection.
+   You can set its role, instructions, working directory, model and available permissions.
 3. Type `@` and select a recipient, or click a member chip. Confirm multiple
    recipients before a request to give each of them the same task.
-4. Press Enter to send or Shift+Enter for a line break. Watch the receipts
-   and streaming drafts below each request.
+4. Press Enter to send or Shift+Enter for a line break. Check each task's
+   receipt. Persistent members can stream drafts. CLI members return a final result only.
 
 For example, select `@kimi` and `@codex`, type “Review this change”, then
 select `@codex` again and type “Run the tests”. This produces two groups
@@ -45,10 +45,19 @@ interrupted or truncated results never trigger handoffs.
 | DSH Native | Host agent session | Use the deployment default or choose a provider, model and optional preset. Omit `permission`. DSH manages permissions. |
 | Codex | Existing App Server, one thread per member | Run an accessible server under `CODEX_HOME` or `~/.codex`. The default sandbox is `read-only`. You may select `workspace-write`. |
 | Kimi Code | Dedicated `kimi acp` process per member | Make `kimi` available on the host path and sign in under the host account. Tool requests default to `reject`. `read-only` and `allow` grant eligible requests once. |
+| MiniMax Code | Dedicated `mcode acp` process per member | Choose `default`, `auto` or `bypassPermissions` for `permissionMode`. Leave it unset to inherit the backend configuration. |
+| Codex | CLI | `sandbox` accepts `read-only`, `workspace-write` or `danger-full-access`. |
+| Kimi Code | CLI | No permission selector. The prompt is a process argument and may be visible to local users. |
+| MiniMax Code | CLI | `permission` accepts `smart`, `full` or `off`. |
+
+Make the selected executable available on the DSH host's path and sign
+in under the same OS account. Opening the form reads the capability catalog
+without starting a model. Each CLI turn starts a new process and can reuse
+the member's saved conversation. A failed turn stays on its selected route.
 
 Each external backend runs through an isolated Runtime worker. Removing a
 member releases its session resources. Closing the plugin releases its own
-workers and Kimi processes and leaves the external Codex service running.
+workers and subprocesses and leaves the external Codex service running.
 Unsupported products, transports and permissions are rejected. The panel
 and tools cannot supply executable paths, secrets or private session IDs.
 
@@ -56,6 +65,19 @@ If an older DSH Native member has an explicit `permission`, the room keeps
 its history and binding but reports `unsupported` for that member. Other
 members can continue. Add a new Native member without this field to start
 a separate session.
+
+### Editing permissions
+
+Select **Permission** beside a configurable member to change its settings
+or restore the backend defaults. Compare **Requested** and **Last confirmed**
+to check whether a change took effect. Kimi ACP applies its local approval
+policy immediately. Codex App Server applies the change when the member
+reopens its session before the next turn. MiniMax ACP and editable CLI
+members apply changes on their next turn. Existing tasks keep running.
+
+If a backend rejects a change or cannot confirm it, new work for that
+member pauses. Choose another setting or restore defaults. If another
+manager edited the same member, review the new revision before resubmitting.
 
 ## Context and storage
 
@@ -96,12 +118,17 @@ The panel and the seven `harness_room_*` tools use the same Runtime.
 
 Room management requires a trusted human caller. A member's tool messages
 are bound to its active execution. Archiving is available in the panel.
+When adding members through a tool, use `kind` of `dsh`, `codex`, `kimi` or
+`mcode`. Omit `transport` for DSH. Use `app-server` for persistent Codex,
+`acp` for persistent Kimi or MiniMax, and `cli` for one-shot commands.
 
 The [RoomHost v2 contract](contracts/room-ui/v2.d.ts) defines the local
 HTTP interface under `/dsh-harness-room/api/v2`. The panel reads `/rooms`,
-`/state`, `/history` and `/events` (SSE). It posts to `/room`, `/room/archive`,
-`/member`, `/member/remove` and `/say`. A panel message contains a room ID and
-structured segments with recipient IDs.
+`/backends?room=…`, `/state`, `/history` and `/events` (SSE). It posts to
+`/room`, `/room/archive`, `/member`, `/member/remove`, `/member/permissions`
+and `/say`. A panel message contains a room ID and structured segments with
+recipient IDs. Permission updates include the member's `expectedRevision`.
+Read the snapshot or member events for confirmation.
 
 ## Development
 

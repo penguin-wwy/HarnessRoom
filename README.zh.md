@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-小队群聊是 DeepSeek Harness（DSH）的 Web 插件。你可以在同一个房间里邀请 DSH Native、Codex 和 Kimi Code 协作。每名成员都有独立会话，房间根据上下文模式决定向它补充哪些聊天记录。
+小队群聊是 DeepSeek Harness（DSH）的 Web 插件。你可以在同一个房间里邀请 DSH Native、Codex、Kimi Code 和 MiniMax Code 协作。每名成员都有独立会话，房间根据上下文模式决定向它补充哪些聊天记录。
 
 ## 安装和使用
 
@@ -13,9 +13,9 @@ dsh plugin --profile web add <path-to-this-repository>
 ```
 
 1. 在侧栏打开 **小队群聊**，创建房间。默认使用**聚合**模式。
-2. 添加成员。给每名成员设置唯一的 handle，选择后端，按需填写角色、角色说明、工作目录和模型。
+2. 添加成员。给每名成员设置唯一的 handle，选择后端和连接方式，按需填写角色、角色说明、工作目录、模型和可用的权限选项。
 3. 输入 `@` 并选择收件人，或直接点击成员标签。可以先连续选择多人，再输入共同的任务。
-4. 按 Enter 发送，按 Shift+Enter 换行。每条请求下方会显示分组回执和生成中的草稿。
+4. 按 Enter 发送，按 Shift+Enter 换行。每条请求下方会显示分组回执。长连接支持流式草稿，CLI 只发布最终结果。
 
 例如，先选择 `@kimi` 和 `@codex`，输入“评审这次修改”，再选择一次 `@codex`，输入“运行测试”。这条消息会生成两组任务、三张回执。Codex 按顺序执行自己的两个任务，不同成员可以并行。
 
@@ -28,10 +28,22 @@ dsh plugin --profile web add <path-to-this-repository>
 | DSH Native | 宿主管理的 Agent 会话 | 使用部署默认模型，或配置 Provider、模型和可选预设。权限由宿主管理，省略 `permission` |
 | Codex | 连接已有 App Server，每名成员独立使用一条 Thread | 确保宿主可访问 `CODEX_HOME` 或 `~/.codex` 下的服务。沙箱默认 `read-only`，可选 `workspace-write` |
 | Kimi Code | 每名成员独占一个 `kimi acp` 进程 | 确保宿主能找到 `kimi` 并已使用对应账号登录。工具请求默认 `reject`，选择 `read-only` 或 `allow` 时只对符合条件的请求单次授权 |
+| MiniMax Code | 每名成员独占一个 `mcode acp` 进程 | `permissionMode` 可选 `default`、`auto` 或 `bypassPermissions`。留空沿用后端配置 |
+| Codex | CLI | `sandbox` 可选 `read-only`、`workspace-write` 或 `danger-full-access` |
+| Kimi Code | CLI | 无可选权限。提示词通过进程参数传递，本机用户可能看到这些参数 |
+| MiniMax Code | CLI | `permission` 可选 `smart`、`full` 或 `off` |
 
-Runtime 通过独立 Worker 管理各类外部后端。移除成员会释放其会话资源。卸载插件时，自有 Worker 和 Kimi 进程会退出，外部 Codex 服务继续运行。不支持的产品、传输方式和权限会被拒绝。面板和工具均不能提交可执行文件路径、凭证或私有会话 ID。
+请确保 DSH 宿主能在 PATH 中找到对应的命令，并以运行 DSH 的系统账号登录。打开表单只读取能力目录，不启动模型。CLI 每轮启动新进程，可沿用成员保存的会话。任务失败后不会切换连接方式重跑。
+
+Runtime 通过独立 Worker 管理各类外部后端。移除成员会释放其会话资源。卸载插件时，自有 Worker 和子进程会退出，外部 Codex 服务继续运行。不支持的产品、传输方式和权限会被拒绝。面板和工具均不能提交可执行文件路径、凭证或私有会话 ID。
 
 旧版保存的 DSH Native 成员如果带有显式 `permission`，房间会保留它的历史和会话绑定，标记为 `unsupported` 并停止执行。其他成员可继续工作。需要新会话时，添加一名省略该字段的 Native 成员即可。
+
+### 修改成员权限
+
+点击成员旁的**权限**可修改设置或恢复默认。对照**期望设置**和**上次确认生效**，可以查看后端是否已经应用变更。Kimi ACP 的本地审批策略立即生效。Codex App Server 会在下一轮开始前重新连接该成员的会话并应用设置。MiniMax ACP 和可改权的 CLI 从下一轮开始应用。当前任务会继续执行。
+
+如果后端拒绝设置或无法确认结果，该成员的后续任务会暂停。请重新选择权限或恢复默认。若其他管理者同时修改了同一成员，请核对最新版本后重新提交。
 
 ## 上下文与存储
 
@@ -61,7 +73,9 @@ Runtime 通过独立 Worker 管理各类外部后端。移除成员会释放其�
 
 房间管理需要可信的人类调用身份。成员通过工具发送的消息绑定到它当前的执行。归档入口位于面板中。
 
-[RoomHost v2 契约](contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/state`、`/history` 和 `/events`（SSE），通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove` 和 `/say`。面板发送消息时提交房间 ID 和带收件人 ID 的结构化片段。
+工具添加成员时，`kind` 可选 `dsh`、`codex`、`kimi` 或 `mcode`。DSH 省略 `transport`。Codex 长连接使用 `app-server`，Kimi 和 MiniMax 长连接使用 `acp`，单次执行使用 `cli`。
+
+[RoomHost v2 契约](contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/backends?room=…`、`/state`、`/history` 和 `/events`（SSE），通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove`、`/member/permissions` 和 `/say`。发送消息时提交房间 ID 和带收件人 ID 的结构化片段。修改权限时提交成员的 `expectedRevision`，通过快照或成员事件确认生效结果。
 
 ## 开发
 

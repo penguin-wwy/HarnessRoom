@@ -14,7 +14,11 @@ export function mountHost(t: { after(fn: () => void): void }) {
   const fake = fakeContext()
   const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir, identityRef: 'offline' }, entry: workerEntry })
   t.after(() => plugin.dispose())
-  const request = async (method: string, path: string, body?: unknown, remote = '127.0.0.1') => {
+  return { dir, fake, plugin, request: clientFor(fake) }
+}
+
+export function clientFor(fake: ReturnType<typeof fakeContext>) {
+  return async (method: string, path: string, body?: unknown, remote = '127.0.0.1') => {
     const req = Object.assign(new EventEmitter(), { url: API_PREFIX + path, method, headers: {}, socket: { remoteAddress: remote } })
     let status = 0
     let payload: Record<string, unknown> | undefined
@@ -35,5 +39,4 @@ export function mountHost(t: { after(fn: () => void): void }) {
     await done
     return { status, payload: payload ?? {}, events, close: () => req.emit('close') }
   }
-  return { dir, fake, plugin, request }
 }
