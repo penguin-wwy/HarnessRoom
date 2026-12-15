@@ -8,7 +8,7 @@ import { supportedSelection } from '../contracts/configuration.js'
 import { profileRef, transport } from '../contracts/ipc.js'
 
 const id = z.string().min(1).max(256)
-const kind = z.enum(['codex', 'kimi', 'dsh'])
+const kind = z.enum(['codex', 'kimi', 'mcode', 'dsh'])
 const cwd = z.string().min(1).max(4096).refine(isAbsolute)
 const handle = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).refine(h => h !== 'all')
 const stamp = z.string().min(1)
@@ -95,7 +95,8 @@ export function validateRecord(input: unknown): RoomRecord {
 /** Detect a changed host/profile without writing environment values or credentials. */
 export function bindingOwner(options: MemberOptions, identityRef = ''): string {
   const home = options.kind === 'codex' ? process.env.CODEX_HOME :
-    options.kind === 'kimi' ? process.env.KIMI_CODE_HOME : undefined
+    options.kind === 'kimi' ? process.env.KIMI_CODE_HOME :
+    options.kind === 'mcode' ? [process.env.MINIMAX_DATA_DIR, process.env.MINIMAX_PROFILE] : undefined
   return createHash('sha256').update(JSON.stringify([
     identityRef, process.getuid?.(), homedir(), home, options.kind,
   ])).digest('hex')

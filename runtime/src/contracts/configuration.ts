@@ -53,7 +53,7 @@ export interface PermissionField {
 
 export type RemoteRoute =
   | { kind: 'codex'; transport: 'app-server'; mode: 'persistent' }
-  | { kind: 'kimi'; transport: 'acp'; mode: 'persistent' }
+  | { kind: 'kimi' | 'mcode'; transport: 'acp'; mode: 'persistent' }
   | { kind: RemoteKind; transport: 'cli'; mode: 'oneshot' }
 
 export type RemoteBackend = RemoteRoute & {
@@ -78,6 +78,9 @@ const drivers: readonly RemoteBackend[] = [
     permissionFields: [choice('permission', 'local-policy', 'reject', 'read-only', 'allow')] },
   { kind: 'codex', mode: 'persistent', transport: 'app-server', ownership: 'external', streaming: true,
     permissionFields: [choice('sandbox', 'native', 'read-only', 'workspace-write')] },
+  { kind: 'mcode', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
+    permissionFields: [{ name: 'permissionMode', source: 'native', onCreate: true, updateAt: null,
+      options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }] }] },
 ]
 
 export function listRemoteBackends(): readonly RemoteBackend[] {

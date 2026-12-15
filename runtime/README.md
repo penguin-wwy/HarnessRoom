@@ -66,6 +66,23 @@ Kimi receives the role prefix on its first prompt. Opening an empty
 conversation and reconnecting before that prompt preserves the pending
 role, including after a worker restart.
 
+## MiniMax Code ACP
+
+Register a MiniMax member with `{ kind: 'mcode', transport: 'acp' }`.
+The dedicated worker runs `mcode acp` in a separate process for each
+member. This isolates MiniMax's process-scoped `permissionMode`.
+An explicit value must be advertised and confirmed by that session.
+Leaving it unset preserves the backend configuration. Unexpected ACP
+approval requests are declined. Both `MINIMAX_DATA_DIR` and
+`MINIMAX_PROFILE` participate in checks before a saved session resumes.
+
+Use `agent-room --backends` to inspect routes without starting a model.
+On a new room, repeat `--member` to replace the default pair. The following command creates a three-member room.
+
+```sh
+agent-room --member dev=codex:app-server --member reviewer=kimi:acp --member qa=mcode:acp
+```
+
 ## External Codex Daemon
 
 The Codex adapter connects over WebSocket on the existing local Unix
@@ -401,6 +418,7 @@ for supported transport and permission values. Native members use the host-provi
 
 | Driver | Default | Explicit settings |
 | --- | --- | --- |
+| MiniMax ACP | inherited | `default`, `auto` or `bypassPermissions`, checked against the session options |
 | Kimi ACP | `reject` | `read-only` grants read, search and think once. `allow` permits a one-time grant for other tools as well. A persistent-only offer is declined. |
 | Codex app-server | `read-only` | `read-only` or `workspace-write` is sent on start and resume. An explicit selection requires matching sandbox confirmation before a turn. |
 

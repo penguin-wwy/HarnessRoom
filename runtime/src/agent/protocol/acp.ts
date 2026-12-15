@@ -33,10 +33,10 @@ function readSelection(models: SessionModels, response: Fields): void {
 }
 
 /** A retired connection can never collect updates for another execution. */
-export function kimiProvider(provider: BackendProvider): OpenSession {
+export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider): OpenSession {
   if (provider.ownership !== 'dedicated') throw new SessionError('unsupported')
   return async (spec, resumeId, signal, firstTurnPending = !resumeId) => {
-    if (spec.kind !== 'kimi' || !supportedSelection(spec)) throw new SessionError('unsupported')
+    if (spec.kind !== product || spec.transport === 'cli' || !supportedSelection(spec)) throw new SessionError('unsupported')
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(true)
     const setup = { signal, timeoutMs: 30_000 }
@@ -44,7 +44,7 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
     rpc.onRequest = (method, request) => {
       if (method !== 'session/request_permission') return undefined
       const deny = { outcome: { outcome: 'cancelled' } }
-      if (!activeSession || request.sessionId !== activeSession) return deny
+      if (product !== 'kimi' || !activeSession || request.sessionId !== activeSession) return deny
       const kind = fields(request.toolCall).kind
       const read = kind === 'read' || kind === 'search' || kind === 'think'
       if (spec.permission !== 'allow' && !(read && spec.permission === 'read-only')) return deny
@@ -70,11 +70,13 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
         else activeUpdate?.(update)
       }
       const params = { cwd: spec.cwd, mcpServers: [] }
+      let settings: Fields
       if (resumeId) {
         id = resumeId
         if (fields(init.agentCapabilities).loadSession !== true) throw new SessionError('resume_failed')
         try {
-          readSelection(models, await rpc.request('session/load', { ...params, sessionId: resumeId }, setup))
+          settings = await rpc.request('session/load', { ...params, sessionId: resumeId }, setup)
+          if (settings.sessionId !== undefined && settings.sessionId !== id) throw new SessionError('resume_failed')
         } catch (error) {
           if (error instanceof SessionError && error.code === 'rejected') throw new SessionError('resume_failed')
           throw error
@@ -85,12 +87,31 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
           throw new SessionError('backend_failure')
         }
         id = created.sessionId
-        readSelection(models, created)
+        settings = created
       }
+      readSelection(models, settings)
       if (spec.model) {
         // A successful setter with no reported selection is still unconfirmed.
         if (spec.model !== models.current?.model) models.set(undefined)
-        readSelection(models, await rpc.request('session/set_model', { sessionId: id, modelId: spec.model }, setup))
+        const changed = await rpc.request('session/set_model', { sessionId: id, modelId: spec.model }, setup)
+        readSelection(models, changed)
+        if (Array.isArray(changed.configOptions)) settings = changed
+      }
+      // MiniMax exposes permissionMode at process scope. Each member owns a separate process.
+      if (product === 'mcode' && spec.permission !== undefined) {
+        const option = (source: Fields) => Array.isArray(source.configOptions)
+          ? source.configOptions.map(fields).find(field => field.id === 'permissionMode') : undefined
+        const current = option(settings)
+        if (!Array.isArray(current?.options) || !current.options.some(item => fields(item).value === spec.permission)) {
+          throw new SessionError('unsupported')
+        }
+        if (current.currentValue !== spec.permission) {
+          const changed = await rpc.request('session/set_config_option', {
+            sessionId: id, configId: 'permissionMode', value: spec.permission,
+          }, setup)
+          if (option(changed)?.currentValue !== spec.permission) throw new SessionError('unsupported')
+          readSelection(models, changed)
+        }
       }
       let needsInstructions = firstTurnPending && !!spec.instructions
       return {
@@ -119,7 +140,7 @@ export function kimiProvider(provider: BackendProvider): OpenSession {
             if (accepted) emit({ name: 'text.delta', text: accepted })
           }
           try {
-            // Kimi ACP has no generic system-prompt field. Prefix only a fresh conversation.
+            // ACP has no generic system-prompt field. Prefix only a fresh conversation.
             const text = needsInstructions ? spec.instructions + '\n\n' + request.input : request.input
             const response = await rpc.request('session/prompt', {
               sessionId: id, prompt: [{ type: 'text', text }],

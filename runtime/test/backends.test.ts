@@ -41,7 +41,7 @@ test('route discovery is read-only, non-probing and detached from private profil
 test('unsupported selections cannot allocate a worker, including spoofed modes', async t => {
   const runtime = createRuntime({ entry })
   t.after(() => runtime.dispose())
-  for (const kind of ['dsh', 'unknown', 'mcode']) {
+  for (const kind of ['dsh', 'unknown']) {
     assert.throws(() => runtime.resolveRemoteBackend({ kind }), { code: 'unsupported-backend' })
   }
   for (const [kind, transport] of [['kimi', 'cli'], ['codex', 'cli'], ['codex', 'acp'], ['kimi', 'app-server']] as const) {
@@ -50,6 +50,7 @@ test('unsupported selections cannot allocate a worker, including spoofed modes',
   }
   assert.throws(() => runtime.resolveRemoteBackend({ kind: 'kimi', ...{ mode: 'oneshot' } }),
     { code: 'invalid-configuration' })
+  assert.throws(() => runtime.resolveRemoteBackend({ kind: 'mcode' }), { code: 'unsupported-transport' })
   const supervisor = new Supervisor(entry)
   t.after(() => supervisor.dispose())
   await assert.rejects(supervisor.acquire('codex', 'oneshot'), { code: 'unsupported-transport' })

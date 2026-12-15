@@ -8,7 +8,7 @@ const modelInfo = z.strictObject({
   model: id, reasoningEffort: id.nullable(), source: z.enum(['configured', 'reported']),
 }) satisfies z.ZodType<ModelInfo>
 const text = z.string().max(256_000)
-export const kind = z.enum(['kimi', 'codex'])
+export const kind = z.enum(['kimi', 'codex', 'mcode'])
 export const mode = z.enum(['persistent', 'oneshot'])
 export const transport = z.enum(['acp', 'app-server', 'cli'])
 export const profileRef = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)

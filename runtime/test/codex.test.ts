@@ -372,3 +372,33 @@ test('Codex validates permissions on start and resume and rejects unverified ove
   assert.deepEqual(await run(mismatch, 'must not run'), { status: 'failed', code: 'unsupported' })
   assert.deepEqual(prompts, [])
 })
+
+test('three persistent products share a room and isolate a MiniMax worker failure', { timeout: 20_000 }, async t => {
+  const { rt, cwd, prompts, http } = await setup(t)
+  const room = rt.rooms.create({ name: 'Three', cwd, members: [
+    { kind: 'kimi', handle: 'a' }, { kind: 'codex', handle: 'b' },
+    { kind: 'mcode', transport: 'acp', handle: 'c' },
+  ] })
+  for (let round = 0; round < 2; round++) {
+    await room.send('@all end_turn')
+    await room.waitForIdle()
+  }
+  const replies = (await room.getState(room.id)).deliveries
+  assert.equal(replies.length, 6)
+  assert(replies.every(d => d.state === 'replied'))
+  const before = await rt.inspect()
+  assert.equal(before.length, 3)
+  const mini = before.find(s => s.key === 'mcode:persistent')!
+  await room.send('@c hang')
+  await until(() => rt.adapters.get(room.getSessions()[2]!.memberId).lastSnapshot?.preview === 'partial @other')
+  process.kill(mini.pid!, 'SIGKILL')
+  await room.waitForIdle()
+  await room.send('@a@b end_turn')
+  await room.waitForIdle()
+  const after = await room.getState(room.id)
+  assert.deepEqual(after.deliveries.slice(-3).map(d => d.outcome), ['interrupted', 'completed', 'completed'])
+  assert.equal(prompts.length, 3)
+  assert.equal(http.listening, true)
+  assert.equal(rt.servers().length, 2)
+  for (const s of rt.servers()) assert.equal(before.find(item => item.key === s.key)?.generation, s.generation)
+})

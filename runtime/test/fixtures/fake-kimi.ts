@@ -4,6 +4,16 @@ import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+const mini = process.argv[2] === 'mcode' || /[/\\]mcode$/.test(process.argv[1]!)
+let permissionMode = 'default'
+let model = 'mock/minimax'
+function settings() {
+  return { configOptions: [
+    { id: 'model', currentValue: model }, { id: 'thinkingEffort', currentValue: 'high' },
+    ...(existsSync('no-mode') ? [] : [{ id: 'permissionMode', currentValue: permissionMode,
+      options: ['default', 'auto', 'bypassPermissions'].map(value => ({ value })) }]),
+  ] }
+}
 let sessionId: string = randomUUID()
 let stubborn = false
 let checking: { id: number; results: string[] } | undefined
@@ -35,6 +45,7 @@ lines.on('line', raw => {
       return
     case 'session/new':
       if (existsSync('unauthenticated')) send({ id, error: { code: -32000, message: 'PRIVATE_AUTH' } })
+      else if (mini) reply({ sessionId, ...settings() })
       else if (existsSync('report-model')) reply({ sessionId, configOptions: [
         { id: 'model', currentValue: 'native-model', meta: 'PRIVATE' },
         { id: 'thinking', currentValue: 'off' },
@@ -45,12 +56,27 @@ lines.on('line', raw => {
       if (existsSync('reject-load')) return void deny()
       sessionId = params.sessionId
       chunk('replayed history')
-      if (existsSync('report-model')) reply({ models: { currentModelId: 'resumed-model' },
+      if (mini) reply(settings())
+      else if (existsSync('report-model')) reply({ models: { currentModelId: 'resumed-model' },
         configOptions: [{ category: 'thought_level', currentValue: 'medium' }] })
       else reply({})
       return
+    case 'session/set_config_option':
+      if (!mini || params.sessionId !== sessionId || params.configId !== 'permissionMode') return void deny()
+      if (!existsSync('reject-mode')) permissionMode = params.value
+      reply(settings())
+      return
+    case 'session/set_model':
+      if (mini) model = params.modelId
+      reply(mini ? settings() : {})
+      return
     case 'session/prompt': {
       const command = params.prompt[0].text.split('\n').at(-1)
+      if (mini && command === 'settings') {
+        chunk(model + ' ' + permissionMode)
+        reply({ stopReason: 'end_turn' })
+        break
+      }
       if (command === 'check-profile') {
         const name = process.env.ROOM_TEST_NAME
         const isolated = (name === 'a' || name === 'b') &&

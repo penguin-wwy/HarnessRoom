@@ -3,14 +3,17 @@ import { createInterface, clearLine, cursorTo } from 'node:readline'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createRuntime, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
+import { createRuntime, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
 import { controlCommand, formatMessage } from './controls.js'
 
 const help = `Agent Room · standalone
 Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --data-dir DIR [--list | --room ROOM-ID]
+       agent-room --backends
+       agent-room --member dev=codex:app-server --member qa=mcode:acp
+Repeat --member HANDLE=PRODUCT:TRANSPORT to replace the default roster.
 Without --data-dir the room is temporary. A stored room resumes only by explicit ID.
-Sending a message uses your existing Kimi and/or Codex account and may consume quota.
+Sending a message uses the selected backend accounts and may consume quota.
 Use a trusted workspace. Server processes start lazily.
 
   @kimi@codex compare approaches     one question for both
@@ -37,12 +40,22 @@ function safe(text: string) {
   return stripVTControlCharacters(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '')
 }
 
+function member(input: string): MemberOptions {
+  const match = /^([a-z0-9][a-z0-9_-]{0,31})=([a-z]+):([a-z-]+)$/.exec(input)
+  if (!match || match[1] === 'all') throw new Error('Use --member HANDLE=PRODUCT:TRANSPORT')
+  const { kind, transport } = resolveRemoteBackend({ kind: match[2]!, transport: match[3]! })
+  return { handle: match[1]!, kind, transport }
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     help: { type: 'boolean', short: 'h' }, cwd: { type: 'string' }, context: { type: 'string' },
+    member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
+  if (values.backends) { console.log(JSON.stringify(listRemoteBackends())); return }
+  const members = values.member?.map(member)
   const base = process.env.INIT_CWD || process.cwd()
   const cwd = resolve(base, values.cwd ?? '.')
   if (!statSync(cwd).isDirectory()) throw new Error('Invalid directory')
@@ -50,6 +63,7 @@ async function main() {
   const directory = values['data-dir']
   if (directory !== undefined && !directory.trim()) throw new Error('Invalid data directory')
   if (values.room !== undefined || values.list) {
+    if (members) throw new Error('Only new rooms accept --member')
     if (!directory) throw new Error('Use --data-dir with --room or --list')
     if (values.room !== undefined && (!values.room || values.list)) throw new Error('Choose one room or --list')
     if (values.context !== undefined || values.cwd !== undefined) throw new Error('Only new rooms accept --context and --cwd')
@@ -88,7 +102,7 @@ async function main() {
   }
   async function makeRoom(mode: ContextMode, id?: string) {
     const room = id ? runtime.rooms.open(id) : runtime.rooms.create({
-      name: 'standalone', cwd, mode, members: [
+      name: 'standalone', cwd, mode, members: members ?? [
         { handle: 'kimi', kind: 'kimi', name: 'Kimi', role: 'Reviewer' },
         { handle: 'codex', kind: 'codex', name: 'Codex', role: 'Developer' },
       ],

@@ -21,6 +21,7 @@ const hostSettings = z.strictObject({
 
 function environment(kind: RemoteKind): string {
   return JSON.stringify([process.getuid?.(), homedir(),
+    kind === 'mcode' ? [process.env.MINIMAX_DATA_DIR, process.env.MINIMAX_PROFILE] :
     kind === 'kimi' ? process.env.KIMI_CODE_HOME : process.env.CODEX_HOME])
 }
 
@@ -38,7 +39,7 @@ function profileRequired(input: RemoteMemberInput): boolean {
 export class RemoteConfiguration {
   readonly #profiles: KimiProfiles
   readonly #identity: string
-  readonly #initial = { kimi: environment('kimi'), codex: environment('codex') }
+  readonly #initial = { kimi: environment('kimi'), codex: environment('codex'), mcode: environment('mcode') }
 
   constructor(profiles: KimiProfiles = {}, identityRef = '') {
     this.#profiles = validateProfiles(profiles)
@@ -62,6 +63,7 @@ export class RemoteConfiguration {
     }
     if (!this.current(kind)) throw new RemoteConfigurationError('binding-mismatch')
     const custom = home !== undefined || command !== undefined || !!Object.keys(env ?? {}).length || args !== undefined
+    if (kind === 'mcode' && (custom || profileRef !== undefined)) throw new RemoteConfigurationError('unmatched-profile')
     if (kind === 'codex' && (custom || profileRef !== undefined)) throw new RemoteConfigurationError('external-override')
     let ref = profileRef
     if (kind === 'kimi') {
@@ -94,7 +96,7 @@ export class RemoteConfiguration {
             (typeof id !== 'string' || !id.trim() || id.length > 256))) {
         throw new RemoteConfigurationError('binding-mismatch')
       }
-      if (prior.sessionId && !prior.bindingKey && (ref || this.#identity || (permission && permission !== caps.defaultPermission))) {
+      if (prior.sessionId && !prior.bindingKey && (kind === 'mcode' || ref || this.#identity || (permission && permission !== caps.defaultPermission))) {
         throw new RemoteConfigurationError('binding-key-required')
       }
     }
