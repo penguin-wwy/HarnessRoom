@@ -1,4 +1,4 @@
-import type { AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot, ModelInfo } from './agent.js'
+import type { RemoteTransport, AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot, ModelInfo } from './agent.js'
 
 /** The in-memory room implements the v2 room-scoped feed, independent of any UI. */
 export type ContextMode = 'full' | 'group' | 'direct'
@@ -53,7 +53,7 @@ export interface MemberOptions {
   kind: AgentKind
   /** Private host configuration. Never accepted by the tool or browser application. */
   profileRef?: string
-  transport?: 'acp' | 'app-server'
+  transport?: RemoteTransport
   provider?: string
   preset?: string
   permission?: string

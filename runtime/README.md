@@ -16,16 +16,32 @@ through the registry. Keep DSH registration, native-agent APIs and UI globals
 outside this package. Member IDs must be unique across rooms. A logical task
 retains its ID on explicit retry, while every execution has a fresh ID.
 
+## Backend selection
+
+`runtime.listRemoteBackends()` returns a detached catalog of external
+drivers. `runtime.resolveRemoteBackend({ kind, transport })` selects one
+entry or throws a categorical configuration error. Both calls are local.
+They never start a worker, check credentials or create a conversation.
+Hosts add their own native services separately.
+
+The host submits only the product and transport. The selected driver
+determines its mode, resource ownership, streaming support and permission
+fields. Existing Kimi and Codex members default to ACP and App Server,
+respectively. An explicit unsupported combination cannot select a fallback.
+Use the field source to distinguish an ACP client approval policy from a
+backend's own sandbox setting.
+
 ## IPC lifecycle
 
 `createRuntime()` owns a supervisor and a member registry. One worker per
-backend hosts distinct member sessions. The host calls `execute` with a
+product and connection mode hosts distinct member sessions. The host calls `execute` with a
 unique execution ID, handles the returned terminal state exactly once, then
 calls `ack(executionId)` after commit. A pending execution has no total
 time limit. Controls, session setup and cleanup have independent bounds.
 
 Only the host may select the worker entry point. IPC validates data against
-strict schemas. Observers receive ordered preview events and cannot commit
+strict schemas. The private IPC v2 handshake checks the product, mode,
+process ID and worker generation. Observers receive ordered preview events and cannot commit
 a result. If a worker dies mid-turn, its active member becomes interrupted.
 Never resubmit an uncertain operation automatically. Idle members can resume
 on demand. Dedupe and unacknowledged results are bounded, process-local state.

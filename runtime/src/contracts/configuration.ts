@@ -1,4 +1,4 @@
-import type { AdapterBinding, RemoteAgentSpec, RemoteKind } from './agent.js'
+import type { AdapterBinding, Mode, RemoteAgentSpec, RemoteKind } from './agent.js'
 
 /** Operator-approved Kimi launch settings. Never accept this object in a room command. */
 export interface KimiProfile {
@@ -11,7 +11,7 @@ export interface KimiProfile {
 export type KimiProfiles = Readonly<Record<string, KimiProfile>>
 
 /** Trusted host configuration supplied for comparison only. */
-export interface RemoteMemberInput extends RemoteAgentSpec {
+export interface RemoteMemberInput extends Omit<RemoteAgentSpec, 'transport'> {
   readonly transport?: string
   readonly home?: string
   readonly env?: Readonly<Record<string, unknown>>
@@ -26,7 +26,7 @@ export interface PreparedRemoteMember {
 
 export type PrepareRemoteMember = (input: RemoteMemberInput, prior?: AdapterBinding) => PreparedRemoteMember
 
-export type RemoteConfigurationCode = 'invalid-configuration' | 'unsupported-transport' | 'unsupported-permission'
+export type RemoteConfigurationCode = 'invalid-configuration' | 'unsupported-backend' | 'unsupported-transport' | 'unsupported-permission'
   | 'external-override' | 'unmatched-profile' | 'binding-mismatch' | 'binding-key-required'
 
 /** Only categorical messages are safe across this boundary. */
@@ -39,22 +39,88 @@ export class RemoteConfigurationError extends Error {
   }
 }
 
-export function remoteCapabilities(kind: RemoteKind) {
-  if (kind === 'kimi') return {
-    kind, ownership: 'dedicated' as const, transport: 'acp' as const,
-    permissions: ['reject', 'read-only', 'allow'] as readonly string[],
-    defaultPermission: 'reject', supportsProfiles: true,
-  }
-  if (kind === 'codex') return {
-    kind, ownership: 'external' as const, transport: 'app-server' as const,
-    permissions: ['read-only', 'workspace-write'] as readonly string[],
-    defaultPermission: 'read-only', supportsProfiles: false,
-  }
-  throw new RemoteConfigurationError('invalid-configuration')
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+export type PermissionValues = Readonly<Record<string, Json>>
+export type ApplyAt = 'immediate' | 'next-turn' | 'next-session'
+export interface PermissionField {
+  readonly name: string
+  readonly source: 'native' | 'local-policy'
+  readonly options: readonly { value: Json; label?: string }[]
+  readonly defaultValue?: Json
+  readonly onCreate: boolean
+  readonly updateAt: ApplyAt | null
 }
 
-export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'permission' | 'profileRef'>): boolean {
-  const capabilities = remoteCapabilities(spec.kind)
-  return (spec.permission === undefined || capabilities.permissions.includes(spec.permission)) &&
-    (spec.profileRef === undefined || capabilities.supportsProfiles)
+export type RemoteRoute =
+  | { kind: 'codex'; transport: 'app-server'; mode: 'persistent' }
+  | { kind: 'kimi'; transport: 'acp'; mode: 'persistent' }
+  | { kind: RemoteKind; transport: 'cli'; mode: 'oneshot' }
+
+export type RemoteBackend = RemoteRoute & {
+  readonly ownership: 'external' | 'dedicated'
+  readonly streaming: boolean
+  readonly permissionFields: readonly PermissionField[]
+}
+
+export interface BackendSelection {
+  readonly kind: string
+  readonly transport?: string
+}
+
+function choice(name: string, source: PermissionField['source'], defaultValue: string, ...others: string[]): PermissionField {
+  return { name, source, onCreate: true, updateAt: null, defaultValue,
+    options: [defaultValue, ...others].map(value => ({ value })) }
+}
+
+// One entry per installed driver. Listing or resolving a route never contacts a backend.
+const drivers: readonly RemoteBackend[] = [
+  { kind: 'kimi', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
+    permissionFields: [choice('permission', 'local-policy', 'reject', 'read-only', 'allow')] },
+  { kind: 'codex', mode: 'persistent', transport: 'app-server', ownership: 'external', streaming: true,
+    permissionFields: [choice('sandbox', 'native', 'read-only', 'workspace-write')] },
+]
+
+export function listRemoteBackends(): readonly RemoteBackend[] {
+  return structuredClone(drivers)
+}
+
+function lookup(kind: string, transport?: string): RemoteBackend | undefined {
+  // The two original V2 routes have stable defaults even if more drivers are installed.
+  const selected = transport === undefined
+    ? kind === 'kimi' ? 'acp' : kind === 'codex' ? 'app-server' : undefined
+    : transport
+  return drivers.find(driver => driver.kind === kind && driver.transport === selected)
+}
+
+export function resolveRemoteBackend(input: BackendSelection): RemoteBackend {
+  if (!input || typeof input !== 'object' || Object.keys(input).some(key => key !== 'kind' && key !== 'transport')) {
+    throw new RemoteConfigurationError('invalid-configuration')
+  }
+  const route = lookup(input.kind, input.transport)
+  if (route) return structuredClone(route)
+  throw new RemoteConfigurationError(drivers.some(driver => driver.kind === input.kind)
+    ? 'unsupported-transport' : 'unsupported-backend')
+}
+
+export function workerRoute(kind: RemoteKind, mode: Mode): RemoteBackend {
+  const route = drivers.find(driver => driver.kind === kind && driver.mode === mode)
+  if (!route) throw new RemoteConfigurationError('unsupported-transport')
+  return structuredClone(route)
+}
+
+/** Scalar view for hosts using the original V2 registration API. */
+export function remoteCapabilities(kind: RemoteKind, transport?: string) {
+  const route = resolveRemoteBackend({ kind, transport })
+  const field = route.permissionFields[0]
+  return { kind, ownership: route.ownership, transport: route.transport,
+    permissions: field?.options.flatMap(o => typeof o.value === 'string' ? [o.value] : []) ?? [],
+    defaultPermission: typeof field?.defaultValue === 'string' ? field.defaultValue : undefined,
+    supportsProfiles: route.kind === 'kimi' && route.transport === 'acp' }
+}
+
+export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef'>): boolean {
+  const route = lookup(spec.kind, spec.transport)
+  return !!route && (spec.permission === undefined ||
+    !!route.permissionFields[0]?.options.some(option => option.value === spec.permission)) &&
+    (spec.profileRef === undefined || (route.kind === 'kimi' && route.transport === 'acp'))
 }

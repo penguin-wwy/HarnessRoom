@@ -90,7 +90,7 @@ export class MemberLane {
     const spec: AgentSpec = config.kind === 'dsh'
       ? { ...common, kind: config.kind, roomId: room.id, provider: config.provider,
           preset: config.preset, permission: config.permission }
-      : { ...common, kind: config.kind, profileRef: config.profileRef, permission: config.permission }
+      : { ...common, kind: config.kind, transport: config.transport, profileRef: config.profileRef, permission: config.permission }
     const adapter = this.adapter = adapters.register(spec, prior?.binding)
     const wake = () => hooks.wake(this)
     try {

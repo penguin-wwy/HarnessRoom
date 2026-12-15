@@ -9,7 +9,7 @@ import type { NativeFactory } from '../../contracts/agent.js'
 import { unavailable } from './unavailable.js'
 import { z } from 'zod'
 import { RemoteConfiguration } from './configuration.js'
-import type { KimiProfiles } from '../../contracts/configuration.js'
+import { listRemoteBackends, resolveRemoteBackend, type KimiProfiles } from '../../contracts/configuration.js'
 
 const id = z.string().min(1).max(256)
 const nativeSpec = z.strictObject({
@@ -62,7 +62,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   }
   return {
     adapters, rooms, application: new RoomApplication(rooms),
-    prepareRemoteMember,
+    prepareRemoteMember, listRemoteBackends, resolveRemoteBackend,
     ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },
     useNative(factory: NativeFactory) {
       if (closing) throw new Error('Runtime closed')

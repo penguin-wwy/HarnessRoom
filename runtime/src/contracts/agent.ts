@@ -1,7 +1,9 @@
 /** Public contracts. A member owns one logical conversation across executions. */
 export type RemoteKind = 'kimi' | 'codex'
 export type AgentKind = RemoteKind | 'dsh'
-export type ServerKey = `${RemoteKind}:persistent`
+export type Mode = 'persistent' | 'oneshot'
+export type RemoteTransport = 'acp' | 'app-server' | 'cli'
+export type ServerKey = `${RemoteKind}:${Mode}`
 
 /** Worker retention and host-side backpressure share the same upper bound. */
 export const RESULT_CAPACITY = 256
@@ -49,6 +51,7 @@ interface BaseSpec {
 
 export interface RemoteAgentSpec extends BaseSpec {
   readonly kind: RemoteKind
+  readonly transport?: RemoteTransport
   readonly permission?: string
   /** A host-approved launch profile name, never a path or an environment. */
   readonly profileRef?: string
@@ -170,7 +173,8 @@ export interface AdapterBinding {
 export type AdapterFactory = (spec: AgentSpec, binding?: AdapterBinding) => AgentAdapter
 export type NativeFactory = (spec: NativeAgentSpec, binding?: AdapterBinding) => AgentAdapter
 
-export function serverKey(kind: RemoteKind): ServerKey {
+export function serverKey(kind: RemoteKind, mode: Mode = 'persistent'): ServerKey {
   if (kind !== 'kimi' && kind !== 'codex') throw new Error('Unsupported worker kind')
-  return `${kind}:persistent`
+  if (mode !== 'persistent' && mode !== 'oneshot') throw new Error('Unsupported worker mode')
+  return `${kind}:${mode}`
 }

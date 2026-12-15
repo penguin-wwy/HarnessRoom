@@ -56,8 +56,7 @@ export class RemoteConfiguration {
     const checked = hostSettings.safeParse(input)
     if (!checked.success) throw new RemoteConfigurationError('invalid-configuration')
     const { kind, transport, home, env, command, args, permission, profileRef, ...common } = checked.data
-    const caps = remoteCapabilities(kind)
-    if (transport !== undefined && transport !== caps.transport) throw new RemoteConfigurationError('unsupported-transport')
+    const caps = remoteCapabilities(kind, transport)
     if (permission !== undefined && !caps.permissions.includes(permission)) {
       throw new RemoteConfigurationError('unsupported-permission')
     }
@@ -77,7 +76,7 @@ export class RemoteConfiguration {
         throw new RemoteConfigurationError('unmatched-profile')
       }
     }
-    const prepared = spec.safeParse({ ...common, kind, ...(permission !== undefined && { permission }),
+    const prepared = spec.safeParse({ ...common, kind, transport: caps.transport, ...(permission !== undefined && { permission }),
       ...(ref !== undefined && { profileRef: ref }) })
     if (!prepared.success) throw new RemoteConfigurationError('invalid-configuration')
 

@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { createRuntime, type AgentAdapter, type AgentSpec } from '../src/index.js'
 import { AgentServer } from '../src/agent/server/agent-server.js'
 import { Supervisor } from '../src/agent/host/supervisor.js'
-import { incoming, type Command, type Notice } from '../src/contracts/ipc.js'
+import { version, incoming, type Command, type Notice } from '../src/contracts/ipc.js'
 
 const entry = new URL('./fixtures/worker.js', import.meta.url)
 const spec: AgentSpec = { memberId: 'alpha', kind: 'kimi', cwd: process.cwd() }
@@ -29,10 +29,10 @@ async function run(adapter: AgentAdapter, input: string) {
 }
 
 test('validates version, operation, identity and field allowlists', () => {
-  const frame = { version: 1, type: 'request', requestId: 'r', serverGeneration: 'g',
+  const frame = { version, type: 'request', requestId: 'r', serverGeneration: 'g',
     command: { method: 'task.execute', request: request('test'), sessionGeneration: 's', spec } }
   assert.equal(incoming.safeParse(frame).success, true)
-  for (const change of [{ version: 2 }, { requestId: '' }, { command: { method: 'unknown' } },
+  for (const change of [{ version: 1 }, { requestId: '' }, { command: { method: 'unknown' } },
     { command: { ...frame.command, spec: { ...spec, command: 'forbidden' } } }]) {
     assert.equal(incoming.safeParse({ ...frame, ...change }).success, false)
   }
@@ -41,13 +41,13 @@ test('validates version, operation, identity and field allowlists', () => {
 test('task acceptance, idempotency, replay before ACK and dedupe after ACK', bounds, async () => {
   let calls = 0
   const notices: Notice[] = []
-  const server = new AgentServer('kimi', 'g', async () => ({
+  const server = new AgentServer('kimi', 'persistent', 'g', async () => ({
     id: 'session',
     closed: false,
     async execute() { calls++; return { status: 'completed', text: 'OK' } },
     async dispose() {},
   }), e => notices.push(e))
-  await server.handle({ method: 'server.initialize', kind: 'kimi' })
+  await server.handle({ method: 'server.initialize', kind: 'kimi', mode: 'persistent' })
   const command: Command = { method: 'task.execute', spec, sessionGeneration: 's', request: request('hello') }
   assert.equal((await server.handle(command)).status, 'accepted')
   assert.equal((await server.handle(command)).status, 'accepted')
@@ -149,12 +149,12 @@ test('a server crash interrupts the running member and leaves the other kind ali
 
 test('a stale dispose cannot tear down a replacement session', bounds, async () => {
   let disposals = 0
-  const server = new AgentServer('kimi', 'g', async () => ({
+  const server = new AgentServer('kimi', 'persistent', 'g', async () => ({
     id: randomUUID(), closed: false,
     async execute() { return { status: 'completed', text: 'OK' } },
     async dispose() { disposals++ },
   }), () => {})
-  await server.handle({ method: 'server.initialize', kind: 'kimi' })
+  await server.handle({ method: 'server.initialize', kind: 'kimi', mode: 'persistent' })
   const old = { method: 'session.dispose', memberId: spec.memberId, sessionGeneration: 'old' } as const
   await server.handle({ method: 'session.ensure', spec, sessionGeneration: 'old' })
   await server.handle(old)

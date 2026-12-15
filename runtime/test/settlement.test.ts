@@ -23,11 +23,11 @@ async function until(condition: () => boolean) {
 async function serverFor(t: TestContext, retryMs = 60_000) {
   const results: Notice[] = []
   let calls = 0
-  const server = new AgentServer('kimi', 'server', async () => ({
+  const server = new AgentServer('kimi', 'persistent', 'server', async () => ({
     id: 'acp', closed: false, async dispose() {},
     async execute() { calls++; return { status: 'completed', text: '@beta go' } },
   }), notice => { if (notice.type === 'task.result') results.push(notice) }, retryMs)
-  await server.handle({ method: 'server.initialize', kind: 'kimi' })
+  await server.handle({ method: 'server.initialize', kind: 'kimi', mode: 'persistent' })
   t.after(() => server.dispose())
   const start = (n: number) => server.handle({
     method: 'task.execute', spec, sessionGeneration: target.sessionGeneration, request: request(n),

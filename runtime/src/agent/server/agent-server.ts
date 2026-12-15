@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
+import { resolveRemoteBackend } from '../../contracts/configuration.js'
+import type { Mode, RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
 import { SessionError, type AgentSession, type OpenSession } from './session.js'
 import { RetiredIds } from '../retired-ids.js'
@@ -44,22 +45,27 @@ export class AgentServer {
   private readonly retiredBindings = new RetiredIds()
   private readonly retryMs: number
   private readonly kind: RemoteKind
+  private readonly mode: Mode
   private readonly generation: string
   private readonly open: OpenSession
   private readonly publish: (event: Notice) => void
   private ready = false
   private closing = false
 
-  constructor(kind: RemoteKind, generation: string, open: OpenSession, publish: (event: Notice) => void, retryMs = 1000) {
+  constructor(kind: RemoteKind, mode: Mode, generation: string, open: OpenSession, publish: (event: Notice) => void, retryMs = 1000) {
     this.retryMs = retryMs
     this.kind = kind
+    this.mode = mode
     this.generation = generation
     this.open = open
     this.publish = publish
   }
 
   private bind({ spec, sessionGeneration, resumeId, firstTurnPending }: Binding): Slot {
-    if (spec.kind !== this.kind || !isAbsolute(spec.cwd)) throw new SessionError('invalid_request')
+    if (spec.kind !== this.kind || !isAbsolute(spec.cwd) ||
+        resolveRemoteBackend({ kind: spec.kind, transport: spec.transport }).mode !== this.mode) {
+      throw new SessionError('invalid_request')
+    }
     if (this.retiredBindings.has(JSON.stringify([spec.memberId, sessionGeneration]))) throw new SessionError('disposed')
     const existing = this.members.get(spec.memberId)
     if (existing) {
@@ -248,9 +254,9 @@ export class AgentServer {
   async handle(command: Command): Promise<Response> {
     if (this.closing) return { status: 'rejected', code: 'disposed' }
     try {
-      if (command.method === 'server.initialize' && command.kind === this.kind) {
+      if (command.method === 'server.initialize' && command.kind === this.kind && command.mode === this.mode) {
         this.ready = true
-        return { status: 'ready', kind: this.kind, pid: process.pid }
+        return { status: 'ready', kind: this.kind, mode: this.mode, pid: process.pid }
       }
       if (!this.ready) return { status: 'rejected', code: 'invalid_request' }
       switch (command.method) {

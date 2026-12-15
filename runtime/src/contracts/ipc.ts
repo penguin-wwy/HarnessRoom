@@ -2,16 +2,18 @@ import { z } from 'zod'
 import { supportedSelection } from './configuration.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, ModelInfo, WorkerStats } from './agent.js'
 
-export const version = 1
+export const version = 2
 const id = z.string().min(1).max(256)
 const modelInfo = z.strictObject({
   model: id, reasoningEffort: id.nullable(), source: z.enum(['configured', 'reported']),
 }) satisfies z.ZodType<ModelInfo>
 const text = z.string().max(256_000)
 export const kind = z.enum(['kimi', 'codex'])
+export const mode = z.enum(['persistent', 'oneshot'])
+export const transport = z.enum(['acp', 'app-server', 'cli'])
 export const profileRef = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)
 export const spec = z.strictObject({
-  memberId: id, kind, cwd: z.string().min(1).max(4096),
+  memberId: id, kind, transport: transport.optional(), cwd: z.string().min(1).max(4096),
   permission: id.optional(), profileRef: profileRef.optional(),
   instructions: z.string().max(16_000).optional(), model: z.string().trim().max(256).transform(s => s || undefined).optional(),
 }).refine(supportedSelection) satisfies z.ZodType<RemoteAgentSpec>
@@ -47,7 +49,7 @@ const snapshot = z.strictObject({
 }) satisfies z.ZodType<ExecutionSnapshot>
 const binding = { spec, sessionGeneration: id, resumeId: id.optional(), firstTurnPending: z.boolean().optional() }
 const command = z.discriminatedUnion('method', [
-  z.strictObject({ method: z.literal('server.initialize'), kind }),
+  z.strictObject({ method: z.literal('server.initialize'), kind, mode }),
   z.strictObject({ method: z.literal('server.ping') }),
   z.strictObject({ method: z.literal('server.status') }),
   z.strictObject({ method: z.literal('server.shutdown') }),
@@ -66,7 +68,7 @@ const stats = z.strictObject({
 }) satisfies z.ZodType<WorkerStats>
 const response = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('stats'), stats }),
-  z.strictObject({ status: z.literal('ready'), kind, pid: z.int().positive() }),
+  z.strictObject({ status: z.literal('ready'), kind, mode, pid: z.int().positive() }),
   z.strictObject({ status: z.literal('ok') }),
   z.strictObject({ status: z.literal('accepted') }),
   z.strictObject({ status: z.literal('busy') }),

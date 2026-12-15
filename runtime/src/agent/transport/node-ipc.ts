@@ -1,20 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { fork, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { version, incoming, outgoing, processGrant, type Command, type Notice, type Response } from '../../contracts/ipc.js'
-import type { RemoteKind } from '../../contracts/agent.js'
+import { version, mode as workerMode, incoming, outgoing, processGrant, type Command, type Notice, type Response } from '../../contracts/ipc.js'
+import type { Mode, RemoteKind } from '../../contracts/agent.js'
 import { AgentServer } from '../server/agent-server.js'
 import type { OpenSession } from '../server/session.js'
 import { ProcessManager } from './process-manager.js'
 import { OwnedGroups } from '../host/owned-groups.js'
 import { workerEnvironment } from './launch-profiles.js'
-import type { KimiProfiles } from '../../contracts/configuration.js'
+import { workerRoute, type KimiProfiles } from '../../contracts/configuration.js'
 
 /** The endpoint runs inside a forked child. Only a local, compiled entry point chooses drivers. */
 export function serve(kind: RemoteKind, generation: string, build: (processes: ProcessManager) => OpenSession): void {
   if (!process.send) throw new Error('Node IPC required')
   const processes = new ProcessManager(generation, event => send(event))
-  const server = new AgentServer(kind, generation, build(processes), event => send(event))
+  const mode = workerMode.parse(process.argv[4])
+  workerRoute(kind, mode)
+  const server = new AgentServer(kind, mode, generation, build(processes), event => send(event))
   function send(message: unknown, shutdown = false): void {
     if (!process.connected) return
     process.send!(message, (error: Error | null) => {
@@ -54,10 +56,11 @@ export class ServerConnection {
   private stopping?: Promise<void>
   private readonly groups = new OwnedGroups()
 
-  constructor(entry: URL, kind: RemoteKind, controlMs: number, profiles?: KimiProfiles) {
+  constructor(entry: URL, kind: RemoteKind, mode: Mode, controlMs: number, profiles?: KimiProfiles) {
     this.controlMs = controlMs
-    this.child = fork(entry, [kind, this.generation], {
-      env: workerEnvironment(kind === 'kimi' ? profiles : undefined),
+    const route = workerRoute(kind, mode)
+    this.child = fork(entry, [kind, this.generation, mode], {
+      env: workerEnvironment(kind === 'kimi' && mode === 'persistent' ? profiles : undefined),
       serialization: 'json', stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       execArgv: ['--unhandled-rejections=strict'],
     })
@@ -71,7 +74,7 @@ export class ServerConnection {
       const frame = parsed.data
       if (frame.serverGeneration !== this.generation) return
       if (frame.type === 'process.claim' || frame.type === 'process.release') {
-        if (kind !== 'kimi' || !this.child.pid) return this.disconnect()
+        if (route.ownership !== 'dedicated' || !this.child.pid) return this.disconnect()
         if (frame.type === 'process.release') return this.groups.release(frame.leaseId)
         const { leaseId, pid } = frame
         void this.groups.claim(this.child.pid, leaseId, pid).then(allowed => {

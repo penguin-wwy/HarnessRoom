@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { MemberOptions, Message } from '../contracts/room.js'
 import type { RoomRecord } from '../contracts/storage.js'
 import { supportedSelection } from '../contracts/configuration.js'
-import { profileRef } from '../contracts/ipc.js'
+import { profileRef, transport } from '../contracts/ipc.js'
 
 const id = z.string().min(1).max(256)
 const kind = z.enum(['codex', 'kimi', 'dsh'])
@@ -18,14 +18,12 @@ const selection = z.object({ model: id, reasoningEffort: id.nullable(), source: 
 export const memberOptions = z.strictObject({
   kind, handle, name: z.string().trim().min(1).max(256).optional(), role: z.string().max(256).optional(),
   brief: z.string().max(4000).optional(), model: z.string().trim().max(256).optional(), cwd: cwd.optional(),
-  transport: z.enum(['acp', 'app-server']).optional(),
+  transport: transport.optional(),
   provider: id.optional(), preset: id.optional(), permission: id.optional(),
   profileRef: profileRef.optional(),
 }).refine(config => {
   if (config.kind === 'dsh') return config.transport === undefined && config.profileRef === undefined
-  const transport = config.kind === 'kimi' ? 'acp' : 'app-server'
-  return (!config.transport || config.transport === transport) &&
-    config.provider === undefined && config.preset === undefined && supportedSelection({ ...config, kind: config.kind })
+  return config.provider === undefined && config.preset === undefined && supportedSelection({ ...config, kind: config.kind })
 }) satisfies z.ZodType<MemberOptions>
 
 const from = z.union([

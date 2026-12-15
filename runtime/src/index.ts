@@ -1,6 +1,7 @@
 export * from './contracts/agent.js'
-export { RemoteConfigurationError, remoteCapabilities } from './contracts/configuration.js'
-export type { KimiProfile, KimiProfiles, PrepareRemoteMember, PreparedRemoteMember, RemoteConfigurationCode,
+export { RemoteConfigurationError, remoteCapabilities, listRemoteBackends, resolveRemoteBackend } from './contracts/configuration.js'
+export type { ApplyAt, BackendSelection, Json, PermissionField, PermissionValues, RemoteBackend, RemoteRoute,
+  KimiProfile, KimiProfiles, PrepareRemoteMember, PreparedRemoteMember, RemoteConfigurationCode,
   RemoteMemberInput } from './contracts/configuration.js'
 export { AdapterRegistry } from './agent/host/registry.js'
 export { unavailable as unavailableAdapter } from './agent/host/unavailable.js'

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createRuntime, remoteCapabilities, RemoteConfigurationError } from '../src/index.js'
-import { incoming } from '../src/contracts/ipc.js'
+import { version, incoming } from '../src/contracts/ipc.js'
 
 const cwd = process.cwd()
 const entry = new URL('./fixtures/protocol-worker.js', import.meta.url)
@@ -32,11 +32,11 @@ test('trusted profile matching strips private launch data and preserves the requ
   const before = structuredClone(raw)
   const checked = runtime.prepareRemoteMember(raw)
   assert.deepEqual(raw, before)
-  assert.deepEqual(checked.spec, { kind: 'kimi', memberId: 'a', cwd, model: 'custom/alias',
+  assert.deepEqual(checked.spec, { kind: 'kimi', transport: 'acp', memberId: 'a', cwd, model: 'custom/alias',
     profileRef: 'reviewer', permission: 'read-only' })
   assert.doesNotMatch(JSON.stringify(checked), /PRIVATE/)
   assert.equal(runtime.adapters.register(checked.spec).bindingKey, checked.bindingKey)
-  const wire = { type: 'request', version: 1, serverGeneration: 'g', requestId: 'r',
+  const wire = { type: 'request', version, serverGeneration: 'g', requestId: 'r',
     command: { method: 'session.ensure', spec: checked.spec, sessionGeneration: 's' } }
   assert.equal(incoming.safeParse(wire).success, true)
   for (const setting of [{ home: raw.home }, { command: raw.command }, { env: raw.env }, { args: ['acp'] }]) {

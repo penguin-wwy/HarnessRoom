@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type {
-  AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, RemoteAgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
+  Mode, AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, RemoteAgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
 } from '../../contracts/agent.js'
 import { request as requestSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
 import { reportedModel } from '../../contracts/model.js'
 import type { Supervisor } from './supervisor.js'
+import { resolveRemoteBackend } from '../../contracts/configuration.js'
 import { RemoteConfiguration } from './configuration.js'
 
 interface Active {
@@ -32,6 +33,7 @@ export class RemoteAdapter implements AgentAdapter {
   readonly bindingKey: string
   private readonly configuration: RemoteConfiguration
   private readonly spec: RemoteAgentSpec
+  private readonly mode: Mode
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
   private readonly modelListeners = new Set<(model: ModelInfo | undefined) => void>()
@@ -56,6 +58,7 @@ export class RemoteAdapter implements AgentAdapter {
     this.configuration = configuration
     const checked = configuration.register(spec, prior)
     this.spec = checked.spec
+    this.mode = resolveRemoteBackend({ kind: this.spec.kind, transport: this.spec.transport }).mode
     this.bindingKey = checked.bindingKey
     this.memberId = spec.memberId
     this.supervisor = supervisor
@@ -227,7 +230,7 @@ export class RemoteAdapter implements AgentAdapter {
   private async acquire(): Promise<ServerConnection> {
     const generation = this.generation
     if (!this.configuration.current(this.spec.kind)) throw new Error('binding-mismatch')
-    const connection = await this.supervisor.acquire(this.spec.kind)
+    const connection = await this.supervisor.acquire(this.spec.kind, this.mode)
     if (!this.configuration.current(this.spec.kind)) throw new Error('binding-mismatch')
     if (this.phase === 'disposed' || this.generation !== generation) throw new Error('Member disposed')
     if (this.connection !== connection) {

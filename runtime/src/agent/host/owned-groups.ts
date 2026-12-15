@@ -4,7 +4,7 @@ import { terminateGroup } from '../transport/process-manager.js'
 
 const inspect = promisify(execFile)
 
-/** Only accept direct, detached children of this particular Kimi worker.
+/** Only accept direct, detached children of this particular dedicated worker.
  * A PID from room input, a daemon or a backend protocol is never a claim. */
 export class OwnedGroups {
   private readonly leases = new Map<string, number>()

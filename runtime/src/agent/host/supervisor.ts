@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises'
-import { serverKey, type RemoteKind, type ServerKey, type ServerHealth, type ServerDiagnostics } from '../../contracts/agent.js'
+import { serverKey, type Mode, type RemoteKind, type ServerKey, type ServerHealth, type ServerDiagnostics } from '../../contracts/agent.js'
 import { ServerConnection } from '../transport/node-ipc.js'
-import type { KimiProfiles } from '../../contracts/configuration.js'
+import { workerRoute, type KimiProfiles } from '../../contracts/configuration.js'
 
 export interface SupervisionOptions {
   controlMs?: number
@@ -44,20 +44,21 @@ export class Supervisor {
     }
   }
 
-  acquire(kind: RemoteKind): Promise<ServerConnection> {
+  acquire(kind: RemoteKind, mode: Mode = 'persistent'): Promise<ServerConnection> {
     if (this.lifetime.signal.aborted) return Promise.reject(new Error('Runtime closed'))
-    const key = serverKey(kind)
+    try { workerRoute(kind, mode) } catch (error) { return Promise.reject(error) }
+    const key = serverKey(kind, mode)
     let slot = this.slots.get(key)
     if (!slot) {
       slot = { health: { key, state: 'starting', misses: 0, failures: 0 } }
       this.slots.set(key, slot)
     }
     // Cache the promise before the delay so all members share one restart.
-    slot.ready ??= this.start(kind, slot)
+    slot.ready ??= this.start(kind, mode, slot)
     return slot.ready
   }
 
-  private async start(kind: RemoteKind, slot: Slot): Promise<ServerConnection> {
+  private async start(kind: RemoteKind, mode: Mode, slot: Slot): Promise<ServerConnection> {
     const { signal } = this.lifetime
     const remaining = (slot.health.retryAt ?? 0) - Date.now()
     if (remaining > 0) await wait(Math.min(remaining, this.policy.maxRestartMs), undefined, { signal })
@@ -70,7 +71,7 @@ export class Supervisor {
     slot.health = { key, state: 'starting', misses: 0, failures }
     let connection: ServerConnection
     try {
-      connection = new ServerConnection(this.entry, kind, this.policy.controlMs, this.#profiles)
+      connection = new ServerConnection(this.entry, kind, mode, this.policy.controlMs, this.#profiles)
     } catch (error) {
       // Allow acquire() to finish installing the failed promise.
       await Promise.resolve()
@@ -87,8 +88,8 @@ export class Supervisor {
         if (event || slot.connection !== connection) return
         this.lost(slot)
       })
-      const response = await connection.call({ method: 'server.initialize', kind })
-      if (response.status !== 'ready' || response.kind !== kind || response.pid !== connection.child.pid ||
+      const response = await connection.call({ method: 'server.initialize', kind, mode })
+      if (response.status !== 'ready' || response.kind !== kind || response.mode !== mode || response.pid !== connection.child.pid ||
           !connection.connected || signal.aborted) throw new Error('Invalid server handshake')
       slot.startedAt = Date.now()
       slot.health.state = 'healthy'
