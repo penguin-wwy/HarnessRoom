@@ -127,6 +127,8 @@ export class MemberLane {
         if (!this.priorSession || this.control === 'reset') this.priorSession = adapter.sessionId
         if (this.policy.observe()) hooks.policy(this)
         hooks.checkpoint()
+        // A request made during first connect can now target this exact live session.
+        if (this.policy.immediate && this.policy.pending) hooks.wake(this)
       }))
     } catch {
       void this.release().catch(() => {})

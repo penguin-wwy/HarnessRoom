@@ -68,9 +68,14 @@ test('local ACP policy updates live without changing the running task, and reset
   room.subscribe(room.id, event => {
     if (event.type === 'member' && event.member.id === kimi) events.push(event.member.permissions!)
   })
-  await room.send('@a hang')
-  for (let i = 0; i < 400 && !trace().some(e => e.method === 'session/prompt'); i++) await wait(10)
   const adapter = rt.adapters.get(kimi)
+  const preview = new Promise<void>(resolve => {
+    const stop = adapter.subscribe(event => {
+      if (event.name === 'text.delta') { stop(); resolve() }
+    })
+  })
+  await room.send('@a hang')
+  await preview
   const id = adapter.sessionId
   const key = adapter.bindingKey
   assert(id)
@@ -279,4 +284,21 @@ test('cancelling pending work during configuration prevents submission even afte
   await room.waitForIdle()
   assert.equal(trace().filter(e => e.method === 'session/prompt').length, 1)
   assert.equal((await room.getState(room.id)).messages.at(-1)?.text, 'mock/minimax auto')
+})
+
+test('an immediate policy submitted before the first session binding applies without waiting for the turn', bounds, async t => {
+  const { room, kimi, rt } = setup(t)
+  const applied = new Promise<void>(resolve => {
+    room.subscribe(room.id, event => {
+      if (event.type === 'member' && event.member.id === kimi && event.member.permissions?.effectiveRevision === 1) resolve()
+    })
+  })
+  await room.send('@a hang')
+  assert.equal(rt.adapters.get(kimi).sessionId, undefined)
+  await room.setPermissions(change(room, kimi, 0, { permission: 'read-only' }))
+  await applied
+  assert.equal(room.getTasks()[0]?.state, 'running')
+  assert.deepEqual((await state(room, kimi)).effective, { permission: 'read-only' })
+  assert(await room.cancel(room.getTasks()[0]!.taskId))
+  await room.waitForIdle()
 })

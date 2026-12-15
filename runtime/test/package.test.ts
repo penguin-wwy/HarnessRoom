@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 
-test('an offline tarball install runs the CLI and both production worker entry points outside the checkout',
+test('an offline tarball runs all six routes outside the checkout and reopens the same conversations',
   { timeout: 90_000, skip: process.platform === 'win32' }, t => {
     // Keep the path within the system limit for Unix domain sockets.
     const dir = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'room-pkg-'))
@@ -38,8 +38,12 @@ test('an offline tarball install runs the CLI and both production worker entry p
     const modules = ['ws', 'zod'].map(name => pack('./node_modules/' + name).path)
     npm(consumer, 'install', '--offline', '--no-audit', '--ignore-scripts', '--legacy-peer-deps', runtime.path, ...modules)
 
-    const fake = readFileSync(new URL('./fixtures/fake-kimi.js', import.meta.url), 'utf8')
-    writeFileSync(join(bin, 'kimi'), '#!/usr/bin/env node\n' + fake, { mode: 0o700 })
+    const fake = readFileSync(new URL('./fixtures/fake-cli.js', import.meta.url), 'utf8')
+    writeFileSync(join(bin, 'package.json'), '{"type":"module"}')
+    for (const product of ['codex', 'kimi', 'mcode']) {
+      writeFileSync(join(bin, product), '#!/usr/bin/env node\n' + fake, { mode: 0o700 })
+    }
+    copyFileSync(new URL('./fixtures/fake-kimi.js', import.meta.url), join(bin, 'fake-kimi.js'))
     const env = { PATH: bin + ':' + dirname(process.execPath), HOME: dir,
       CODEX_HOME: join(dir, 'c'), KIMI_CODE_HOME: join(dir, 'k') }
     const fixture = join(consumer, 'host.js')
@@ -51,6 +55,11 @@ test('an offline tarball install runs the CLI and both production worker entry p
       cwd: consumer, env, input, encoding: 'utf8', timeout: 10_000,
     })
     assert.match(cli('', '--help'), /--data-dir/)
+    const catalog = JSON.parse(cli('', '--backends'))
+    assert.equal(catalog.length, 6)
+    const mix = cli('@all end_turn\n', '--member', 'quick=kimi:cli', '--member', 'review=mcode:acp')
+    assert.match(mix, /final-kimi/)
+    assert.match(mix, /hello world/)
     const listing = JSON.parse(cli('', '--data-dir', 'saved', '--list'))
     assert.equal(listing.length, 1)
     assert.equal(listing[0].id, id)

@@ -313,9 +313,10 @@ or publishes a late answer. The interrupted outcome remains in history.
 
 ## Resource ownership
 
-Each protocol session holds a `BackendLease`. Releasing or invalidating a
-lease closes its transport once. A dedicated Kimi lease owns a child process
-and its process group. An external Codex lease owns only its client socket.
+Each persistent session holds a `BackendLease`. Releasing or invalidating
+a lease closes its transport once. A dedicated ACP lease owns a child
+process and its process group. One-shot commands own a group per turn.
+An external Codex lease owns only its client socket.
 The worker cannot claim a Codex daemon process. Other clients can continue
 using the same daemon after this runtime exits.
 
@@ -344,10 +345,11 @@ including simultaneous turns, process loss and resistant descendants.
 
 On macOS and Linux, `npm run test:package` builds a real tarball and
 installs it with its production dependencies from local archives into a
-temporary consumer directory. It launches the packaged Worker entry
-points against isolated fixture backends, checks delegation, reopens the
-same room and exercises the installed CLI. No DSH checkout, account or
-network connection is required.
+temporary consumer directory. It exercises all six production routes with
+local fixture backends in one room, checks delegation and permission
+updates, verifies group and ACK counts, and resumes all six conversations
+after reopening the room. It also tests the installed terminal entry.
+No DSH checkout, account or network connection is required.
 
 ## Model labels
 
