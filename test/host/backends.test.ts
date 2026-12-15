@@ -46,6 +46,10 @@ test('the host lists Native plus the Runtime catalog without starting work or ex
   const result = await request('GET', '/v2/backends?room=' + room)
   assert.equal(result.status, 200)
   assert.deepEqual(result.payload, sample('backends.json'))
+  const live = plugin.runtime.resolveRemoteBackend({ kind: 'kimi', transport: 'acp' })
+  assert.equal(live.permissionFields[0]?.updateAt, 'immediate')
+  assert.equal(projectRemoteBackend(live).permissionFields[0]?.updateAt, null,
+    'the host must not advertise updates it cannot accept')
   assert.equal(plugin.runtime.listRemoteBackends().some(backend => backend.kind === 'mcode'), true)
   assert.equal((result.payload.backends as unknown[]).length, 3,
     'the M4.1 formal catalog keeps later Runtime drivers futureOnly')

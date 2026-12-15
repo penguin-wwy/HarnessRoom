@@ -23,7 +23,9 @@ function fieldView(field: RuntimePermissionField): PermissionField {
     options: field.options.map(optionView),
     ...(field.defaultValue === undefined ? {} : { defaultValue: structuredClone(field.defaultValue) }),
     onCreate: field.onCreate,
-    updateAt: field.updateAt,
+    // This host exposes creation only. Advertise editing once the authorized
+    // update endpoint and the member-state projection are installed together.
+    updateAt: null,
   }
 }
 
