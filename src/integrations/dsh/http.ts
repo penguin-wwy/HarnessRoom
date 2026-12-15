@@ -38,7 +38,7 @@ export interface V2Rooms {
   get(roomId: string): V2Room | undefined
 }
 
-export type RoomAdmin = Pick<RoomApplication, 'listRooms' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember'>
+export type RoomAdmin = Pick<RoomApplication, 'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember'>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -419,6 +419,12 @@ export function createRoomHttp(options: HttpOptions): {
         if (path === '/v2/rooms' && admin) {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
           return write(res, 200, { ok: true, rooms })
+        }
+        if (path === '/v2/backends' && admin) {
+          const room = url.searchParams.get('room')
+          if (room === null || room === '') return refuse(res, 400, 'invalid-request', 'room is required')
+          const { backends } = await admin.listBackends(undefined, { room })
+          return write(res, 200, { ok: true, backends })
         }
         if (!['/v2/state', '/v2/history', '/v2/events'].includes(path)) return unknown()
         const room = resolveRoom(res, url.searchParams.get('room'))

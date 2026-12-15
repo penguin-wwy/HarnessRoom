@@ -1,6 +1,8 @@
 /** DSH identity resolution and shared validation for panel and tool commands. */
 import { z } from 'zod'
-import { remoteCapabilities, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
+import type { Backend } from '../../../contracts/room-ui/v2.js'
+import type { RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
+import { allowedCreatePermission, listPublicBackends, NATIVE_BACKEND, projectRemoteBackend } from './backends.js'
 import { memberView } from './http.js'
 import { HOST_CALLER, type Runtime } from './runtime.js'
 
@@ -26,7 +28,8 @@ const memberInput = z.strictObject({
 })
 const removeInput = z.strictObject({ room: value, member: value })
 const archiveInput = z.strictObject({ room: value })
-const privateFields = ['home', 'command', 'env', 'args', 'timeoutMs', 'profileRef', 'bindingKey', 'sessionId', 'firstTurnPending']
+const privateFields = ['home', 'command', 'env', 'args', 'timeoutMs', 'profileRef', 'bindingKey', 'sessionId',
+  'firstTurnPending', 'mode', 'ownership', 'workerKey', 'serverKey', 'serviceKey']
 
 function reject(code: string): never {
   throw Object.assign(new Error(code), { code })
@@ -50,12 +53,23 @@ export class RoomApplication {
 
   private admin(exec: ToolExec | undefined) {
     const caller = resolveCaller(exec, this.runtime)
-    if (caller.kind !== 'human') reject('forbidden')
+    if (caller.kind !== 'human' || (caller.permissions !== undefined && !caller.permissions.includes('manage'))) {
+      reject('forbidden')
+    }
     return caller
   }
 
   listRooms() {
     return this.runtime.rooms.list()
+  }
+
+  async listBackends(exec: ToolExec | undefined, input: Input) {
+    const caller = this.admin(exec)
+    const room = typeof input.room === 'string' ? input.room : ''
+    if (room === '') reject('invalid-request')
+    if (caller.roomIds !== undefined && !caller.roomIds.includes(room)) reject('forbidden')
+    if (this.runtime.rooms.protocolOf(room) !== 2) reject('unknown-room')
+    return { backends: listPublicBackends(this.runtime) }
   }
 
   async createRoom(exec: ToolExec | undefined, input: Input) {
@@ -76,16 +90,26 @@ export class RoomApplication {
   async addMember(exec: ToolExec | undefined, input: Input) {
     const caller = this.admin(exec)
     if (privateFields.some(key => Object.hasOwn(input, key))) reject('forbidden')
-    const selected = memberInput.shape.kind.safeParse(input.kind)
-    if (!selected.success) reject('unsupported-backend')
-    const caps = selected.data === 'dsh' ? undefined : remoteCapabilities(selected.data)
-    if (input.transport !== undefined && input.transport !== caps?.transport) reject('unsupported-transport')
+    const kind = input.kind
+    let route: Backend
+    if (kind === 'dsh') {
+      if (input.transport !== undefined) reject('unsupported-transport')
+      route = NATIVE_BACKEND
+    } else if (kind === 'kimi' || kind === 'codex') {
+      const expected = kind === 'kimi' ? 'acp' : 'app-server'
+      if (input.transport !== undefined && (typeof input.transport !== 'string' || input.transport !== expected)) {
+        reject('unsupported-transport')
+      }
+      route = projectRemoteBackend(this.runtime.resolveRemoteBackend({ kind, transport: expected }))
+    } else {
+      reject('unsupported-backend')
+    }
     const parsed = memberInput.safeParse(input)
     if (!parsed.success) reject('invalid-member')
     const spec = parsed.data
     const handle = (spec.handle ?? spec.name).replace(/^@+/, '').toLowerCase()
     if (handle === 'all' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(handle)) reject('invalid-handle')
-    if (spec.permission !== undefined && !caps?.permissions.includes(spec.permission)) reject('unsupported-permission')
+    if (!allowedCreatePermission(route.permissionFields, spec.permission)) reject('unsupported-permission')
     const { member } = await this.runtime.application.addMember(caller, { ...spec, handle })
     return { member: memberView(member) }
   }
