@@ -50,7 +50,7 @@ export function isInterruptedMember(member: { status: string; lastError: string 
 export interface PanelSources {
   directory: RoomDirectory
   /** Omit administration to present a read-only directory and roster. */
-  admin?: Omit<RoomAdmin, 'listRooms'> & {
+  admin?: Omit<RoomAdmin, 'listRooms' | 'setPermissions'> & Partial<RoomAdminM44> & {
     setContextMode?(input: { room: string; contextMode: ContextMode }): Promise<void>
   }
   stream: RoomHostV2

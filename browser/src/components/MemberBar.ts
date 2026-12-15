@@ -3,12 +3,15 @@ import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
 import { isInterruptedMember, type Member, type TaskAction } from '../types.js'
 import { memberLabel, ModelTags } from './primitives.js'
+import { permissionStatus } from './PermissionPanel.js'
 
 export interface MemberBarProps {
   members: readonly Member[]
   canRemove: boolean
   onPick(member: Member): void
   onRemove(member: Member): void
+  editing?: string | null
+  onPermissions?(member: Member): void
   /** Session actions the current user may take. Omit for none. */
   actions?: readonly TaskAction[]
   /** Member IDs with a session request in flight. */
@@ -30,7 +33,8 @@ export function MemberBar(props: MemberBarProps): ReactElement {
         className: 'sqr-chip',
         key: member.id,
         'data-member': member.id,
-        title: `${member.name} · ${member.adapter?.kind ?? 'dsh'}${member.adapter?.transport === undefined ? '' : ` · ${member.adapter.transport}`}${member.adapter?.permission === undefined ? '' : ` · ${member.adapter.permission}`}`,
+        title: [member.name, member.adapter.kind, member.adapter.transport,
+          member.permissions ? permissionStatus(member.permissions) : member.adapter.permission].filter(Boolean).join(' · '),
       },
       el('button', {
         type: 'button',
@@ -46,6 +50,19 @@ export function MemberBar(props: MemberBarProps): ReactElement {
       h(ModelTags, { info: member.modelInfo }),
       member.role === '' ? null : el('span', { className: 'sqr-chip-role' }, member.role),
       ),
+      props.onPermissions && member.permissions?.memberId === member.id
+        ? el('button', {
+          type: 'button',
+          className: 'sqr-chip-permission',
+          'data-action': 'permissions',
+          'data-state': member.permissions.applyState,
+          'aria-expanded': props.editing === member.id,
+          'aria-label': `${t('members.fieldPermission')} @${member.handle} · ${permissionStatus(member.permissions)}`,
+          onClick: () => props.onPermissions?.(member),
+        }, t('members.fieldPermission'),
+        member.permissions.applyState === 'pending' || member.permissions.error
+          ? ` · ${permissionStatus(member.permissions)}` : null)
+        : null,
       canRemove
         ? el('button', {
           type: 'button',

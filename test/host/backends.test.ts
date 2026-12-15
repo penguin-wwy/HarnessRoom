@@ -1,45 +1,15 @@
 /** Host capability projection and shared panel/tool member validation. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RoomApplication } from '../../src/integrations/dsh/application.js'
 import { projectRemoteBackend } from '../../src/integrations/dsh/backends.js'
-import { API_PREFIX } from '../../src/integrations/dsh/http.js'
-import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
-import { fakeContext, workerEntry } from './fakes.js'
+import { mountHost } from './mount.js'
 import { waitUntil } from './helpers.js'
 
 const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(process.cwd(), 'contracts/room-ui/m4', name), 'utf8')) as unknown
-
-function mountHost(t: { after(fn: () => void): void }) {
-  const dir = mkdtempSync(join(tmpdir(), 'room-m41-backends-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const fake = fakeContext()
-  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir, identityRef: 'offline' }, entry: workerEntry })
-  t.after(() => plugin.dispose())
-  const request = async (method: string, path: string, body?: unknown, remote = '127.0.0.1') => {
-    const req = Object.assign(new EventEmitter(), { url: API_PREFIX + path, method, headers: {}, socket: { remoteAddress: remote } })
-    let status = 0
-    let payload: Record<string, unknown> | undefined
-    const res = Object.assign(new EventEmitter(), {
-      writeHead(value: number) { status = value },
-      end(text?: string) { if (text !== undefined) payload = JSON.parse(text) as Record<string, unknown> },
-      write() { return true },
-    })
-    const done = fake.routes[0]!.handler(req, res)
-    if (body !== undefined) {
-      req.emit('data', Buffer.from(JSON.stringify(body)))
-      req.emit('end')
-    }
-    await done
-    return { status, payload: payload ?? {} }
-  }
-  return { dir, fake, plugin, request }
-}
 
 test('the host lists Native plus the Runtime catalog without starting work or exposing private fields', async t => {
   const { dir, fake, plugin, request } = mountHost(t)
@@ -49,8 +19,7 @@ test('the host lists Native plus the Runtime catalog without starting work or ex
   assert.deepEqual(result.payload, sample('backends.json'))
   const live = plugin.runtime.resolveRemoteBackend({ kind: 'kimi', transport: 'acp' })
   assert.equal(live.permissionFields[0]?.updateAt, 'immediate')
-  assert.equal(projectRemoteBackend(live).permissionFields[0]?.updateAt, null,
-    'the host must not advertise updates it cannot accept')
+  assert.equal(projectRemoteBackend(live).permissionFields[0]?.updateAt, 'immediate')
   assert.equal(plugin.runtime.listRemoteBackends().some(backend => backend.kind === 'mcode'), true)
   assert.equal((result.payload.backends as unknown[]).length, 7)
   assert.doesNotMatch(JSON.stringify(result.payload),

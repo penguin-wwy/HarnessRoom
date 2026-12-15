@@ -109,6 +109,32 @@
     "permission.defaultAppServer": "默认（只读）",
     "permission.sourceNative": "后端原生权限",
     "permission.sourceLocal": "插件本地审批策略",
+    "permission.unconfirmed": "尚未确认",
+    "permission.unknown": "无法确认",
+    "permission.pending": "待生效",
+    "permission.applied": "已生效",
+    "permission.rejected": "已拒绝",
+    "permission.inherited": "沿用默认配置",
+    "permission.desired": "期望设置",
+    "permission.effective": "上次确认生效",
+    "permission.choose": "选择新设置",
+    "permission.save": "保存权限",
+    "permission.saving": "正在提交…",
+    "permission.restore": "恢复默认",
+    "permission.close": "关闭",
+    "permission.immediate": "本地策略立即生效，不会自动批准已挂起的请求。",
+    "permission.next-turn": "从下一轮执行开始应用，当前任务不受影响。",
+    "permission.next-session": "下次建立会话时应用，当前会话不会被中断。",
+    "permission.syncing": "已提交，正在同步房间状态。",
+    "permission.refusedHint": "后端拒绝了设置。请选择其他值或恢复默认，后续任务已暂停。",
+    "permission.unknownHint": "未能确认权限。请重新设置或恢复默认，后续任务已暂停。",
+    "permission.conflict": "权限已被其他操作修改。请核对最新设置后重新选择。",
+    "permission.busy": "成员正在处理上一次修改，请稍后重试。",
+    "permission.denied": "你没有修改此房间权限的授权。",
+    "permission.removed": "该成员已离开房间。",
+    "permission.recovery": "请先恢复中断的会话。",
+    "permission.failed": "无法确认提交结果，请核对房间状态后重试。",
+    "permission.readOnlyRoute": "当前连接没有可编辑的权限字段。",
     "members.permissionDefault": "默认",
     "members.permissionUnset": "未设置",
     "members.permissionMultiple": "该后端需要同时配置多个权限字段，当前创建接口不支持。",
@@ -235,6 +261,32 @@
     "permission.defaultAppServer": "Default (read-only)",
     "permission.sourceNative": "Backend-native permission",
     "permission.sourceLocal": "Plugin approval policy",
+    "permission.unconfirmed": "Not yet confirmed",
+    "permission.unknown": "Unconfirmed",
+    "permission.pending": "Pending",
+    "permission.applied": "Applied",
+    "permission.rejected": "Rejected",
+    "permission.inherited": "Use backend defaults",
+    "permission.desired": "Requested",
+    "permission.effective": "Last confirmed",
+    "permission.choose": "Choose a new setting",
+    "permission.save": "Save permissions",
+    "permission.saving": "Submitting…",
+    "permission.restore": "Restore defaults",
+    "permission.close": "Close",
+    "permission.immediate": "The local policy takes effect immediately. Pending requests still need approval.",
+    "permission.next-turn": "Applies on the next turn. The current task continues unchanged.",
+    "permission.next-session": "Applies when the next session starts. The current session continues.",
+    "permission.syncing": "Submitted. Waiting for the room to sync.",
+    "permission.refusedHint": "The backend rejected the setting. New work is paused. Choose another value or restore defaults.",
+    "permission.unknownHint": "The backend could not confirm the setting. New work is paused. Set permissions again or restore defaults.",
+    "permission.conflict": "Permissions changed elsewhere. Review the latest settings and choose again.",
+    "permission.busy": "A previous change is still in progress. Try again shortly.",
+    "permission.denied": "You cannot edit permissions in this room.",
+    "permission.removed": "This member has left the room.",
+    "permission.recovery": "Recover the interrupted session first.",
+    "permission.failed": "Could not confirm submission. Check the room state before retrying.",
+    "permission.readOnlyRoute": "This connection has no editable permission settings.",
     "members.permissionDefault": "Default",
     "members.permissionUnset": "Not set",
     "members.permissionMultiple": "This backend needs several permission fields at once; the current create operation does not support that.",
@@ -407,6 +459,7 @@
       createRoom: (input) => call("/room", input),
       archiveRoom: (input) => call("/room/archive", input),
       addMember: (input) => call("/member", input),
+      setPermissions: (input) => call("/member/permissions", input),
       removeMember: (input) => call("/member/remove", input),
       getState: (room) => call(`/state?room=${encodeURIComponent(room)}`),
       getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),
@@ -600,13 +653,14 @@
         loading = true;
         const id = ++request;
         host.getState(roomId).then((snapshot) => {
-          loading = false;
           if (!live || id !== request) return;
+          loading = false;
           dispatch({ type: "snapshot", snapshot });
           setStatus({ loading: false, error: null });
         }).catch((cause) => {
+          if (!live || id !== request) return;
           loading = false;
-          if (live && id === request) setStatus({ loading: false, error: errorText(cause) });
+          setStatus({ loading: false, error: errorText(cause) });
         });
       };
       load.current = loadSnapshot;
@@ -628,7 +682,7 @@
     useEffect(() => {
       if (resync > 0) load.current();
     }, [resync]);
-    const reload = useCallback(() => load.current(), []);
+    const reload = useCallback(() => load.current(true), []);
     return { state: stream.feed, loading: status.loading, error: status.error, reload };
   }
 
@@ -707,82 +761,6 @@
           onClick: () => onSelect(entry.id)
         }, entry.name))
       )
-    );
-  }
-
-  // browser/src/components/MemberBar.ts
-  function MemberBar(props) {
-    const { members, canRemove, onPick, onRemove, actions = [], pending = {}, onRecover, onReset } = props;
-    const { useState } = hooks;
-    const [confirming, setConfirming] = useState(null);
-    return el(
-      "div",
-      { className: "sqr-members" },
-      el("span", { className: "sqr-members-title" }, t("members.title")),
-      members.length === 0 ? el("span", { className: "sqr-muted" }, `${t("members.empty")} — ${t("members.emptyHint")}`) : members.map((member) => el(
-        "span",
-        {
-          className: "sqr-chip",
-          key: member.id,
-          "data-member": member.id,
-          title: `${member.name} · ${member.adapter?.kind ?? "dsh"}${member.adapter?.transport === void 0 ? "" : ` · ${member.adapter.transport}`}${member.adapter?.permission === void 0 ? "" : ` · ${member.adapter.permission}`}`
-        },
-        el(
-          "button",
-          {
-            type: "button",
-            className: "sqr-chip-name",
-            onClick: () => onPick(member),
-            title: `@${member.handle}`
-          },
-          el("span", { className: `sqr-dot sqr-dot-${member.status ?? "idle"}` }),
-          el("span", null, memberLabel(member)),
-          member.adapter.transport === "cli" ? el("span", { className: "sqr-chip-role", title: t("backend.resultOnly") }, t("transport.cli")) : null,
-          h(ModelTags, { info: member.modelInfo }),
-          member.role === "" ? null : el("span", { className: "sqr-chip-role" }, member.role)
-        ),
-        canRemove ? el("button", {
-          type: "button",
-          className: "sqr-chip-remove",
-          onClick: () => onRemove(member),
-          title: t("members.removeHint"),
-          "aria-label": `${t("members.remove")} @${member.handle}`
-        }, "×") : null,
-        actions.includes("recover") && isInterruptedMember(member) ? el("button", {
-          type: "button",
-          className: "sqr-action",
-          "data-action": "recover",
-          disabled: pending[member.id] !== void 0,
-          onClick: () => onRecover?.(member)
-        }, t("action.recover")) : null,
-        actions.includes("reset") ? confirming === member.id ? el(
-          "span",
-          { className: "sqr-confirm" },
-          el("span", null, t("action.resetConfirm")),
-          el("button", {
-            type: "button",
-            className: "sqr-action",
-            "data-action": "confirm-reset",
-            disabled: pending[member.id] !== void 0,
-            onClick: () => {
-              setConfirming(null);
-              onReset?.(member);
-            }
-          }, t("action.confirm")),
-          el("button", {
-            type: "button",
-            className: "sqr-action",
-            "data-action": "cancel-reset",
-            onClick: () => setConfirming(null)
-          }, t("action.cancel"))
-        ) : el("button", {
-          type: "button",
-          className: "sqr-action",
-          "data-action": "reset",
-          disabled: pending[member.id] !== void 0,
-          onClick: () => setConfirming(member.id)
-        }, t("action.reset")) : null
-      ))
     );
   }
 
@@ -1113,6 +1091,296 @@
         el("button", { type: "button", className: "sqr-button", disabled: !canSubmit, onClick: onSubmit }, t("members.save")),
         el("button", { type: "button", className: "sqr-ghost-button", onClick: onCancel }, t("rooms.cancel"))
       )
+    );
+  }
+
+  // browser/src/components/PermissionPanel.ts
+  function permissionStatus(state) {
+    if (state.applyState === "unknown" && !state.error && state.configRevision === 0) return t("permission.unconfirmed");
+    return t("permission." + state.applyState);
+  }
+  function optionText(value, label) {
+    const display = permissionLabel(value, label);
+    return typeof value === "string" && display !== value ? `${display} (${value})` : display;
+  }
+  function describe(field, values) {
+    if (values === null) return t("permission.unconfirmed");
+    const value = values[field.name];
+    if (value === void 0) return t("permission.inherited");
+    const option = field.options.find((row) => JSON.stringify(row.value) === JSON.stringify(value));
+    return optionText(value, option?.label);
+  }
+  function refusal(cause) {
+    switch (errorCode(cause)) {
+      case "stale-configuration":
+        return t("permission.conflict");
+      case "member-busy":
+        return t("permission.busy");
+      case "forbidden":
+        return t("permission.denied");
+      case "unsupported-permission":
+        return t("members.error.permission");
+      case "unknown-member":
+        return t("permission.removed");
+      case "recovery-required":
+        return t("permission.recovery");
+      default:
+        return t("permission.failed");
+    }
+  }
+  function PermissionPanel(props) {
+    const { member, state, backends, onRefresh, onUpdate } = props;
+    const { useRef, useState, useEffect } = hooks;
+    const [choice, setChoice] = useState(null);
+    const [error, setError] = useState(null);
+    const [saving, setSaving] = useState(false);
+    const [submitted, setSubmitted] = useState(null);
+    const live = useRef(true);
+    const inFlight = useRef(false);
+    useEffect(() => {
+      live.current = true;
+      return () => {
+        live.current = false;
+      };
+    }, []);
+    const route = backends?.find((row) => row.kind === member.adapter.kind && row.transport === member.adapter.transport);
+    const fields = route?.permissionFields.filter((field2) => field2.updateAt !== null);
+    const field = fields?.length === 1 ? fields[0] : void 0;
+    const changed = choice !== null && choice.revision !== state.configRevision;
+    const selected = changed || choice === null ? void 0 : field?.options[choice.index];
+    const syncing = submitted !== null && state.configRevision < submitted;
+    const disabled = saving || syncing;
+    const title = [
+      `@${member.handle}`,
+      kindLabel(member.adapter.kind),
+      member.adapter.transport && transportLabel(member.adapter.transport)
+    ].filter(Boolean).join(" · ");
+    const submit = async (action) => {
+      if (!field || inFlight.current || disabled || state.memberId !== member.id) return;
+      const target = { room: member.roomId, memberId: member.id, expectedRevision: state.configRevision };
+      let update;
+      if (action === "reset") update = { ...target, action };
+      else {
+        if (!selected) return;
+        update = { ...target, action, values: { [field.name]: selected.value } };
+      }
+      inFlight.current = true;
+      setSaving(true);
+      setError(null);
+      try {
+        const { permissions } = await onUpdate(update);
+        if (!live.current) return;
+        if (permissions.memberId !== member.id || permissions.configRevision <= target.expectedRevision) {
+          throw new Error("invalid permission receipt");
+        }
+        setChoice(null);
+        setSubmitted(permissions.configRevision);
+        onRefresh();
+      } catch (cause) {
+        if (!live.current) return;
+        setError(refusal(cause));
+        if (errorCode(cause) === "stale-configuration") setChoice(null);
+        onRefresh();
+      } finally {
+        inFlight.current = false;
+        if (live.current) setSaving(false);
+      }
+    };
+    const alert = error ?? (changed && !saving ? t("permission.conflict") : null);
+    const fallback = props.capabilitiesError !== null ? t("members.capabilitiesError") : backends === null ? t("members.capabilitiesLoading") : t("permission.readOnlyRoute");
+    return el(
+      "section",
+      { className: "sqr-permissions", "aria-label": t("members.fieldPermission") + " " + title },
+      el(
+        "div",
+        { className: "sqr-permission-head" },
+        el("strong", null, title),
+        el("span", { role: "status", "data-state": state.applyState, className: "sqr-permission-status" }, permissionStatus(state)),
+        el("button", { type: "button", className: "sqr-ghost-button", onClick: props.onClose, "data-action": "close-permissions" }, t("permission.close"))
+      ),
+      !field ? el(
+        "div",
+        { className: "sqr-permission-actions" },
+        el("span", { role: props.capabilitiesError ? "alert" : "status" }, fallback),
+        props.capabilitiesError === null ? null : el("button", { type: "button", className: "sqr-ghost-button", onClick: props.onRetry }, t("members.capabilitiesRetry"))
+      ) : el(
+        "div",
+        { className: "sqr-permission-body" },
+        el(
+          "div",
+          { className: "sqr-permission-values" },
+          el(
+            "div",
+            { "data-value": "desired" },
+            el("span", { className: "sqr-field-label" }, t("permission.desired") + " · v" + state.configRevision),
+            el("strong", null, describe(field, state.desired))
+          ),
+          el(
+            "div",
+            { "data-value": "effective" },
+            el(
+              "span",
+              { className: "sqr-field-label" },
+              t("permission.effective"),
+              state.effectiveRevision === null ? null : " · v" + state.effectiveRevision
+            ),
+            el("strong", null, describe(field, state.effective))
+          )
+        ),
+        state.error ? el(
+          "div",
+          { className: "sqr-form-error", role: "alert" },
+          t(state.applyState === "rejected" ? "permission.refusedHint" : "permission.unknownHint")
+        ) : null,
+        el(
+          "div",
+          { className: "sqr-permission-actions" },
+          h(
+            Field,
+            { label: field.name + " · " + t(field.source === "native" ? "permission.sourceNative" : "permission.sourceLocal") },
+            el(
+              "select",
+              {
+                className: "sqr-input",
+                value: selected && choice ? String(choice.index) : "",
+                disabled,
+                onChange: (event) => {
+                  setError(null);
+                  setChoice(event.target.value === "" ? null : { revision: state.configRevision, index: Number(event.target.value) });
+                }
+              },
+              el("option", { value: "" }, t("permission.choose")),
+              field.options.map((option, index) => el("option", { key: index, value: String(index) }, optionText(option.value, option.label)))
+            )
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "sqr-button",
+              "data-action": "save-permissions",
+              disabled: disabled || !selected,
+              onClick: () => {
+                void submit("set");
+              }
+            },
+            t(saving ? "permission.saving" : "permission.save")
+          ),
+          el("button", {
+            type: "button",
+            className: "sqr-ghost-button",
+            "data-action": "reset-permissions",
+            disabled,
+            onClick: () => {
+              void submit("reset");
+            }
+          }, t("permission.restore"))
+        ),
+        el("span", { className: "sqr-hint" }, t("permission." + field.updateAt)),
+        syncing ? el(
+          "div",
+          { role: "status" },
+          t("permission.syncing"),
+          " ",
+          el("button", { type: "button", className: "sqr-ghost-button", onClick: onRefresh }, t("members.capabilitiesRetry"))
+        ) : null,
+        alert === null ? null : el("div", { className: "sqr-form-error", role: "alert" }, alert)
+      )
+    );
+  }
+
+  // browser/src/components/MemberBar.ts
+  function MemberBar(props) {
+    const { members, canRemove, onPick, onRemove, actions = [], pending = {}, onRecover, onReset } = props;
+    const { useState } = hooks;
+    const [confirming, setConfirming] = useState(null);
+    return el(
+      "div",
+      { className: "sqr-members" },
+      el("span", { className: "sqr-members-title" }, t("members.title")),
+      members.length === 0 ? el("span", { className: "sqr-muted" }, `${t("members.empty")} — ${t("members.emptyHint")}`) : members.map((member) => el(
+        "span",
+        {
+          className: "sqr-chip",
+          key: member.id,
+          "data-member": member.id,
+          title: [
+            member.name,
+            member.adapter.kind,
+            member.adapter.transport,
+            member.permissions ? permissionStatus(member.permissions) : member.adapter.permission
+          ].filter(Boolean).join(" · ")
+        },
+        el(
+          "button",
+          {
+            type: "button",
+            className: "sqr-chip-name",
+            onClick: () => onPick(member),
+            title: `@${member.handle}`
+          },
+          el("span", { className: `sqr-dot sqr-dot-${member.status ?? "idle"}` }),
+          el("span", null, memberLabel(member)),
+          member.adapter.transport === "cli" ? el("span", { className: "sqr-chip-role", title: t("backend.resultOnly") }, t("transport.cli")) : null,
+          h(ModelTags, { info: member.modelInfo }),
+          member.role === "" ? null : el("span", { className: "sqr-chip-role" }, member.role)
+        ),
+        props.onPermissions && member.permissions?.memberId === member.id ? el(
+          "button",
+          {
+            type: "button",
+            className: "sqr-chip-permission",
+            "data-action": "permissions",
+            "data-state": member.permissions.applyState,
+            "aria-expanded": props.editing === member.id,
+            "aria-label": `${t("members.fieldPermission")} @${member.handle} · ${permissionStatus(member.permissions)}`,
+            onClick: () => props.onPermissions?.(member)
+          },
+          t("members.fieldPermission"),
+          member.permissions.applyState === "pending" || member.permissions.error ? ` · ${permissionStatus(member.permissions)}` : null
+        ) : null,
+        canRemove ? el("button", {
+          type: "button",
+          className: "sqr-chip-remove",
+          onClick: () => onRemove(member),
+          title: t("members.removeHint"),
+          "aria-label": `${t("members.remove")} @${member.handle}`
+        }, "×") : null,
+        actions.includes("recover") && isInterruptedMember(member) ? el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "recover",
+          disabled: pending[member.id] !== void 0,
+          onClick: () => onRecover?.(member)
+        }, t("action.recover")) : null,
+        actions.includes("reset") ? confirming === member.id ? el(
+          "span",
+          { className: "sqr-confirm" },
+          el("span", null, t("action.resetConfirm")),
+          el("button", {
+            type: "button",
+            className: "sqr-action",
+            "data-action": "confirm-reset",
+            disabled: pending[member.id] !== void 0,
+            onClick: () => {
+              setConfirming(null);
+              onReset?.(member);
+            }
+          }, t("action.confirm")),
+          el("button", {
+            type: "button",
+            className: "sqr-action",
+            "data-action": "cancel-reset",
+            onClick: () => setConfirming(null)
+          }, t("action.cancel"))
+        ) : el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "reset",
+          disabled: pending[member.id] !== void 0,
+          onClick: () => setConfirming(member.id)
+        }, t("action.reset")) : null
+      ))
     );
   }
 
@@ -1672,8 +1940,8 @@
 
   // browser/src/styles.ts
   var CSS = `
-.sqr-root { display: flex; height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
-.sqr-sidebar { width: 220px; flex: 0 0 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
+.sqr-root { container: sqr-panel / inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
+.sqr-sidebar { grid-area: 1 / 1 / -1 / 2; width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
 .sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
 .sqr-sidebar-title { font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
 .sqr-create { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
@@ -1682,16 +1950,16 @@
 .sqr-room { text-align: left; border: 1px solid transparent; background: transparent; color: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
 .sqr-room:hover { background: var(--dsw-alias-bg-layer-2); }
 .sqr-room-active { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
-.sqr-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.sqr-main { grid-area: 1 / 2 / -1 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
 .sqr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-bg-layer-1); }
 .sqr-banner-close { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
-.sqr-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
+.sqr-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
 .sqr-header-title { min-width: 0; }
 .sqr-title { margin: 0; font-size: 16px; font-weight: 600; }
 .sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-badge { display: inline-block; margin-top: 4px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 11px; }
-.sqr-header-actions { display: flex; gap: 8px; flex: 0 0 auto; }
-.sqr-members { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.sqr-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.sqr-members { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 16px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); max-height: min(24%, 152px); overflow-y: auto; flex: none; }
 .sqr-members-title { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 2px; }
 .sqr-chip { display: inline-flex; align-items: center; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .sqr-chip-name { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 4px 4px 8px; cursor: pointer; }
@@ -1705,10 +1973,27 @@
 .sqr-chip-role { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-chip-remove { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; padding: 2px 8px 2px 4px; cursor: pointer; }
 .sqr-chip-remove:hover { color: var(--dsw-alias-state-error-primary); }
+.sqr-chip-permission { align-self: stretch; flex: none; border: 0; border-left: 1px solid var(--dsw-alias-border-l1); background: transparent; font: inherit; font-size: 11px; color: var(--dsw-alias-label-secondary); padding: 3px 7px; cursor: pointer; }
+.sqr-chip-permission:hover, .sqr-chip-permission[aria-expanded=true] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); }
+.sqr-chip-permission[data-state=pending], .sqr-permission-status[data-state=pending] { color: var(--dsw-alias-brand-primary); }
+.sqr-chip-permission[data-state=rejected], .sqr-permission-status[data-state=rejected] { color: var(--dsw-alias-state-error-primary); }
+.sqr-permissions { padding: 12px 16px; background: var(--dsw-alias-bg-layer-1); border-bottom: 1px solid var(--dsw-alias-border-l1); overflow-y: auto; overflow-wrap: anywhere; }
+.sqr-permission-head, .sqr-permission-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sqr-permission-actions { align-items: end; }
+.sqr-permission-head .sqr-ghost-button { margin-left: auto; }
+.sqr-permission-status { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.sqr-permission-body, .sqr-permission-values > div { display: flex; flex-direction: column; gap: 6px; }
+.sqr-permission-body { gap: 10px; margin-top: 8px; }
+.sqr-permission-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 10px; }
+.sqr-permission-actions .sqr-field { flex: 1 1 180px; }
+.sqr-permissions button:disabled { cursor: default; opacity: .55; }
+.sqr-permissions .sqr-field-label { font-size: 12px; }
 .sqr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); display: inline-block; }
 .sqr-dot-running { background: var(--dsw-alias-brand-primary); }
 .sqr-dot-error { background: var(--dsw-alias-state-error-primary); }
 .sqr-add { padding: 10px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; gap: 8px; }
+.sqr-add, .sqr-permissions { overflow-y: auto; min-height: min(128px, 35%); }
+.sqr-add > * { flex: none; }
 .sqr-add-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sqr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .sqr-field-label { font-size: 11px; color: var(--dsw-alias-label-secondary); }
@@ -1767,12 +2052,35 @@
 .sqr-option-handle { font-weight: 600; color: var(--dsw-alias-brand-primary); }
 .sqr-option-name, .sqr-option-role { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sqr-composer-actions .sqr-button { flex: none; }
 .sqr-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-warn { color: var(--dsw-alias-state-error-primary); }
 .sqr-empty { padding: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.6; }
 .sqr-muted { color: var(--dsw-alias-label-secondary); }
 .sqr-center { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-secondary); padding: 24px; text-align: center; }
-@media (max-width: 720px) { .sqr-sidebar { width: 168px; flex-basis: 168px; } .sqr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sqr-message { max-width: 92%; } }
+@container sqr-panel (max-width: 800px) {
+  .sqr-sidebar { width: 168px; }
+  .sqr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sqr-message { max-width: 92%; }
+}
+@container sqr-panel (max-width: 640px) {
+  .sqr-sidebar { grid-area: 1 / 1 / 2 / -1; width: auto; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  .sqr-sidebar-head { padding: 8px; }
+  .sqr-room-list { flex-direction: row; padding: 6px; overflow-x: auto; }
+  .sqr-room { white-space: nowrap; }
+  .sqr-sidebar .sqr-empty { padding: 0; }
+  .sqr-sidebar .sqr-empty .sqr-muted, .sqr-sidebar .sqr-empty br { display: none; }
+  .sqr-create { grid-column: 1 / -1; grid-row: 2; }
+  .sqr-main { grid-area: 2 / 1 / -1 / -1; }
+  .sqr-header { padding: 10px 12px 6px; gap: 6px; }
+  .sqr-subtitle { display: none; }
+  .sqr-header-actions { flex-shrink: 1; }
+  .sqr-add, .sqr-permissions, .sqr-members, .sqr-composer { padding-inline: 12px; }
+}
+@container sqr-panel (max-width: 375px) {
+  .sqr-add-grid { grid-template-columns: minmax(0, 1fr); }
+  .sqr-create-actions { flex-wrap: wrap; }
+}
 `;
 
   // browser/src/components/RoomPage.ts
@@ -1785,6 +2093,7 @@
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
     const [adding, setAdding] = useState(false);
+    const [editing, setEditing] = useState(null);
     const [form, setForm] = useState(EMPTY_FORM);
     const [formError, setFormError] = useState(null);
     const [backends, setBackends] = useState(null);
@@ -1806,8 +2115,10 @@
     const feed = useRoomFeed(resolved, selected);
     const actions = useMemo(() => TASK_ACTIONS.filter((action) => permitted(resolved.controls, action)), [resolved]);
     const admin = resolved.admin;
+    const updatePermissions = admin?.setPermissions?.bind(admin);
     const canManage = admin !== void 0;
     const state = feed.state;
+    const editingMember = state.members.find((member) => member.id === editing && member.roomId === selectedId);
     const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? [];
     const refreshDirectory = useCallback(async (prefer) => {
       const request = ++directoryRequest.current;
@@ -1832,6 +2143,7 @@
     useEffect(() => {
       capabilityRequest.current += 1;
       setAdding(false);
+      setEditing(null);
       setForm(EMPTY_FORM);
       setFormError(null);
       setBackends(null);
@@ -1879,6 +2191,7 @@
     const closeForm = useCallback(() => {
       capabilityRequest.current += 1;
       setAdding(false);
+      setEditing(null);
       setForm(EMPTY_FORM);
       setFormError(null);
       setBackends(null);
@@ -1891,10 +2204,18 @@
         return;
       }
       if (selected === null) return;
+      setEditing(null);
       setForm(EMPTY_FORM);
       setFormError(null);
       setAdding(true);
       void loadCapabilities(selected.id);
+    };
+    const openPermissions = (member) => {
+      if (selected?.id !== member.roomId || !member.permissions) return;
+      closeForm();
+      if (editing === member.id) return;
+      setEditing(member.id);
+      void loadCapabilities(member.roomId);
     };
     const createRoom = (input) => {
       admin?.createRoom(input).then((result) => refreshDirectory(result.room.id)).catch(fail);
@@ -1920,10 +2241,12 @@
         return;
       }
       try {
+        const request = capabilityRequest.current;
         admin.addMember(toMemberInput(form, selected.id)).then(() => {
-          closeForm();
+          if (request === capabilityRequest.current) closeForm();
           feed.reload();
         }).catch((cause) => {
+          if (request !== capabilityRequest.current) return;
           setFormError(t(memberErrorKey(cause) ?? "") || errorText(cause));
         });
       } catch (cause) {
@@ -2072,6 +2395,8 @@
           h(MemberBar, {
             members: state.members,
             canRemove: canManage,
+            editing,
+            onPermissions: updatePermissions ? openPermissions : void 0,
             onPick: pick,
             onRemove: removeMember,
             actions,
@@ -2079,6 +2404,19 @@
             onRecover: (member) => memberAction(member, "recover"),
             onReset: (member) => memberAction(member, "reset")
           }),
+          editingMember?.permissions && updatePermissions ? h(PermissionPanel, {
+            key: editingMember.id,
+            member: editingMember,
+            state: editingMember.permissions,
+            backends,
+            capabilitiesError,
+            onClose: closeForm,
+            onRetry: () => {
+              void loadCapabilities(room.id);
+            },
+            onRefresh: feed.reload,
+            onUpdate: updatePermissions
+          }) : null,
           adding && canManage ? h(MemberForm, {
             form,
             backends,

@@ -1,0 +1,39 @@
+/** Offline plugin instance with the real Runtime and a local HTTP/SSE test client. */
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { RoomEvent } from '../../contracts/room-ui/v2.js'
+import { API_PREFIX } from '../../src/integrations/dsh/http.js'
+import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
+import { fakeContext, workerEntry } from './fakes.js'
+
+export function mountHost(t: { after(fn: () => void): void }) {
+  const dir = mkdtempSync(join(tmpdir(), 'room-panel-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const fake = fakeContext()
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir, identityRef: 'offline' }, entry: workerEntry })
+  t.after(() => plugin.dispose())
+  const request = async (method: string, path: string, body?: unknown, remote = '127.0.0.1') => {
+    const req = Object.assign(new EventEmitter(), { url: API_PREFIX + path, method, headers: {}, socket: { remoteAddress: remote } })
+    let status = 0
+    let payload: Record<string, unknown> | undefined
+    const events: RoomEvent[] = []
+    const res = Object.assign(new EventEmitter(), {
+      writeHead(value: number) { status = value },
+      end(text?: string) { if (text !== undefined) payload = JSON.parse(text) as Record<string, unknown> },
+      write(chunk: string) {
+        if (chunk.startsWith('data: ')) events.push(JSON.parse(chunk.slice(6)) as RoomEvent)
+        return true
+      },
+    })
+    const done = fake.routes[0]!.handler(req, res)
+    if (body !== undefined) {
+      req.emit('data', Buffer.from(JSON.stringify(body)))
+      req.emit('end')
+    }
+    await done
+    return { status, payload: payload ?? {}, events, close: () => req.emit('close') }
+  }
+  return { dir, fake, plugin, request }
+}

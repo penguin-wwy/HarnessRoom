@@ -1,6 +1,7 @@
 /* One room protocol for the directory, administration, snapshots and events. */
 import type { RoomApplication } from './application.js'
 import { refusal, statusOf } from './errors.js'
+import { permissionView } from './permissions.js'
 
 export const API_PREFIX = '/dsh-harness-room/api'
 
@@ -38,7 +39,8 @@ export interface V2Rooms {
   get(roomId: string): V2Room | undefined
 }
 
-export type RoomAdmin = Pick<RoomApplication, 'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember'>
+export type RoomAdmin = Pick<RoomApplication,
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions'>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -122,6 +124,10 @@ export function memberView(raw: unknown): Record<string, unknown> {
   for (const key of ['transport', 'model', 'provider', 'preset', 'permission'] as const) {
     if (key === 'permission' && adapter.kind === 'dsh') continue
     if (typeof adapter[key] === 'string') (view.adapter as Record<string, unknown>)[key] = adapter[key]
+  }
+  if (member.permissions !== undefined) {
+    const permissions = permissionView(member.permissions, str(member.id), adapter)
+    if (permissions) view.permissions = permissions
   }
   return view
 }
@@ -342,7 +348,7 @@ function parseSay(body: unknown): Parsed {
   return { ok: true, room: input.room, segments }
 }
 
-const POST = new Set(['/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/say'])
+const POST = new Set(['/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'anonymous'; handler(req: unknown, res: unknown): Promise<void> }
@@ -464,6 +470,7 @@ export function createRoomHttp(options: HttpOptions): {
         return write(res, 200, { ok: true, removed })
       }
       if (path === '/v2/member') return write(res, 200, { ok: true, ...await admin.addMember(undefined, body) })
+      if (path === '/v2/member/permissions') return write(res, 200, { ok: true, ...await admin.setPermissions(undefined, body) })
       if (path === '/v2/member/remove') return write(res, 200, { ok: true, ...await admin.removeMember(undefined, body) })
       return unknown()
     } catch (cause) {

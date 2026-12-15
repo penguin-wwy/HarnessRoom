@@ -37,6 +37,7 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
     createRoom: input => call('/room', input),
     archiveRoom: input => call('/room/archive', input),
     addMember: input => call('/member', input),
+    setPermissions: input => call('/member/permissions', input),
     removeMember: input => call('/member/remove', input),
     getState: room => call(`/state?room=${encodeURIComponent(room)}`),
     getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),

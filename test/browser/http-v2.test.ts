@@ -69,6 +69,8 @@ test('all directory and administration requests use the v2 routes and refuse old
   await host.listBackends({ room: 'r' })
   await host.createRoom({ name: 'R', contextMode: 'direct' })
   await host.addMember({ room: 'r', name: 'Kimi', kind: 'kimi', transport: 'acp' })
+  const change = { room: 'r', memberId: 'm', action: 'set', values: { permission: 'read-only' }, expectedRevision: 0 } as const
+  await host.setPermissions(change)
   await host.removeMember({ room: 'r', member: 'm' })
   await host.archiveRoom({ room: 'r' })
   assert.deepEqual(calls, [
@@ -76,10 +78,11 @@ test('all directory and administration requests use the v2 routes and refuse old
     ['api/v2/backends?room=r', 'GET', null],
     ['api/v2/room', 'POST', { name: 'R', contextMode: 'direct' }],
     ['api/v2/member', 'POST', { room: 'r', name: 'Kimi', kind: 'kimi', transport: 'acp' }],
+    ['api/v2/member/permissions', 'POST', change],
     ['api/v2/member/remove', 'POST', { room: 'r', member: 'm' }],
     ['api/v2/room/archive', 'POST', { room: 'r' }],
   ])
   version = 1
   await assert.rejects(host.listRooms(), /Unsupported room response/)
-  assert.equal(calls.length, 7)
+  assert.equal(calls.length, 8)
 })

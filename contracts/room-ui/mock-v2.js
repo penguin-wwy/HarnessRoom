@@ -1,3 +1,4 @@
+// @ts-check
 /** In-memory, deterministic RoomHost v2. No transport or agent dependencies. */
 import { planMessage } from './segments.js'
 
@@ -10,12 +11,12 @@ import { planMessage } from './segments.js'
 
 /** One mock room per instance. Use a fresh instance when changing modes.
  * @param {{mode?:import('./v2.js').ContextMode, roomId?:string, name?:string, cwd?:string, roster?:Member[],
- *   reply?:(input:MockInput) => MockReply}} [options]
+ *   reply?:(input:MockInput) => MockReply, onTurn?:(member:Member, delivery:Delivery) => void}} [options]
  * @returns {import('./v2.js').RoomHost & {
- *   roomId:string, advance():boolean, inspect():MockInput[], release(memberId:string):void
+ *   roomId:string, advance():boolean, inspect():MockInput[], release(memberId:string):void, publishMember(member:Member):void
  * }}
  */
-export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name = 'Compiler', cwd = '/example', roster, reply = () => ({ text: '任务已完成' }) } = {}) {
+export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name = 'Compiler', cwd = '/example', roster, reply = () => ({ text: '任务已完成' }), onTurn } = {}) {
   if (!['full', 'group', 'direct'].includes(mode)) throw new Error('invalid context mode')
   let clock = Date.UTC(2026, 0, 1)
   const now = () => new Date(++clock).toISOString()
@@ -46,6 +47,10 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
   /** @param {RoomEvent} event */
   function emit(event) {
     for (const fn of listeners) fn(structuredClone(event))
+  }
+  /** @param {Member} member */
+  function publishMember(member) {
+    emit({ version: 2, cursor: ++cursor, roomId, type: 'member', member })
   }
 
   /** An addressed request never includes siblings from its own message.
@@ -82,7 +87,10 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
   function enqueue(message, task, member, budget) {
     deliveries.push(task)
     const receipt = () => emit({ version: 2, cursor: ++cursor, roomId, type: 'delivery', delivery: task })
-    const status = () => emit({ version: 2, cursor: ++cursor, roomId, type: 'member', member })
+    const status = () => {
+      onTurn?.(member, task)
+      publishMember(member)
+    }
     receipt()
     const lane = lanes.get(member.id) ?? []
     lanes.set(member.id, lane)
@@ -166,6 +174,7 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
 
   return {
     roomId,
+    publishMember,
     async getState(id) {
       check(id)
       return structuredClone({ version: 2, ok: true, room, members, messages, deliveries, cursor })

@@ -1,12 +1,22 @@
 /** Deterministic directory and member administration for the offline panel. */
-import { todayBackends, validateBackend } from './m4-catalog.js'
+import { selectBackend, todayBackends, validateBackend } from './m4-catalog.js'
 import { createMockRoomHostV2 } from './mock-v2.js'
-import type { Backend, Member, MockInput, MockReply, PanelHost, Room, RoomHost, RoomRef } from './v2.js'
+import type { Backend, Delivery, Member, MockInput, MockReply, PanelHost, PermissionField, Room, RoomRef } from './v2.js'
 
 interface MockRoom {
   info: RoomRef
   members: Member[]
-  feed: RoomHost & { advance(): boolean; release(id: string): void }
+  feed: ReturnType<typeof createMockRoomHostV2>
+}
+
+function confirm(member: Member, field: PermissionField): void {
+  const state = member.permissions!
+  const effective = { ...state.desired }
+  if (!Object.hasOwn(effective, field.name) && field.defaultValue !== undefined) effective[field.name] = field.defaultValue
+  member.permissions = { ...state, effective, effectiveRevision: state.configRevision, applyState: 'applied', error: null }
+  const value = state.desired[field.name]
+  if (typeof value === 'string') member.adapter.permission = value
+  else delete member.adapter.permission
 }
 
 export function createMockPanelHost(options: {
@@ -22,10 +32,31 @@ export function createMockPanelHost(options: {
   const ok = <T extends object>(data: T) => ({ version: 2, ok: true, ...data } as const)
   const refuse = (code: string): never => { throw Object.assign(new Error(code), { code }) }
   const find = (id: string) => rooms.get(id) ?? refuse('unknown-room')
+  const editable = (member: Member) => selectBackend(catalog, member.adapter.kind, member.adapter.transport)
+    .permissionFields.find(field => field.updateAt !== null)
+  const started = new WeakMap<Member, number>()
+  const onTurn = (member: Member, delivery: Delivery) => {
+    const state = member.permissions
+    if (!state) return
+    const field = editable(member)
+    if (!field) return
+    if (delivery.state === 'running') {
+      if (member.adapter.transport === 'cli') started.set(member, state.configRevision)
+      else if (state.applyState !== 'applied') confirm(member, field)
+    } else {
+      const revision = started.get(member)
+      started.delete(member)
+      if (revision !== state.configRevision) return
+      if (delivery.state === 'replied') confirm(member, field)
+      else if (state.applyState === 'pending') {
+        member.permissions = { ...state, applyState: 'unknown', error: 'confirmation-unavailable' }
+      }
+    }
+  }
   const create = (name: string, mode: Room['contextMode'] = 'group', cwd = '/example') => {
     const id = 'room-' + ++nextRoom
     const members: Member[] = []
-    const feed = createMockRoomHostV2({ roomId: id, name, mode, cwd, roster: members, reply: options.reply })
+    const feed = createMockRoomHostV2({ roomId: id, name, mode, cwd, roster: members, reply: options.reply, onTurn })
     rooms.set(id, { info: { id, name, protocol: 2, contextMode: mode }, members, feed })
     return id
   }
@@ -55,13 +86,21 @@ export function createMockPanelHost(options: {
     const member: Member = { id: 'm' + ++nextMember, roomId: room, handle, role, brief, name,
       status: 'idle', lastError: null, createdAt: new Date(Date.UTC(2026, 0, 1) + nextMember).toISOString(),
       adapter }
+    const field = editable(member)
+    if (field) {
+      member.permissions = {
+        memberId: member.id, configRevision: 0, desired: permission === undefined ? {} : { [field.name]: permission },
+        effective: null, effectiveRevision: null, applyState: 'unknown', error: null,
+      }
+      if (field.updateAt === 'immediate') confirm(member, field)
+    }
     members.push(member)
     return structuredClone(member)
   }
   if (!options.empty) {
     const room = create('Compiler')
-    if (catalog.some(backend => backend.kind === 'kimi')) add({ room, kind: 'kimi', name: 'Kimi', role: '评审员' })
-    if (catalog.some(backend => backend.kind === 'codex')) add({ room, kind: 'codex', name: 'Codex', role: '开发者' })
+    if (catalog.some(backend => backend.kind === 'kimi' && backend.transport === 'acp')) add({ room, kind: 'kimi', name: 'Kimi', role: '评审员' })
+    if (catalog.some(backend => backend.kind === 'codex' && backend.transport === 'app-server')) add({ room, kind: 'codex', name: 'Codex', role: '开发者' })
     if (catalog.some(backend => backend.kind === 'dsh')) add({ room, kind: 'dsh', name: 'Tester', role: '测试员' })
   }
   return {
@@ -76,6 +115,24 @@ export function createMockPanelHost(options: {
     },
     async archiveRoom({ room }) { return ok({ removed: rooms.delete(room) }) },
     async addMember(input) { return ok({ member: add(input) }) },
+    async setPermissions(input) {
+      const { members, feed } = find(input.room)
+      const member = members.find(row => row.id === input.memberId) ?? refuse('unknown-member')
+      const state = member.permissions ?? refuse('unsupported-permission')
+      const field = editable(member) ?? refuse('unsupported-permission')
+      if (input.expectedRevision !== state.configRevision) refuse('stale-configuration')
+      if (input.action === 'set') {
+        if (Object.keys(input.values).length !== 1 || !Object.hasOwn(input.values, field.name) ||
+            !field.options.some(option => JSON.stringify(option.value) === JSON.stringify(input.values[field.name]))) {
+          refuse('unsupported-permission')
+        }
+      } else if (input.action !== 'reset' || 'values' in input) refuse('invalid-request')
+      member.permissions = { ...state, desired: input.action === 'reset' ? {} : structuredClone(input.values),
+        configRevision: state.configRevision + 1, applyState: 'pending', error: null }
+      if (field.updateAt === 'immediate') confirm(member, field)
+      feed.publishMember(member)
+      return ok({ permissions: structuredClone(member.permissions) })
+    },
     async removeMember({ room, member }) {
       const { members, feed } = find(room)
       const index = members.findIndex(m => m.id === member)

@@ -15,7 +15,7 @@ export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): Ro
   const roomId = selected?.id ?? null
   const [stream, dispatch] = useReducer(streamReducer, undefined, initialStream)
   const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({ loading: true, error: null })
-  const load = useRef<() => void>(() => {})
+  const load = useRef<(force?: boolean) => void>(() => {})
   const { resync } = stream
 
   useEffect(() => {
@@ -37,14 +37,15 @@ export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): Ro
       loading = true
       const id = ++request
       host.getState(roomId).then(snapshot => {
-        loading = false
         // A late answer for an earlier request or room is discarded.
         if (!live || id !== request) return
+        loading = false
         dispatch({ type: 'snapshot', snapshot })
         setStatus({ loading: false, error: null })
       }).catch((cause: unknown) => {
+        if (!live || id !== request) return
         loading = false
-        if (live && id === request) setStatus({ loading: false, error: errorText(cause) })
+        setStatus({ loading: false, error: errorText(cause) })
       })
     }
     load.current = loadSnapshot
@@ -68,7 +69,8 @@ export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): Ro
     if (resync > 0) load.current()
   }, [resync])
 
-  const reload = useCallback(() => load.current(), [])
+  // A read begun before an administrative write cannot confirm that write.
+  const reload = useCallback(() => load.current(true), [])
   return { state: stream.feed, loading: status.loading, error: status.error, reload }
 }
 

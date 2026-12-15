@@ -18,7 +18,7 @@
           "name": "permission",
           "source": "local-policy",
           "onCreate": true,
-          "updateAt": null,
+          "updateAt": "immediate",
           "defaultValue": "reject",
           "options": [
             {
@@ -44,7 +44,7 @@
           "name": "sandbox",
           "source": "native",
           "onCreate": true,
-          "updateAt": null,
+          "updateAt": "next-session",
           "defaultValue": "read-only",
           "options": [
             {
@@ -67,7 +67,7 @@
           "name": "permissionMode",
           "source": "native",
           "onCreate": true,
-          "updateAt": null,
+          "updateAt": "next-turn",
           "options": [
             {
               "value": "default"
@@ -92,7 +92,7 @@
           "name": "sandbox",
           "source": "native",
           "onCreate": true,
-          "updateAt": null,
+          "updateAt": "next-turn",
           "options": [
             {
               "value": "read-only"
@@ -124,7 +124,7 @@
           "name": "permission",
           "source": "native",
           "onCreate": true,
-          "updateAt": null,
+          "updateAt": "next-turn",
           "defaultValue": "smart",
           "options": [
             {

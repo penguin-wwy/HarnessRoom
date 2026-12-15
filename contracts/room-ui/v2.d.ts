@@ -83,6 +83,8 @@ export interface ModelInfo {
 }
 
 export interface Member {
+  /** Present only for configurable members. Submission alone does not confirm a change. */
+  permissions?: MemberPermissions
   modelInfo?: ModelInfo | null
   id: string
   roomId: string
@@ -204,13 +206,15 @@ export interface RoomAdmin {
   createRoom(input: CreateRoomInput): Promise<Success<{ room: Room }>>
   archiveRoom(input: { room: string }): Promise<Success<{ removed: boolean }>>
   addMember(input: MemberInput): Promise<Success<{ member: Member }>>
+  /** Compare against the displayed configRevision. Only a room manager can write. */
+  setPermissions(input: Update): Promise<Success<{ permissions: MemberPermissions }>>
   removeMember(input: { room: string, member: string }): Promise<Success<{ removed: boolean }>>
 }
 
 /** A complete HTTP panel host. A standalone room may expose just the feed. */
 export type PanelHost = RoomHost & RoomAdmin
 
-/** M4.4 data contract only. A submitted change is not evidence that settings took effect. */
+/** A change may be pending or refused while an older setting is still in effect. */
 export interface MemberPermissions {
   readonly memberId: string
   readonly configRevision: number
@@ -228,10 +232,9 @@ export type Update = {
   | { action: 'set', values: PermissionValues }
   | { action: 'reset', values?: never }
 )
-export type MemberWithPermissions = Member & { permissions?: MemberPermissions }
-export interface RoomAdminM44 {
-  setPermissions(input: Update): Promise<Success<{ permissions: MemberPermissions }>>
-}
+/** Compatibility names for hosts that previously implemented the preview contract. */
+export type MemberWithPermissions = Member
+export type RoomAdminM44 = Pick<RoomAdmin, 'setPermissions'>
 
 /** Test instrumentation only. Never include in public snapshots or SSE. */
 export interface MockInput {

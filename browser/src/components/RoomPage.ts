@@ -12,6 +12,7 @@ import {
 import { Banner } from './primitives.js'
 import { RoomSidebar } from './RoomSidebar.js'
 import { MemberBar } from './MemberBar.js'
+import { PermissionPanel } from './PermissionPanel.js'
 import {
   EMPTY_FORM, ensureSelection, memberErrorKey, MemberForm, selectedRoute, toMemberInput, validateMember,
   type MemberFormState,
@@ -35,6 +36,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
   const [form, setForm] = useState<MemberFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
   const [backends, setBackends] = useState<readonly Backend[] | null>(null)
@@ -58,8 +60,10 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   // An action is offered only when the host declares it and allows it for this user.
   const actions = useMemo(() => TASK_ACTIONS.filter(action => permitted(resolved.controls, action)), [resolved])
   const admin = resolved.admin
+  const updatePermissions = admin?.setPermissions?.bind(admin)
   const canManage = admin !== undefined
   const state = feed.state
+  const editingMember = state.members.find(member => member.id === editing && member.roomId === selectedId)
   const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? []
 
   const refreshDirectory = useCallback(async (prefer?: string): Promise<void> => {
@@ -89,6 +93,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   useEffect(() => {
     capabilityRequest.current += 1
     setAdding(false)
+    setEditing(null)
     setForm(EMPTY_FORM)
     setFormError(null)
     setBackends(null)
@@ -142,6 +147,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const closeForm = useCallback((): void => {
     capabilityRequest.current += 1
     setAdding(false)
+    setEditing(null)
     setForm(EMPTY_FORM)
     setFormError(null)
     setBackends(null)
@@ -155,10 +161,19 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
       return
     }
     if (selected === null) return
+    setEditing(null)
     setForm(EMPTY_FORM)
     setFormError(null)
     setAdding(true)
     void loadCapabilities(selected.id)
+  }
+
+  const openPermissions = (member: Member): void => {
+    if (selected?.id !== member.roomId || !member.permissions) return
+    closeForm()
+    if (editing === member.id) return
+    setEditing(member.id)
+    void loadCapabilities(member.roomId)
   }
 
   const createRoom = (input: CreateRoomInput): void => {
@@ -188,10 +203,12 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
       return
     }
     try {
+      const request = capabilityRequest.current
       admin.addMember(toMemberInput(form, selected.id)).then(() => {
-        closeForm()
+        if (request === capabilityRequest.current) closeForm()
         feed.reload()
       }).catch((cause: unknown) => {
+        if (request !== capabilityRequest.current) return
         // The form stays open with its values so the refusal can be corrected.
         setFormError(t(memberErrorKey(cause) ?? '') || errorText(cause))
       })
@@ -344,6 +361,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
             h(MemberBar, {
               members: state.members,
               canRemove: canManage,
+              editing,
+              onPermissions: updatePermissions ? openPermissions : undefined,
               onPick: pick,
               onRemove: removeMember,
               actions,
@@ -351,6 +370,14 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               onRecover: member => memberAction(member, 'recover'),
               onReset: member => memberAction(member, 'reset'),
             }),
+            editingMember?.permissions && updatePermissions
+              ? h(PermissionPanel, {
+                key: editingMember.id, member: editingMember, state: editingMember.permissions,
+                backends, capabilitiesError, onClose: closeForm,
+                onRetry: () => { void loadCapabilities(room.id) },
+                onRefresh: feed.reload, onUpdate: updatePermissions,
+              })
+              : null,
             adding && canManage
               ? h(MemberForm, {
                 form,

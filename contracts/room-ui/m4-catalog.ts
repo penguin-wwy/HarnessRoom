@@ -4,27 +4,27 @@ import type {
 } from './v2.js'
 
 const kimiPermission: PermissionField = {
-  name: 'permission', source: 'local-policy', onCreate: true, updateAt: null, defaultValue: 'reject',
+  name: 'permission', source: 'local-policy', onCreate: true, updateAt: 'immediate', defaultValue: 'reject',
   options: [{ value: 'reject' }, { value: 'read-only' }, { value: 'allow' }],
 }
 
 const codexPermission: PermissionField = {
-  name: 'sandbox', source: 'native', onCreate: true, updateAt: null, defaultValue: 'read-only',
+  name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-session', defaultValue: 'read-only',
   options: [{ value: 'read-only' }, { value: 'workspace-write' }],
 }
 
 const mcodeModePermission: PermissionField = {
-  name: 'permissionMode', source: 'native', onCreate: true, updateAt: null,
+  name: 'permissionMode', source: 'native', onCreate: true, updateAt: 'next-turn',
   options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }],
 }
 
 const codexCliPermission: PermissionField = {
-  name: 'sandbox', source: 'native', onCreate: true, updateAt: null,
+  name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-turn',
   options: [{ value: 'read-only' }, { value: 'workspace-write' }, { value: 'danger-full-access' }],
 }
 
 const mcodeCliPermission: PermissionField = {
-  name: 'permission', source: 'native', onCreate: true, updateAt: null, defaultValue: 'smart',
+  name: 'permission', source: 'native', onCreate: true, updateAt: 'next-turn', defaultValue: 'smart',
   options: [{ value: 'smart' }, { value: 'full' }, { value: 'off' }],
 }
 

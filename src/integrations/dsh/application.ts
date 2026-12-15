@@ -1,9 +1,10 @@
 /** DSH identity resolution and shared validation for panel and tool commands. */
 import { z } from 'zod'
 import type { Backend } from '../../../contracts/room-ui/v2.js'
-import type { RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
+import { permissionUpdate, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
 import { allowedCreatePermission, listPublicBackends, NATIVE_BACKEND, projectRemoteBackend } from './backends.js'
 import { memberView } from './http.js'
+import { permissionView } from './permissions.js'
 import { HOST_CALLER, type Runtime } from './runtime.js'
 
 export interface ToolExec {
@@ -110,6 +111,17 @@ export class RoomApplication {
     if (!allowedCreatePermission(route.permissionFields, spec.permission)) reject('unsupported-permission')
     const { member } = await this.runtime.application.addMember(caller, { ...spec, handle })
     return { member: memberView(member) }
+  }
+
+  async setPermissions(exec: ToolExec | undefined, input: Input) {
+    const caller = this.admin(exec)
+    if (privateFields.some(key => Object.hasOwn(input, key))) reject('forbidden')
+    const update = permissionUpdate.safeParse(input)
+    if (!update.success) reject('invalid-request')
+    const result = await this.runtime.application.setPermissions(caller, update.data)
+    const permissions = permissionView(result.permissions, update.data.memberId)
+    if (!permissions) reject('internal')
+    return { permissions }
   }
 
   async removeMember(exec: ToolExec | undefined, input: Input) {
