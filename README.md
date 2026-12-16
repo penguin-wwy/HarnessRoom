@@ -80,6 +80,22 @@ If a backend rejects a change or cannot confirm it, new work for that
 member pauses. Choose another setting or restore defaults. If another
 manager edited the same member, review the new revision before resubmitting.
 
+### Controlling work
+
+Cancel queued or running tasks from their receipts. A cancellation request
+stays pending until the outcome is known. Retry keeps the original task
+and starts a new execution. Check previous side effects before retrying.
+
+Recover verifies an interrupted member's conversation and releases queued
+work without resending input. An interrupted CLI invocation or a historical
+interruption restored from disk cannot be retried directly. Reset abandons
+the binding and keeps unstarted work. External work may still be running.
+
+The DSH Web API requires an authenticated local owner session. Control
+requests use POST to `/task/cancel`, `/task/retry`, `/member/recover` and
+`/member/reset`. Use the current stream ID, object revision and available
+actions from the room feed.
+
 ## Context and storage
 
 | Mode | What enters a member's subsequent requests |

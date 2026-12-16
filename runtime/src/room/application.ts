@@ -1,13 +1,14 @@
 import type { PermissionUpdate } from '../contracts/permissions.js'
 import type { ExecutionRef, HistoryQuery, RoomCaller, SayCommand, WaitQuery } from '../contracts/application.js'
-import type { ContextMode, MemberControl, MemberOptions, RoomEvent, SegmentInput } from '../contracts/room.js'
+import { taskMutation, memberMutation, type TaskMutation, type MemberMutation, type SessionAction } from '../contracts/controls.js'
+import type { ContextMode, MemberOptions, RoomEvent, SegmentInput } from '../contracts/room.js'
 import type { RoomManager } from './manager.js'
 import type { RoomService } from './service.js'
 import { invalid } from './segments.js'
 
 type Permission = 'manage' | 'read' | 'say' | 'control'
 
-function human(caller: RoomCaller, action: Permission, room?: string): void {
+function human(caller: RoomCaller, action: Permission, room?: string): asserts caller is Extract<RoomCaller, { kind: 'human' }> {
   if (caller?.kind !== 'human' || (caller.permissions && !caller.permissions.includes(action)) ||
       (caller.roomIds && (!room || !caller.roomIds.includes(room)))) invalid('forbidden')
 }
@@ -141,29 +142,44 @@ export class RoomApplication {
   /** Only the approved human panel can obtain the unfiltered room feed. */
   getState(caller: RoomCaller, room: string) {
     human(caller, 'read', room)
-    return this.rooms.open(room).getState(room)
+    return this.rooms.open(room).getState(room).then(state => {
+      if (caller.permissions && !caller.permissions.includes('control')) {
+        state.capabilities.actions = []
+        for (const m of state.members) delete m.control
+        for (const d of state.deliveries) delete d.control
+      }
+      return state
+    })
   }
 
   subscribe(caller: RoomCaller, id: string, listener: (event: RoomEvent) => void, connection?: (up: boolean) => void) {
     human(caller, 'read', id)
-    return this.rooms.open(id).subscribe(id, listener, connection)
+    return this.rooms.open(id).subscribe(id, event => {
+      if (caller.permissions && !caller.permissions.includes('control')) {
+        if (event.type === 'member') delete event.member.control
+        if (event.type === 'delivery') delete event.delivery.control
+      }
+      listener(event)
+    }, connection)
   }
 
-  async cancel(caller: RoomCaller, input: { room: string; taskId: string; executionId: string | null }) {
-    human(caller, 'control', input.room)
-    const room = this.rooms.open(input.room)
-    const task = room.getTasks().find(t => t.taskId === input.taskId)
-    if (!task || task.executionId !== input.executionId) invalid('stale-execution')
-    return room.cancel(input.taskId)
+  async cancel(caller: RoomCaller, input: TaskMutation) {
+    return this.command(caller, 'cancel', input)
   }
 
-  retry(caller: RoomCaller, input: { room: string; taskId: string }) {
-    human(caller, 'control', input.room)
-    this.rooms.open(input.room).retry(input.taskId)
+  async retry(caller: RoomCaller, input: TaskMutation) {
+    return this.command(caller, 'retry', input)
   }
 
-  control(caller: RoomCaller, id: string, memberId: string, operation: MemberControl) {
-    human(caller, 'control', id)
-    return this.rooms.open(id).control(memberId, operation)
+  async control(caller: RoomCaller, operation: SessionAction, input: MemberMutation) {
+    return this.command(caller, operation, input)
+  }
+
+  async command(caller: RoomCaller, action: SessionAction | 'cancel' | 'retry', input: unknown) {
+    const schema = action === 'cancel' || action === 'retry' ? taskMutation : memberMutation
+    const parsed = schema.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    human(caller, 'control', parsed.data.room)
+    return this.rooms.open(parsed.data.room).mutate(caller.principalId ?? 'local', action, parsed.data)
   }
 }

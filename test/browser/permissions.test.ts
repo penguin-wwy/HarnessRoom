@@ -202,7 +202,7 @@ test('an accepted write waits for the feed and a rejected or unconfirmed revisio
   assert.match(ui.panel().textContent ?? '', /正在同步/)
   assert.match(ui.value('effective'), /v3.*workspace-write/)
   const send = (cursor: number, key: keyof typeof permissionStates) => run(() => emit?.({
-    version: 2, type: 'member', roomId, cursor, member: { ...member, permissions: { ...permissionStates[key], memberId } },
+    version: 2, type: 'member', roomId, streamId: 'stream-' + roomId, cursor, member: { ...member, permissions: { ...permissionStates[key], memberId } },
   }))
   await send(1, 'pending')
   assert.equal(ui.status(), 'pending')

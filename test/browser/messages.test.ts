@@ -8,6 +8,12 @@ import { delivery, member, message, recordingControls, scripted, type ScriptedV2
 import { mount } from './mount.js'
 
 
+function command(call: { input: unknown } | undefined) {
+  const requestId = (call?.input as { requestId: string }).requestId
+  assert.match(requestId, /^[0-9a-f-]{36}$/)
+  return { requestId, streamId: 's1', expectedRevision: 1 }
+}
+
 const from = (id: string, handle: string, name: string, role: string, modelInfo?: { model: string; reasoningEffort: string | null; source: 'reported' | 'configured' }) =>
   ({ kind: 'member' as const, id, handle, name, role, ...(modelInfo === undefined ? {} : { modelInfo }) })
 
@@ -96,7 +102,7 @@ test('a retry keeps the task id, changes the execution, and old text never enter
   assert.deepEqual(ui.drafts(), [])
 
   await click(ui.receipt('d1').querySelector('[data-action="retry"]')!)
-  assert.deepEqual(controls.calls, [{ action: 'retry', input: { room: 'room-1', taskId: 'd1' } }])
+  assert.deepEqual(controls.calls, [{ action: 'retry', input: { ...command(controls.calls[0]), room: 'room-1', taskId: 'd1', executionId: 'exec-1' } }])
 
   await run(() => {
     script.emit({ type: 'delivery', delivery: delivery('d1', { state: 'running', executionId: 'exec-2' }) })
@@ -245,7 +251,7 @@ test('a repeated click submits once, an accepted cancel waits for the event, and
   })
   controls.hold()
   await doubleClick(ui.receipt('d1').querySelector('[data-action="cancel"]')!)
-  assert.deepEqual(controls.calls, [{ action: 'cancel', input: { room: 'room-1', taskId: 'd1', executionId: 'exec-1' } }])
+  assert.deepEqual(controls.calls, [{ action: 'cancel', input: { ...command(controls.calls[0]), room: 'room-1', taskId: 'd1', executionId: 'exec-1' } }])
   assert.ok(ui.receipt('d1').textContent?.includes('正在取消'))
   assert.ok(ui.receipt('d1').className.includes('sqr-receipt-running'), 'acceptance is not success')
 
@@ -272,7 +278,7 @@ test('a repeated click submits once, an accepted cancel waits for the event, and
   assert.ok(ui.receipt('d3').textContent?.includes('结果不明'))
   await run(() => script.emit({ type: 'delivery', delivery: delivery('d4', { memberId: 'm3', handle: 'tester', state: 'failed', executionId: 'exec-4', error: 'backend_failure' }) }))
   await click(ui.receipt('d4').querySelector('[data-action="retry"]')!)
-  assert.deepEqual(controls.calls.at(-1), { action: 'retry', input: { room: 'room-1', taskId: 'd4' } })
+  assert.deepEqual(controls.calls.at(-1), { action: 'retry', input: { ...command(controls.calls.at(-1)), room: 'room-1', taskId: 'd4', executionId: 'exec-4' } })
 })
 
 test('reset explains the abandoned binding and asks first; recover is offered for an interrupted member', async t => {
@@ -287,12 +293,12 @@ test('reset explains the abandoned binding and asks first; recover is offered fo
 
   await click(ui.chip('m1').querySelector('[data-action="reset"]')!)
   await click(ui.chip('m1').querySelector('[data-action="confirm-reset"]')!)
-  assert.deepEqual(controls.calls, [{ action: 'reset', input: { room: 'room-1', memberId: 'm1' } }])
+  assert.deepEqual(controls.calls, [{ action: 'reset', input: { ...command(controls.calls[0]), room: 'room-1', memberId: 'm1', interruptedTaskId: null } }])
 
   assert.equal(ui.chip('m1').querySelector('[data-action="recover"]'), null)
   await run(() => script.emit({ type: 'member', member: member('m1', { handle: 'kimi', name: 'Kimi', role: '评审员', status: 'error', lastError: 'interrupted' }) }))
   await click(ui.chip('m1').querySelector('[data-action="recover"]')!)
-  assert.deepEqual(controls.calls.at(-1), { action: 'recover', input: { room: 'room-1', memberId: 'm1' } })
+  assert.deepEqual(controls.calls.at(-1), { action: 'recover', input: { ...command(controls.calls.at(-1)), room: 'room-1', memberId: 'm1', interruptedTaskId: 'lost' } })
   assert.equal(script.sent.length, 0, 'controls never travel through the chat')
 })
 
@@ -351,4 +357,33 @@ test('MiniMax ACP shows a live draft, its model and sign-in or session errors on
   }
   assert.deepEqual(ui.messages(), ['msg-1'])
   assert.equal(script.sent.length, 0)
+})
+
+test('recovery shows a side-effect warning and a changed member invalidates an open reset confirmation', async t => {
+  const script = scripted()
+  const controls = recordingControls(['retry','reset'])
+  const ui = await open(script, controls.controls)
+  t.after(() => ui.page.unmount())
+  await run(() => {
+    script.emit({ type: 'message', message: message('msg-1', 1) })
+    script.emit({ type: 'delivery', delivery: delivery('recovered', {
+      state: 'failed', error: 'interrupted', executionId: 'original',
+      control: { revision: 4, phase: 'interrupted', retryWarning: 'check-side-effects', allowedActions: ['retry'] },
+    }) })
+    script.emit({ type: 'delivery', delivery: delivery('retired', {
+      state: 'failed', error: 'backend_failure', control: { revision: 2, phase: 'failed', allowedActions: [] },
+    }) })
+  })
+  assert.equal(ui.receipt('retired').querySelector('button'), null)
+  await click(ui.receipt('recovered').querySelector('[data-action=retry]')!)
+  assert.equal(controls.calls.length, 0)
+  await click(ui.receipt('recovered').querySelector('[data-action=confirm-retry]')!)
+  assert.equal(controls.calls.length, 1)
+  assert.equal((controls.calls[0]!.input as { expectedRevision: number }).expectedRevision, 4)
+  await click(ui.chip('m1').querySelector('[data-action=reset]')!)
+  assert.ok(ui.chip('m1').querySelector('[data-action=confirm-reset]'))
+  await run(() => script.emit({ type: 'member', member: member('m1', {
+    control: { revision: 2, queued: 1, allowedActions: ['reset'], inProgress: null, interruptedTaskId: null },
+  }) }))
+  assert.equal(ui.chip('m1').querySelector('[data-action=confirm-reset]'), null)
 })

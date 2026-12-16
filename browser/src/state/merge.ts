@@ -26,6 +26,8 @@ function upsert<T extends { id: string }>(list: readonly T[], item: T): T[] {
 export function applySnapshot(previous: FeedState, snapshot: FeedSnapshot): FeedState {
   return {
     roomId: snapshot.room.id,
+    ...(snapshot.streamId && { streamId: snapshot.streamId }),
+    ...(snapshot.capabilities && { allowed: snapshot.capabilities.actions }),
     room: snapshot.room,
     members: [...snapshot.members],
     messages: [...snapshot.messages].sort(bySeq),

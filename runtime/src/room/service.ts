@@ -10,6 +10,9 @@ import type {
 import type { RoomRecord, StoredMember } from '../contracts/storage.js'
 import type { ActiveExecution, ExecutionRef, ReadableMessage } from '../contracts/application.js'
 import { RoomEvents } from './events.js'
+import { CommandReceipts } from './commands.js'
+import { canRetry, sessionControl, taskControl } from './controls.js'
+import type { MemberMutation, TaskMutation, TaskAction, SessionAction, CommandReceipt } from '../contracts/controls.js'
 import type { PostCommitAck } from './acknowledgements.js'
 import { readable, RoomWaiters, validateRange } from './reads.js'
 import { memberOptions } from '../storage/records.js'
@@ -40,6 +43,7 @@ export class RoomService {
   private readonly room: Room
   private readonly roster: Member[]
   private readonly messages: Message[]
+  private readonly commands = new CommandReceipts()
   private readonly jobs = new Map<string, Job>()
   private readonly waiters = new RoomWaiters()
   private readonly lanes = new Map<string, Lane>()
@@ -105,7 +109,7 @@ export class RoomService {
       room: this.room, roster: this.roster, member, config, prior, identityRef: this.lifecycle.identityRef,
       adapters: this.adapters, current: target => !this.stopped && this.lanes.get(member.id) === target,
       preview: event => this.preview(event), model: target => this.displayModel(target),
-      policy: target => this.events.publish({ type: 'member', member: target.member }),
+      policy: target => this.publishMember(target),
       checkpoint: () => this.checkpoint(), wake: target => this.drain(target),
     })
     this.lanes.set(member.id, lane)
@@ -116,7 +120,7 @@ export class RoomService {
       if (!trigger) invalid('invalid-execution-fence')
       member.status = 'error'
       member.lastError = 'interrupted'
-      lane.blocked = { delivery, trigger, budget: { remaining: 0 }, cancelling: false,
+      lane.blocked = { revision: 0, delivery, trigger, budget: { remaining: 0 }, cancelling: false,
         historical: true, uncertain: true, attempts: [] }
       this.jobs.set(delivery.id, lane.blocked)
     }
@@ -155,9 +159,9 @@ export class RoomService {
       }
       throw error
     }
-    this.events.publish({ type: 'member', member })
+    this.publishMember(this.memberLane(member.id))
     this.lifecycle.rosterChanged?.()
-    return structuredClone(member)
+    return structuredClone(this.memberView(member))
   }
 
   async removeMember(memberId: string): Promise<boolean> {
@@ -172,8 +176,9 @@ export class RoomService {
       if (!job || !['running', 'accepted'].includes(job.delivery.state)) continue
       job.cancelling = true
       Object.assign(job.delivery, { state: 'cancelled', outcome: 'cancelled', partial: '', completedAt: Date.now() })
-      this.events.publish({ type: 'delivery', delivery: job.delivery })
+      this.transition(job)
     }
+    this.events.publish({ type: 'invalidate', reason: 'roster' })
     const retiring = lane.release()
     try {
       this.checkpoint()
@@ -197,8 +202,10 @@ export class RoomService {
 
   async getState(room: string): Promise<Snapshot> {
     this.check(room)
-    return structuredClone({ version: 2, ok: true, cursor: this.events.cursor, room: this.room,
-      members: this.roster, messages: this.messages, deliveries: [...this.jobs.values()].map(j => j.delivery) })
+    return structuredClone({ version: 2, ok: true, streamId: this.events.streamId,
+      capabilities: { actions: ['cancel', 'retry', 'recover', 'reset'] },
+      cursor: this.events.cursor, room: this.room, members: this.roster.map(member => this.memberView(member)),
+      messages: this.messages, deliveries: [...this.jobs.values()].map(j => this.deliveryView(j)) })
   }
 
   async getHistory(room: string, since = 0) {
@@ -289,12 +296,69 @@ export class RoomService {
     return [...this.lanes.values()].map(lane => lane.session())
   }
 
-  private retryable(job: Job, lane?: Lane): boolean {
-    if (!lane || job.historical || lane.retired) return false
-    const d = job.delivery
-    return (d.state === 'cancelled' || d.state === 'failed') && !job.uncertain &&
-      !lane.blocked && !lane.control && lane.queue.length < this.limit &&
-      !(d.error === 'queue_full' && job.trigger.source && !job.budget.remaining)
+  private memberView(member: Member): Member {
+    const lane = this.lanes.get(member.id)
+    return lane ? { ...member, control: sessionControl(lane) } : { ...member }
+  }
+
+  private deliveryView(job: Job): Delivery {
+    return { ...job.delivery, control: taskControl(job, this.lanes.get(job.delivery.memberId), this.limit) }
+  }
+
+  private publishMember(lane: Lane, force = true): void {
+    if (lane.retired || this.stopped) return
+    const next = sessionControl(lane)
+    const key = JSON.stringify({ ...next, revision: undefined })
+    if (key !== lane.lastControl) {
+      lane.lastControl = key
+      lane.revision++
+    } else if (!force) return
+    this.events.publish({ type: 'member', member: this.memberView(lane.member) })
+  }
+
+  private transition(job: Job, force = true): void {
+    const lane = this.lanes.get(job.delivery.memberId)
+    const view = taskControl(job, lane, this.limit)
+    const signature = JSON.stringify({ ...view, revision: undefined })
+    if (!force && signature === job.lastControl) return
+    job.lastControl = signature
+    job.revision++
+    if (job.delivery.state === 'failed' || job.delivery.state === 'cancelled') lane?.retryCandidates.add(job)
+    else lane?.retryCandidates.delete(job)
+    this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
+  }
+
+  /** Update all affected actions when the queue, binding or a recovery fence changes. */
+  private refresh(lane: Lane): void {
+    if (this.stopped || lane.retired) return
+    this.events.batch(() => {
+      this.publishMember(lane, false)
+      for (const job of lane.queue) this.transition(job, false)
+      for (const job of lane.retryCandidates) this.transition(job, false)
+    })
+  }
+
+  mutate(principal: string, action: TaskAction | SessionAction, input: TaskMutation | MemberMutation): Promise<CommandReceipt> {
+    this.check(input.room)
+    if (input.streamId !== this.events.streamId) invalid('stale-stream')
+    return this.commands.run(principal, action, input, async () => {
+      this.check(input.room)
+      if ('taskId' in input) {
+        const job = this.jobs.get(input.taskId)
+        if (!job) invalid('unknown-task')
+        if (job.delivery.executionId !== input.executionId) invalid('stale-execution')
+        if (job.revision !== input.expectedRevision) invalid('stale-control')
+        if (action === 'retry') this.retry(input.taskId)
+        else if (action !== 'cancel' || !await this.cancel(input.taskId)) invalid('not-cancellable')
+      } else {
+        const lane = this.memberLane(input.memberId)
+        const current = sessionControl(lane)
+        if (current.revision !== input.expectedRevision || current.interruptedTaskId !== input.interruptedTaskId) invalid('stale-control')
+        if (action !== 'reset' && action !== 'recover') invalid('unknown-control')
+        if (!current.allowedActions.includes(action)) invalid(lane.control || lane.running || lane.applying ? 'member-busy' : 'unsupported-action')
+        await this.control(input.memberId, action)
+      }
+    })
   }
 
   private summary(job: Job): TaskSummary {
@@ -304,7 +368,7 @@ export class RoomService {
       : d.state === 'running' ? (job.cancelling ? 'cancelling' : 'running') : d.outcome ?? 'failed'
     return {
       taskId: d.id, handle: d.handle, messageSeq: d.seq, executionId: d.executionId, state, error: d.error,
-      retryable: this.retryable(job, lane), completedAttempts: job.attempts.length,
+      retryable: canRetry(job, lane, this.limit), completedAttempts: job.attempts.length,
     }
   }
 
@@ -357,7 +421,7 @@ export class RoomService {
 
   private publishPolicy(lane: Lane): void {
     this.events.batch(() => {
-      this.events.publish({ type: 'member', member: lane.member })
+      this.publishMember(lane)
       this.checkpoint()
     })
   }
@@ -372,7 +436,10 @@ export class RoomService {
     if (lane.blocked && operation !== 'recover' && operation !== 'reset') invalid('recovery-required')
     if (operation === 'recover' && !lane.blocked) invalid('no-interrupted-task')
     const boundary = this.room.nextSeq - 1
+    if (operation === 'reset' && lane.queue.some(job => job.attempts.length && job.input !== undefined)) invalid('member-busy')
     lane.control = operation
+    lane.revision++
+    this.refresh(lane)
     try {
       if (operation === 'recover') {
         if (!await lane.adapter.recover() || !await lane.verifyNative()) invalid('recovery-unconfirmed')
@@ -395,7 +462,11 @@ export class RoomService {
           // A new conversation starts at the reset boundary. Keep queued
           // requests, but drop any cached, never-admitted history prefix.
           lane.after = boundary
-          for (const job of lane.queue) if (job.busyDelay && !job.attempts.length) job.input = undefined
+          for (const job of lane.queue) job.input = undefined
+          for (const job of lane.retryCandidates) {
+            job.retiredInput = true
+            job.input = undefined
+          }
         }
       }
       if (this.stopped || lane.retired) return
@@ -403,10 +474,12 @@ export class RoomService {
       lane.blocked = undefined
       lane.member.status = 'idle'
       lane.member.lastError = null
-      this.events.publish({ type: 'member', member: lane.member })
     } finally {
       lane.control = undefined
+      lane.revision++
       this.checkpoint()
+      this.publishMember(lane)
+      this.refresh(lane)
       this.drain(lane)
       this.notifyIdle()
     }
@@ -477,7 +550,7 @@ export class RoomService {
           executionId: null, state: 'accepted', partial: '', error: null, startedAt: null, completedAt: null,
           replyMessageId: null,
         }
-        const job: Job = { delivery, trigger: message, budget, cancelling: false, attempts: [] }
+        const job: Job = { revision: 0, delivery, trigger: message, budget, cancelling: false, attempts: [] }
         this.jobs.set(delivery.id, job)
         if (lane.queue.length >= this.limit) {
           delivery.state = 'failed'
@@ -487,8 +560,9 @@ export class RoomService {
           if (reply) budget.remaining--
           lane.queue.push(job)
         }
-        this.events.publish({ type: 'delivery', delivery })
+        this.transition(job)
         this.drain(lane)
+        this.refresh(lane)
       }
     }
     return message
@@ -500,7 +574,7 @@ export class RoomService {
     if (previous?.model === model?.model && previous?.reasoningEffort === model?.reasoningEffort &&
         previous?.source === model?.source) return
     lane.member.modelInfo = model
-    this.events.publish({ type: 'member', member: lane.member })
+    this.publishMember(lane)
   }
 
   private preview(event: AgentEvent): void {
@@ -525,7 +599,7 @@ export class RoomService {
         this.displayModel(this.lanes.get(event.memberId)!)
       }
       d.partial = event.text.slice(-4000)
-      this.events.publish({ type: 'delivery', delivery: d })
+      this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
     }
   }
 
@@ -540,12 +614,14 @@ export class RoomService {
         await lane.policy.apply()
         if (lane.retired || this.stopped) return
         lane.priorSession ??= lane.adapter.sessionId
+        lane.applying = undefined
         this.publishPolicy(lane)
       }).catch(() => {
+        lane.applying = undefined
         this.storageFailed = true
       }).finally(() => {
-        lane.applying = undefined
         this.drain(lane)
+        this.refresh(lane)
         this.notifyIdle()
       })
       return
@@ -560,6 +636,7 @@ export class RoomService {
     }).finally(() => {
       lane.running = undefined
       this.drain(lane)
+      this.refresh(lane)
       this.notifyIdle()
     })
   }
@@ -576,8 +653,8 @@ export class RoomService {
     member.status = 'running'
     member.lastError = null
     this.checkpoint()
-    this.events.publish({ type: 'member', member })
-    this.events.publish({ type: 'delivery', delivery: d })
+    this.publishMember(lane)
+    this.transition(job)
     if (job.input === undefined) {
       const current = this.roster.filter(m => m !== member).map(m => m.id)
       const changed = current.length !== lane.peerIds.length || current.some((id, i) => lane.peerIds[i] !== id)
@@ -625,8 +702,8 @@ export class RoomService {
         lane.wake = undefined
         this.drain(lane)
       }, job.busyDelay)
-      this.events.publish({ type: 'member', member })
-      this.events.publish({ type: 'delivery', delivery: d })
+      this.publishMember(lane)
+      this.transition(job)
       return
     }
     const committed = this.events.batch(() => {
@@ -679,8 +756,8 @@ export class RoomService {
     job.selection = undefined
     job.attempts.push({ executionId, startedAt: d.startedAt!, completedAt: d.completedAt,
       outcome: result.status, error: d.error })
-    this.events.publish({ type: 'member', member })
-    this.events.publish({ type: 'delivery', delivery: d })
+    this.publishMember(lane)
+    this.transition(job)
     return true
   }
 
@@ -700,13 +777,16 @@ export class RoomService {
       d.state = 'cancelled'
       d.outcome = 'cancelled'
       d.completedAt = Date.now()
-      this.events.publish({ type: 'delivery', delivery: d })
+      this.transition(job)
       this.drain(lane)
+      this.refresh(lane)
       this.notifyIdle()
       return true
     }
     if (d.state !== 'running') return false
     job.cancelling = true
+    d.partial = ''
+    this.transition(job)
     if (d.executionId) this.waiters.close(d.memberId, d.executionId)
     await lane.adapter.cancel(taskId).catch(() => false)
     return true
@@ -717,7 +797,7 @@ export class RoomService {
     if (!job || this.stopped) invalid('unknown-task')
     const d = job.delivery
     const lane = this.lanes.get(d.memberId)!
-    if (!this.retryable(job, lane)) invalid('not-retryable')
+    if (!canRetry(job, lane, this.limit)) invalid('not-retryable')
     // A queue-full job was recorded for display but never spent its budget.
     if (d.error === 'queue_full' && job.trigger.source) {
       if (!job.budget.remaining) invalid('budget-exhausted')
@@ -730,8 +810,9 @@ export class RoomService {
     d.executionId = d.error = null
     delete d.outcome
     lane.queue.push(job)
-    this.events.publish({ type: 'delivery', delivery: d })
+    this.transition(job)
     this.drain(lane)
+    this.refresh(lane)
   }
 
   private hasRunnable(): boolean {

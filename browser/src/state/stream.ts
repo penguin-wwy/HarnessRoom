@@ -53,19 +53,21 @@ function hold(state: StreamState, event: FeedEvent): StreamState {
 
 function adopt(state: StreamState, snapshot: FeedSnapshot): StreamState {
   let feed = applySnapshot(state.feed, snapshot)
-  const { applied, rest } = drain(state.pending, snapshot.cursor)
+  const matching = state.pending.filter(e => e.roomId === snapshot.room.id && e.streamId === snapshot.streamId)
+  const { applied, rest } = drain(matching, snapshot.cursor)
   for (const event of applied) feed = applyEvent(feed, event)
   return {
     ...state,
     feed,
     ready: true,
     pending: rest,
-    resync: rest.length > 0 ? state.resync + 1 : state.resync,
+    resync: rest.length || applied.some(e => e.type === 'invalidate') ? state.resync + 1 : state.resync,
   }
 }
 
 function receive(state: StreamState, event: FeedEvent): StreamState {
   if (!state.ready) return hold(state, event)
+  if (event.streamId !== state.feed.streamId) return { ...state, ready: false, pending: [event], resync: state.resync + 1 }
   if (event.cursor <= state.feed.cursor) return state
   if (event.cursor !== state.feed.cursor + 1) {
     // One recheck covers a run of held events; a hole that survives it asks again.
@@ -75,7 +77,8 @@ function receive(state: StreamState, event: FeedEvent): StreamState {
   const { applied, rest } = drain(state.pending, feed.cursor)
   let next = feed
   for (const buffered of applied) next = applyEvent(next, buffered)
-  return { ...state, feed: next, pending: rest, resync: rest.length > 0 ? state.resync + 1 : state.resync }
+  const refresh = rest.length || event.type === 'invalidate' || applied.some(e => e.type === 'invalidate')
+  return { ...state, feed: next, pending: rest, resync: refresh ? state.resync + 1 : state.resync }
 }
 
 export function streamReducer(state: StreamState, action: StreamAction): StreamState {
@@ -84,7 +87,7 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
       return initialStream()
     case 'snapshot': {
       // An older snapshot of the same stream never rolls the feed back.
-      if (state.ready && action.snapshot.cursor < state.feed.cursor) return state
+      if (state.ready && action.snapshot.streamId === state.feed.streamId && action.snapshot.cursor < state.feed.cursor) return state
       // A snapshot or event for another room never enters this stream.
       if (state.ready && action.snapshot.room.id !== state.feed.roomId) return state
       return adopt(state, action.snapshot)

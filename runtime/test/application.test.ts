@@ -83,7 +83,7 @@ test('application limits admin, whole-room reads and task control to granted hum
     await assert.rejects(app.addMember(user, { room: id, handle: 'd', kind: 'dsh' }), /forbidden/)
     await assert.rejects(app.removeMember(user, { room: id, member: a }), /forbidden/)
     await assert.rejects(app.archive(user, id), /forbidden/)
-    await assert.rejects(app.cancel(user, { room: id, taskId: 't', executionId: null }), /forbidden/)
+    await assert.rejects(app.cancel(user, { room: id, streamId: 's', requestId: 'c', expectedRevision: 0, taskId: 't', executionId: null }), /forbidden/)
   }
   assert.throws(() => app.getState(member, id), /forbidden/)
   assert.throws(() => app.subscribe(member, id, () => {}), /forbidden/)
@@ -209,13 +209,17 @@ test('a stale control cannot target a replacement execution of the same task', b
   await room.send('@a one')
   const old = host.ledger.active(a)!
   const before = caller(a)
-  assert.ok(await app.cancel(human, { room: id, ...old }))
+  const state = await room.getState(id)
+  const target = { room: id, streamId: state.streamId, requestId: 'first', taskId: old.taskId, executionId: old.executionId,
+    expectedRevision: state.deliveries[0]!.control!.revision }
+  assert.ok((await app.cancel(human, target)).accepted)
   await room.waitForIdle()
-  app.retry(human, { room: id, taskId: old.taskId })
+  await app.retry(human, { ...target, requestId: 'retry',
+    expectedRevision: (await room.getState(id)).deliveries[0]!.control!.revision })
   const current = host.ledger.active(a)!
   assert.equal(old.taskId, current.taskId)
   assert.notEqual(old.executionId, current.executionId)
-  await assert.rejects(app.cancel(human, { room: id, ...old }), /stale-execution/)
+  await assert.rejects(app.cancel(human, { ...target, requestId: 'late' }), /stale-execution/)
   await assert.rejects(app.history(before, { room: id }), /stale-execution/)
   await assert.rejects(app.say(before, { room: id, text: '@b wrong' }), /stale-execution/)
   await finish(a, 'ok')

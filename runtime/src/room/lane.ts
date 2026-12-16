@@ -15,6 +15,9 @@ export interface RoomAdapters {
 }
 
 export interface Job {
+  revision: number
+  retiredInput?: boolean
+  lastControl?: string
   sequence?: number
   historical?: boolean
   peerIds?: string[]
@@ -48,6 +51,9 @@ interface LaneOptions {
 /** One member's transport, binding, resume fence and queue share a lifetime. */
 export class MemberLane {
   readonly member: Member
+  revision = 0
+  lastControl?: string
+  readonly retryCandidates = new Set<Job>()
   readonly policy: MemberPolicy
   applying?: Promise<void>
   readonly adapter: AgentAdapter

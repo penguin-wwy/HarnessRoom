@@ -1,7 +1,7 @@
 /** Member chips. Picking a member addresses it in the composer; removal needs management support. */
 import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
-import { isInterruptedMember, type Member, type TaskAction } from '../types.js'
+import type { Member, TaskAction } from '../types.js'
 import { memberLabel, ModelTags } from './primitives.js'
 import { permissionStatus } from './PermissionPanel.js'
 
@@ -24,7 +24,7 @@ export function MemberBar(props: MemberBarProps): ReactElement {
   const { members, canRemove, onPick, onRemove, actions = [], pending = {}, onRecover, onReset } = props
   const { useState } = hooks
   // Reset abandons the old conversation binding, so it always asks first.
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<Member | null>(null)
   return el('div', { className: 'sqr-members' },
     el('span', { className: 'sqr-members-title' }, t('members.title')),
     members.length === 0
@@ -72,7 +72,7 @@ export function MemberBar(props: MemberBarProps): ReactElement {
           'aria-label': `${t('members.remove')} @${member.handle}`,
         }, '×')
         : null,
-      actions.includes('recover') && isInterruptedMember(member)
+      actions.includes('recover') && member.control?.allowedActions.includes('recover')
         ? el('button', {
           type: 'button',
           className: 'sqr-action',
@@ -81,16 +81,17 @@ export function MemberBar(props: MemberBarProps): ReactElement {
           onClick: () => onRecover?.(member),
         }, t('action.recover'))
         : null,
-      actions.includes('reset')
-        ? (confirming === member.id
+      actions.includes('reset') && member.control?.allowedActions.includes('reset')
+        ? (confirming?.id === member.id && confirming.control?.revision === member.control.revision
           ? el('span', { className: 'sqr-confirm' },
-            el('span', null, t('action.resetConfirm')),
+            el('span', null, t('action.resetConfirm'), ' · ', t('action.queued'), ' ', member.control.queued,
+              member.control.interruptedTaskId ? ' · ' + t('action.external') : null),
             el('button', {
               type: 'button',
               className: 'sqr-action',
               'data-action': 'confirm-reset',
               disabled: pending[member.id] !== undefined,
-              onClick: () => { setConfirming(null); onReset?.(member) },
+              onClick: () => { setConfirming(null); onReset?.(confirming) },
             }, t('action.confirm')),
             el('button', {
               type: 'button',
@@ -103,7 +104,7 @@ export function MemberBar(props: MemberBarProps): ReactElement {
             className: 'sqr-action',
             'data-action': 'reset',
             disabled: pending[member.id] !== undefined,
-            onClick: () => setConfirming(member.id),
+            onClick: () => setConfirming(member),
           }, t('action.reset')))
         : null,
       )),

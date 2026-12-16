@@ -1,3 +1,4 @@
+import type { RoomAction, TaskControl, SessionControl } from './controls.js'
 import type { MemberPermissions } from './permissions.js'
 import type { RemoteTransport, AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot, ModelInfo } from './agent.js'
 
@@ -77,6 +78,7 @@ export interface RoomOptions {
 }
 
 export interface Member {
+  control?: SessionControl
   permissions?: MemberPermissions
   modelInfo?: ModelInfo | null
   id: string
@@ -137,6 +139,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  control?: TaskControl
   id: string
   roomId: string
   messageId: string
@@ -159,14 +162,17 @@ export interface Delivery {
 }
 
 export type FeedUpdate =
+  | { type: 'invalidate'; reason: 'roster' | 'actions' }
   | { type: 'message'; message: Message }
   | { type: 'delivery'; delivery: Delivery }
   | { type: 'member'; member: Member }
   | { type: 'delta'; deliveryId: string; executionId: string; text: string }
 
-export type RoomEvent = FeedUpdate & { version: 2; roomId: string; cursor: number }
+export type RoomEvent = FeedUpdate & { version: 2; roomId: string; cursor: number; streamId: string }
 
 export interface Snapshot {
+  streamId: string
+  capabilities: { actions: readonly RoomAction[] }
   version: 2
   ok: true
   room: Room

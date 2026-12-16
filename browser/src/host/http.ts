@@ -21,7 +21,8 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
     try {
       payload = await response.json()
     } catch {
-      throw new Error(`HTTP ${response.status}`)
+      const code = response.status === 401 ? 'unauthenticated' : response.status === 403 ? 'forbidden' : undefined
+      throw Object.assign(new Error(`HTTP ${response.status}`), { code })
     }
     const envelope = payload as { version?: unknown; ok?: unknown; error?: unknown; code?: unknown } | null
     if (!response.ok || envelope?.ok === false) {
@@ -38,6 +39,10 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
     archiveRoom: input => call('/room/archive', input),
     addMember: input => call('/member', input),
     setPermissions: input => call('/member/permissions', input),
+    cancel: input => call('/task/cancel', input),
+    retry: input => call('/task/retry', input),
+    recover: input => call('/member/recover', input),
+    reset: input => call('/member/reset', input),
     removeMember: input => call('/member/remove', input),
     getState: room => call(`/state?room=${encodeURIComponent(room)}`),
     getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),

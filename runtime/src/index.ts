@@ -1,4 +1,5 @@
 export * from './contracts/agent.js'
+export * from './contracts/controls.js'
 export type { MemberPermissions, PermissionChange, PermissionReceipt, PermissionUpdate } from './contracts/permissions.js'
 export { acceptsValues, permissionState, permissionUpdate } from './contracts/permissions.js'
 export { RemoteConfigurationError, remoteCapabilities, listRemoteBackends, resolveRemoteBackend } from './contracts/configuration.js'

@@ -5,7 +5,7 @@ import { createHttpHostV2 } from '../host/http.js'
 import { defaultSources } from '../host/sources.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
 import {
-  errorText, permitted, TASK_ACTIONS,
+  errorCode, errorText, permitted, TASK_ACTIONS,
   type Backend, type ContextMode, type CreateRoomInput, type FeedDelivery, type Member, type PanelSources,
   type RoomRef, type SegmentInput,
 } from '../types.js'
@@ -53,12 +53,20 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const sending = useRef(false)
   const directoryRequest = useRef(0)
   const capabilityRequest = useRef(0)
-  const inFlight = useRef(new Set<string>())
+  const inFlight = useRef(new Map<string, string>())
 
   const selected = rooms.find(room => room.id === selectedId) ?? null
   const feed = useRoomFeed(resolved, selected)
   // An action is offered only when the host declares it and allows it for this user.
-  const actions = useMemo(() => TASK_ACTIONS.filter(action => permitted(resolved.controls, action)), [resolved])
+  const { streamId, allowed } = feed.state
+  const actions = useMemo(() => TASK_ACTIONS.filter(action => feed.synchronized && streamId &&
+    allowed?.includes(action) && permitted(resolved.controls, action)), [allowed, feed.synchronized, resolved, streamId])
+  useEffect(() => {
+    setPendingMembers({})
+    setPendingTasks({})
+    const current = inFlight.current
+    return () => current.clear()
+  }, [selectedId, streamId])
   const admin = resolved.admin
   const updatePermissions = admin?.setPermissions?.bind(admin)
   const canManage = admin !== undefined
@@ -114,7 +122,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
       for (const [taskId, mark] of Object.entries(current)) {
         const delivery = state.deliveries.find(entry => entry.id === taskId)
         const executionId = delivery?.executionId ?? null
-        if (delivery !== undefined && delivery.state === mark.state && executionId === mark.executionId) next[taskId] = mark
+        if (delivery !== undefined && delivery.state === mark.state && executionId === mark.executionId && delivery.control?.revision === mark.revision) next[taskId] = mark
         else changed = true
       }
       return changed ? next : current
@@ -244,48 +252,70 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     }
   }
 
-  const taskAction = (delivery: FeedDelivery, action: 'cancel' | 'retry'): void => {
-    const controls = resolved.controls
-    if (selected === null || controls === undefined || inFlight.current.has(delivery.id)) return
-    const mark: PendingTask = {
-      action,
-      state: delivery.state,
-      executionId: delivery.executionId,
-    }
-    // The request is accepted or refused; the outcome itself only arrives as an event.
-    const request = action === 'cancel'
-      ? controls.cancel?.({ room: selected.id, taskId: delivery.id, executionId: mark.executionId })
-      : controls.retry?.({ room: selected.id, taskId: delivery.id })
-    if (request === undefined) return
-    inFlight.current.add(delivery.id)
-    setPendingTasks(current => ({ ...current, [delivery.id]: mark }))
-    request.catch((cause: unknown) => {
-      setError(errorText(cause))
+  const controlError = (cause: unknown): void => {
+    const code = errorCode(cause)
+    if (code && ['stale-control', 'stale-execution', 'stale-stream', 'request-conflict'].includes(code)) {
+      setError(t('action.changed'))
+    } else if (code === 'forbidden' || code === 'unauthenticated') setError(t('action.denied'))
+    else if (code === 'recovery-unconfirmed') setError(t('action.unconfirmed'))
+    else fail(cause)
+  }
+
+  const taskAction = async (delivery: FeedDelivery, action: 'cancel' | 'retry'): Promise<void> => {
+    const method = resolved.controls?.[action]
+    const target = delivery.control
+    const key = 'task:' + delivery.id
+    if (!streamId || selected?.id !== delivery.roomId || !method || !actions.includes(action) ||
+        !target?.allowedActions.includes(action) || inFlight.current.has(key)) return
+    const requestId = window.crypto.randomUUID()
+    inFlight.current.set(key, requestId)
+    setPendingTasks(current => ({ ...current, [delivery.id]: { requestId, revision: target.revision,
+      action, state: delivery.state, executionId: delivery.executionId } }))
+    try {
+      await method.call(resolved.controls, { room: delivery.roomId, streamId, requestId, taskId: delivery.id,
+        executionId: delivery.executionId, expectedRevision: target.revision })
+    } catch (cause) {
+      if (inFlight.current.get(key) !== requestId) return
+      controlError(cause)
       setPendingTasks(current => {
+        if (current[delivery.id]?.requestId !== requestId) return current
         const next = { ...current }
         delete next[delivery.id]
         return next
       })
-    }).finally(() => { inFlight.current.delete(delivery.id) })
+    } finally {
+      if (inFlight.current.get(key) === requestId) {
+        inFlight.current.delete(key)
+        feed.reload()
+      }
+    }
   }
 
-  const memberAction = (member: Member, action: 'recover' | 'reset'): void => {
-    const controls = resolved.controls
-    if (selected === null || controls === undefined || inFlight.current.has(member.id)) return
-    const call = action === 'recover' ? controls.recover : controls.reset
-    if (call === undefined) return
-    inFlight.current.add(member.id)
+  const memberAction = async (member: Member, action: 'recover' | 'reset'): Promise<void> => {
+    const method = resolved.controls?.[action]
+    const target = member.control
+    const key = 'member:' + member.id
+    if (!streamId || selected?.id !== member.roomId || !method || !actions.includes(action) ||
+        !target?.allowedActions.includes(action) || inFlight.current.has(key)) return
+    const requestId = window.crypto.randomUUID()
+    inFlight.current.set(key, requestId)
     setPendingMembers(current => ({ ...current, [member.id]: action }))
-    call.call(controls, { room: selected.id, memberId: member.id })
-      .catch((cause: unknown) => setError(errorText(cause)))
-      .finally(() => {
-        inFlight.current.delete(member.id)
+    try {
+      await method.call(resolved.controls, { room: member.roomId, streamId, requestId, memberId: member.id,
+        interruptedTaskId: target.interruptedTaskId, expectedRevision: target.revision })
+    } catch (cause) {
+      if (inFlight.current.get(key) === requestId) controlError(cause)
+    } finally {
+      if (inFlight.current.get(key) === requestId) {
+        inFlight.current.delete(key)
         setPendingMembers(current => {
           const next = { ...current }
           delete next[member.id]
           return next
         })
-      })
+        feed.reload()
+      }
+    }
   }
 
   const pick = (member: Member): void => {
@@ -359,6 +389,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                 : null,
             ),
             h(MemberBar, {
+              key: 'members-' + (streamId ?? room.id),
               members: state.members,
               canRemove: canManage,
               editing,
@@ -394,6 +425,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               : null,
             state.connected ? null : el('div', { className: 'sqr-offline' }, t('connection.offline')),
             h(MessageList, {
+              key: 'messages-' + (streamId ?? room.id),
               messages: state.messages,
               deliveries: state.deliveries,
               members: state.members,

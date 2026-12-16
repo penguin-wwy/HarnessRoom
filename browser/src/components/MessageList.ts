@@ -1,5 +1,5 @@
 /** Messages, grouped receipts and streaming drafts. Formal messages come only from the message stream. */
-import { el, h, type ReactElement, type RefObject } from '../react.js'
+import { el, h, hooks, type ReactElement, type RefObject } from '../react.js'
 import { t } from '../locale.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
 import { memberLabel, ModelTags } from './primitives.js'
@@ -9,6 +9,8 @@ export interface PendingTask {
   action: 'cancel' | 'retry'
   state: string
   executionId: string | null
+  revision: number
+  requestId: string
 }
 
 export interface MessageListProps {
@@ -82,10 +84,12 @@ function failureHint(error: string): string {
 function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: ReceiptProps): ReactElement {
   const active = entry.state === 'running' || entry.state === 'accepted'
   // An accepted cancellation is not a result: the receipt waits for the host's event.
-  const cancelling = pending?.action === 'cancel' && active
+  const [confirm, setConfirm] = hooks.useState<number | null>(null)
+  const cancelling = (pending?.action === 'cancel' && active) || entry.control?.phase === 'cancelling'
   const uncertain = isUncertain(entry)
   const executionId = entry.executionId
-  const retryable = (entry.state === 'failed' || entry.state === 'cancelled') && !uncertain
+  const retryable = entry.control?.allowedActions.includes('retry')
+  const warning = entry.control?.retryWarning === 'check-side-effects'
   return el('span', {
     className: `sqr-receipt sqr-receipt-${entry.state}${cancelling ? ' sqr-receipt-cancelling' : ''}`,
     title: entry.error ?? '',
@@ -94,8 +98,8 @@ function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: Rec
   `@${entry.handle} ${cancelling ? t('delivery.cancelling') : t(`delivery.${entry.state}`)}`,
   entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
   executionId === null ? null : el('span', { className: 'sqr-receipt-exec', title: executionId }, executionId.slice(0, 8)),
-  uncertain ? el('span', { className: 'sqr-uncertain' }, t('delivery.uncertain')) : null,
-  canCancel && active
+  uncertain && !retryable ? el('span', { className: 'sqr-uncertain' }, t('delivery.uncertain')) : null,
+  canCancel && active && entry.control?.allowedActions.includes('cancel')
     ? el('button', {
       type: 'button',
       className: 'sqr-action',
@@ -104,13 +108,18 @@ function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: Rec
       onClick: () => onCancel?.(),
     }, t('action.cancel'))
     : null,
-  canRetry && retryable
+  canRetry && retryable && warning && confirm === entry.control?.revision
+    ? el('span', { className: 'sqr-confirm' }, t('action.sideEffects'),
+        el('button', { type: 'button', className: 'sqr-action', disabled: !!pending, 'data-action': 'confirm-retry',
+          onClick: () => { setConfirm(null); onRetry?.() } }, t('action.confirm')),
+        el('button', { type: 'button', className: 'sqr-action', onClick: () => setConfirm(null) }, t('action.cancel')))
+    : canRetry && retryable
     ? el('button', {
       type: 'button',
       className: 'sqr-action',
       'data-action': 'retry',
       disabled: pending !== undefined,
-      onClick: () => onRetry?.(),
+      onClick: () => warning ? setConfirm(entry.control?.revision ?? null) : onRetry?.(),
     }, t('action.retry'))
     : null,
   )
@@ -224,7 +233,7 @@ export function MessageList(props: MessageListProps): ReactElement {
         onRetry,
       })),
     // One-shot jobs report progress via their receipt and only publish a final message.
-    deliveries.filter(entry => entry.state === 'running'
+    deliveries.filter(entry => entry.state === 'running' && entry.control?.phase !== 'cancelling'
       && !members.some(member => member.id === entry.memberId && member.adapter.transport === 'cli'))
       .map(entry => h(Draft, { key: `stream-${entry.id}`, entry, members })),
   )

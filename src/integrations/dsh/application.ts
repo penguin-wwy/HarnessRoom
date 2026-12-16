@@ -124,6 +124,10 @@ export class RoomApplication {
     return { permissions }
   }
 
+  async command(action: 'cancel' | 'retry' | 'recover' | 'reset', input: Input) {
+    return this.runtime.application.command(HOST_CALLER, action, input)
+  }
+
   async removeMember(exec: ToolExec | undefined, input: Input) {
     const caller = this.admin(exec)
     const parsed = removeInput.safeParse(input)

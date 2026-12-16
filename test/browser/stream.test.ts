@@ -126,3 +126,15 @@ test('identical text at different cursors both count, and a stale execution only
   assert.equal(draft(state), '')
   assert.equal(state.feed.cursor, 4)
 })
+
+test('a new stream cannot inherit old emission cursors or pending controls', () => {
+  let state = streamReducer(initialStream(), { type:'snapshot', snapshot:snapshot(17,{streamId:'old'}) })
+  state = streamReducer(state,{type:'event',event:{...at(1,{type:'message',message:message('n',1)}),streamId:'new'}})
+  assert.equal(state.ready,false)
+  assert.equal(state.resync,1)
+  state = streamReducer(state,{type:'snapshot',snapshot:snapshot(0,{streamId:'new'})})
+  assert.equal(state.feed.cursor,1)
+  assert.equal(state.feed.streamId,'new')
+  state = streamReducer(state,{type:'event',event:{type:'invalidate',roomId:'room-1',version:2,streamId:'new',cursor:2,reason:'roster'}})
+  assert.equal(state.resync,2)
+})

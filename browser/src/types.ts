@@ -1,13 +1,13 @@
 /** The panel speaks only the public room protocol. */
 import type {
-  AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
+  RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, Message as MessageV2, Mode, ModelInfo,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, Room as RoomV2, RoomAdmin, RoomAdminM44,
   RoomEvent as RoomEventV2, RoomHost as RoomHostV2, RoomRef, SegmentInput, Update,
 } from '../../contracts/room-ui/v2.js'
 
 export type {
-  AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, DeliveryV2, Json, ListBackends,
+  RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, MessageV2, Mode, ModelInfo,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, RoomAdmin, RoomAdminM44,
   RoomEventV2, RoomHostV2, RoomRef, RoomV2, SegmentInput, Update,
@@ -25,10 +25,10 @@ export type TaskAction = 'cancel' | 'retry' | 'recover' | 'reset'
  */
 export interface TaskControls {
   allowed: readonly TaskAction[]
-  cancel?(input: { room: string; taskId: string; executionId: string | null }): Promise<void>
-  retry?(input: { room: string; taskId: string }): Promise<void>
-  recover?(input: { room: string; memberId: string }): Promise<void>
-  reset?(input: { room: string; memberId: string }): Promise<void>
+  cancel?(input: TaskMutation): Promise<unknown>
+  retry?(input: TaskMutation): Promise<unknown>
+  recover?(input: MemberMutation): Promise<unknown>
+  reset?(input: MemberMutation): Promise<unknown>
 }
 
 export const TASK_ACTIONS: readonly TaskAction[] = ['cancel', 'retry', 'recover', 'reset']
@@ -62,6 +62,8 @@ export type FeedDelivery = DeliveryV2
 export type FeedEvent = RoomEventV2
 
 export interface FeedState {
+  streamId?: string
+  allowed?: readonly RoomAction[]
   roomId: string | null
   room: RoomV2 | null
   members: Member[]

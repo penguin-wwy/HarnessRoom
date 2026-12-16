@@ -1,7 +1,14 @@
 import type { PanelHost, PanelSources, RoomDirectory, RoomRef } from '../types.js'
 
 export function defaultSources(host: PanelHost): PanelSources {
-  return { directory: { list: async () => (await host.listRooms()).rooms }, admin: host, stream: host }
+  return {
+    directory: { list: async () => (await host.listRooms()).rooms }, admin: host, stream: host,
+    controls: {
+      allowed: ['cancel', 'retry', 'recover', 'reset'],
+      cancel: host.cancel?.bind(host), retry: host.retry?.bind(host),
+      recover: host.recover?.bind(host), reset: host.reset?.bind(host),
+    },
+  }
 }
 
 /** Stand-alone panels can use a local directory without management commands. */

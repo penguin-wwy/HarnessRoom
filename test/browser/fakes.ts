@@ -158,6 +158,8 @@ function upsert<T extends { id: string }>(list: T[], item: T): void {
 
 export function member(id: string, extra: Partial<Member> = {}): Member {
   return {
+    control: { revision: 1, queued: 0, inProgress: null, interruptedTaskId: extra.lastError === 'interrupted' ? 'lost' : null,
+      allowedActions: extra.lastError === 'interrupted' ? ['recover','reset'] : ['reset'] },
     id, roomId: 'room-1', handle: id, name: id, role: '', brief: '', status: 'idle', lastError: null,
     createdAt: new Date(0).toISOString(), adapter: { kind: 'kimi', transport: 'acp' }, ...extra,
   }
@@ -182,7 +184,7 @@ export function scripted(): ScriptedV2 {
       if (room !== roomId) throw coded('unknown-room')
       snapshots += 1
       return {
-        version: 2, ok: true, cursor,
+        version: 2, ok: true, cursor, streamId: 's1', capabilities: { actions: ['cancel', 'retry', 'recover', 'reset'] },
         room: { id: roomId, name: 'Compiler', contextMode: 'group', cwd: '/example', nextSeq: messages.length + 1, createdAt: new Date(0).toISOString() },
         members: structuredClone(members), messages: structuredClone(messages), deliveries: structuredClone(deliveries),
       }
@@ -207,7 +209,7 @@ export function scripted(): ScriptedV2 {
     host, roomId, members, messages, deliveries, sent,
     snapshots: () => snapshots,
     emit(event) {
-      const full = { ...event, version: 2, roomId, cursor: ++cursor } as RoomEventV2
+      const full = { ...event, version: 2, roomId, streamId: 's1', cursor: ++cursor } as RoomEventV2
       if (event.type === 'message') upsert(messages, event.message)
       else if (event.type === 'delivery') upsert(deliveries, event.delivery)
       else if (event.type === 'member') upsert(members, event.member)
@@ -224,6 +226,9 @@ export function scripted(): ScriptedV2 {
 
 export function delivery(id: string, extra: Partial<DeliveryV2> = {}): DeliveryV2 {
   return {
+    control: { revision: 1, phase: extra.state === 'failed' ? 'failed' : extra.state === 'running' ? 'running' : 'queued',
+      allowedActions: extra.error === 'interrupted' || extra.state === 'replied' ? []
+        : extra.state === 'failed' || extra.state === 'cancelled' ? ['retry'] : ['cancel'] },
     id, roomId: 'room-1', messageId: 'msg-1', seq: 1, memberId: 'm1', handle: 'kimi', name: 'Kimi', role: '',
     groupId: 'msg-1-g1', segmentIds: ['msg-1-s1'], returnAudienceIds: ['m1'], executionId: null,
     state: 'accepted', partial: '', error: null, startedAt: null, completedAt: null, replyMessageId: null, ...extra,

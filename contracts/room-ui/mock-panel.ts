@@ -1,9 +1,10 @@
 /** Deterministic directory and member administration for the offline panel. */
 import { selectBackend, todayBackends, validateBackend } from './m4-catalog.js'
 import { createMockRoomHostV2 } from './mock-v2.js'
-import type { Backend, Delivery, Member, MockInput, MockReply, PanelHost, PermissionField, Room, RoomRef } from './v2.js'
+import type { Backend, Delivery, Member, MockInput, MockReply, PanelHost, PermissionField, TaskMutation, MemberMutation, Room, RoomRef } from './v2.js'
 
 interface MockRoom {
+  streamId: string
   info: RoomRef
   members: Member[]
   feed: ReturnType<typeof createMockRoomHostV2>
@@ -32,6 +33,18 @@ export function createMockPanelHost(options: {
   const ok = <T extends object>(data: T) => ({ version: 2, ok: true, ...data } as const)
   const refuse = (code: string): never => { throw Object.assign(new Error(code), { code }) }
   const find = (id: string) => rooms.get(id) ?? refuse('unknown-room')
+  const command = (action: 'cancel' | 'retry' | 'reset', input: TaskMutation | MemberMutation) => {
+    const current = find(input.room)
+    if (current.streamId !== input.streamId) refuse('stale-stream')
+    if ('taskId' in input && action !== 'reset') current.feed.changeTask(action, input)
+    else if ('memberId' in input && action === 'reset') {
+      const control = current.members.find(m => m.id === input.memberId)?.control
+      if (!control || !control.allowedActions.includes('reset') || control.revision !== input.expectedRevision ||
+          input.interruptedTaskId !== control.interruptedTaskId) refuse('stale-control')
+      current.feed.resetMember(input.memberId)
+    } else refuse('unsupported-action')
+    return ok({ requestId: input.requestId, accepted: true as const })
+  }
   const editable = (member: Member) => selectBackend(catalog, member.adapter.kind, member.adapter.transport)
     .permissionFields.find(field => field.updateAt !== null)
   const started = new WeakMap<Member, number>()
@@ -57,7 +70,7 @@ export function createMockPanelHost(options: {
     const id = 'room-' + ++nextRoom
     const members: Member[] = []
     const feed = createMockRoomHostV2({ roomId: id, name, mode, cwd, roster: members, reply: options.reply, onTurn })
-    rooms.set(id, { info: { id, name, protocol: 2, contextMode: mode }, members, feed })
+    rooms.set(id, { streamId: 'stream-' + id, info: { id, name, protocol: 2, contextMode: mode }, members, feed })
     return id
   }
   const add = (input: Parameters<PanelHost['addMember']>[0]) => {
@@ -94,6 +107,7 @@ export function createMockPanelHost(options: {
       }
       if (field.updateAt === 'immediate') confirm(member, field)
     }
+    member.control = { revision: 0, queued: 0, interruptedTaskId: null, inProgress: null, allowedActions: ['reset'] }
     members.push(member)
     return structuredClone(member)
   }
@@ -141,10 +155,19 @@ export function createMockPanelHost(options: {
       feed.release(member)
       return ok({ removed: true })
     },
-    async getState(id) { return find(id).feed.getState(id) },
+    async getState(id) {
+      const { feed, streamId } = find(id)
+      return { ...await feed.getState(id), streamId, capabilities: { actions: ['cancel', 'retry', 'reset'] as const } }
+    },
+    async cancel(input) { return command('cancel',input) },
+    async retry(input) { return command('retry',input) },
+    async reset(input) { return command('reset',input) },
     async getHistory(id, since) { return find(id).feed.getHistory(id, since) },
     async say(input) { return find(input.room).feed.say(input) },
-    subscribe(id, event, connection) { return find(id).feed.subscribe(id, event, connection) },
+    subscribe(id, event, connection) {
+      const { feed, streamId } = find(id)
+      return feed.subscribe(id, frame => event({ ...frame, streamId }), connection)
+    },
     advance() { return [...rooms.values()].some(r => r.feed.advance()) },
   }
 }

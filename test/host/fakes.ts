@@ -1,6 +1,10 @@
 /** Fake Cordis context with DSH services, and the offline Runtime the host tests use. */
 import type { PluginContext } from '../../src/integrations/dsh/plugin.js'
 
+export function owner(): import('../../src/integrations/dsh/http.js').WebPeer {
+  return { principal: { kind: 'owner' }, signal: new AbortController().signal }
+}
+
 export interface FakeContextOptions {
   /** Throw at this tool registration. */
   failTool?: number
@@ -12,7 +16,7 @@ export interface FakeContextOptions {
 
 export function fakeContext(options: FakeContextOptions = {}) {
   const events: string[] = []
-  const routes: Array<{ handler(req: unknown, res: unknown): unknown }> = []
+  const routes: Array<{ handler(req: unknown, res: unknown, peer?: unknown): unknown }> = []
   const tools: Array<{ name: string; parameters: Record<string, unknown>; execute(args: unknown, exec?: unknown): unknown }> = []
   const handlers = new Map<string, Set<(...args: unknown[]) => void>>()
   const emit = (event: string, ...args: unknown[]): void => { for (const listener of handlers.get(event) ?? []) listener(...args) }
@@ -55,7 +59,7 @@ export function fakeContext(options: FakeContextOptions = {}) {
     logger: { info: () => {}, warn: () => {} },
     webServer: {
       register(route) {
-        const entry = route as { handler(req: unknown, res: unknown): unknown }
+        const entry = route as { handler(req: unknown, res: unknown, peer?: unknown): unknown }
         routes.push(entry)
         events.push('route+')
         return () => { routes.splice(routes.indexOf(entry), 1); events.push('route-') }

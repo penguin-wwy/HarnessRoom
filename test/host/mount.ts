@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { RoomEvent } from '../../contracts/room-ui/v2.js'
 import { API_PREFIX } from '../../src/integrations/dsh/http.js'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
-import { fakeContext, workerEntry } from './fakes.js'
+import { fakeContext, owner, workerEntry } from './fakes.js'
 
 export function mountHost(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(join(tmpdir(), 'room-panel-'))
@@ -18,7 +18,7 @@ export function mountHost(t: { after(fn: () => void): void }) {
 }
 
 export function clientFor(fake: ReturnType<typeof fakeContext>) {
-  return async (method: string, path: string, body?: unknown, remote = '127.0.0.1') => {
+  return async (method: string, path: string, body?: unknown, remote = '127.0.0.1', peer: unknown = owner()) => {
     const req = Object.assign(new EventEmitter(), { url: API_PREFIX + path, method, headers: {}, socket: { remoteAddress: remote } })
     let status = 0
     let payload: Record<string, unknown> | undefined
@@ -31,7 +31,7 @@ export function clientFor(fake: ReturnType<typeof fakeContext>) {
         return true
       },
     })
-    const done = fake.routes[0]!.handler(req, res)
+    const done = fake.routes[0]!.handler(req, res, peer)
     if (body !== undefined) {
       req.emit('data', Buffer.from(JSON.stringify(body)))
       req.emit('end')

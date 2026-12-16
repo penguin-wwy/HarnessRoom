@@ -1,6 +1,7 @@
 /* One room protocol for the directory, administration, snapshots and events. */
 import type { RoomApplication } from './application.js'
 import { refusal, statusOf } from './errors.js'
+import { capabilities, optionalView, sessionControl, taskControl } from './controls.js'
 import { permissionView } from './permissions.js'
 
 export const API_PREFIX = '/dsh-harness-room/api'
@@ -40,7 +41,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions'>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command'>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -125,6 +126,8 @@ export function memberView(raw: unknown): Record<string, unknown> {
     if (key === 'permission' && adapter.kind === 'dsh') continue
     if (typeof adapter[key] === 'string') (view.adapter as Record<string, unknown>)[key] = adapter[key]
   }
+  const control = optionalView(sessionControl, member.control)
+  if (control) view.control = control
   if (member.permissions !== undefined) {
     const permissions = permissionView(member.permissions, str(member.id), adapter)
     if (permissions) view.permissions = permissions
@@ -185,7 +188,9 @@ export function messageView(raw: unknown): Record<string, unknown> {
 
 export function deliveryView(raw: unknown): Record<string, unknown> {
   const delivery = fields(raw)
+  const control = optionalView(taskControl, delivery.control)
   return {
+    ...(control && { control }),
     id: str(delivery.id),
     roomId: str(delivery.roomId),
     messageId: str(delivery.messageId),
@@ -222,7 +227,10 @@ function roomView(raw: unknown): Record<string, unknown> {
 
 export function snapshotView(raw: unknown): Record<string, unknown> {
   const snapshot = fields(raw)
+  const actions = optionalView(capabilities, snapshot.capabilities)
   return {
+    ...(typeof snapshot.streamId === 'string' && { streamId: snapshot.streamId }),
+    ...(actions && { capabilities: actions }),
     room: roomView(snapshot.room),
     members: Array.isArray(snapshot.members) ? snapshot.members.map(memberView) : [],
     messages: Array.isArray(snapshot.messages) ? snapshot.messages.map(messageView) : [],
@@ -237,12 +245,14 @@ export function eventView(raw: unknown): Record<string, unknown> {
   const view: Record<string, unknown> = {
     version: 2,
     roomId: str(event.roomId),
+    ...(typeof event.streamId === 'string' && { streamId: event.streamId }),
     cursor: typeof event.cursor === 'number' ? event.cursor : 0,
     type: str(event.type),
   }
   if (event.type === 'message') view.message = messageView(event.message)
   else if (event.type === 'delivery') view.delivery = deliveryView(event.delivery)
   else if (event.type === 'member') view.member = memberView(event.member)
+  else if (event.type === 'invalidate') view.reason = event.reason === 'roster' ? 'roster' : 'actions'
   else if (event.type === 'delta') {
     view.deliveryId = str(event.deliveryId)
     view.executionId = str(event.executionId)
@@ -348,10 +358,20 @@ function parseSay(body: unknown): Parsed {
   return { ok: true, room: input.room, segments }
 }
 
-const POST = new Set(['/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
+/** Identity comes only from DSH's authenticated WebRoute third argument. */
+export interface WebPeer {
+  readonly principal: { readonly kind: string }
+  readonly signal: AbortSignal
+}
+
+const commands = new Map<string, 'cancel' | 'retry' | 'recover' | 'reset'>([
+  ['/v2/task/cancel', 'cancel'], ['/v2/task/retry', 'retry'],
+  ['/v2/member/recover', 'recover'], ['/v2/member/reset', 'reset'],
+])
+const POST = new Set([...commands.keys(), '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
-  route: { kind: 'prefix'; path: string; auth: 'anonymous'; handler(req: unknown, res: unknown): Promise<void> }
+  route: { kind: 'prefix'; path: string; auth: 'required'; handler(req: unknown, res: unknown, peer?: WebPeer): Promise<void> }
   /** End every open stream; used when the plugin unloads. */
   close(): void
 } {
@@ -370,7 +390,7 @@ export function createRoomHttp(options: HttpOptions): {
     return room
   }
 
-  const stream = (req: RequestLike, res: ResponseLike, room: V2Room): void => {
+  const stream = (req: RequestLike, res: ResponseLike, room: V2Room, signal: AbortSignal): void => {
     let open = true
     let backlog = 0
     let unsubscribe = (): void => {}
@@ -378,6 +398,7 @@ export function createRoomHttp(options: HttpOptions): {
     const stop = (): void => {
       if (!open) return
       open = false
+      signal.removeEventListener('abort', stop)
       streams.delete(stop)
       unsubscribe()
       timers.clearInterval(heartbeat)
@@ -404,14 +425,17 @@ export function createRoomHttp(options: HttpOptions): {
     // A heartbeat is a comment line: it never carries or changes a cursor.
     heartbeat = timers.setInterval(() => send(': ping\n\n'), heartbeatMs)
     streams.set(stop, room.id)
+    signal.addEventListener('abort', stop, { once: true })
     res.on('drain', () => { backlog = 0 })
     res.on('close', stop)
     req.on('close', stop)
   }
 
-  const handler = async (rawReq: unknown, rawRes: unknown): Promise<void> => {
+  const handler = async (rawReq: unknown, rawRes: unknown, peer?: WebPeer): Promise<void> => {
     const req = rawReq as RequestLike
     const res = rawRes as ResponseLike
+    if (!peer?.principal || !peer.signal || peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+    if (peer.principal.kind !== 'owner') return refuse(res, 403, 'forbidden', 'the DSH owner is required')
     if (!isTrusted(req)) {
       refuse(res, 403, 'forbidden', 'this endpoint serves the local browser only')
       return
@@ -435,7 +459,7 @@ export function createRoomHttp(options: HttpOptions): {
         if (!['/v2/state', '/v2/history', '/v2/events'].includes(path)) return unknown()
         const room = resolveRoom(res, url.searchParams.get('room'))
         if (!room) return
-        if (path === '/v2/events') return stream(req, res, room)
+        if (path === '/v2/events') return stream(req, res, room, peer.signal)
         if (path === '/v2/state') return write(res, 200, { ok: true, ...snapshotView(await room.getState()) })
         const since = Number(url.searchParams.get('since') ?? 0)
         if (!Number.isSafeInteger(since) || since < 0) return refuse(res, 400, 'invalid-history-range', 'invalid since')
@@ -451,6 +475,7 @@ export function createRoomHttp(options: HttpOptions): {
           ? refuse(res, 413, 'too-large', 'the request body is too large')
           : refuse(res, 400, 'invalid-json', 'the request body is not valid JSON')
       }
+      if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
       if (path === '/v2/say') {
         const parsed = parseSay(body)
         if (!parsed.ok) return refuse(res, 400, parsed.code, parsed.message)
@@ -460,6 +485,8 @@ export function createRoomHttp(options: HttpOptions): {
         return write(res, 200, { ok: true, message: messageView(result.message) })
       }
       if (!admin) return unknown()
+      const command = commands.get(path)
+      if (command) return write(res, 200, { ok: true, ...await admin.command(command, body) })
       if (path === '/v2/room') {
         const { room } = await admin.createRoom(undefined, body)
         return write(res, 200, { ok: true, room: roomView(room) })
@@ -479,7 +506,7 @@ export function createRoomHttp(options: HttpOptions): {
   }
 
   return {
-    route: { kind: 'prefix', path: API_PREFIX, auth: 'anonymous', handler },
+    route: { kind: 'prefix', path: API_PREFIX, auth: 'required', handler },
     close() {
       for (const stop of streams.keys()) stop()
     },

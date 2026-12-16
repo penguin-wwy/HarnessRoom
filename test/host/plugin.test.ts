@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { resolveDataDirectory } from '../../src/integrations/dsh/directory.js'
 import { Disposers } from '../../src/integrations/dsh/lifecycle.js'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
-import { fakeContext, workerEntry } from './fakes.js'
+import { fakeContext, owner, workerEntry } from './fakes.js'
 import { waitUntil } from './helpers.js'
 
 const TOOLS = ['harness_room_create', 'harness_room_add_member', 'harness_room_remove_member',
@@ -21,7 +21,7 @@ function workspace(t: { after(fn: () => void): void }): string {
 }
 
 /** Call the registered route the way the Web server does. */
-async function call(route: { handler(req: unknown, res: unknown): unknown }, path: string) {
+async function call(route: { handler(req: unknown, res: unknown, peer?: unknown): unknown }, path: string) {
   const req = Object.assign(new EventEmitter(), { url: '/dsh-harness-room/api' + path, method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } })
   let body: unknown
   const res = Object.assign(new EventEmitter(), {
@@ -29,7 +29,7 @@ async function call(route: { handler(req: unknown, res: unknown): unknown }, pat
     end(text: string) { body = JSON.parse(text) },
     write() { return true },
   })
-  await route.handler(req, res)
+  await route.handler(req, res, owner())
   res.emit('close')
   return body as { ok?: boolean; room?: { id: string } | null; members?: unknown[]; rooms?: Array<Record<string, unknown>>; capabilities?: Record<string, unknown> }
 }

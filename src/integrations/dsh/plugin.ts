@@ -3,7 +3,7 @@ import type { KimiProfiles } from '../../../vendor/agent-room-runtime/index.js'
 import { RoomApplication, type ToolExec } from './application.js'
 import { listPublicBackends } from './backends.js'
 import { resolveDataDirectory } from './directory.js'
-import { createRoomHttp } from './http.js'
+import { createRoomHttp, type WebPeer } from './http.js'
 import { Disposers } from './lifecycle.js'
 import { createNativeAdapter } from './native-adapter.js'
 import { createRuntime, type Runtime } from './runtime.js'
@@ -84,12 +84,12 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
     const http = createRoomHttp({ rooms: runtime.rooms, admin: app, logger: ctx.logger })
     disposers.add('route', ctx.webServer.register({
       ...http.route,
-      handler: (req: unknown, res: Parameters<typeof refuse>[0]) => {
+      handler: (req: unknown, res: Parameters<typeof refuse>[0], peer?: WebPeer) => {
         if (!accepting) {
           refuse(res)
           return undefined
         }
-        return http.route.handler(req, res)
+        return http.route.handler(req, res, peer)
       },
     }))
     for (const tool of createRoomTools({ app, backends: listPublicBackends(runtime), logger: ctx.logger })) {

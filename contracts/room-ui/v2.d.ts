@@ -23,6 +23,56 @@ export interface PermissionField {
   readonly updateAt: ApplyAt | null
 }
 
+export type TaskAction = 'cancel' | 'retry'
+export type SessionAction = 'recover' | 'reset'
+export type RoomAction = TaskAction | SessionAction
+export type TaskPhase = 'queued' | 'deferred' | 'dispatching' | 'running' | 'cancelling'
+  | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'truncated' | 'refused'
+export type WaitReason = 'member' | 'server-busy' | 'ack-limit'
+  | 'permission-pending' | 'permission-blocked' | 'paused' | 'recovery-required' | 'member-control'
+export type Outcome = Extract<TaskPhase, 'completed' | 'cancelled' | 'interrupted' | 'failed' | 'truncated' | 'refused'>
+
+/** Scope idempotency to the authenticated principal, the room and its current stream. */
+export interface Mutation {
+  room: string
+  streamId: string
+  requestId: string
+  expectedRevision: number
+}
+export interface TaskMutation extends Mutation {
+  taskId: string
+  /** Required even for a queued task. A refused admission may already have an ID. */
+  executionId: string | null
+}
+export interface MemberMutation extends Mutation {
+  memberId: string
+  interruptedTaskId: string | null
+}
+/** Acceptance is a command receipt. Only the room feed reports the resulting state. */
+export interface TaskControl {
+  revision: number
+  phase: TaskPhase
+  allowedActions: readonly TaskAction[]
+  waitReason?: WaitReason
+  /** Only the running room can confirm an interrupted attempt is eligible for explicit replay. */
+  retryWarning?: 'check-side-effects'
+}
+export interface SessionControl {
+  revision: number
+  allowedActions: readonly SessionAction[]
+  interruptedTaskId: string | null
+  inProgress: SessionAction | null
+  queued: number
+}
+
+export type Receipt = Success<{ requestId: string; accepted: true }>
+export interface RoomControls {
+  cancel(input: TaskMutation): Promise<Receipt>
+  retry(input: TaskMutation): Promise<Receipt>
+  recover(input: MemberMutation): Promise<Receipt>
+  reset(input: MemberMutation): Promise<Receipt>
+}
+
 export interface Room {
   id: string
   name: string
@@ -83,6 +133,7 @@ export interface ModelInfo {
 }
 
 export interface Member {
+  control?: SessionControl
   /** Present only for configurable members. Submission alone does not confirm a change. */
   permissions?: MemberPermissions
   modelInfo?: ModelInfo | null
@@ -114,6 +165,8 @@ export interface Message {
 }
 
 export interface Delivery {
+  control?: TaskControl
+  outcome?: Outcome
   id: string
   roomId: string
   messageId: string
@@ -164,6 +217,8 @@ export interface ReplySource {
 }
 
 export interface Snapshot {
+  streamId?: string
+  capabilities?: { actions: readonly RoomAction[] }
   room: Room
   members: Member[]
   messages: Message[]
@@ -172,7 +227,8 @@ export interface Snapshot {
   cursor: number
 }
 
-export type RoomEvent = { version: 2, roomId: string, cursor: number } & (
+export type RoomEvent = { version: 2, roomId: string, cursor: number, streamId?: string } & (
+  | { type: 'invalidate', reason: 'roster' | 'actions' }
   | { type: 'message', message: Message }
   | { type: 'delivery', delivery: Delivery }
   | { type: 'member', member: Member }
@@ -212,7 +268,7 @@ export interface RoomAdmin {
 }
 
 /** A complete HTTP panel host. A standalone room may expose just the feed. */
-export type PanelHost = RoomHost & RoomAdmin
+export type PanelHost = RoomHost & RoomAdmin & Partial<RoomControls>
 
 /** A change may be pending or refused while an older setting is still in effect. */
 export interface MemberPermissions {

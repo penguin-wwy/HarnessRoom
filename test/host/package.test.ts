@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
-import { fakeContext } from './fakes.js'
+import { fakeContext, owner } from './fakes.js'
 import { clientFor } from './mount.js'
 import type { Backend, Member } from '../../contracts/room-ui/v2.js'
 import { waitUntil } from './helpers.js'
@@ -120,7 +120,9 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   const unload = entry.apply(fake.ctx, { dataDir: join(dir, 'data') })
   try {
     const after = (await request('GET', '/v2/state?room=' + room)).payload.members as Member[]
-    assert.deepEqual(after, before, 'an installed host reload preserves routes and permission revisions')
+    assert.deepEqual(after.map(({ control: _transient, ...member }) => member),
+      before.map(({ control: _transient, ...member }) => member), 'reload preserves routes and permission revisions')
+    assert.ok(after.every(member => member.control?.revision === 0), 'control revisions restart with a new stream')
     assert.equal(fake.dsh.creates, 0)
   } finally {
     await unload()
@@ -222,7 +224,7 @@ test('three mount, reload and unload cycles leave nothing behind', async t => {
       waiting = fake.tool('harness_room_wait').execute({ room: created.room.id, sinceSeq: seen, timeoutMs: 60_000 })
       const req = Object.assign(new EventEmitter(), { url: `/dsh-harness-room/api/v2/events?room=${created.room.id}`, method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } })
       const res = Object.assign(new EventEmitter(), { writeHead() {}, write() { return true }, end() { ended = true } })
-      await fake.routes[0]!.handler(req, res)
+      await fake.routes[0]!.handler(req, res, owner())
       assert.equal(ended, false, `cycle ${cycle}: the stream is open`)
       // The first cycle creates the agent; a later cycle resumes the saved binding.
       assert.equal(fake.dsh.creates + fake.dsh.resumes, 1, `cycle ${cycle}: one native agent`)

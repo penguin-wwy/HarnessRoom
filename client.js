@@ -161,6 +161,12 @@
     "composer.staleRecipient": "有收件人已不在房间，删除该标签后才能发送。",
     "composer.empty": "没有可发送的正文。",
     "action.cancel": "取消",
+    "action.queued": "保留排队任务",
+    "action.external": "原任务可能仍在外部运行",
+    "action.sideEffects": "原执行可能已产生影响，确认重试？",
+    "action.changed": "目标状态已变化，请核对最新回执后再操作。",
+    "action.denied": "当前身份无权操作，请确认 DSH 登录状态。",
+    "action.unconfirmed": "无法核实原会话，任务仍暂停。",
     "action.retry": "重试",
     "action.recover": "恢复",
     "action.reset": "重置",
@@ -313,6 +319,12 @@
     "composer.staleRecipient": "A recipient left the room; remove its tag before sending.",
     "composer.empty": "Nothing addressed to send.",
     "action.cancel": "Cancel",
+    "action.queued": "Queued tasks retained",
+    "action.external": "The original task may still run externally",
+    "action.sideEffects": "The original attempt may have had side effects. Retry?",
+    "action.changed": "The target changed. Check its latest status before acting.",
+    "action.denied": "You cannot perform this action. Check your DSH login.",
+    "action.unconfirmed": "The original session could not be verified. Work stays paused.",
     "action.retry": "Retry",
     "action.recover": "Recover",
     "action.reset": "Reset",
@@ -443,7 +455,8 @@
       try {
         payload = await response.json();
       } catch {
-        throw new Error(`HTTP ${response.status}`);
+        const code = response.status === 401 ? "unauthenticated" : response.status === 403 ? "forbidden" : void 0;
+        throw Object.assign(new Error(`HTTP ${response.status}`), { code });
       }
       const envelope = payload;
       if (!response.ok || envelope?.ok === false) {
@@ -460,6 +473,10 @@
       archiveRoom: (input) => call("/room/archive", input),
       addMember: (input) => call("/member", input),
       setPermissions: (input) => call("/member/permissions", input),
+      cancel: (input) => call("/task/cancel", input),
+      retry: (input) => call("/task/retry", input),
+      recover: (input) => call("/member/recover", input),
+      reset: (input) => call("/member/reset", input),
       removeMember: (input) => call("/member/remove", input),
       getState: (room) => call(`/state?room=${encodeURIComponent(room)}`),
       getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),
@@ -487,7 +504,18 @@
 
   // browser/src/host/sources.ts
   function defaultSources(host) {
-    return { directory: { list: async () => (await host.listRooms()).rooms }, admin: host, stream: host };
+    return {
+      directory: { list: async () => (await host.listRooms()).rooms },
+      admin: host,
+      stream: host,
+      controls: {
+        allowed: ["cancel", "retry", "recover", "reset"],
+        cancel: host.cancel?.bind(host),
+        retry: host.retry?.bind(host),
+        recover: host.recover?.bind(host),
+        reset: host.reset?.bind(host)
+      }
+    };
   }
 
   // browser/src/types.ts
@@ -497,9 +525,6 @@
   }
   function isUncertain(delivery) {
     return delivery.state === "failed" && delivery.error === "interrupted";
-  }
-  function isInterruptedMember(member) {
-    return member.status === "error" && member.lastError === "interrupted";
   }
   function errorText(cause) {
     if (typeof cause === "object" && cause !== null) {
@@ -530,6 +555,8 @@
   function applySnapshot(previous, snapshot) {
     return {
       roomId: snapshot.room.id,
+      ...snapshot.streamId && { streamId: snapshot.streamId },
+      ...snapshot.capabilities && { allowed: snapshot.capabilities.actions },
       room: snapshot.room,
       members: [...snapshot.members],
       messages: [...snapshot.messages].sort(bySeq),
@@ -586,18 +613,20 @@
   }
   function adopt(state, snapshot) {
     let feed = applySnapshot(state.feed, snapshot);
-    const { applied, rest } = drain(state.pending, snapshot.cursor);
+    const matching = state.pending.filter((e) => e.roomId === snapshot.room.id && e.streamId === snapshot.streamId);
+    const { applied, rest } = drain(matching, snapshot.cursor);
     for (const event of applied) feed = applyEvent(feed, event);
     return {
       ...state,
       feed,
       ready: true,
       pending: rest,
-      resync: rest.length > 0 ? state.resync + 1 : state.resync
+      resync: rest.length || applied.some((e) => e.type === "invalidate") ? state.resync + 1 : state.resync
     };
   }
   function receive(state, event) {
     if (!state.ready) return hold(state, event);
+    if (event.streamId !== state.feed.streamId) return { ...state, ready: false, pending: [event], resync: state.resync + 1 };
     if (event.cursor <= state.feed.cursor) return state;
     if (event.cursor !== state.feed.cursor + 1) {
       return hold(state.pending.length === 0 ? { ...state, resync: state.resync + 1 } : state, event);
@@ -606,14 +635,15 @@
     const { applied, rest } = drain(state.pending, feed.cursor);
     let next = feed;
     for (const buffered of applied) next = applyEvent(next, buffered);
-    return { ...state, feed: next, pending: rest, resync: rest.length > 0 ? state.resync + 1 : state.resync };
+    const refresh = rest.length || event.type === "invalidate" || applied.some((e) => e.type === "invalidate");
+    return { ...state, feed: next, pending: rest, resync: refresh ? state.resync + 1 : state.resync };
   }
   function streamReducer(state, action) {
     switch (action.type) {
       case "reset":
         return initialStream();
       case "snapshot": {
-        if (state.ready && action.snapshot.cursor < state.feed.cursor) return state;
+        if (state.ready && action.snapshot.streamId === state.feed.streamId && action.snapshot.cursor < state.feed.cursor) return state;
         if (state.ready && action.snapshot.room.id !== state.feed.roomId) return state;
         return adopt(state, action.snapshot);
       }
@@ -660,6 +690,7 @@
         }).catch((cause) => {
           if (!live || id !== request) return;
           loading = false;
+          if (["unauthenticated", "forbidden"].includes(errorCode(cause) ?? "")) dispatch({ type: "reset" });
           setStatus({ loading: false, error: errorText(cause) });
         });
       };
@@ -683,7 +714,7 @@
       if (resync > 0) load.current();
     }, [resync]);
     const reload = useCallback(() => load.current(true), []);
-    return { state: stream.feed, loading: status.loading, error: status.error, reload };
+    return { state: stream.feed, synchronized: stream.ready && stream.feed.connected && !stream.pending.length, loading: status.loading, error: status.error, reload };
   }
 
   // browser/src/components/RoomSidebar.ts
@@ -1346,17 +1377,26 @@
           title: t("members.removeHint"),
           "aria-label": `${t("members.remove")} @${member.handle}`
         }, "×") : null,
-        actions.includes("recover") && isInterruptedMember(member) ? el("button", {
+        actions.includes("recover") && member.control?.allowedActions.includes("recover") ? el("button", {
           type: "button",
           className: "sqr-action",
           "data-action": "recover",
           disabled: pending[member.id] !== void 0,
           onClick: () => onRecover?.(member)
         }, t("action.recover")) : null,
-        actions.includes("reset") ? confirming === member.id ? el(
+        actions.includes("reset") && member.control?.allowedActions.includes("reset") ? confirming?.id === member.id && confirming.control?.revision === member.control.revision ? el(
           "span",
           { className: "sqr-confirm" },
-          el("span", null, t("action.resetConfirm")),
+          el(
+            "span",
+            null,
+            t("action.resetConfirm"),
+            " · ",
+            t("action.queued"),
+            " ",
+            member.control.queued,
+            member.control.interruptedTaskId ? " · " + t("action.external") : null
+          ),
           el("button", {
             type: "button",
             className: "sqr-action",
@@ -1364,7 +1404,7 @@
             disabled: pending[member.id] !== void 0,
             onClick: () => {
               setConfirming(null);
-              onReset?.(member);
+              onReset?.(confirming);
             }
           }, t("action.confirm")),
           el("button", {
@@ -1378,7 +1418,7 @@
           className: "sqr-action",
           "data-action": "reset",
           disabled: pending[member.id] !== void 0,
-          onClick: () => setConfirming(member.id)
+          onClick: () => setConfirming(member)
         }, t("action.reset")) : null
       ))
     );
@@ -1421,10 +1461,12 @@
   }
   function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }) {
     const active = entry.state === "running" || entry.state === "accepted";
-    const cancelling = pending?.action === "cancel" && active;
+    const [confirm, setConfirm] = hooks.useState(null);
+    const cancelling = pending?.action === "cancel" && active || entry.control?.phase === "cancelling";
     const uncertain = isUncertain(entry);
     const executionId = entry.executionId;
-    const retryable = (entry.state === "failed" || entry.state === "cancelled") && !uncertain;
+    const retryable = entry.control?.allowedActions.includes("retry");
+    const warning = entry.control?.retryWarning === "check-side-effects";
     return el(
       "span",
       {
@@ -1435,20 +1477,35 @@
       `@${entry.handle} ${cancelling ? t("delivery.cancelling") : t(`delivery.${entry.state}`)}`,
       entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
       executionId === null ? null : el("span", { className: "sqr-receipt-exec", title: executionId }, executionId.slice(0, 8)),
-      uncertain ? el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
-      canCancel && active ? el("button", {
+      uncertain && !retryable ? el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
+      canCancel && active && entry.control?.allowedActions.includes("cancel") ? el("button", {
         type: "button",
         className: "sqr-action",
         "data-action": "cancel",
         disabled: pending !== void 0,
         onClick: () => onCancel?.()
       }, t("action.cancel")) : null,
-      canRetry && retryable ? el("button", {
+      canRetry && retryable && warning && confirm === entry.control?.revision ? el(
+        "span",
+        { className: "sqr-confirm" },
+        t("action.sideEffects"),
+        el("button", {
+          type: "button",
+          className: "sqr-action",
+          disabled: !!pending,
+          "data-action": "confirm-retry",
+          onClick: () => {
+            setConfirm(null);
+            onRetry?.();
+          }
+        }, t("action.confirm")),
+        el("button", { type: "button", className: "sqr-action", onClick: () => setConfirm(null) }, t("action.cancel"))
+      ) : canRetry && retryable ? el("button", {
         type: "button",
         className: "sqr-action",
         "data-action": "retry",
         disabled: pending !== void 0,
-        onClick: () => onRetry?.()
+        onClick: () => warning ? setConfirm(entry.control?.revision ?? null) : onRetry?.()
       }, t("action.retry")) : null
     );
   }
@@ -1539,7 +1596,7 @@
         onRetry
       })),
       // One-shot jobs report progress via their receipt and only publish a final message.
-      deliveries.filter((entry) => entry.state === "running" && !members.some((member) => member.id === entry.memberId && member.adapter.transport === "cli")).map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
+      deliveries.filter((entry) => entry.state === "running" && entry.control?.phase !== "cancelling" && !members.some((member) => member.id === entry.memberId && member.adapter.transport === "cli")).map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
     );
   }
 
@@ -1971,6 +2028,8 @@
 .sqr-effort { max-width: 13ch; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); }
 .sqr-configured { color: var(--dsw-alias-label-secondary); outline: 1px dashed currentColor; outline-offset: -1px; }
 .sqr-chip-role { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.sqr-chip:has(.sqr-confirm) { flex-wrap: wrap; overflow: visible; border-radius: 12px; padding: 4px; }
+.sqr-chip .sqr-confirm { flex-wrap: wrap; overflow-wrap: anywhere; }
 .sqr-chip-remove { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; padding: 2px 8px 2px 4px; cursor: pointer; }
 .sqr-chip-remove:hover { color: var(--dsw-alias-state-error-primary); }
 .sqr-chip-permission { align-self: stretch; flex: none; border: 0; border-left: 1px solid var(--dsw-alias-border-l1); background: transparent; font: inherit; font-size: 11px; color: var(--dsw-alias-label-secondary); padding: 3px 7px; cursor: pointer; }
@@ -2110,10 +2169,17 @@
     const sending = useRef(false);
     const directoryRequest = useRef(0);
     const capabilityRequest = useRef(0);
-    const inFlight = useRef(/* @__PURE__ */ new Set());
+    const inFlight = useRef(/* @__PURE__ */ new Map());
     const selected = rooms.find((room2) => room2.id === selectedId) ?? null;
     const feed = useRoomFeed(resolved, selected);
-    const actions = useMemo(() => TASK_ACTIONS.filter((action) => permitted(resolved.controls, action)), [resolved]);
+    const { streamId, allowed } = feed.state;
+    const actions = useMemo(() => TASK_ACTIONS.filter((action) => feed.synchronized && streamId && allowed?.includes(action) && permitted(resolved.controls, action)), [allowed, feed.synchronized, resolved, streamId]);
+    useEffect(() => {
+      setPendingMembers({});
+      setPendingTasks({});
+      const current2 = inFlight.current;
+      return () => current2.clear();
+    }, [selectedId, streamId]);
     const admin = resolved.admin;
     const updatePermissions = admin?.setPermissions?.bind(admin);
     const canManage = admin !== void 0;
@@ -2161,7 +2227,7 @@
         for (const [taskId, mark] of Object.entries(current2)) {
           const delivery = state.deliveries.find((entry) => entry.id === taskId);
           const executionId = delivery?.executionId ?? null;
-          if (delivery !== void 0 && delivery.state === mark.state && executionId === mark.executionId) next[taskId] = mark;
+          if (delivery !== void 0 && delivery.state === mark.state && executionId === mark.executionId && delivery.control?.revision === mark.revision) next[taskId] = mark;
           else changed = true;
         }
         return changed ? next : current2;
@@ -2276,44 +2342,83 @@
         feed.reload();
       }
     };
-    const taskAction = (delivery, action) => {
-      const controls = resolved.controls;
-      if (selected === null || controls === void 0 || inFlight.current.has(delivery.id)) return;
-      const mark = {
+    const controlError = (cause) => {
+      const code = errorCode(cause);
+      if (code && ["stale-control", "stale-execution", "stale-stream", "request-conflict"].includes(code)) {
+        setError(t("action.changed"));
+      } else if (code === "forbidden" || code === "unauthenticated") setError(t("action.denied"));
+      else if (code === "recovery-unconfirmed") setError(t("action.unconfirmed"));
+      else fail(cause);
+    };
+    const taskAction = async (delivery, action) => {
+      const method = resolved.controls?.[action];
+      const target = delivery.control;
+      const key = "task:" + delivery.id;
+      if (!streamId || selected?.id !== delivery.roomId || !method || !actions.includes(action) || !target?.allowedActions.includes(action) || inFlight.current.has(key)) return;
+      const requestId = window.crypto.randomUUID();
+      inFlight.current.set(key, requestId);
+      setPendingTasks((current2) => ({ ...current2, [delivery.id]: {
+        requestId,
+        revision: target.revision,
         action,
         state: delivery.state,
         executionId: delivery.executionId
-      };
-      const request = action === "cancel" ? controls.cancel?.({ room: selected.id, taskId: delivery.id, executionId: mark.executionId }) : controls.retry?.({ room: selected.id, taskId: delivery.id });
-      if (request === void 0) return;
-      inFlight.current.add(delivery.id);
-      setPendingTasks((current2) => ({ ...current2, [delivery.id]: mark }));
-      request.catch((cause) => {
-        setError(errorText(cause));
+      } }));
+      try {
+        await method.call(resolved.controls, {
+          room: delivery.roomId,
+          streamId,
+          requestId,
+          taskId: delivery.id,
+          executionId: delivery.executionId,
+          expectedRevision: target.revision
+        });
+      } catch (cause) {
+        if (inFlight.current.get(key) !== requestId) return;
+        controlError(cause);
         setPendingTasks((current2) => {
+          if (current2[delivery.id]?.requestId !== requestId) return current2;
           const next = { ...current2 };
           delete next[delivery.id];
           return next;
         });
-      }).finally(() => {
-        inFlight.current.delete(delivery.id);
-      });
+      } finally {
+        if (inFlight.current.get(key) === requestId) {
+          inFlight.current.delete(key);
+          feed.reload();
+        }
+      }
     };
-    const memberAction = (member, action) => {
-      const controls = resolved.controls;
-      if (selected === null || controls === void 0 || inFlight.current.has(member.id)) return;
-      const call = action === "recover" ? controls.recover : controls.reset;
-      if (call === void 0) return;
-      inFlight.current.add(member.id);
+    const memberAction = async (member, action) => {
+      const method = resolved.controls?.[action];
+      const target = member.control;
+      const key = "member:" + member.id;
+      if (!streamId || selected?.id !== member.roomId || !method || !actions.includes(action) || !target?.allowedActions.includes(action) || inFlight.current.has(key)) return;
+      const requestId = window.crypto.randomUUID();
+      inFlight.current.set(key, requestId);
       setPendingMembers((current2) => ({ ...current2, [member.id]: action }));
-      call.call(controls, { room: selected.id, memberId: member.id }).catch((cause) => setError(errorText(cause))).finally(() => {
-        inFlight.current.delete(member.id);
-        setPendingMembers((current2) => {
-          const next = { ...current2 };
-          delete next[member.id];
-          return next;
+      try {
+        await method.call(resolved.controls, {
+          room: member.roomId,
+          streamId,
+          requestId,
+          memberId: member.id,
+          interruptedTaskId: target.interruptedTaskId,
+          expectedRevision: target.revision
         });
-      });
+      } catch (cause) {
+        if (inFlight.current.get(key) === requestId) controlError(cause);
+      } finally {
+        if (inFlight.current.get(key) === requestId) {
+          inFlight.current.delete(key);
+          setPendingMembers((current2) => {
+            const next = { ...current2 };
+            delete next[member.id];
+            return next;
+          });
+          feed.reload();
+        }
+      }
     };
     const pick = (member) => {
       editor.current?.insertMember(member);
@@ -2393,6 +2498,7 @@
             ) : null
           ),
           h(MemberBar, {
+            key: "members-" + (streamId ?? room.id),
             members: state.members,
             canRemove: canManage,
             editing,
@@ -2436,6 +2542,7 @@
           }) : null,
           state.connected ? null : el("div", { className: "sqr-offline" }, t("connection.offline")),
           h(MessageList, {
+            key: "messages-" + (streamId ?? room.id),
             messages: state.messages,
             deliveries: state.deliveries,
             members: state.members,

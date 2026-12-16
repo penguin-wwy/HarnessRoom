@@ -13,6 +13,8 @@ import { planMessage } from './segments.js'
  * @param {{mode?:import('./v2.js').ContextMode, roomId?:string, name?:string, cwd?:string, roster?:Member[],
  *   reply?:(input:MockInput) => MockReply, onTurn?:(member:Member, delivery:Delivery) => void}} [options]
  * @returns {import('./v2.js').RoomHost & {
+ *   changeTask(action:'retry'|'cancel',input:import('./v2.js').TaskMutation):void,
+ *   resetMember(memberId:string):void,
  *   roomId:string, advance():boolean, inspect():MockInput[], release(memberId:string):void, publishMember(member:Member):void
  * }}
  */
@@ -39,6 +41,26 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
   const listeners = new Set()
   /** @type {Map<string,Array<()=>void>>} */
   const lanes = new Map()
+  /** @type {Map<string,()=>void>} */
+  const retries = new Map()
+  /** @type {Map<string,number>} */
+  const runs = new Map()
+  /** @param {Delivery} task */
+  function receipt(task) {
+    if (onTurn) {
+      const state = task.state
+      task.control = { revision: (task.control?.revision ?? 0) + 1,
+        phase: state === 'accepted' ? 'queued' : state === 'replied' ? 'completed' : state,
+        allowedActions: state === 'cancelled' || state === 'failed' ? ['retry'] : state === 'replied' ? [] : ['cancel'] }
+    }
+    emit({ version: 2, cursor: ++cursor, roomId, type: 'delivery', delivery: task })
+  }
+  /** @param {Member} member */
+  function controls(member) {
+    member.control = { revision: (member.control?.revision ?? 0) + 1, interruptedTaskId: null,
+      inProgress: null, queued: deliveries.filter(d => d.memberId === member.id && d.state === 'accepted').length,
+      allowedActions: member.status === 'running' ? [] : ['reset'] }
+  }
   let cursor = 0
   /** @param {string} id */
   function check(id) {
@@ -85,21 +107,26 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
 
   /** @param {Message} message @param {Delivery} task @param {Member} member @param {{remaining: number}} budget */
   function enqueue(message, task, member, budget) {
-    deliveries.push(task)
-    const receipt = () => emit({ version: 2, cursor: ++cursor, roomId, type: 'delivery', delivery: task })
+    if (!runs.has(task.id)) deliveries.push(task)
+    const run = (runs.get(task.id) ?? 0) + 1
+    runs.set(task.id, run)
+    retries.set(task.id, () => enqueue(message, task, member, budget))
+    if (onTurn) { controls(member); publishMember(member) }
     const status = () => {
       onTurn?.(member, task)
+      if (onTurn) controls(member)
       publishMember(member)
     }
-    receipt()
+    receipt(task)
     const lane = lanes.get(member.id) ?? []
     lanes.set(member.id, lane)
     /** @type {MockReply} */
     let answer
     lane.push(() => {
+      if (runs.get(task.id) !== run || task.state === 'cancelled') return
       task.state = 'running'
       task.startedAt = ++clock
-      task.executionId = 'exec-' + task.id
+      task.executionId = 'exec-' + task.id + (run === 1 ? '' : '-' + run)
       member.status = 'running'
       member.modelInfo = {
         model: member.adapter.model || 'demo-' + member.handle,
@@ -111,15 +138,17 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
       inputs.push(input)
       answer = reply(structuredClone(input))
       status()
-      receipt()
+      receipt(task)
     })
     if (member.adapter.transport === 'acp') lane.push(() => {
+      if (runs.get(task.id) !== run || task.state === 'cancelled') return
       const text = '正在处理…'
       task.partial = text
       emit({ version: 2, cursor: ++cursor, roomId, type: 'delta', deliveryId: task.id,
         executionId: String(task.executionId), text })
     })
     lane.push(() => {
+      if (runs.get(task.id) !== run || task.state === 'cancelled') return
       task.partial = ''
       task.completedAt = ++clock
       member.status = 'idle'
@@ -139,7 +168,7 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
         }
       }
       status()
-      receipt()
+      receipt(task)
     })
   }
 
@@ -175,6 +204,35 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
   return {
     roomId,
     publishMember,
+    changeTask(action, input) {
+      const task = deliveries.find(d => d.id === input.taskId)
+      const member = members.find(m => m.id === task?.memberId)
+      if (!task || !member || task.executionId !== input.executionId || task.control?.revision !== input.expectedRevision ||
+          !task.control.allowedActions.includes(action)) throw Object.assign(new Error('Task changed'), { code: 'stale-control' })
+      if (action === 'cancel') {
+        if (task.state === 'running') member.status = 'idle'
+        task.state = 'cancelled'
+        task.completedAt = ++clock
+        task.partial = ''
+        controls(member)
+        publishMember(member)
+        receipt(task)
+      } else {
+        task.state = 'accepted'
+        task.error = task.executionId = task.startedAt = task.completedAt = null
+        retries.get(task.id)?.()
+      }
+    },
+    resetMember(memberId) {
+      lastSeq.set(memberId, room.nextSeq - 1)
+      const member = members.find(m => m.id === memberId)
+      if (member) {
+        member.status = 'idle'
+        member.lastError = null
+        controls(member)
+        publishMember(member)
+      }
+    },
     async getState(id) {
       check(id)
       return structuredClone({ version: 2, ok: true, room, members, messages, deliveries, cursor })

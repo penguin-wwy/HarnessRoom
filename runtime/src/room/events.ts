@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { FeedUpdate, RoomEvent } from '../contracts/room.js'
 
 interface Subscriber {
@@ -8,6 +9,7 @@ interface Subscriber {
 
 /** Serialize observer delivery, including commands submitted synchronously by observers. */
 export class RoomEvents {
+  readonly streamId = randomUUID()
   private readonly id: string
   private readonly subscribers = new Set<Subscriber>()
   private readonly pending: RoomEvent[] = []
@@ -39,7 +41,7 @@ export class RoomEvents {
   }
 
   publish(update: FeedUpdate): void {
-    const event: RoomEvent = { version: 2, roomId: this.id, cursor: ++this.cursor, ...update }
+    const event: RoomEvent = { version: 2, roomId: this.id, streamId: this.streamId, cursor: ++this.cursor, ...update }
     if (!this.subscribers.size) return
     // A mutable receipt can change again before its event is delivered.
     this.pending.push(structuredClone(event))

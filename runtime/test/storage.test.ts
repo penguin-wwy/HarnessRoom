@@ -65,7 +65,10 @@ test('multiple rooms share a worker and restore IDs, history, bindings and model
   const room = next.rooms.open(a.id)
   const after = await room.getState(a.id)
   assert.deepEqual(after.room, before.room)
-  assert.deepEqual(after.members, before.members)
+  assert.notEqual(after.streamId, before.streamId)
+  assert.deepEqual(after.members, before.members.map(m => ({
+    ...m, control: { ...m.control, revision: 0 },
+  })))
   assert.deepEqual(after.messages, before.messages)
   assert.deepEqual(after.deliveries, [])
   assert.equal(next.adapters.get(member.id).sessionId, binding)

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { API_PREFIX, createRoomHttp, type V2Room, type V2Rooms } from '../../src/integrations/dsh/http.js'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
-import { fakeContext } from './fakes.js'
+import { fakeContext, owner } from './fakes.js'
 
 const PRIVATE = /PRIVATE_|mockInputs/
 
@@ -143,7 +143,7 @@ function open(room: V2Room, options: { write?: () => boolean; backlogLimit?: num
       write(chunk: string) { chunks.push(chunk); return options.write ? options.write() : true },
       end(text?: string) { ended = true; if (text !== undefined) payload = JSON.parse(text) },
     })
-    const done = http.route.handler(req, res)
+    const done = http.route.handler(req, res, owner())
     if (body !== undefined) {
       req.emit('data', Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)))
       req.emit('end')
@@ -362,7 +362,7 @@ test('the panel manages rooms only through the v2 directory and Runtime', async 
       end(text?: string) { if (text !== undefined) payload = JSON.parse(text) as Record<string, unknown> },
       write() { return true },
     })
-    const done = route.handler(req, res)
+    const done = route.handler(req, res, owner())
     if (body !== undefined) {
       req.emit('data', Buffer.from(JSON.stringify(body)))
       req.emit('end')

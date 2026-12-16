@@ -1,11 +1,12 @@
 /** One room's snapshot and live subscription. Room switches and unmounts release everything. */
 import { hooks } from '../react.js'
-import { errorText, type FeedState, type PanelSources, type RoomRef } from '../types.js'
+import { errorCode, errorText, type FeedState, type PanelSources, type RoomRef } from '../types.js'
 import { initialStream, streamReducer, type StreamState } from './stream.js'
 
 export interface RoomFeed {
   state: FeedState
   loading: boolean
+  synchronized: boolean
   error: string | null
   reload(): void
 }
@@ -45,6 +46,7 @@ export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): Ro
       }).catch((cause: unknown) => {
         if (!live || id !== request) return
         loading = false
+        if (['unauthenticated', 'forbidden'].includes(errorCode(cause) ?? '')) dispatch({ type: 'reset' })
         setStatus({ loading: false, error: errorText(cause) })
       })
     }
@@ -71,7 +73,7 @@ export function useRoomFeed(sources: PanelSources, selected: RoomRef | null): Ro
 
   // A read begun before an administrative write cannot confirm that write.
   const reload = useCallback(() => load.current(true), [])
-  return { state: stream.feed, loading: status.loading, error: status.error, reload }
+  return { state: stream.feed, synchronized: stream.ready && stream.feed.connected && !stream.pending.length, loading: status.loading, error: status.error, reload }
 }
 
 /** Exposed for tests that assert release behaviour without rendering. */
