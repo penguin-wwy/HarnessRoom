@@ -59,6 +59,7 @@ export class RoomService {
   private readonly adapters: RoomAdapters
   private readonly lifecycle: RoomLifecycle
   private storageFailed = false
+  private archiving = false
   private closing?: Promise<void>
   private stopped = false
 
@@ -156,6 +157,7 @@ export class RoomService {
 
   addMember(input: MemberOptions): Member {
     this.check(this.id)
+    if (this.archiving) invalid('room-closing')
     const config = this.normalize(input)
     const member = this.describe(config)
     this.roster.push(member)
@@ -180,7 +182,9 @@ export class RoomService {
     this.check(this.id)
     const lane = this.lanes.get(memberId)
     if (!lane) return false
-    if (lane.grant && lane.blocked) invalid('recovery-required')
+    if (this.archiving) invalid('room-closing')
+    await this.stopBeforeRemoval([lane])
+    this.check(this.id)
     this.scheduler.withdraw(this.id,memberId)
     lane.retired = true
     this.waiters.close(memberId)
@@ -204,8 +208,55 @@ export class RoomService {
     return true
   }
 
-  hasUnresolvedWork(): boolean {
-    return [...this.lanes.values()].some(lane => !!lane.grant && !!lane.blocked)
+  private resumeLanes(lanes: Lane[]): void {
+    for (const lane of lanes) {
+      lane.stopping = false
+      this.drain(lane)
+      this.refresh(lane)
+    }
+  }
+
+  /** Keep an uncertain binding addressable even if interruption races a removal. */
+  private async stopBeforeRemoval(lanes: Lane[]): Promise<void> {
+    if (lanes.some(lane => lane.stopping || lane.control)) invalid('member-busy')
+    if (lanes.some(lane => lane.grant && lane.blocked)) invalid('recovery-required')
+    for (const lane of lanes) {
+      lane.stopping = true
+      this.scheduler.withdraw(this.id, lane.member.id)
+    }
+    let timeout: NodeJS.Timeout | undefined
+    try {
+      this.events.batch(() => {
+        for (const lane of lanes) {
+          const job = lane.running
+          if (job && !job.cancelling) void this.cancel(job.delivery.id)
+        }
+      })
+      // Bound only the administrative wait. The actual execution owns its terminal state.
+      await Promise.race([
+        Promise.resolve().then(() => Promise.all(lanes.map(lane => lane.settling))),
+        new Promise<void>(resolve => { timeout = setTimeout(resolve, 10_000) }),
+      ])
+      this.check(this.id)
+      if (lanes.some(lane => lane.grant && lane.blocked)) invalid('recovery-required')
+      if (lanes.some(lane => lane.running)) invalid('member-busy')
+    } catch (error) {
+      this.resumeLanes(lanes)
+      throw error
+    } finally { clearTimeout(timeout) }
+  }
+
+  async prepareArchive(): Promise<() => void> {
+    this.check(this.id)
+    if (this.archiving) invalid('room-closing')
+    this.archiving = true
+    const lanes = [...this.lanes.values()]
+    try { await this.stopBeforeRemoval(lanes) }
+    catch (error) { this.archiving = false; throw error }
+    return () => {
+      this.archiving = false
+      this.resumeLanes(lanes)
+    }
   }
 
   private releaseGrant(lane: Lane): void {
@@ -521,7 +572,7 @@ export class RoomService {
     if (lane.member.permissions && lane.member.permissions.configRevision !== checked.data.expectedRevision) {
       invalid('stale-configuration')
     }
-    if (lane.control || lane.applying) invalid('member-busy')
+    if (lane.stopping || lane.control || lane.applying) invalid('member-busy')
     lane.policy.request(checked.data)
     this.publishPolicy(lane)
     this.drain(lane)
@@ -544,7 +595,7 @@ export class RoomService {
     const lane = this.lanes.get(memberId)
     if (!lane) invalid('unknown-member')
     if (!['disconnect', 'reconnect', 'recover', 'reset'].includes(operation)) invalid('unknown-control')
-    if (lane.running || lane.control || lane.applying) invalid('member-busy')
+    if (lane.stopping || lane.running || lane.control || lane.applying) invalid('member-busy')
     if (lane.blocked && operation !== 'recover' && operation !== 'reset') invalid('recovery-required')
     if (operation === 'recover' && !lane.blocked) invalid('no-interrupted-task')
     const boundary = this.room.nextSeq - 1
@@ -607,6 +658,7 @@ export class RoomService {
 
   async say(input: { room: string; segments: SegmentInput[] }) {
     this.check(input?.room)
+    if (this.archiving) invalid('room-closing')
     if (Object.keys(input).some(key => key !== 'room' && key !== 'segments')) invalid('invalid-message')
     const message = this.append(input.segments, null, { remaining: 24 })
     return { version: 2, ok: true, message: structuredClone(message) } as const
@@ -666,7 +718,14 @@ export class RoomService {
         }
         const job: Job = { revision: 0, delivery, trigger: message, budget, cancelling: false, attempts: [] }
         this.jobs.set(delivery.id, job)
-        if (lane.queue.length >= this.limit) {
+        if (lane.stopping) {
+          // Do not admit new work while an earlier execution is being retired.
+          job.retiredInput = true
+          delivery.state = 'cancelled'
+          delivery.outcome = 'cancelled'
+          delivery.error = 'member_removing'
+          delivery.completedAt = Date.now()
+        } else if (lane.queue.length >= this.limit) {
           delivery.state = 'failed'
           delivery.error = 'queue_full'
           delivery.completedAt = Date.now()
@@ -714,6 +773,12 @@ export class RoomService {
       observe(job.observation, event, now)
       job.observation.sequence = event.sequence
     }
+    if (job.decisions && (event.name === 'interaction.changed' || event.restoredSnapshot)) {
+      const cards = job.observation?.interactions
+      for (const id of job.decisions.keys()) {
+        if (!cards?.some(card => card.interactionId === id)) job.decisions.delete(id)
+      }
+    }
     if (event.name === 'model.reported') {
       const lane = this.lanes.get(event.memberId)!
       const selection = reportedModel(event.model, event.reasoningEffort)
@@ -737,7 +802,7 @@ export class RoomService {
   }
 
   private blocked(lane: Lane): boolean {
-    return !!(this.storageFailed || lane.retired || lane.blocked || lane.paused || lane.control || lane.wake ||
+    return !!(this.storageFailed || lane.retired || lane.stopping || lane.blocked || lane.paused || lane.control || lane.wake ||
       lane.acks.full || lane.applying || lane.policy.blocked || this.stopped)
   }
 
@@ -808,12 +873,13 @@ export class RoomService {
     lane.grant = grant
     job.capacity = undefined
     job.workload = undefined
-    void this.perform(lane, job, grant.executionId).catch(() => {
+    lane.settling = this.perform(lane, job, grant.executionId).catch(() => {
       // A failed checkpoint must stop further dispatch and withhold ACK.
       this.storageFailed = true
     }).finally(() => {
       if (lane.grant !== grant) return
       lane.running = undefined
+      lane.settling = undefined
       if (this.stopped || lane.retired) return // release after the adapter has actually been disposed
       if (lane.blocked === job) this.scheduler.hold(grant)
       else this.releaseGrant(lane)

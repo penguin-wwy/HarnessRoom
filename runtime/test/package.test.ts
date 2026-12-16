@@ -52,11 +52,22 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
     assert.match(id, /^[a-f0-9-]{36}$/)
     const executable = resolve(consumer, 'node_modules/.bin/agent-room')
     const cli = (input: string, ...args: string[]) => execFileSync(executable, args, {
-      cwd: consumer, env, input, encoding: 'utf8', timeout: 10_000,
+      cwd: consumer, env, input, encoding: 'utf8', timeout: 10_000, stdio: ['pipe','pipe','pipe'],
     })
     assert.match(cli('', '--help'), /--data-dir/)
     const catalog = JSON.parse(cli('', '--backends'))
     assert.equal(catalog.length, 6)
+    const config = ['--member', 'dev=codex:app-server', '--questions', 'dev']
+    const ready = cli('/status\n/requests\n/servers\n', ...config, '--max-running', '4', '--max-running-per-room', '2')
+    assert.match(ready, /"capacity":\{"running":0,"waiting":0,"uncertain":0\}/)
+    assert.match(ready, /\n\[\]\n\[\]\n$/)
+    for (const args of [
+      ['--questions', 'kimi'], ['--questions', 'absent'], ['--member', 'dev=codex:cli', '--questions', 'dev'],
+      ['--max-running', '0'], ['--max-running-per-room', '2.5'],
+      ['--data-dir', 'saved', '--room', id, '--questions', 'codex'],
+    ]) {
+      assert.throws(() => cli('', ...args), /questions|invalid-scheduling/)
+    }
     const mix = cli('@all end_turn\n', '--member', 'quick=kimi:cli', '--member', 'review=mcode:acp')
     assert.match(mix, /final-kimi/)
     assert.match(mix, /hello world/)

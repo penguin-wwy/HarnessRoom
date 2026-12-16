@@ -154,14 +154,23 @@ export class RoomManager {
 
   async archive(id: string): Promise<boolean> {
     this.check()
-    const record = this.records.get(id)
-    if (!record || record.archivedAt) return false
-    if (this.active.get(id)?.hasUnresolvedWork()) invalid('recovery-required')
-    const archived: RoomRecord = { ...record, archivedAt: new Date().toISOString(),
-      members: record.members.map(({ id, options, lastSeq, createdAt }) =>
-        ({ id, options, lastSeq, createdAt, paused: true })) }
-    this.store?.save(structuredClone(archived))
-    this.records.set(id, archived)
+    const prior = this.records.get(id)
+    if (!prior || prior.archivedAt) return false
+    const service = this.active.get(id)
+    const rollback = service && await service.prepareArchive()
+    try {
+      this.check()
+      if (service !== this.active.get(id)) invalid('room-closing')
+      const record = this.records.get(id)!
+      const archived: RoomRecord = { ...record, archivedAt: new Date().toISOString(),
+        members: record.members.map(({ id, options, lastSeq, createdAt }) =>
+          ({ id, options, lastSeq, createdAt, paused: true })) }
+      this.store?.save(structuredClone(archived))
+      this.records.set(id, archived)
+    } catch (error) {
+      rollback?.()
+      throw error
+    }
     await this.close(id)
     this.notify('archived', id)
     return true

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setImmediate as tick, setTimeout as wait } from 'node:timers/promises'
 import { createRuntime, type DispatchResult, type ExecutionRequest, type Scheduling } from '../src/index.js'
 import { Scheduler, type Grant } from '../src/room/scheduler.js'
-import { workspaceKey } from '../src/room/workspace.js'
+import { workspaceKey } from '../src/workspace.js'
 
 const bounds={ timeout: 8000 }
 const cwd=process.cwd()
@@ -219,8 +219,64 @@ test('retiring a member withdraws its queued head and releases an active grant a
   const [active,queued]=a.getSessions()
   await a.removeMember(queued!.memberId)
   assert.equal(h.rt.capacity().waiting,1)
-  await a.removeMember(active!.memberId)
+  const retiring = a.removeMember(active!.memberId)
+  await a.send('@a during removal')
+  const refused=(await a.getState(a.id)).deliveries.at(-1)!
+  assert.equal(refused.error,'member_removing')
+  assert.equal(refused.executionId,null)
+  assert.equal(a.getSessions()[0]?.queued,0)
+  assert.equal(h.rt.capacity().running,1)
+  assert.equal(h.calls.length,1)
+  await h.finish(active!.memberId,{status:'cancelled'})
+  await retiring
   assert.deepEqual(h.calls.map(row=>row.memberId),[active!.memberId,b.getSessions()[0]!.memberId])
   await h.finish(h.calls[1]!.memberId)
+  assert.deepEqual(h.rt.capacity(),{running:0,waiting:0,uncertain:0})
+})
+
+for (const operation of ['remove','archive'] as const) {
+  test('an interruption racing '+operation+' leaves a verifiable lane and a held grant', bounds,async t=>{
+    const h=setup(t,{maxRunning:1})
+    const room=h.make('Room',['a'])
+    await room.send('@a task')
+    const id=h.calls[0]!.memberId
+    const attempt=operation==='remove'?room.removeMember(id):h.rt.rooms.archive(room.id)
+    const refused=assert.rejects(attempt,/recovery-required/)
+    await h.finish(id,{status:'interrupted'})
+    await refused
+    assert.equal(h.rt.capacity().uncertain,1)
+    const snapshot=await room.getState(room.id)
+    assert.equal(snapshot.deliveries[0]?.control?.phase,'interrupted')
+    assert.ok(snapshot.members[0]?.control?.allowedActions.includes('reset'))
+    await room.control(id,'reset')
+    assert.equal(h.rt.capacity().running,0)
+    assert.equal(h.calls.length,1)
+    assert.ok(await h.rt.rooms.archive(room.id))
+  })
+}
+
+test('a global limit of four and per-room limit of two bound sustained multi-room traffic',bounds,async t=>{
+  const h=setup(t,{maxRunning:4,maxRunningPerRoom:2})
+  const rooms=['A','B','C'].map(name=>h.make(name,['a','b','c','d']))
+  const members=rooms.map(room=>room.getSessions().map(row=>row.memberId))
+  for(let round=0;round<5;round++){
+    for(const room of rooms) await room.send('@all round-'+round)
+  }
+  await tick()
+  assert.equal(h.active.size,4)
+  const turns=new Map<string,number>()
+  for(let i=0;i<60;i++){
+    const entry=h.calls[i]!
+    const n=turns.get(entry.memberId)??0
+    assert.equal(entry.input.split('\n').at(-1),'round-'+n)
+    turns.set(entry.memberId,n+1)
+    assert.ok(h.active.size<=4)
+    assert.equal(h.rt.capacity().running,h.active.size)
+    for(const room of members) assert.ok(room.filter(id=>h.active.has(id)).length<=2)
+    if(i===15)assert.equal(turns.size,12,'every continuously ready member got a turn')
+    await h.finish(entry.memberId)
+  }
+  assert.equal(h.calls.length,60)
+  assert.ok([...turns.values()].every(n=>n===5))
   assert.deepEqual(h.rt.capacity(),{running:0,waiting:0,uncertain:0})
 })

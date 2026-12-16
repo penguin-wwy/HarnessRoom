@@ -58,9 +58,9 @@ export function progressText(entry: FeedDelivery, now: number): string {
   return parts.join(' · ')
 }
 
-function signalText(signal: Progress): string {
+function signalText(signal: Progress, active: boolean): string {
   const last = signal.lastActivityAt
-  return [t('monitor.' + signal.freshness), t('connection.' + signal.connection),
+  return [t('monitor.' + signal.freshness), ...(active ? [t('connection.' + signal.connection)] : []),
     last ? t('monitor.last') + ' ' + new Date(last).toLocaleTimeString() : t('monitor.noActivity')].join(' · ')
 }
 
@@ -86,6 +86,7 @@ export function Inspection({ entry, display }: { entry: FeedDelivery; display: D
     return () => { active = false }
   }, [request,room,streamId,taskId,executionId,revision,inspect])
   if (!inspect || !streamId || revision === undefined) return null
+  const active = entry.state === 'running'
   const p = entry.progress ?? detail?.progress
   const usage = detail?.usage
   return el('span', { className: 'sqr-inspection', 'data-detail': taskId },
@@ -93,10 +94,13 @@ export function Inspection({ entry, display }: { entry: FeedDelivery; display: D
       el('strong', null, t('monitor.task') + ' · ' + taskId.slice(0,8)),
       el('button',{ type:'button',className:'sqr-action',onClick:()=>setRequest(n=>n+1) },t('monitor.refresh'))),
     failed ? el('span',{ role:'alert' },t('monitor.unavailable')) : !detail ? t('loading') : null,
-    p ? el('span', null, signalText(p)) : null,
+    p ? el('span', null, signalText(p,active)) : null,
     entry.startedAt !== null ? el('span',null,t('monitor.start') + ' ' + new Date(entry.startedAt).toLocaleTimeString()) : null,
-    p?.tools?.map(tool => el('span',{ key:tool.toolCallId },
-      t('tool.'+tool.category) + ' · ' + t('tool.'+tool.state) + ' · ' + tool.toolCallId.slice(0,8))),
+    p?.tools?.map(tool => {
+      const incomplete = !active && (tool.state === 'running' || tool.state === 'waiting')
+      return el('span',{ key:tool.toolCallId }, t('tool.' + tool.category) + ' · ' +
+        t(incomplete ? 'tool.unconfirmed' : 'tool.' + tool.state) + ' · ' + tool.toolCallId.slice(0,8))
+    }),
     detail?.files?.map(file => el('span',{ key:file.relativePath },
       t('file.'+file.change) + ' · ' + file.relativePath,
       file.added === undefined ? null : ' +' + file.added, file.removed === undefined ? null : ' −' + file.removed)),

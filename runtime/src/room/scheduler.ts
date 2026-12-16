@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { workspaceKey } from './workspace.js'
+import { workspaceKey } from '../workspace.js'
 
 export const scheduling = z.strictObject({
   maxRunning: z.int().positive().optional(),

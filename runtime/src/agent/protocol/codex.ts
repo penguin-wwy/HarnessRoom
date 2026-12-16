@@ -41,7 +41,9 @@ export function codexProvider(path = defaultSocket()): OpenSession {
       }, setup)
       rpc.notify('initialized')
       const sandbox = spec.permission ?? 'read-only'
-      const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: spec.approvalPolicy ?? 'never', sandbox }
+      // Enable questions only on this opted-in thread. Never alter the shared daemon's config.
+      const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: spec.approvalPolicy ?? 'never', sandbox,
+        ...(spec.interactions?.input && { config: { 'features.default_mode_request_user_input': true } }) }
       const opened = resumeId
         ? await rpc.request('thread/resume', { ...settings, threadId: resumeId, excludeTurns: true }, setup)
         : await rpc.request('thread/start', { ...settings, developerInstructions: spec.instructions }, setup)
@@ -162,9 +164,17 @@ async function turn(
         generating = false
         const done = method === 'item/completed'
         if (item.type === 'fileChange' && typeof item.id === 'string') {
-          if (done) changes.delete(item.id)
-          else if (changes.size < 16 && Array.isArray(item.changes) && item.changes.length <= 4) {
-            changes.set(item.id,item.changes.map(item => String(fields(item).path ?? '')))
+          changes.delete(item.id)
+          if (!done && changes.size < 16 && Array.isArray(item.changes) && item.changes.length <= 4) {
+            // A move has a second target. Never grant it from a one-path summary.
+            const names = item.changes.map(raw => {
+              const change = fields(raw)
+              const kind = fields(change.kind)
+              if (kind.type !== 'add' && kind.type !== 'update' && kind.type !== 'delete') return ''
+              if (kind.move_path != null || kind.movePath != null || typeof change.path !== 'string') return ''
+              return change.path
+            })
+            if (names.length && names.every(Boolean)) changes.set(item.id,names)
           }
         }
         const tool = toolInfo(item.id,item.type,done ? item.status === 'failed' ? 'failed' : 'completed' : 'running')

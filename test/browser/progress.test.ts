@@ -34,7 +34,10 @@ test('the client binds details to the selected execution and disposes the single
     directory:createStaticDirectory([{id:'room-1',name:'Test',contextMode:'group',protocol:2}]),
     stream:script.host,inspect:async q=>{
       assert.equal(q.executionId,'e1')
-      return {version:2,ok:true,detail:{...q,revision:1,attempts:[],attemptsOmitted:0,files:[{relativePath:'src/review.ts',change:'modify'}]}}
+      return {version:2,ok:true,detail:{...q,revision:1,attempts:[],attemptsOmitted:0,
+        files:[{relativePath:'src/review.ts',change:'modify'}],
+        progress:{freshness:'last_known',connection:'unknown',activity:'unknown',observedAt:1000,lastActivityAt:1000,
+          tools:[{toolCallId:'tool-1',category:'read',state:'running'},{toolCallId:'tool-2',category:'write',state:'completed'}]}}}
     },
   })
   t.after(()=>page.unmount())
@@ -51,4 +54,8 @@ test('the client binds details to the selected execution and disposes the single
   assert.match(page.container.textContent??'',/src\/review.ts/)
   await run(()=>script.emit({type:'delivery',delivery:delivery('d1',{state:'cancelled',executionId:'e1'})}))
   assert.equal(page.intervals(),0)
+  const history=page.container.querySelector('.sqr-inspection')?.textContent??''
+  assert.match(history,/读取 · 未收到结束状态/)
+  assert.match(history,/已完成 · tool-2/)
+  assert.doesNotMatch(history,/进行中|连接状态未知/)
 })

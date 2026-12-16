@@ -104,9 +104,14 @@ without activity triggers a hint. No idle duration cancels or replays work.
 
 - Choose the Kimi ACP local policy `ask` to review one-time read and edit
   requests with verifiable workspace targets. The default remains `reject`.
+  Kimi can perform operations in the working directory without issuing an
+  ACP request. This policy handles only requests Kimi sends. Use a trusted
+  workspace.
 - Codex App Server defaults to `approvalPolicy=never`. Use `on-request`
   for scoped file changes and supported status queries. Opt into
-  non-sensitive structured questions when creating the member.
+  non-sensitive structured questions when creating the member. The plugin
+  requests this feature for that thread only. Availability depends on the
+  installed Codex version and the requests it issues.
 - Answer a request on its card. Chat and permission edits never grant a
   pending request. Unclear scopes, persistent grants and secret questions
   are declined. Keep credentials out of answers.
@@ -172,9 +177,10 @@ When adding members through a tool, use `kind` of `dsh`, `codex`, `kimi` or
 
 The [RoomHost v2 contract](contracts/room-ui/v2.d.ts) defines the local
 HTTP interface under `/dsh-harness-room/api/v2`. The panel reads `/rooms`,
-`/backends?room=…`, `/state`, `/history` and `/events` (SSE). It posts to
-`/room`, `/room/archive`, `/member`, `/member/remove`, `/member/permissions`
-and `/say`. A panel message contains a room ID and structured segments with
+`/backends?room=…`, `/state`, `/task`, `/history` and `/events` (SSE). It posts to
+`/room`, `/room/archive`, `/member`, `/member/remove`, `/member/permissions`,
+`/task/cancel`, `/task/retry`, `/member/recover`, `/member/reset`,
+`/interaction/respond` and `/say`. A panel message contains a room ID and structured segments with
 recipient IDs. Permission updates include the member's `expectedRevision`.
 Read the snapshot or member events for confirmation.
 

@@ -87,8 +87,11 @@ lines.on('line', raw => {
       }
       if (command === 'approve-read') {
         approvalPrompt=id
+        send({method:'session/update',params:{sessionId,update:{
+          sessionUpdate:'tool_call',kind:'read',toolCallId:'mock-read',title:'PRIVATE_TITLE',
+        }}})
         const frame={id:'approval',method:'session/request_permission',params:{sessionId,
-          toolCall:{ kind:'read', title:'PRIVATE_TITLE', locations:[{path:'guide.md'}] },
+          toolCall:{ toolCallId:'mock-read', title:'PRIVATE_TITLE', locations:[{path:'guide.md'}] },
           options:[{kind:'allow_always',optionId:'permanent'},{kind:'allow_once',optionId:'once'},
             {kind:'reject_once',optionId:'denied'}]}}
         send(frame)

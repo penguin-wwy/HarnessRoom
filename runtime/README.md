@@ -80,8 +80,8 @@ calls `ack(executionId)` after commit. A pending execution has no total
 time limit. Controls, session setup and cleanup have independent bounds.
 
 Only the host may select the worker entry point. IPC validates data against
-strict schemas. The private IPC v2 handshake checks the product, mode,
-process ID and worker generation. Observers receive ordered preview events and cannot commit
+strict schemas. The private IPC v3 handshake checks the product, mode,
+process ID, worker generation and required features. Observers receive ordered preview events and cannot commit
 a result. If a worker dies mid-turn, its active member becomes interrupted.
 Never resubmit an uncertain operation automatically. Idle members can resume
 on demand. Dedupe and unacknowledged results are bounded, process-local state.
@@ -104,8 +104,22 @@ answer carries its public question ID and either an option ID or text.
 The terminal never interprets a chat message as approval.
 
 Kimi ACP accepts `permission: 'ask'` for supported one-time requests.
+This setting handles only requests sent by Kimi. Its native mode may
+allow operations inside the workspace without an ACP permission prompt.
 Codex App Server accepts `approvalPolicy: 'on-request'` and the separate
 option `interactions: { input: true }`. Existing defaults are unchanged.
+
+For example, start `agent-room --member dev=codex:app-server --questions dev`
+to enable non-sensitive questions on that member's own thread. Repeat
+`--questions HANDLE` for each new member who needs it. The setting is
+retained on reopen. Use the full map when editing settings so the
+existing sandbox choice is preserved. For example, use the following
+command to opt into scoped approvals with a read-only sandbox.
+
+```text
+/permissions @dev {"sandbox":"read-only","approvalPolicy":"on-request"}
+```
+
 An embedding host must authorize the human for both `read` and `respond`.
 The trusted host must keep account credentials and native request IDs
 private. The public response targets the current stream, interaction,
@@ -471,8 +485,30 @@ limited to one room, one member's visible view and the listed operations.
   further limited to that task's segments. The result omits raw segments,
   reply ancestry and model labels. An abort or wait timeout returns an
   empty list, without stopping the model.
-- `cancel` verifies the expected execution ID (or null for waiting work).
-  `retry` and `control` also require a human with task control authority.
+- `cancel`, `retry` and `control` require a human with task control
+  authority. Each command includes `room`, `streamId`, `requestId` and
+  `expectedRevision` from the relevant control. Generate a new request
+  ID for each user action. Reuse it only for the same request.
+- Task commands include `taskId` and the current `executionId`, even
+  when null. For `control(caller, 'recover' | 'reset', input)` include
+  `memberId` and the current `interruptedTaskId`, even when null.
+  Check the latest snapshot after a conflict or lost response.
+
+```ts
+const state = await runtime.application.getState(caller, room.id)
+const task = state.deliveries.find(row => row.id === selectedId)
+if (task?.control?.allowedActions.includes('cancel')) {
+  await runtime.application.cancel(caller, {
+    room: room.id, streamId: state.streamId, requestId: crypto.randomUUID(),
+    taskId: task.id, executionId: task.executionId,
+    expectedRevision: task.control.revision,
+  })
+}
+```
+
+An accepted command can still be waiting for its terminal result.
+Use the room feed to show the outcome. A stale stream, revision or
+execution cannot target a replacement task or conversation.
 
 For a trusted HTTP host, `runtime.rooms.protocolOf(id)` identifies active
 v2 rooms and `runtime.rooms.get(id)` returns the room-bound feed with
@@ -508,8 +544,8 @@ for supported transport and permission values. Native members use the host-provi
 | Driver | Default | Explicit settings |
 | --- | --- | --- |
 | MiniMax ACP | inherited | `default`, `auto` or `bypassPermissions`, checked against the session options |
-| Kimi ACP | `reject` | `read-only` grants read, search and think once. `allow` permits a one-time grant for other tools as well. A persistent-only offer is declined. |
-| Codex app-server | `read-only` | `read-only` or `workspace-write` is sent on start and resume. An explicit selection requires matching sandbox confirmation before a turn. |
+| Kimi ACP | `reject` | `read-only` grants read, search and think once. `allow` permits a one-time grant for other tools as well. `ask` offers a choice on supported requests. A persistent-only offer is declined. |
+| Codex app-server | `read-only`, `never` | Choose `read-only` or `workspace-write` for `sandbox`, and `never` or `on-request` for `approvalPolicy`. The server must confirm explicit settings before a turn. |
 
 An operator can configure a private, immutable catalog when constructing
 the runtime. Use absolute paths. A trusted host can select a profile with

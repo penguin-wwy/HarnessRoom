@@ -62,7 +62,8 @@ export class Interactions {
   expire(approvalsOnly = false): void {
     if (!approvalsOnly) this.closed = true
     for (const [id, entry] of this.entries) {
-      if (approvalsOnly && entry.card.kind !== 'approval') continue
+      // A local policy change cannot revoke an answer that has already been sent.
+      if (approvalsOnly && (entry.card.kind !== 'approval' || entry.card.state !== 'pending')) continue
       this.entries.delete(id)
       if (entry.card.state === 'pending') {
         entry.native.send(entry.fallback)

@@ -1,5 +1,6 @@
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
+import { workspaceKey } from '../../workspace.js'
 import { fields, type Fields, type IncomingRequest } from '../transport/json-rpc.js'
 import type { Interactions } from '../server/interactions.js'
 import type { Question } from '../../contracts/interactions.js'
@@ -12,20 +13,18 @@ function label(value: unknown, limit = 320): string | undefined {
 }
 
 function inside(cwd: string, raw: unknown, creating = false): string | undefined {
-  const path = label(raw, 160)
-  if (!path || path.includes('\\')) return
-  const target = resolve(cwd,path)
+  if (typeof raw !== 'string' || !raw || raw.length > 4096 || /[\\\x00-\x1f]/.test(raw)) return
+  if (raw.split(sep).includes('..')) return
+  const target = resolve(cwd,raw)
   const name = relative(cwd,target)
   if (isAbsolute(name) || !name || name.split(sep).some(part => !part || part.startsWith('.'))) return
   try {
     const canonical = realpathSync(cwd)
-    let actual: string
-    try { actual = realpathSync(target) } catch {
-      if (!creating) return
-      actual = resolve(realpathSync(dirname(target)),name.split(sep).at(-1)!)
-    }
+    const entry = lstatSync(target, { throwIfNoEntry: false })
+    if (entry ? !entry.isFile() : !creating) return
+    const actual = entry ? realpathSync(target) : resolve(realpathSync(dirname(target)),name.split(sep).at(-1)!)
     if (relative(canonical, actual) !== name) return
-    return name.split(sep).join('/')
+    return label(name.split(sep).join('/'),160)
   } catch { return }
 }
 
@@ -38,7 +37,27 @@ export function acpApproval(port: Interactions, native: IncomingRequest, call: F
       options.filter(o => o.optionId === grant).length !== 1 ||
       (call.kind !== 'read' && call.kind !== 'edit') || !Array.isArray(call.locations) ||
       !call.locations.length || call.locations.length > 4) return fallback
-  const paths = call.locations.map(location => inside(cwd, fields(location).path))
+  const paths = call.locations.map(location => {
+    const raw = fields(location).path
+    if (typeof raw !== 'string') return
+    const local = inside(cwd, raw)
+    if (local || !isAbsolute(raw)) return local
+    // Kimi may ask only outside its immediate cwd. Name a target under the same
+    // worktree explicitly. A different worktree or an ambiguous link is refused.
+    try {
+      const canonical = realpathSync(cwd)
+      const direct = inside(canonical,raw)
+      if (direct) return direct
+      const root = workspaceKey(canonical)
+      if (root === canonical || workspaceKey(dirname(raw)) !== root) return
+      // Preserve the caller's spelling of the root (e.g. macOS /var vs /private/var).
+      // Do not canonicalize the leaf or any intervening link to make it pass.
+      const alias = resolve(cwd, ...relative(root,canonical).split(sep).map(() => '..'))
+      const target = inside(root,raw) ?? (realpathSync(alias) === root ? inside(alias,raw) : undefined)
+      if (!target) return
+      return 'Git worktree root / ' + target + ' (outside member directory)'
+    } catch { return }
+  })
   if (paths.some(path => !path)) return fallback
   return port.offer(native, { kind: 'approval', blocking: true, title: 'Kimi ACP',
     scope: (call.kind === 'read' ? 'Read' : 'Edit') + ' · ' + paths.join(', '), options: ['allow_once','deny'] },
@@ -102,7 +121,7 @@ export function codexApproval(port: Interactions, native: IncomingRequest, param
     if (!action) return fallback
     scope = action
   } else {
-    if (!files?.length || files.length > 4) return fallback
+    if (method !== 'item/fileChange/requestApproval' || !files?.length || files.length > 4) return fallback
     const names = files.map(path => inside(cwd,path,true))
     if (names.some(name=>!name)) return fallback
     scope = 'File changes · ' + names.join(', ')

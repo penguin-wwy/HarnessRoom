@@ -58,6 +58,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
         if (!testPermissions) assert.equal(params.sandbox, 'read-only')
         sandboxes.push(params.sandbox)
         if (!interactive) assert.equal(params.approvalPolicy, 'never')
+        assert.deepEqual(params.config, interactive ? { 'features.default_mode_request_user_input': true } : undefined)
         if (rejectResume && method === 'thread/resume') {
           return send({ id, error: { code: -1, message: 'PRIVATE' } })
         }
@@ -97,6 +98,9 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
         send({id:'q',method:'item/tool/requestUserInput',params:{ ...base,questions:[q,
           {id:'note',header:'Note',question:'Any additional instructions?'}] }})
         send({id:'a',method:'item/commandExecution/requestApproval',params:{ ...base,command:'pwd',cwd }})
+        send({method:'item/started',params:{threadId,turnId,item:{type:'fileChange',id:'rename',
+          changes:[{path:'file.txt',kind:{type:'update',move_path:'../other.txt'}}]}}})
+        send({id:'move',method:'item/fileChange/requestApproval',params:{...base,itemId:'rename'}})
       }
       if (input !== 'early') start()
       if (input === 'hold' || input.endsWith('hold-change')) {
@@ -483,7 +487,8 @@ test('Codex binds early multi-question requests and one-shot decisions to the ri
     interactionId:a.interactionId,expectedRevision:0,requestId:'approval',kind:'approval',decision:'allow_once'}
   await rt.application.respond(human,approve)
   await assert.rejects(rt.application.respond(human,{...approve,requestId:'other',decision:'deny'}),/interaction-handled/)
-  await until(()=>replies.size===4)
+  await until(()=>replies.size===5)
+  assert.deepEqual(replies.get('move'),{decision:'decline'})
   assert.deepEqual(replies.get('q'),{answers:{internal:{answers:['Second']},note:{answers:['@all literal']}}})
   assert.deepEqual(replies.get('wrong'),{answers:{}})
   assert.deepEqual(replies.get('secret'),{answers:{}})

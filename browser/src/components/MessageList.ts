@@ -80,6 +80,7 @@ interface ReceiptProps {
 /** Explain stable execution failures without guessing from a backend's output. */
 function failureHint(error: string): string {
   if (error === 'workspace_unavailable') return t('delivery.invalidCwd')
+  if (error === 'member_removing') return t('delivery.removing')
   if (error === 'authentication_required') return t('delivery.signIn')
   if (error === 'resume_failed') return t('delivery.resumeFailed')
   if (error === 'unavailable') return t('delivery.unavailable')

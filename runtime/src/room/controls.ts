@@ -2,7 +2,7 @@ import type { SessionControl, TaskControl, WaitReason } from '../contracts/contr
 import type { MemberLane, Job } from './lane.js'
 
 export function canRetry(job: Job, lane: MemberLane | undefined, limit: number): boolean {
-  if (!lane || job.historical || job.retiredInput || lane.retired) return false
+  if (!lane || job.historical || job.retiredInput || lane.retired || lane.stopping) return false
   const d = job.delivery
   return (d.state === 'cancelled' || d.state === 'failed') && !job.uncertain &&
     !lane.blocked && !lane.control && lane.queue.length < limit &&
@@ -11,7 +11,7 @@ export function canRetry(job: Job, lane: MemberLane | undefined, limit: number):
 
 export function sessionControl(lane: MemberLane): SessionControl {
   const allowedActions: SessionControl['allowedActions'][number][] = []
-  if (!lane.retired && !lane.control && !lane.applying && !(lane.policy.immediate && lane.policy.pending) && !lane.running && !lane.adapter.unavailable) {
+  if (!lane.retired && !lane.stopping && !lane.control && !lane.applying && !(lane.policy.immediate && lane.policy.pending) && !lane.running && !lane.adapter.unavailable) {
     if (lane.blocked && lane.options.transport !== 'cli' && (lane.priorSession || lane.adapter.sessionId)) {
       allowedActions.push('recover')
     }

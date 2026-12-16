@@ -129,7 +129,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     })
   }, [state.deliveries])
 
-  const fail = (cause: unknown): void => setError(errorText(cause))
+  const fail = (cause: unknown): void => setError(errorCode(cause) === 'recovery-required'
+    ? t('action.verifyFirst') : errorText(cause))
 
   const loadCapabilities = useCallback(async (roomId: string): Promise<void> => {
     const request = ++capabilityRequest.current

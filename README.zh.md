@@ -57,8 +57,8 @@ DSH Web 接口要求使用本机已登录的 owner 会话。仅访问回环地�
 
 点击回执的**详情**查看当前执行和最近的尝试。工具、工作区相对路径和用量只在后端提供可核对信息时显示。后端报告重试时间后才显示倒计时。连续两分钟没有业务活动会显示提示，不会自动取消或重发任务。
 
-- Kimi ACP 可选择 `ask` 本地策略。对能确认工作区目标且包含单次授权选项的读取和编辑请求，面板提供**允许一次**和**拒绝**。默认策略仍为 `reject`。
-- Codex App Server 的 `approvalPolicy` 默认 `never`。选择 `on-request` 后，仅对能核实范围的文件变更和少量可明确描述的查询命令开放一次性审批。成员创建时可另行打开非敏感追问。仅支持后端实际发出的结构化请求。
+- Kimi ACP 可选择 `ask` 本地策略。对能确认工作区目标且包含单次授权选项的读取和编辑请求，面板提供**允许一次**和**拒绝**。默认策略仍为 `reject`。此设置只处理后端实际发给 ACP 客户端的审批请求。Kimi 的原生模式可能直接执行工作目录内的操作。请使用可信的工作区。
+- Codex App Server 的 `approvalPolicy` 默认 `never`。选择 `on-request` 后，仅对能核实范围的文件变更和少量可明确描述的查询命令开放一次性审批。成员创建时可另行打开非敏感追问，仅对该成员的 Thread 请求启用。支持范围取决于本机 Codex 版本和后端实际发出的结构化请求。
 - 通过请求卡片回答。普通聊天、点名或修改成员权限不会代替你批准请求。无法明确授权范围、需要持久授权或涉及机密输入的请求会被拒绝。不要在回答中填写密码或密钥。
 - 离开面板不会终止任务。重新登录后按快照查看仍有效的请求。若显示送达不明，请先核对原始执行，系统不会自动重新授权。
 
@@ -98,7 +98,7 @@ DSH Web 接口要求使用本机已登录的 owner 会话。仅访问回环地�
 
 工具添加成员时，`kind` 可选 `dsh`、`codex`、`kimi` 或 `mcode`。DSH 省略 `transport`。Codex 长连接使用 `app-server`，Kimi 和 MiniMax 长连接使用 `acp`，单次执行使用 `cli`。
 
-[RoomHost v2 契约](contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/backends?room=…`、`/state`、`/history` 和 `/events`（SSE），通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove`、`/member/permissions` 和 `/say`。发送消息时提交房间 ID 和带收件人 ID 的结构化片段。修改权限时提交成员的 `expectedRevision`，通过快照或成员事件确认生效结果。
+[RoomHost v2 契约](contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/backends?room=…`、`/state`、`/history` 和 `/events`（SSE），通过 GET 查询 `/task` 的受控详情，通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove`、`/member/permissions`、`/task/cancel`、`/task/retry`、`/member/recover`、`/member/reset`、`/interaction/respond` 和 `/say`。发送消息时提交房间 ID 和带收件人 ID 的结构化片段。修改权限时提交成员的 `expectedRevision`，通过快照或成员事件确认生效结果。
 
 ## 开发
 

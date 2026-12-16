@@ -46,15 +46,18 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
     let policy = spec.permission ?? 'reject'
     let activeSession: string | undefined
     let current: Interactions | undefined
+    const kinds = new Map<string,string>()
     rpc.onRequest = (method, request, native) => {
       if (method !== 'session/request_permission') return undefined
       const deny = { outcome: { outcome: 'cancelled' } }
       if (product !== 'kimi' || !activeSession || request.sessionId !== activeSession) return deny
       const call = fields(request.toolCall)
-      const kind = call.kind
+      const priorKind = typeof call.toolCallId === 'string' ? kinds.get(call.toolCallId) : undefined
+      if (priorKind && call.kind !== undefined && priorKind !== call.kind) return deny
+      const kind = call.kind ?? priorKind
       const options = Array.isArray(request.options) ? request.options.map(fields) : []
-      if (policy === 'ask') return current ? acpApproval(current, native, call, options, spec.cwd, deny) : deny
-      const read = kind === 'read' || kind === 'search' || kind === 'think'
+      if (policy === 'ask') return current ? acpApproval(current, native, { ...call, kind }, options, spec.cwd, deny) : deny
+      const read = call.kind === 'read' || call.kind === 'search' || call.kind === 'think'
       if (policy !== 'allow' && !(read && policy === 'read-only')) return deny
       const once = options.find(option => option.kind === 'allow_once')
       // A persistent grant could outlive this execution or a later permission change.
@@ -146,7 +149,11 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
             if (abort.aborted || overflow) return
             if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
               generating = false
-              const tool = toolInfo(update.toolCallId,update.kind,update.status)
+              const key = update.toolCallId
+              if (typeof key === 'string' && key && key.length <= 256 && typeof update.kind === 'string'
+                  && update.kind.length <= 64 && kinds.size < 64) kinds.set(key,update.kind)
+              const tool = toolInfo(key,update.kind ?? (typeof key === 'string' && kinds.get(key)),update.status)
+              if (typeof key === 'string' && (update.status === 'completed' || update.status === 'failed')) kinds.delete(key)
               if (tool) emit({ name: 'tool.changed', tool })
               emit({ name: 'activity.changed', activity: tool && ['completed','failed'].includes(tool.state) ? 'unknown' : 'executing_tool' })
             }
@@ -192,6 +199,7 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
             activeSession = undefined
             activeUpdate = undefined
             current = undefined
+            kinds.clear()
             abort.removeEventListener('abort', cancel)
           }
         },

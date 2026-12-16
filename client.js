@@ -108,7 +108,7 @@
     "permission.defaultDeny": "默认（拒绝工具请求）",
     "permission.defaultAppServer": "默认（只读）",
     "permission.sourceNative": "后端原生权限",
-    "permission.sourceLocal": "插件本地审批策略",
+    "permission.sourceLocal": "插件本地审批策略，仅处理后端发出的请求",
     "permission.unconfirmed": "尚未确认",
     "permission.unknown": "无法确认",
     "permission.pending": "待生效",
@@ -203,6 +203,7 @@
     "tool.other": "工具",
     "tool.running": "进行中",
     "tool.waiting": "等待中",
+    "tool.unconfirmed": "未收到结束状态",
     "tool.completed": "已完成",
     "tool.failed": "失败",
     "file.create": "新建",
@@ -214,7 +215,7 @@
     "outcome.cancelled": "已取消",
     "outcome.truncated": "输出截断",
     "outcome.refused": "后端拒绝",
-    "permission.ask": "每次询问",
+    "permission.ask": "收到请求时询问",
     "permission.never": "不请求审批",
     "permission.onRequest": "按需审批",
     "permission.approval": "审批策略",
@@ -237,7 +238,9 @@
     "workspace.shared": "共享工作区",
     "workspace.hint": "其他任务正在使用同一工作区，具体文件是否重叠尚未确认。",
     "delivery.invalidCwd": "工作目录无法访问",
+    "delivery.removing": "正在移除成员，未派发",
     "wait.unresolved-limit": "有执行结果待核实",
+    "action.verifyFirst": "执行结果仍未核实。请先恢复成员会话，或检查外部任务后确认重置。",
     "action.cancel": "取消",
     "action.queued": "保留排队任务",
     "action.external": "原任务可能仍在外部运行",
@@ -344,7 +347,7 @@
     "permission.defaultDeny": "Default (deny tool requests)",
     "permission.defaultAppServer": "Default (read-only)",
     "permission.sourceNative": "Backend-native permission",
-    "permission.sourceLocal": "Plugin approval policy",
+    "permission.sourceLocal": "Local policy for requests the backend sends",
     "permission.unconfirmed": "Not yet confirmed",
     "permission.unknown": "Unconfirmed",
     "permission.pending": "Pending",
@@ -439,6 +442,7 @@
     "tool.other": "Tool",
     "tool.running": "Running",
     "tool.waiting": "Waiting",
+    "tool.unconfirmed": "No final status reported",
     "tool.completed": "Completed",
     "tool.failed": "Failed",
     "file.create": "Created",
@@ -450,7 +454,7 @@
     "outcome.cancelled": "Cancelled",
     "outcome.truncated": "Truncated",
     "outcome.refused": "Refused",
-    "permission.ask": "Ask each time",
+    "permission.ask": "Ask on approval requests",
     "permission.never": "Never ask",
     "permission.onRequest": "On request",
     "permission.approval": "Approval policy",
@@ -473,7 +477,9 @@
     "workspace.shared": "Shared workspace",
     "workspace.hint": "Other tasks are using this workspace. This does not establish a file conflict.",
     "delivery.invalidCwd": "Working directory unavailable",
+    "delivery.removing": "Member being removed. Task was never dispatched.",
     "wait.unresolved-limit": "Waiting for an interrupted execution to be verified",
+    "action.verifyFirst": "Verify the interrupted session or check for external work before resetting it.",
     "action.cancel": "Cancel",
     "action.queued": "Queued tasks retained",
     "action.external": "The original task may still run externally",
@@ -1787,11 +1793,11 @@
     if (entry.startedAt !== null) parts.push(elapsed(now - entry.startedAt));
     return parts.join(" · ");
   }
-  function signalText(signal) {
+  function signalText(signal, active) {
     const last = signal.lastActivityAt;
     return [
       t("monitor." + signal.freshness),
-      t("connection." + signal.connection),
+      ...active ? [t("connection." + signal.connection)] : [],
       last ? t("monitor.last") + " " + new Date(last).toLocaleTimeString() : t("monitor.noActivity")
     ].join(" · ");
   }
@@ -1805,21 +1811,22 @@
     const revision = control?.revision;
     useEffect(() => {
       if (!streamId || !inspect || revision === void 0) return;
-      let active = true;
+      let active2 = true;
       setFailed(false);
       setDetail(null);
       inspect({ room, streamId, taskId, executionId }).then(({ detail: value }) => {
-        if (!active) return;
+        if (!active2) return;
         if (value.room !== room || value.streamId !== streamId || value.taskId !== taskId || value.executionId !== executionId || value.revision !== revision) setFailed(true);
         else setDetail(value);
       }).catch(() => {
-        if (active) setFailed(true);
+        if (active2) setFailed(true);
       });
       return () => {
-        active = false;
+        active2 = false;
       };
     }, [request, room, streamId, taskId, executionId, revision, inspect]);
     if (!inspect || !streamId || revision === void 0) return null;
+    const active = entry.state === "running";
     const p = entry.progress ?? detail?.progress;
     const usage = detail?.usage;
     return el(
@@ -1832,13 +1839,12 @@
         el("button", { type: "button", className: "sqr-action", onClick: () => setRequest((n) => n + 1) }, t("monitor.refresh"))
       ),
       failed ? el("span", { role: "alert" }, t("monitor.unavailable")) : !detail ? t("loading") : null,
-      p ? el("span", null, signalText(p)) : null,
+      p ? el("span", null, signalText(p, active)) : null,
       entry.startedAt !== null ? el("span", null, t("monitor.start") + " " + new Date(entry.startedAt).toLocaleTimeString()) : null,
-      p?.tools?.map((tool) => el(
-        "span",
-        { key: tool.toolCallId },
-        t("tool." + tool.category) + " · " + t("tool." + tool.state) + " · " + tool.toolCallId.slice(0, 8)
-      )),
+      p?.tools?.map((tool) => {
+        const incomplete = !active && (tool.state === "running" || tool.state === "waiting");
+        return el("span", { key: tool.toolCallId }, t("tool." + tool.category) + " · " + t(incomplete ? "tool.unconfirmed" : "tool." + tool.state) + " · " + tool.toolCallId.slice(0, 8));
+      }),
       detail?.files?.map((file) => el(
         "span",
         { key: file.relativePath },
@@ -1887,6 +1893,7 @@
   }
   function failureHint(error) {
     if (error === "workspace_unavailable") return t("delivery.invalidCwd");
+    if (error === "member_removing") return t("delivery.removing");
     if (error === "authentication_required") return t("delivery.signIn");
     if (error === "resume_failed") return t("delivery.resumeFailed");
     if (error === "unavailable") return t("delivery.unavailable");
@@ -2700,7 +2707,7 @@
         return changed ? next : current2;
       });
     }, [state.deliveries]);
-    const fail = (cause) => setError(errorText(cause));
+    const fail = (cause) => setError(errorCode(cause) === "recovery-required" ? t("action.verifyFirst") : errorText(cause));
     const loadCapabilities = useCallback(async (roomId) => {
       const request = ++capabilityRequest.current;
       setBackends(null);

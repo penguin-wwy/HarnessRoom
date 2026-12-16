@@ -84,6 +84,8 @@ export class MemberLane {
   blocked?: Job
   paused: boolean
   retired = false
+  stopping = false
+  settling?: Promise<void>
   control?: MemberControl
   wake?: NodeJS.Timeout
 

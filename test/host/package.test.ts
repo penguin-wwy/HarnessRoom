@@ -11,7 +11,7 @@ import { promisify } from 'node:util'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
 import { fakeContext, owner } from './fakes.js'
 import { clientFor } from './mount.js'
-import type { Backend, Member } from '../../contracts/room-ui/v2.js'
+import type { Backend, Member, Snapshot } from '../../contracts/room-ui/v2.js'
 import { waitUntil } from './helpers.js'
 
 const run = promisify(execFile)
@@ -83,6 +83,8 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   assert.equal(state.ok, true)
   const request = clientFor(fake)
   const room = created.room.id
+  const unsigned = await request('GET', '/v2/rooms', undefined, '127.0.0.1', null)
+  assert.equal(unsigned.status, 401, 'the installed route also requires a verified DSH owner')
   const catalog = (await request('GET', '/v2/backends?room=' + room)).payload.backends as Backend[]
   assert.deepEqual(catalog.map(row => [row.kind, row.transport]), [
     ['dsh', undefined], ['kimi', 'acp'], ['codex', 'app-server'], ['mcode', 'acp'],
@@ -110,7 +112,11 @@ test('the tarball installs outside the repository with its vendored Runtime', as
     assert.equal(event.member.id, member.id)
     assert.deepEqual(event.member.permissions, updated.payload.permissions)
   }
-  const before = (await request('GET', '/v2/state?room=' + room)).payload.members as Member[]
+  const snapshot = (await request('GET', '/v2/state?room=' + room)).payload as unknown as Snapshot
+  assert.ok(snapshot.streamId)
+  assert.deepEqual(snapshot.capabilities?.actions, ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'])
+  assert.equal(stream.events.every(event => event.streamId === snapshot.streamId), true)
+  const before = snapshot.members
   assert.equal(before.filter(member => member.permissions?.configRevision === 1).length, 5)
   assert.equal(before.filter(member => member.permissions?.applyState === 'pending').length, 4)
   stream.close()
@@ -119,7 +125,15 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   assert.equal(fake.tools.length, 0)
   const unload = entry.apply(fake.ctx, { dataDir: join(dir, 'data') })
   try {
-    const after = (await request('GET', '/v2/state?room=' + room)).payload.members as Member[]
+    const reopened = (await request('GET', '/v2/state?room=' + room)).payload as unknown as Snapshot
+    assert.notEqual(reopened.streamId, snapshot.streamId)
+    const old = await request('POST', '/v2/member/reset', {
+      room, streamId: snapshot.streamId, memberId: before[0]!.id, expectedRevision: before[0]!.control!.revision,
+      interruptedTaskId: null, requestId: 'stale-reset',
+    })
+    assert.equal(old.status, 409)
+    assert.equal(old.payload.code, 'stale-stream')
+    const after = reopened.members
     assert.deepEqual(after.map(({ control: _transient, ...member }) => member),
       before.map(({ control: _transient, ...member }) => member), 'reload preserves routes and permission revisions')
     assert.ok(after.every(member => member.control?.revision === 0), 'control revisions restart with a new stream')

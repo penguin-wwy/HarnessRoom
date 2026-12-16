@@ -12,6 +12,7 @@ Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --backends
        agent-room --member dev=codex:app-server --member qa=mcode:acp
 Optional limits: --max-running N and --max-running-per-room N.
+Use --questions HANDLE to enable input for a new Codex App Server member.
 Repeat --member HANDLE=PRODUCT:TRANSPORT to replace the default roster.
 Without --data-dir the room is temporary. A stored room resumes only by explicit ID.
 Sending a message uses the selected backend accounts and may consume quota.
@@ -54,13 +55,24 @@ function member(input: string): MemberOptions {
 async function main() {
   const { values } = parseArgs({ options: {
     help: { type: 'boolean', short: 'h' }, cwd: { type: 'string' }, context: { type: 'string' },
+    questions: { type: 'string', multiple: true },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
     'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
   if (values.backends) { console.log(JSON.stringify(listRemoteBackends())); return }
-  const members = values.member?.map(member)
+  const members: MemberOptions[] = values.member?.map(member) ?? [
+    { handle: 'kimi', kind: 'kimi', name: 'Kimi', role: 'Reviewer' },
+    { handle: 'codex', kind: 'codex', name: 'Codex', role: 'Developer' },
+  ]
+  for (const handle of values.questions ?? []) {
+    const target = members.find(row => row.handle === handle)
+    if (target?.kind !== 'codex' || target.transport === 'cli') {
+      throw new Error('Use --questions with a Codex App Server member handle')
+    }
+    target.interactions = { input: true }
+  }
   const base = process.env.INIT_CWD || process.cwd()
   const cwd = resolve(base, values.cwd ?? '.')
   if (!statSync(cwd).isDirectory()) throw new Error('Invalid directory')
@@ -68,7 +80,7 @@ async function main() {
   const directory = values['data-dir']
   if (directory !== undefined && !directory.trim()) throw new Error('Invalid data directory')
   if (values.room !== undefined || values.list) {
-    if (members) throw new Error('Only new rooms accept --member')
+    if (values.member || values.questions) throw new Error('Only new rooms accept --member or --questions')
     if (!directory) throw new Error('Use --data-dir with --room or --list')
     if (values.room !== undefined && (!values.room || values.list)) throw new Error('Choose one room or --list')
     if (values.context !== undefined || values.cwd !== undefined) throw new Error('Only new rooms accept --context and --cwd')
@@ -113,10 +125,7 @@ async function main() {
   }
   async function makeRoom(mode: ContextMode, id?: string) {
     const room = id ? runtime.rooms.open(id) : runtime.rooms.create({
-      name: 'standalone', cwd, mode, members: members ?? [
-        { handle: 'kimi', kind: 'kimi', name: 'Kimi', role: 'Reviewer' },
-        { handle: 'codex', kind: 'codex', name: 'Codex', role: 'Developer' },
-      ],
+      name: 'standalone', cwd, mode, members,
     })
     room.subscribe(room.id, observe)
     const state = await room.getState(room.id)
@@ -156,7 +165,7 @@ async function main() {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return
     }
-    if (extra || (arg && ['/quit', '/help', '/status', '/servers', '/sessions', '/history'].includes(verb))) {
+    if (extra || (arg && ['/quit', '/help', '/status', '/servers', '/sessions', '/history', '/requests'].includes(verb))) {
       throw new Error('Unexpected argument. Use /help')
     }
     switch (verb) {

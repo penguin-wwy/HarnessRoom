@@ -183,7 +183,7 @@ test('the member form auto-selects a single available transport and sends native
   assert.equal(ui.field('权限').value, '')
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'reject', 'read-only', 'allow', 'ask'])
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.textContent),
-    ['默认 · 拒绝工具', '拒绝工具', '只读', '自动允许工具', '每次询问'])
+    ['默认 · 拒绝工具', '拒绝工具', '只读', '自动允许工具', '收到请求时询问'])
   await setValue(ui.field('权限'), 'read-only')
   await ui.submit()
   assert.deepEqual(inputs.at(-1), { room, name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' })
