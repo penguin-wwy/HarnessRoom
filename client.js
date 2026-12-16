@@ -232,6 +232,12 @@
     "interaction.unknown": "无法确认送达，请先核对",
     "interaction.choose": "选择回答",
     "interaction.answer": "提交回答",
+    "wait.global-limit": "等待全局名额",
+    "wait.room-limit": "等待房间名额",
+    "workspace.shared": "共享工作区",
+    "workspace.hint": "其他任务正在使用同一工作区，具体文件是否重叠尚未确认。",
+    "delivery.invalidCwd": "工作目录无法访问",
+    "wait.unresolved-limit": "有执行结果待核实",
     "action.cancel": "取消",
     "action.queued": "保留排队任务",
     "action.external": "原任务可能仍在外部运行",
@@ -462,6 +468,12 @@
     "interaction.unknown": "Delivery unconfirmed. Check the backend.",
     "interaction.choose": "Choose an answer",
     "interaction.answer": "Submit answer",
+    "wait.global-limit": "Waiting for global capacity",
+    "wait.room-limit": "Waiting for room capacity",
+    "workspace.shared": "Shared workspace",
+    "workspace.hint": "Other tasks are using this workspace. This does not establish a file conflict.",
+    "delivery.invalidCwd": "Working directory unavailable",
+    "wait.unresolved-limit": "Waiting for an interrupted execution to be verified",
     "action.cancel": "Cancel",
     "action.queued": "Queued tasks retained",
     "action.external": "The original task may still run externally",
@@ -1874,6 +1886,7 @@
     return new Date(createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
   function failureHint(error) {
+    if (error === "workspace_unavailable") return t("delivery.invalidCwd");
     if (error === "authentication_required") return t("delivery.signIn");
     if (error === "resume_failed") return t("delivery.resumeFailed");
     if (error === "unavailable") return t("delivery.unavailable");
@@ -1900,6 +1913,12 @@
       executionId === null ? null : el("span", { className: "sqr-receipt-exec", title: executionId }, executionId.slice(0, 8)),
       uncertain && !retryable ? el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
       !cancelling && entry.control ? el("span", { className: "sqr-progress" }, progressText(entry, display.now)) : null,
+      entry.workload?.shared && entry.state === "running" ? el(
+        "span",
+        { className: "sqr-shared", title: t("workspace.hint") },
+        t("workspace.shared"),
+        entry.workload.otherVisible ? " +" + entry.workload.otherVisible : ""
+      ) : null,
       display.inspect && entry.control ? el("button", {
         type: "button",
         "data-action": "inspect",
@@ -2520,6 +2539,7 @@
 .sqr-group-head { font-size: 10px; color: var(--dsw-alias-label-secondary); margin-bottom: 2px; }
 .sqr-receipt { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%; border-radius: 12px; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .sqr-progress { font-variant-numeric: tabular-nums; }
+.sqr-shared { padding: 2px 5px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border-radius: 5px; }
 .sqr-progress:empty { display: none; }
 .sqr-receipt:has(.sqr-inspection) { flex-basis: 100%; padding: 6px 8px; }
 .sqr-inspection { flex-basis: 100%; display: grid; gap: 5px; padding: 8px; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 12px; min-width: 0; }

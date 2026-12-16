@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { responseInput } from '../contracts/interactions.js'
 import type { createRuntime, PermissionValues, MemberControl, Message, RoomService } from '../index.js'
 
-type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'>
+type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'> & Partial<Pick<ReturnType<typeof createRuntime>, 'capacity'>>
 
 const encode = (data: unknown) => JSON.stringify(data)
 
@@ -57,7 +57,7 @@ export async function controlCommand(
       return encode(await room.setPermissions({ ...target, action: 'set', values }))
     }
     case '/status':
-      return encode({ room: room.id, members: room.getSessions(), tasks: room.getTasks().length })
+      return encode({ room: room.id, capacity: runtime.capacity?.(), members: room.getSessions(), tasks: room.getTasks().length })
     case '/servers': return encode(await runtime.inspect())
     case '/sessions':
       return room.getSessions().map(s => '@' + s.handle + ' ' + s.status + (s.bound ? ' · bound' : '') +

@@ -87,6 +87,7 @@ export const CSS = `
 .sqr-group-head { font-size: 10px; color: var(--dsw-alias-label-secondary); margin-bottom: 2px; }
 .sqr-receipt { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%; border-radius: 12px; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .sqr-progress { font-variant-numeric: tabular-nums; }
+.sqr-shared { padding: 2px 5px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border-radius: 5px; }
 .sqr-progress:empty { display: none; }
 .sqr-receipt:has(.sqr-inspection) { flex-basis: 100%; padding: 6px 8px; }
 .sqr-inspection { flex-basis: 100%; display: grid; gap: 5px; padding: 8px; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 12px; min-width: 0; }

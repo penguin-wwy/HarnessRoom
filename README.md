@@ -114,6 +114,19 @@ without activity triggers a hint. No idle duration cancels or replays work.
   When delivery is unconfirmed, check the original execution. The Host
   will not resend an approval.
 
+### Concurrency and shared workspaces
+
+Each member runs in FIFO order. Different members run concurrently by
+default. The optional positive integer settings `scheduling.maxRunning`
+and `scheduling.maxRunningPerRoom` limit active work across this Runtime
+and within each room. A shared workspace hint signals overlapping use.
+Coordinate writes with other members and external clients.
+
+Approvals, backend retries, cancellation and uncertain outcomes hold a
+slot. Queued tasks can still be cancelled. Verify the original session
+or explicitly reset it after checking for external work before removing
+an interrupted member or archiving its room.
+
 ## Context and storage
 
 | Mode | What enters a member's subsequent requests |

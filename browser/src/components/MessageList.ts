@@ -79,6 +79,7 @@ interface ReceiptProps {
 
 /** Explain stable execution failures without guessing from a backend's output. */
 function failureHint(error: string): string {
+  if (error === 'workspace_unavailable') return t('delivery.invalidCwd')
   if (error === 'authentication_required') return t('delivery.signIn')
   if (error === 'resume_failed') return t('delivery.resumeFailed')
   if (error === 'unavailable') return t('delivery.unavailable')
@@ -105,6 +106,8 @@ function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRet
   executionId === null ? null : el('span', { className: 'sqr-receipt-exec', title: executionId }, executionId.slice(0, 8)),
   uncertain && !retryable ? el('span', { className: 'sqr-uncertain' }, t('delivery.uncertain')) : null,
   !cancelling && entry.control ? el('span',{className:'sqr-progress'},progressText(entry, display.now)) : null,
+  entry.workload?.shared && entry.state === 'running' ? el('span',{ className:'sqr-shared', title:t('workspace.hint') },
+    t('workspace.shared'), entry.workload.otherVisible ? ' +' + entry.workload.otherVisible : '') : null,
   display.inspect && entry.control
     ? el('button',{ type:'button', 'data-action':'inspect', 'aria-expanded':inspecting,
       className:'sqr-action', onClick:()=>setInspecting(v=>!v) },t(inspecting?'permission.close':'monitor.details')) : null,

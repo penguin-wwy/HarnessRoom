@@ -11,6 +11,7 @@ import type { RoomRecord, StoredMember } from '../contracts/storage.js'
 import type { ActiveExecution, ExecutionRef, ReadableMessage } from '../contracts/application.js'
 import { observe, progressOf } from '../agent/observation.js'
 import type { ConnectionState, TaskDetail, TaskQuery } from '../contracts/observation.js'
+import { Scheduler, type Grant } from './scheduler.js'
 import { RoomEvents } from './events.js'
 import { validAnswer, type Decision, type ResponseInput } from '../contracts/interactions.js'
 import { CommandReceipts } from './commands.js'
@@ -24,6 +25,7 @@ import { buildInput, instructions, peers } from './context.js'
 import { invalid, parseMentions, planSegments } from './segments.js'
 
 interface RoomLifecycle {
+  scheduler?: Scheduler
   restored?: RoomRecord
   identityRef?: string
   save?(record: RoomRecord): void
@@ -46,6 +48,7 @@ export class RoomService {
   private readonly room: Room
   private readonly roster: Member[]
   private readonly messages: Message[]
+  private readonly scheduler: Scheduler
   private readonly commands = new CommandReceipts()
   private readonly jobs = new Map<string, Job>()
   private readonly waiters = new RoomWaiters()
@@ -61,6 +64,7 @@ export class RoomService {
 
   constructor(options: RoomOptions, adapters: RoomAdapters, lifecycle: RoomLifecycle = {}) {
     this.lifecycle = lifecycle
+    this.scheduler = lifecycle.scheduler ?? new Scheduler()
     const { restored } = lifecycle
     this.id = restored?.room.id ?? options.id ?? randomUUID()
     this.limit = restored?.queueLimit ?? options.queueLimit ?? 20
@@ -176,6 +180,8 @@ export class RoomService {
     this.check(this.id)
     const lane = this.lanes.get(memberId)
     if (!lane) return false
+    if (lane.grant && lane.blocked) invalid('recovery-required')
+    this.scheduler.withdraw(this.id,memberId)
     lane.retired = true
     this.waiters.close(memberId)
     this.lanes.delete(memberId)
@@ -187,7 +193,7 @@ export class RoomService {
       this.transition(job)
     }
     this.events.publish({ type: 'invalidate', reason: 'roster' })
-    const retiring = lane.release()
+    const retiring = lane.release().finally(() => this.releaseGrant(lane))
     try {
       this.checkpoint()
       this.lifecycle.rosterChanged?.()
@@ -196,6 +202,17 @@ export class RoomService {
       await retiring
     }
     return true
+  }
+
+  hasUnresolvedWork(): boolean {
+    return [...this.lanes.values()].some(lane => !!lane.grant && !!lane.blocked)
+  }
+
+  private releaseGrant(lane: Lane): void {
+    const grant = lane.grant
+    if (!grant) return
+    lane.grant = undefined
+    this.scheduler.release(grant)
   }
 
   private check(id: string): void {
@@ -322,6 +339,7 @@ export class RoomService {
     const lane = this.lanes.get(job.delivery.memberId)
     const active = job.delivery.state === 'running'
     return { ...job.delivery, control: taskControl(job, lane, this.limit),
+      ...(active && job.workload?.shared && { workload: job.workload }),
       ...(active && !job.cancelling && job.observation?.interactions && { interactions: job.observation.interactions }),
       ...(active && job.observation && { progress: progressOf(job.observation, this.connection(lane), true) }) }
   }
@@ -531,6 +549,7 @@ export class RoomService {
     if (operation === 'recover' && !lane.blocked) invalid('no-interrupted-task')
     const boundary = this.room.nextSeq - 1
     if (operation === 'reset' && lane.queue.some(job => job.attempts.length && job.input !== undefined)) invalid('member-busy')
+    this.scheduler.withdraw(this.id,memberId)
     lane.control = operation
     lane.revision++
     this.refresh(lane)
@@ -572,6 +591,7 @@ export class RoomService {
       lane.control = undefined
       lane.revision++
       this.checkpoint()
+      if (!lane.blocked) this.releaseGrant(lane)
       this.publishMember(lane)
       this.refresh(lane)
       this.drain(lane)
@@ -716,10 +736,19 @@ export class RoomService {
     }
   }
 
+  private blocked(lane: Lane): boolean {
+    return !!(this.storageFailed || lane.retired || lane.blocked || lane.paused || lane.control || lane.wake ||
+      lane.acks.full || lane.applying || lane.policy.blocked || this.stopped)
+  }
+
   private drain(lane: Lane): void {
-    if (this.storageFailed || lane.retired || lane.blocked || lane.paused || lane.control || lane.wake ||
-        lane.acks.full || lane.applying || lane.policy.blocked || this.stopped) return
+    const memberId = lane.member.id
+    if (this.blocked(lane)) {
+      this.scheduler.withdraw(this.id,memberId)
+      return
+    }
     if (lane.policy.pending) {
+      this.scheduler.withdraw(this.id,memberId)
       if (lane.running && (!lane.policy.immediate || !lane.adapter.sessionId || lane.adapter.status !== 'running')) return
       if (!lane.policy.immediate && !lane.queue.length) return
       lane.applying = Promise.resolve().then(async () => {
@@ -740,24 +769,63 @@ export class RoomService {
       return
     }
     if (lane.running) return
-    const job = lane.queue.shift()
-    if (!job) return
+    const job = lane.queue[0]
+    if (!job) return this.scheduler.withdraw(this.id,memberId)
+    const eligible = () => !this.blocked(lane) && !lane.policy.pending && !lane.running && lane.queue[0] === job
+    this.scheduler.offer({
+      room:this.id, memberId, taskId:job.delivery.id, executionId:job.delivery.executionId,
+      cwd:lane.options.cwd ?? this.room.cwd, eligible,
+      dispatch: grant => this.dispatch(lane,job,grant),
+      unavailable: () => {
+        lane.queue.shift()
+        const d = job.delivery
+        job.capacity = undefined
+        d.state = 'failed'
+        d.outcome = 'failed'
+        d.error = 'workspace_unavailable'
+        d.completedAt = Date.now()
+        this.transition(job)
+        this.drain(lane)
+        this.refresh(lane)
+        this.notifyIdle()
+      },
+      waiting: reason => {
+        if (!eligible() || job.capacity === reason) return
+        job.capacity = reason
+        this.transition(job, false)
+      },
+      overlap: workload => {
+        if (lane.retired || this.stopped || lane.running !== job || job.delivery.state !== 'running') return
+        job.workload = workload
+        this.events.publish({ type:'delivery', delivery:this.deliveryView(job) })
+      },
+    })
+  }
+
+  private dispatch(lane: Lane, job: Job, grant: Grant): void {
+    lane.queue.shift()
     lane.running = job
-    void this.perform(lane, job).catch(() => {
+    lane.grant = grant
+    job.capacity = undefined
+    job.workload = undefined
+    void this.perform(lane, job, grant.executionId).catch(() => {
       // A failed checkpoint must stop further dispatch and withhold ACK.
       this.storageFailed = true
     }).finally(() => {
+      if (lane.grant !== grant) return
       lane.running = undefined
+      if (this.stopped || lane.retired) return // release after the adapter has actually been disposed
+      if (lane.blocked === job) this.scheduler.hold(grant)
+      else this.releaseGrant(lane)
       this.drain(lane)
       this.refresh(lane)
       this.notifyIdle()
     })
   }
 
-  private async perform(lane: Lane, job: Job): Promise<void> {
+  private async perform(lane: Lane, job: Job, executionId: string): Promise<void> {
     const { member, adapter } = lane
     const { delivery: d, trigger } = job
-    const executionId = d.executionId ?? randomUUID()
     job.selection = undefined
     job.sequence = 0
     d.executionId = executionId
@@ -896,6 +964,8 @@ export class RoomService {
       const index = lane.queue.indexOf(job)
       if (index < 0) return false
       lane.queue.splice(index, 1)
+      if (index === 0) this.scheduler.withdraw(this.id,d.memberId)
+      job.capacity = undefined
       if (index === 0) {
         clearTimeout(lane.wake)
         lane.wake = undefined
@@ -963,6 +1033,7 @@ export class RoomService {
   dispose(): Promise<void> {
     if (this.closing) return this.closing
     this.stopped = true
+    for (const id of this.lanes.keys()) this.scheduler.withdraw(this.id,id)
     // Publish the same promise before any cleanup callback can re-enter.
     this.closing = Promise.resolve().then(() => this.closeAll())
     this.lifecycle.closing?.(this, this.closing)
@@ -972,7 +1043,7 @@ export class RoomService {
   private async closeAll(): Promise<void> {
     this.waiters.close()
     this.events.close()
-    const results = await Promise.allSettled([...this.lanes.values()].map(lane => lane.release()))
+    const results = await Promise.allSettled([...this.lanes.values()].map(lane => lane.release().finally(() => this.releaseGrant(lane))))
     this.notifyIdle()
     if (results.some(r => r.status === 'rejected')) throw new Error('Member cleanup failed')
   }

@@ -29,6 +29,7 @@ function waitReason(job: Job, lane: MemberLane): WaitReason {
   if (lane.policy.blocked) return 'permission-blocked'
   if (lane.applying || lane.policy.pending) return 'permission-pending'
   if (lane.acks.full) return 'ack-limit'
+  if (job.capacity) return job.capacity
   if (job.busyDelay) return 'server-busy'
   return 'member'
 }

@@ -5,6 +5,7 @@ import { configuredModel, projectModel } from '../contracts/model.js'
 import { bindingOwner } from '../storage/records.js'
 import { MemberPolicy } from './permissions.js'
 import { Acknowledgements } from './acknowledgements.js'
+import type { Grant, Capacity, Workload } from './scheduler.js'
 import { instructions } from './context.js'
 import { invalid } from './segments.js'
 
@@ -16,6 +17,8 @@ export interface RoomAdapters {
 
 export interface Job {
   revision: number
+  capacity?: Capacity
+  workload?: Workload
   retiredInput?: boolean
   lastControl?: string
   sequence?: number
@@ -56,6 +59,7 @@ interface LaneOptions {
 export class MemberLane {
   readonly member: Member
   revision = 0
+  grant?: Grant
   lastControl?: string
   readonly retryCandidates = new Set<Job>()
   readonly policy: MemberPolicy

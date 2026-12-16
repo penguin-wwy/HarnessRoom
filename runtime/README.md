@@ -86,6 +86,16 @@ a result. If a worker dies mid-turn, its active member becomes interrupted.
 Never resubmit an uncertain operation automatically. Idle members can resume
 on demand. Dedupe and unacknowledged results are bounded, process-local state.
 
+## Scheduling
+
+Use `--max-running 4 --max-running-per-room 2` or pass
+`scheduling: { maxRunning: 4, maxRunningPerRoom: 2 }` to createRuntime.
+Both limits are optional positive integers. Waiting for a reply or
+backend retry retains the slot. Controls use a separate path.
+Use `runtime.capacity()` to read running, waiting and uncertain counts.
+Waiting counts ready members, each of which can have several queued
+tasks. Shared worktrees are detected by real paths and Git roots.
+
 ## Interactive requests
 
 Use `/requests` to list pending interactions, then `/respond ID allow_once`,

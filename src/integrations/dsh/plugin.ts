@@ -1,5 +1,5 @@
 /** Plugin assembly: one Runtime per instance, one route, seven tools, released newest first. */
-import type { KimiProfiles } from '../../../vendor/agent-room-runtime/index.js'
+import type { KimiProfiles, Scheduling } from '../../../vendor/agent-room-runtime/index.js'
 import { RoomApplication, type ToolExec } from './application.js'
 import { listPublicBackends } from './backends.js'
 import { resolveDataDirectory } from './directory.js'
@@ -25,6 +25,7 @@ export interface PluginContext {
 
 export interface PluginConfig {
   dataDir?: string
+  scheduling?: Scheduling
   /** Stable, non-secret host identity used to bind saved remote sessions. */
   identityRef?: string
   /** Operator-approved Kimi launch profiles. Room input can only select them by reference. */
@@ -73,6 +74,7 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
     // Registration order is the reverse of release order: the Runtime goes last.
     const runtime = options.runtime ?? createRuntime({
       dataDir: directory,
+      scheduling: options.config?.scheduling,
       ...(options.entry === undefined ? {} : { entry: options.entry }),
       ...(identityRef === undefined ? {} : { identityRef }),
       ...(options.config?.kimiProfiles === undefined ? {} : { kimiProfiles: options.config.kimiProfiles }),

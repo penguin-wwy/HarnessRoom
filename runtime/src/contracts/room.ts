@@ -1,3 +1,4 @@
+import type { Workload } from '../room/scheduler.js'
 import type { Interaction } from './interactions.js'
 import type { Progress } from './observation.js'
 import type { RoomAction, TaskControl, SessionControl } from './controls.js'
@@ -144,6 +145,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  workload?: Workload
   interactions?: Interaction[]
   progress?: Progress
   control?: TaskControl

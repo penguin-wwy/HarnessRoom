@@ -4,6 +4,7 @@ import { validateRecord } from '../storage/records.js'
 import type { RoomAdapters } from './lane.js'
 import { RoomService } from './service.js'
 import { invalid } from './segments.js'
+import { Scheduler } from './scheduler.js'
 import { RoomFeed } from './feed.js'
 
 export type DirectoryEvent = { roomId: string; type: 'created' | 'roster' | 'archived' | 'closed' }
@@ -20,7 +21,10 @@ export class RoomManager {
   private readonly listeners = new Set<(event: DirectoryEvent) => void>()
   private closing?: Promise<void>
 
-  constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string) {
+  private readonly scheduler: Scheduler
+
+  constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string, scheduler = new Scheduler()) {
+    this.scheduler = scheduler
     this.identityRef = identityRef
     this.adapters = adapters
     this.store = store
@@ -100,7 +104,7 @@ export class RoomManager {
 
   private mount(options: RoomOptions, restored?: RoomRecord): RoomService {
     const service = new RoomService(options, this.adapters, {
-      restored, identityRef: this.identityRef,
+      restored, scheduler: this.scheduler, identityRef: this.identityRef,
       save: record => {
         this.store?.save(structuredClone(record))
         this.records.set(record.room.id, record)
@@ -152,6 +156,7 @@ export class RoomManager {
     this.check()
     const record = this.records.get(id)
     if (!record || record.archivedAt) return false
+    if (this.active.get(id)?.hasUnresolvedWork()) invalid('recovery-required')
     const archived: RoomRecord = { ...record, archivedAt: new Date().toISOString(),
       members: record.members.map(({ id, options, lastSeq, createdAt }) =>
         ({ id, options, lastSeq, createdAt, paused: true })) }
@@ -172,6 +177,7 @@ export class RoomManager {
 
   dispose(): Promise<void> {
     this.closing ??= Promise.resolve().then(async () => {
+      this.scheduler.close()
       const closed = await Promise.allSettled([...new Set([...this.active.keys(), ...this.retiring.keys()])].map(id => this.close(id)))
       this.listeners.clear()
       this.store?.close()

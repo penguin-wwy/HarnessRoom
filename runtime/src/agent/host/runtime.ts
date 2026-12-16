@@ -2,6 +2,7 @@ import { AdapterRegistry } from './registry.js'
 import { RemoteAdapter } from './remote-adapter.js'
 import { Supervisor, type SupervisionOptions } from './supervisor.js'
 import { JsonRoomStore } from '../../storage/json.js'
+import { Scheduler, type Scheduling } from '../../room/scheduler.js'
 import { RoomManager } from '../../room/manager.js'
 import { RoomApplication } from '../../room/application.js'
 import type { RoomStore } from '../../contracts/storage.js'
@@ -21,6 +22,7 @@ const nativeSpec = z.strictObject({
 export interface RuntimeOptions {
   entry?: URL
   supervision?: SupervisionOptions
+  scheduling?: Scheduling
   dataDir?: string
   store?: RoomStore
   /** Stable, non-secret host identity/profile reference for binding checks. */
@@ -51,7 +53,8 @@ export function createRuntime(options: RuntimeOptions = {}) {
   })
   const store = options.store ?? (options.dataDir === undefined ? undefined : new JsonRoomStore(options.dataDir))
   const prepareRemoteMember = configuration.prepare.bind(configuration)
-  const rooms = new RoomManager(adapters, store, options.identityRef)
+  const scheduler = new Scheduler(options.scheduling)
+  const rooms = new RoomManager(adapters, store, options.identityRef, scheduler)
   let closing: Promise<void> | undefined
   async function close(): Promise<void> {
     try {
@@ -69,6 +72,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
       if (native && native !== factory) throw new Error('Native factory already registered')
       native = factory
     },
+    capacity: () => scheduler.stats(),
     servers: () => supervisor.list(),
     health: () => supervisor.health(),
     inspect: () => supervisor.inspect(),

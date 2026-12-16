@@ -11,6 +11,7 @@ Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --data-dir DIR [--list | --room ROOM-ID]
        agent-room --backends
        agent-room --member dev=codex:app-server --member qa=mcode:acp
+Optional limits: --max-running N and --max-running-per-room N.
 Repeat --member HANDLE=PRODUCT:TRANSPORT to replace the default roster.
 Without --data-dir the room is temporary. A stored room resumes only by explicit ID.
 Sending a message uses the selected backend accounts and may consume quota.
@@ -54,6 +55,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     help: { type: 'boolean', short: 'h' }, cwd: { type: 'string' }, context: { type: 'string' },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
+    'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
     'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
@@ -71,7 +73,10 @@ async function main() {
     if (values.room !== undefined && (!values.room || values.list)) throw new Error('Choose one room or --list')
     if (values.context !== undefined || values.cwd !== undefined) throw new Error('Only new rooms accept --context and --cwd')
   }
-  const runtime = createRuntime({ dataDir: directory ? resolve(base, directory) : undefined })
+  const limit = (raw?: string) => raw === undefined ? undefined : /^[1-9]\d*$/.test(raw) ? Number(raw) : NaN
+  const runtime = createRuntime({ dataDir: directory ? resolve(base, directory) : undefined, scheduling: {
+    maxRunning: limit(values['max-running']), maxRunningPerRoom: limit(values['max-running-per-room']),
+  } })
   if (values.list) {
     try { console.log(safe(JSON.stringify(runtime.rooms.list()))) } finally { await runtime.dispose() }
     return

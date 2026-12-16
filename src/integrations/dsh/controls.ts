@@ -9,7 +9,8 @@ const memberAction = z.enum(['recover', 'reset'])
 const taskAction = z.enum(['cancel', 'retry'])
 const phase = z.enum(['queued','deferred','dispatching','running','cancelling','completed','cancelled',
   'failed','interrupted','truncated','refused'])
-const waitReason = z.enum(['member','server-busy','ack-limit','permission-pending','permission-blocked',
+export const workload = z.object({ shared: z.boolean(), otherVisible: z.int().positive().optional() })
+const waitReason = z.enum(['global-limit','room-limit','unresolved-limit','member','server-busy','ack-limit','permission-pending','permission-blocked',
   'paused','recovery-required','member-control'])
 export const sessionControl = z.object({ revision, inProgress: memberAction.nullable(),
   allowedActions: z.array(memberAction), queued: z.int().nonnegative(), interruptedTaskId: id.nullable(),

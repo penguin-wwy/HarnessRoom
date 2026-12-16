@@ -1,7 +1,7 @@
 /* One room protocol for the directory, administration, snapshots and events. */
 import type { RoomApplication } from './application.js'
 import { refusal, statusOf } from './errors.js'
-import { capabilities, interactions, optionalView, progress, sessionControl, taskControl } from './controls.js'
+import { capabilities, interactions, optionalView, progress, sessionControl, taskControl, workload } from './controls.js'
 import { permissionView } from './permissions.js'
 
 export const API_PREFIX = '/dsh-harness-room/api'
@@ -192,11 +192,13 @@ export function messageView(raw: unknown): Record<string, unknown> {
 export function deliveryView(raw: unknown): Record<string, unknown> {
   const delivery = fields(raw)
   const control = optionalView(taskControl, delivery.control)
+  const overlap = optionalView(workload, delivery.workload)
   const observation = optionalView(progress, delivery.progress)
   const cards = optionalView(interactions, delivery.interactions)?.filter(card => delivery.state === 'running' &&
     card.memberId === delivery.memberId && card.taskId === delivery.id && card.executionId === delivery.executionId)
   return {
     ...(cards && { interactions: cards }),
+    ...(overlap?.shared && { workload: overlap }),
     ...(observation && { progress: observation }),
     ...(control && { control }),
     id: str(delivery.id),

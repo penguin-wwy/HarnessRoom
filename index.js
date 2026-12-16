@@ -1,7 +1,7 @@
 /**
  * Host half of dsh-harness-room: a group-chat room service and its model-facing
  * tools. The room is an independent message bus, not a single agent session:
- * members are DSH sessions, Codex or Kimi Code backends, and the
+ * members are DSH sessions, Codex, Kimi Code or MiniMax backends, and the
  * room router delivers each message to the members its @mentions name.
  * @module dsh-harness-room
  */
@@ -23,6 +23,7 @@ export const name = 'harness-room'
  * @param {import('@deepseek-ai/cordis').Context} ctx - the Host context.
  * @param {{
  *   dataDir?: string,
+ *   scheduling?: { maxRunning?: number, maxRunningPerRoom?: number },
  *   identityRef?: string,
  *   kimiProfiles?: Record<string, { identityRef: string, home?: string, command?: string, env?: Record<string, string> }>,
  * }} [config] - the row configuration.

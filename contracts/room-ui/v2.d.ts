@@ -28,7 +28,7 @@ export type SessionAction = 'recover' | 'reset'
 export type RoomAction = TaskAction | SessionAction | 'inspect' | 'respond'
 export type TaskPhase = 'queued' | 'deferred' | 'dispatching' | 'running' | 'cancelling'
   | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'truncated' | 'refused'
-export type WaitReason = 'member' | 'server-busy' | 'ack-limit'
+export type WaitReason = 'global-limit' | 'room-limit' | 'unresolved-limit' | 'member' | 'server-busy' | 'ack-limit'
   | 'permission-pending' | 'permission-blocked' | 'paused' | 'recovery-required' | 'member-control'
 export type Outcome = Extract<TaskPhase, 'completed' | 'cancelled' | 'interrupted' | 'failed' | 'truncated' | 'refused'>
 
@@ -255,6 +255,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  workload?: { shared: boolean; otherVisible?: number }
   interactions?: Interaction[]
   progress?: Progress
   control?: TaskControl
