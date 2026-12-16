@@ -4,7 +4,9 @@ import type { AgentUpdate, ExecutionResult } from '../../contracts/agent.js'
 import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
 import { reportedModel } from '../../contracts/model.js'
 import { supportedSelection } from '../../contracts/configuration.js'
-import { fields, RpcPeer, type Fields } from '../transport/json-rpc.js'
+import { codexApproval, codexQuestion } from './prompts.js'
+import type { Interactions } from '../server/interactions.js'
+import { fields, RpcPeer, DEFERRED, type IncomingRequest, type Fields } from '../transport/json-rpc.js'
 import { backendRetry, fileInfo, tokenUsage, toolInfo } from './telemetry.js'
 import { ExternalProvider } from '../server/backend.js'
 
@@ -39,10 +41,12 @@ export function codexProvider(path = defaultSocket()): OpenSession {
       }, setup)
       rpc.notify('initialized')
       const sandbox = spec.permission ?? 'read-only'
-      const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: 'never', sandbox }
+      const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: spec.approvalPolicy ?? 'never', sandbox }
       const opened = resumeId
         ? await rpc.request('thread/resume', { ...settings, threadId: resumeId, excludeTurns: true }, setup)
         : await rpc.request('thread/start', { ...settings, developerInstructions: spec.instructions }, setup)
+      if ((opened.approvalPolicy !== undefined || spec.approvalPolicy !== undefined) &&
+          opened.approvalPolicy !== settings.approvalPolicy) throw new SessionError('unsupported')
       const thread = fields(opened.thread)
       const id = thread.id
       if (typeof id !== 'string' || !id || id.length > 256 || (resumeId && id !== resumeId)) {
@@ -51,7 +55,7 @@ export function codexProvider(path = defaultSocket()): OpenSession {
       if (fields(thread.status).type === 'active') throw new SessionError('busy')
       if (resumeId && fields(thread.status).type !== 'idle') throw new SessionError('resume_failed')
       const expected = sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite'
-      if ((opened.sandbox || spec.permission) && fields(opened.sandbox).type !== expected) throw new SessionError('unsupported')
+      if ((opened.sandbox || spec.permission || spec.approvalPolicy || spec.interactions?.input) && fields(opened.sandbox).type !== expected) throw new SessionError('unsupported')
       const models = new SessionModels()
       models.set(reportedModel(opened.model, opened.reasoningEffort))
       rpc.onNotification = (method, params) => {
@@ -62,10 +66,12 @@ export function codexProvider(path = defaultSocket()): OpenSession {
       }
       return {
         id, models,
+        approvalPolicy: opened.approvalPolicy === settings.approvalPolicy ? settings.approvalPolicy : undefined,
         permission: fields(opened.sandbox).type === expected ? sandbox : undefined,
         get closed() { return lease.closed },
-        async execute(request, abort, emit) {
-          const outcome = await turn(rpc, id, request.input, abort, emit, spec.cwd)
+        async execute(request, abort, emit, interactions) {
+          const outcome = await turn(rpc, id, request.input, abort, emit, spec.cwd, interactions,
+            spec.approvalPolicy === 'on-request', spec.interactions?.input === true)
           if (outcome.status === 'interrupted') await lease.invalidate()
           return outcome
         },
@@ -82,6 +88,7 @@ export function codexProvider(path = defaultSocket()): OpenSession {
 /** Bind notifications to both thread and turn, including responses received in one socket read. */
 async function turn(
   rpc: RpcPeer, threadId: string, input: string, signal: AbortSignal, emit: (update: AgentUpdate) => void, cwd: string,
+  port: Interactions | undefined, approvals: boolean, questions: boolean,
 ): Promise<ExecutionResult> {
   if (signal.aborted) return { status: 'cancelled' }
   let turnId: string | undefined
@@ -101,6 +108,28 @@ async function turn(
   const interrupted = () => finish({ status: 'interrupted' })
   const buffered: Array<[string, Fields]> = []
   let bufferedBytes = 0
+  const changes = new Map<string,string[]>()
+  const early = new Map<number | string, { method: string; params: Fields; native: IncomingRequest }>()
+  const route = (method: string, params: Fields, native: IncomingRequest) => {
+    if (!port || settled || signal.aborted || params.threadId !== threadId || params.turnId !== turnId ||
+        !turnId || typeof params.itemId !== 'string' || !params.itemId) return decline(method)
+    if (questions && method === 'item/tool/requestUserInput') return codexQuestion(port,native,params)
+    if (approvals && (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval')) {
+      return codexApproval(port,native,params,method,cwd,changes.get(params.itemId))
+    }
+    return decline(method)
+  }
+  rpc.onRequest = (method, params, native) => {
+    if (turnId) return route(method,params,native)
+    if (!port || settled || signal.aborted || params.threadId !== threadId ||
+        typeof params.turnId !== 'string' || !params.turnId || early.size >= 8 ||
+        !(method === 'item/tool/requestUserInput' ? questions : approvals && (
+          method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval'))) return decline(method)
+    bufferedBytes += JSON.stringify(params).length
+    if (bufferedBytes > 2_000_000) return decline(method)
+    early.set(native.id,{ method, params, native })
+    return DEFERRED
+  }
 
   function consume(method: string, params: Fields) {
     if (!turnId || settled) return
@@ -132,6 +161,12 @@ async function turn(
       if (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall') {
         generating = false
         const done = method === 'item/completed'
+        if (item.type === 'fileChange' && typeof item.id === 'string') {
+          if (done) changes.delete(item.id)
+          else if (changes.size < 16 && Array.isArray(item.changes) && item.changes.length <= 4) {
+            changes.set(item.id,item.changes.map(item => String(fields(item).path ?? '')))
+          }
+        }
         const tool = toolInfo(item.id,item.type,done ? item.status === 'failed' ? 'failed' : 'completed' : 'running')
         if (tool) emit({ name: 'tool.changed', tool })
         emit({ name: 'activity.changed', activity: done ? 'unknown' : 'executing_tool' })
@@ -169,6 +204,15 @@ async function turn(
     settings?.(method, params)
     if (settled || params.threadId !== threadId) return
     if (method === 'thread/closed') return interrupted()
+    if (method === 'serverRequest/resolved') {
+      const id = params.requestId
+      if (typeof id === 'string' || typeof id === 'number') {
+        early.get(id)?.native.abandon()
+        early.delete(id)
+        port?.resolve(id)
+      }
+      return
+    }
     if (!['turn/completed', 'item/completed', 'item/agentMessage/delta', 'item/started', 'error', 'model/rerouted', 'thread/tokenUsage/updated'].includes(method)) return
     if (turnId) return consume(method, params)
     bufferedBytes += JSON.stringify(params).length
@@ -188,6 +232,11 @@ async function turn(
       turnId = id
       for (const [method, params] of buffered) consume(method, params)
       buffered.length = 0
+      for (const {method,params,native} of early.values()) {
+        const value = route(method,params,native)
+        if (value !== DEFERRED) native.send(value)
+      }
+      early.clear()
       if (signal.aborted) interrupt()
     }).catch(error => {
       if (error instanceof SessionError && error.code === 'rejected') finish({ status: 'failed', code: 'rejected' })
@@ -197,6 +246,9 @@ async function turn(
   } finally {
     clearTimeout(cancelTimer)
     signal.removeEventListener('abort', cancel)
+    rpc.onRequest = decline
+    for (const {native,method} of early.values()) native.send(decline(method))
+    early.clear()
     rpc.onNotification = settings
     rpc.onClose = undefined
   }

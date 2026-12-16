@@ -1,3 +1,5 @@
+import { acpApproval } from './prompts.js'
+import type { Interactions } from '../server/interactions.js'
 import type { ExecutionResult } from '../../contracts/agent.js'
 import { toolInfo, tokenUsage } from './telemetry.js'
 import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
@@ -43,14 +45,17 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
     const setup = { signal, timeoutMs: 30_000 }
     let policy = spec.permission ?? 'reject'
     let activeSession: string | undefined
-    rpc.onRequest = (method, request) => {
+    let current: Interactions | undefined
+    rpc.onRequest = (method, request, native) => {
       if (method !== 'session/request_permission') return undefined
       const deny = { outcome: { outcome: 'cancelled' } }
       if (product !== 'kimi' || !activeSession || request.sessionId !== activeSession) return deny
-      const kind = fields(request.toolCall).kind
+      const call = fields(request.toolCall)
+      const kind = call.kind
+      const options = Array.isArray(request.options) ? request.options.map(fields) : []
+      if (policy === 'ask') return current ? acpApproval(current, native, call, options, spec.cwd, deny) : deny
       const read = kind === 'read' || kind === 'search' || kind === 'think'
       if (policy !== 'allow' && !(read && policy === 'read-only')) return deny
-      const options = Array.isArray(request.options) ? request.options.map(fields) : []
       const once = options.find(option => option.kind === 'allow_once')
       // A persistent grant could outlive this execution or a later permission change.
       return typeof once?.optionId === 'string' && once.optionId
@@ -126,7 +131,8 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
         setLocalPermission: product === 'kimi' ? value => { policy = value ?? 'reject' } : undefined,
         get closed() { return lease.closed },
         dispose: () => lease.release(),
-        async execute(request, abort, emit) {
+        async execute(request, abort, emit, interactions) {
+          current = interactions
           let draft = ''
           let generating = false
           let overflow = false
@@ -185,6 +191,7 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
           } finally {
             activeSession = undefined
             activeUpdate = undefined
+            current = undefined
             abort.removeEventListener('abort', cancel)
           }
         },

@@ -39,6 +39,7 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
     archiveRoom: input => call('/room/archive', input),
     addMember: input => call('/member', input),
     setPermissions: input => call('/member/permissions', input),
+    respond: input => call('/interaction/respond', input),
     inspect: input => {
       const params = new URLSearchParams({ room: input.room, streamId: input.streamId, taskId: input.taskId })
       if (input.executionId !== null) params.set('executionId', input.executionId)

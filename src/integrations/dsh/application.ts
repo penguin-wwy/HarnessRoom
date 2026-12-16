@@ -1,7 +1,7 @@
 /** DSH identity resolution and shared validation for panel and tool commands. */
 import { z } from 'zod'
 import type { Backend } from '../../../contracts/room-ui/v2.js'
-import { permissionUpdate, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
+import { acceptsValues, permissionUpdate, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
 import { allowedCreatePermission, listPublicBackends, NATIVE_BACKEND, projectRemoteBackend } from './backends.js'
 import { memberView } from './http.js'
 import { taskDetail } from './controls.js'
@@ -26,6 +26,8 @@ const memberInput = z.strictObject({
   role: z.string().trim().max(256).optional(), brief: z.string().trim().max(4000).optional(),
   kind: z.enum(['dsh', 'kimi', 'codex', 'mcode']), cwd: directory.optional(),
   model: value.optional(), provider: value.optional(), preset: value.optional(),
+  permissionValues: z.record(z.string().min(1).max(256), z.json()).optional(),
+  interactions: z.strictObject({input:z.boolean()}).optional(),
   transport: z.enum(['acp', 'app-server', 'cli']).optional(), permission: z.string().min(1).max(256).optional(),
 })
 const removeInput = z.strictObject({ room: value, member: value })
@@ -106,11 +108,21 @@ export class RoomApplication {
     }
     const parsed = memberInput.safeParse(input)
     if (!parsed.success) reject('invalid-member')
-    const spec = parsed.data
+    const { permissionValues, interactions, ...spec } = parsed.data
     const handle = (spec.handle ?? spec.name).replace(/^@+/, '').toLowerCase()
     if (handle === 'all' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(handle)) reject('invalid-handle')
     if (!allowedCreatePermission(route.permissionFields, spec.permission)) reject('unsupported-permission')
-    const { member } = await this.runtime.application.addMember(caller, { ...spec, handle })
+    if (interactions && !route.interactions?.input) reject('unsupported-action')
+    if (permissionValues && (spec.permission !== undefined || !Object.keys(permissionValues).length ||
+        !acceptsValues(route.permissionFields.filter(field => field.onCreate), permissionValues))) reject('unsupported-permission')
+    const primary = route.permissionFields[0]
+    const value = primary ? permissionValues?.[primary.name] : undefined
+    const policy = permissionValues?.approvalPolicy
+    const { member } = await this.runtime.application.addMember(caller, { ...spec, handle,
+      ...(typeof value === 'string' && { permission: value }),
+      ...((policy === 'never' || policy === 'on-request') && { approvalPolicy:policy }),
+      ...(interactions?.input && {interactions}),
+    })
     return { member: memberView(member) }
   }
 
@@ -123,6 +135,10 @@ export class RoomApplication {
     const permissions = permissionView(result.permissions, update.data.memberId)
     if (!permissions) reject('internal')
     return { permissions }
+  }
+
+  async respond(input: Input) {
+    return this.runtime.application.respond(HOST_CALLER, input)
   }
 
   async inspectTask(input: Input) {

@@ -214,6 +214,24 @@
     "outcome.cancelled": "已取消",
     "outcome.truncated": "输出截断",
     "outcome.refused": "后端拒绝",
+    "permission.ask": "每次询问",
+    "permission.never": "不请求审批",
+    "permission.onRequest": "按需审批",
+    "permission.approval": "审批策略",
+    "permission.restoreAll": "全部恢复默认",
+    "interaction.optIn": "接收后端非敏感追问",
+    "interaction.approval": "工具审批",
+    "interaction.input": "用户追问",
+    "interaction.allow_once": "允许一次",
+    "interaction.deny": "拒绝",
+    "interaction.pending": "等待决定",
+    "interaction.submitting": "正在确认",
+    "interaction.submitted": "已提交，等待后端",
+    "interaction.resolved": "请求已解决",
+    "interaction.expired": "请求已失效",
+    "interaction.unknown": "无法确认送达，请先核对",
+    "interaction.choose": "选择回答",
+    "interaction.answer": "提交回答",
     "action.cancel": "取消",
     "action.queued": "保留排队任务",
     "action.external": "原任务可能仍在外部运行",
@@ -426,6 +444,24 @@
     "outcome.cancelled": "Cancelled",
     "outcome.truncated": "Truncated",
     "outcome.refused": "Refused",
+    "permission.ask": "Ask each time",
+    "permission.never": "Never ask",
+    "permission.onRequest": "On request",
+    "permission.approval": "Approval policy",
+    "permission.restoreAll": "Restore all defaults",
+    "interaction.optIn": "Accept non-sensitive questions",
+    "interaction.approval": "Tool approval",
+    "interaction.input": "Question",
+    "interaction.allow_once": "Allow once",
+    "interaction.deny": "Deny",
+    "interaction.pending": "Awaiting decision",
+    "interaction.submitting": "Submitting",
+    "interaction.submitted": "Submitted, waiting for backend",
+    "interaction.resolved": "Resolved",
+    "interaction.expired": "Expired",
+    "interaction.unknown": "Delivery unconfirmed. Check the backend.",
+    "interaction.choose": "Choose an answer",
+    "interaction.answer": "Submit answer",
     "action.cancel": "Cancel",
     "action.queued": "Queued tasks retained",
     "action.external": "The original task may still run externally",
@@ -581,6 +617,7 @@
       archiveRoom: (input) => call("/room/archive", input),
       addMember: (input) => call("/member", input),
       setPermissions: (input) => call("/member/permissions", input),
+      respond: (input) => call("/interaction/respond", input),
       inspect: (input) => {
         const params = new URLSearchParams({ room: input.room, streamId: input.streamId, taskId: input.taskId });
         if (input.executionId !== null) params.set("executionId", input.executionId);
@@ -622,6 +659,7 @@
       admin: host,
       stream: host,
       inspect: host.inspect?.bind(host),
+      respond: host.respond?.bind(host),
       controls: {
         allowed: ["cancel", "retry", "recover", "reset"],
         cancel: host.cancel?.bind(host),
@@ -928,7 +966,10 @@
     reject: "permission.reject",
     "read-only": "permission.readOnly",
     allow: "permission.allow",
-    "workspace-write": "permission.workspaceWrite"
+    "workspace-write": "permission.workspaceWrite",
+    ask: "permission.ask",
+    never: "permission.never",
+    "on-request": "permission.onRequest"
   };
   function kindLabel(kind) {
     const key = "kind." + kind;
@@ -990,6 +1031,8 @@
       kind,
       transport: routes.length === 1 ? routes[0].transport ?? "" : "",
       permission: "",
+      additional: {},
+      allowQuestions: false,
       model: "",
       preset: "",
       provider: ""
@@ -997,7 +1040,7 @@
   }
   function selectTransport(form, transport, backends) {
     if (!routesForKind(backends, form.kind).some((route) => route.transport === transport)) return form;
-    return { ...form, transport, permission: "", model: "", preset: "", provider: "" };
+    return { ...form, transport, permission: "", additional: {}, allowQuestions: false, model: "", preset: "", provider: "" };
   }
   var HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   function effectiveHandle(form) {
@@ -1054,7 +1097,14 @@
     const permission = form.permission === "" ? void 0 : form.permission;
     if (form.kind === "codex") {
       if (form.transport !== "app-server" && form.transport !== "cli") throw new Error("codex requires a connection");
-      return { ...common, kind: "codex", transport: form.transport, ...permission === void 0 ? {} : { permission } };
+      const options = Object.fromEntries(Object.entries(form.additional ?? {}).filter(([, value]) => value !== ""));
+      return {
+        ...common,
+        kind: "codex",
+        transport: form.transport,
+        ...form.transport === "app-server" && form.allowQuestions && { interactions: { input: true } },
+        ...form.transport === "app-server" && Object.keys(options).length ? { permissionValues: { ...options, ...permission && { sandbox: permission } } } : permission === void 0 ? {} : { permission }
+      };
     }
     if (form.kind === "kimi") {
       if (form.transport !== "acp" && form.transport !== "cli") throw new Error("kimi requires a connection");
@@ -1065,14 +1115,14 @@
     }
     return { ...common, kind: "mcode", transport: form.transport, ...permission === void 0 ? {} : { permission } };
   }
-  function createPermissionField(field, value, onChange) {
+  function createPermissionField(field, value, onChange, label = t("members.fieldPermission")) {
     const defaultOption = field.defaultValue === void 0 ? void 0 : field.options.find((option) => JSON.stringify(option.value) === JSON.stringify(field.defaultValue));
     const defaultLabel = field.defaultValue === void 0 ? t("members.permissionUnset") : `${t("members.permissionDefault")} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`;
     const options = field.options.filter((option) => typeof option.value === "string");
     const hasHidden = options.length !== field.options.length;
     return h(
       Field,
-      { label: t("members.fieldPermission") },
+      { label, key: field.name },
       el(
         "select",
         {
@@ -1140,9 +1190,7 @@
     const route = selectedRoute(form, backends);
     const transports = transportsForKind(backends, form.kind);
     const permissionFields = route?.permissionFields.filter((field) => field.onCreate) ?? [];
-    const permissionField = permissionFields.length === 1 ? permissionFields[0] : void 0;
-    const multiplePermissions = permissionFields.length > 1;
-    const canSubmit = route !== void 0 && !multiplePermissions;
+    const canSubmit = route !== void 0;
     const routeNote = route === void 0 ? null : [
       route.transport === void 0 ? null : transportLabel(route.transport),
       t(`backend.mode.${route.mode}`),
@@ -1183,7 +1231,22 @@
           el("option", { value: "" }, t("members.connectionPlaceholder")),
           transports.map((transport) => el("option", { key: transport, value: transport }, transportLabel(transport)))
         )) : null,
-        permissionField === void 0 ? multiplePermissions ? el("div", { className: "sqr-form-error", role: "alert" }, t("members.permissionMultiple")) : null : createPermissionField(permissionField, form.permission, (value) => set({ permission: value })),
+        permissionFields.map((field, index) => index === 0 ? createPermissionField(field, form.permission, (value) => set({ permission: value })) : createPermissionField(
+          field,
+          form.additional?.[field.name] ?? "",
+          (value) => set({ additional: { ...form.additional, [field.name]: value } }),
+          field.name === "approvalPolicy" ? t("permission.approval") : field.name
+        )),
+        route?.interactions?.input ? el(
+          "label",
+          { className: "sqr-check" },
+          el("input", {
+            type: "checkbox",
+            checked: form.allowQuestions ?? false,
+            onChange: (event) => set({ allowQuestions: event.target.checked })
+          }),
+          t("interaction.optIn")
+        ) : null,
         h(Field, { label: t("members.fieldHandle") }, el("input", {
           className: "sqr-input",
           value: form.handle,
@@ -1291,7 +1354,8 @@
     }, []);
     const route = backends?.find((row) => row.kind === member.adapter.kind && row.transport === member.adapter.transport);
     const fields = route?.permissionFields.filter((field2) => field2.updateAt !== null);
-    const field = fields?.length === 1 ? fields[0] : void 0;
+    const [fieldName, setFieldName] = useState(null);
+    const field = fields?.find((row) => row.name === fieldName) ?? fields?.[0];
     const changed = choice !== null && choice.revision !== state.configRevision;
     const selected = changed || choice === null ? void 0 : field?.options[choice.index];
     const syncing = submitted !== null && state.configRevision < submitted;
@@ -1308,7 +1372,7 @@
       if (action === "reset") update = { ...target, action };
       else {
         if (!selected) return;
-        update = { ...target, action, values: { [field.name]: selected.value } };
+        update = { ...target, action, values: { ...state.desired, [field.name]: selected.value } };
       }
       inFlight.current = true;
       setSaving(true);
@@ -1352,6 +1416,22 @@
       ) : el(
         "div",
         { className: "sqr-permission-body" },
+        fields && fields.length > 1 ? el(
+          "div",
+          { className: "sqr-actions" },
+          fields.map((item) => el("button", {
+            type: "button",
+            key: item.name,
+            className: "sqr-ghost-button",
+            "aria-pressed": item === field,
+            disabled,
+            onClick: () => {
+              setFieldName(item.name);
+              setChoice(null);
+              setError(null);
+            }
+          }, item.name))
+        ) : null,
         el(
           "div",
           { className: "sqr-permission-values" },
@@ -1420,7 +1500,7 @@
             onClick: () => {
               void submit("reset");
             }
-          }, t("permission.restore"))
+          }, t(fields && fields.length > 1 ? "permission.restoreAll" : "permission.restore"))
         ),
         el("span", { className: "sqr-hint" }, t("permission." + field.updateAt)),
         syncing ? el(
@@ -1536,6 +1616,119 @@
           onClick: () => setConfirming(member)
         }, t("action.reset")) : null
       ))
+    );
+  }
+
+  // browser/src/components/InteractionCard.ts
+  function InteractionCard({ room, card, display }) {
+    const { useState, useRef, useEffect } = hooks;
+    const [values, setValues] = useState({});
+    const [notice, setNotice] = useState(null);
+    const submitting = useRef(false);
+    const live = useRef(true);
+    const { streamId, respond } = display;
+    const allowed = !!respond && !!streamId && display.online && card.state === "pending" && card.allowedActions.includes("respond");
+    useEffect(() => {
+      live.current = true;
+      return () => {
+        live.current = false;
+      };
+    }, []);
+    useEffect(() => {
+      if (!allowed) setValues({});
+    }, [allowed]);
+    const submit = async (decision) => {
+      if (!allowed || !respond || !streamId || submitting.current) return;
+      const input = {
+        room,
+        streamId,
+        requestId: window.crypto.randomUUID(),
+        expectedRevision: card.revision,
+        memberId: card.memberId,
+        taskId: card.taskId,
+        executionId: card.executionId,
+        interactionId: card.interactionId
+      };
+      let request;
+      if (card.kind === "approval") {
+        if (!decision || !card.options.includes(decision)) return;
+        request = { ...input, kind: "approval", decision };
+      } else {
+        const answers = [];
+        for (const q of card.questions) {
+          const value = values[q.questionId];
+          if (!value?.trim()) return;
+          answers.push(q.format === "choice" ? { questionId: q.questionId, optionId: value } : { questionId: q.questionId, text: value });
+        }
+        request = { ...input, kind: "input", answers };
+      }
+      submitting.current = true;
+      setNotice(t("interaction.submitting"));
+      setValues({});
+      try {
+        await respond(request);
+      } catch (cause) {
+        if (!live.current) return;
+        const code = errorCode(cause);
+        setNotice(t(code === "interaction-handled" || code === "interaction-expired" || code === "stale-execution" ? "interaction.expired" : "interaction.unknown"));
+      } finally {
+        if (live.current) display.reload?.();
+      }
+    };
+    const sending = notice !== null;
+    return el(
+      "span",
+      { className: "sqr-interaction", "data-interaction": card.interactionId },
+      el(
+        "span",
+        { className: "sqr-between" },
+        el("strong", null, t("interaction." + card.kind) + " · " + card.title),
+        el("span", { role: "status" }, card.state === "pending" && notice ? notice : t("interaction." + card.state))
+      ),
+      card.kind === "approval" ? el("span", { dir: "auto" }, card.scope) : null,
+      allowed && !sending ? card.kind === "approval" ? el("span", { className: "sqr-actions" }, card.options.map((option) => el("button", {
+        key: option,
+        type: "button",
+        className: option === "allow_once" ? "sqr-button" : "sqr-ghost-button",
+        "data-action": option,
+        onClick: () => {
+          void submit(option);
+        }
+      }, t("interaction." + option)))) : el(
+        "span",
+        { className: "sqr-questions" },
+        card.questions.map((q) => el(
+          "label",
+          { className: "sqr-field", key: q.questionId },
+          el("span", { dir: "auto" }, q.prompt),
+          q.format === "choice" ? el(
+            "select",
+            {
+              className: "sqr-input",
+              value: values[q.questionId] ?? "",
+              onChange: (event) => setValues({ ...values, [q.questionId]: event.target.value })
+            },
+            el("option", { value: "" }, t("interaction.choose")),
+            q.options.map((o) => el("option", { key: o.id, value: o.id }, o.label))
+          ) : el("textarea", {
+            className: "sqr-textarea",
+            value: values[q.questionId] ?? "",
+            autoComplete: "off",
+            maxLength: q.maxLength,
+            onChange: (event) => setValues({ ...values, [q.questionId]: event.target.value })
+          })
+        )),
+        el("button", {
+          type: "button",
+          className: "sqr-button",
+          "data-action": "answer",
+          onClick: () => {
+            void submit();
+          },
+          disabled: card.questions.some((q) => !values[q.questionId]?.trim())
+        }, t("interaction.answer"))
+      ) : null,
+      sending && card.state === "pending" ? el("button", { type: "button", className: "sqr-action", onClick: () => display.reload?.() }, t("monitor.refresh")) : null
     );
   }
 
@@ -1743,6 +1936,7 @@
         disabled: pending !== void 0,
         onClick: () => warning ? setConfirm(entry.control?.revision ?? null) : onRetry?.()
       }, t("action.retry")) : null,
+      display.respond && active && !cancelling ? entry.interactions?.filter((card) => card.memberId === entry.memberId && card.taskId === entry.id && card.executionId === executionId).map((card) => h(InteractionCard, { key: card.interactionId, card, room: entry.roomId, display })) : null,
       inspecting ? h(Inspection, { key: entry.executionId ?? "queued", entry, display }) : null
     );
   }
@@ -1838,7 +2032,7 @@
         onRetry
       })),
       // One-shot jobs report progress via their receipt and only publish a final message.
-      deliveries.filter((entry) => entry.state === "running" && entry.control?.phase !== "cancelling" && !members.some((member) => member.id === entry.memberId && member.adapter.transport === "cli")).map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
+      deliveries.filter((entry) => entry.state === "running" && entry.control?.phase !== "cancelling" && (entry.partial || !entry.progress || entry.progress.activity === "generating") && !members.some((member) => member.id === entry.memberId && member.adapter.transport === "cli")).map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
     );
   }
 
@@ -2329,6 +2523,12 @@
 .sqr-progress:empty { display: none; }
 .sqr-receipt:has(.sqr-inspection) { flex-basis: 100%; padding: 6px 8px; }
 .sqr-inspection { flex-basis: 100%; display: grid; gap: 5px; padding: 8px; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 12px; min-width: 0; }
+.sqr-check, .sqr-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sqr-check { font-size: 12px; }
+.sqr-actions [aria-pressed=true] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+.sqr-receipt:has(.sqr-interaction) { flex-basis: 100%; padding: 7px; }
+.sqr-interaction, .sqr-questions { display: grid; min-width: 0; gap: 8px; }
+.sqr-interaction { flex-basis: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 10px; border-radius: 8px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
 .sqr-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sqr-receipt-exec { opacity: .7; font-family: ui-monospace, monospace; }
 .sqr-receipt-cancelling { border-style: dashed; }
@@ -2794,6 +2994,8 @@
               streamId,
               serverTime: state.serverTime,
               online: feed.synchronized,
+              respond: feed.synchronized && allowed?.includes("respond") ? resolved.respond : void 0,
+              reload: feed.reload,
               inspect: feed.synchronized && allowed?.includes("inspect") ? resolved.inspect : void 0
             },
             messages: state.messages,

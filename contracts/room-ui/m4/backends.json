@@ -29,10 +29,17 @@
             },
             {
               "value": "allow"
+            },
+            {
+              "value": "ask"
             }
           ]
         }
-      ]
+      ],
+      "interactions": {
+        "approval": true,
+        "input": false
+      }
     },
     {
       "kind": "codex",
@@ -54,8 +61,27 @@
               "value": "workspace-write"
             }
           ]
+        },
+        {
+          "name": "approvalPolicy",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": "next-session",
+          "defaultValue": "never",
+          "options": [
+            {
+              "value": "never"
+            },
+            {
+              "value": "on-request"
+            }
+          ]
         }
-      ]
+      ],
+      "interactions": {
+        "approval": true,
+        "input": true
+      }
     },
     {
       "kind": "mcode",

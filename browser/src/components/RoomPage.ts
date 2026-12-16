@@ -427,6 +427,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
             h(MessageList, {
               key: 'messages-' + (streamId ?? room.id),
               monitor: { streamId, serverTime: state.serverTime, online: feed.synchronized,
+                respond: feed.synchronized && allowed?.includes('respond') ? resolved.respond : undefined,
+                reload: feed.reload,
                 inspect: feed.synchronized && allowed?.includes('inspect') ? resolved.inspect : undefined },
               messages: state.messages,
               deliveries: state.deliveries,

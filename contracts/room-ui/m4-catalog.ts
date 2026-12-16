@@ -5,12 +5,17 @@ import type {
 
 const kimiPermission: PermissionField = {
   name: 'permission', source: 'local-policy', onCreate: true, updateAt: 'immediate', defaultValue: 'reject',
-  options: [{ value: 'reject' }, { value: 'read-only' }, { value: 'allow' }],
+  options: [{ value: 'reject' }, { value: 'read-only' }, { value: 'allow' }, { value: 'ask' }],
 }
 
 const codexPermission: PermissionField = {
   name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-session', defaultValue: 'read-only',
   options: [{ value: 'read-only' }, { value: 'workspace-write' }],
+}
+
+const codexApproval: PermissionField = {
+  name: 'approvalPolicy', source: 'native', onCreate: true, updateAt: 'next-session', defaultValue: 'never',
+  options: [{ value: 'never' }, { value: 'on-request' }],
 }
 
 const mcodeModePermission: PermissionField = {
@@ -34,10 +39,12 @@ export const dshBackend: Backend = {
 
 export const kimiBackend: Backend = {
   kind: 'kimi', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [kimiPermission],
+  interactions: {approval:true, input:false},
 }
 
 export const codexBackend: Backend = {
-  kind: 'codex', mode: 'persistent', transport: 'app-server', streaming: true, permissionFields: [codexPermission],
+  kind: 'codex', mode: 'persistent', transport: 'app-server', streaming: true, permissionFields: [codexPermission, codexApproval],
+  interactions: {approval:true, input:true},
 }
 
 /** The catalog that a host with the current Runtime drivers exposes. */
@@ -136,7 +143,7 @@ export function validateBackend(backends: readonly Backend[], input: {
   const route = selectBackend(backends, input.kind, input.transport)
   if (input.permission !== undefined) {
     const fields = route.permissionFields.filter(field => field.onCreate)
-    if (fields.length !== 1 || !fields[0]!.options.some(option => option.value === input.permission)) {
+    if (!fields.length || !fields[0]!.options.some(option => option.value === input.permission)) {
       throw coded('unsupported-permission')
     }
   }

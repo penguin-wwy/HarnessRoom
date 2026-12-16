@@ -65,7 +65,8 @@ export function PermissionPanel(props: Props): ReactElement {
 
   const route = backends?.find(row => row.kind === member.adapter.kind && row.transport === member.adapter.transport)
   const fields = route?.permissionFields.filter(field => field.updateAt !== null)
-  const field = fields?.length === 1 ? fields[0] : undefined
+  const [fieldName,setFieldName] = useState<string | null>(null)
+  const field = fields?.find(row => row.name === fieldName) ?? fields?.[0]
   const changed = choice !== null && choice.revision !== state.configRevision
   const selected = changed || choice === null ? undefined : field?.options[choice.index]
   const syncing = submitted !== null && state.configRevision < submitted
@@ -81,7 +82,7 @@ export function PermissionPanel(props: Props): ReactElement {
     else {
       if (!selected) return
       // The option index stays in the DOM. The wire receives the exact native JSON value.
-      update = { ...target, action, values: { [field.name]: selected.value } }
+      update = { ...target, action, values: { ...state.desired, [field.name]: selected.value } }
     }
     inFlight.current = true
     setSaving(true)
@@ -120,6 +121,10 @@ export function PermissionPanel(props: Props): ReactElement {
       props.capabilitiesError === null ? null
         : el('button', { type: 'button', className: 'sqr-ghost-button', onClick: props.onRetry }, t('members.capabilitiesRetry')))
       : el('div', { className: 'sqr-permission-body' },
+        fields && fields.length > 1 ? el('div',{className:'sqr-actions'},
+          fields.map(item=>el('button',{type:'button', key:item.name,
+            className:'sqr-ghost-button', 'aria-pressed':item===field, disabled,
+            onClick:()=>{ setFieldName(item.name); setChoice(null); setError(null) } },item.name))) : null,
         el('div', { className: 'sqr-permission-values' },
           el('div', { 'data-value': 'desired' },
             el('span', { className: 'sqr-field-label' }, t('permission.desired') + ' · v' + state.configRevision),
@@ -146,7 +151,7 @@ export function PermissionPanel(props: Props): ReactElement {
             disabled: disabled || !selected, onClick: () => { void submit('set') } },
           t(saving ? 'permission.saving' : 'permission.save')),
           el('button', { type: 'button', className: 'sqr-ghost-button', 'data-action': 'reset-permissions',
-            disabled, onClick: () => { void submit('reset') } }, t('permission.restore')),
+            disabled, onClick: () => { void submit('reset') } }, t(fields && fields.length > 1 ? 'permission.restoreAll' : 'permission.restore')),
         ),
         el('span', { className: 'sqr-hint' }, t('permission.' + field.updateAt)),
         syncing ? el('div', { role: 'status' }, t('permission.syncing'), ' ',

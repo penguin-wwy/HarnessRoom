@@ -10,9 +10,13 @@ export class CommandReceipts {
   private readonly pending = new Map<string, Entry>()
   private readonly finished = new Map<string, Entry>()
 
+  fingerprint(value: unknown): string {
+    return createHmac('sha256', this.secret).update(JSON.stringify(value)).digest('hex')
+  }
+
   run(principal: string, action: string, input: Mutation, apply: () => void | Promise<void>): Promise<CommandReceipt> {
     const key = JSON.stringify([principal, input.requestId])
-    const digest = createHmac('sha256', this.secret).update(JSON.stringify([action, input])).digest('hex')
+    const digest = this.fingerprint([action, input])
     const prior = this.pending.get(key) ?? this.finished.get(key)
     if (prior) {
       if (digest !== prior.digest) invalid('request-conflict')

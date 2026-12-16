@@ -1,3 +1,4 @@
+import type { Interactions } from './interactions.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, FailureCode, ModelInfo } from '../../contracts/agent.js'
 
 /** Raw backend errors must never cross the process boundary. */
@@ -14,9 +15,10 @@ export interface AgentSession {
   readonly models?: SessionModels
   /** Confirmed by the native server or the installed local policy. */
   readonly permission?: string
+  readonly approvalPolicy?: string
   setLocalPermission?(value: string | undefined): void
   readonly closed: boolean
-  execute(request: ExecutionRequest, signal: AbortSignal, emit: (event: AgentUpdate) => void): Promise<ExecutionResult>
+  execute(request: ExecutionRequest, signal: AbortSignal, emit: (event: AgentUpdate) => void, interactions?: Interactions): Promise<ExecutionResult>
   dispose(): Promise<void>
 }
 

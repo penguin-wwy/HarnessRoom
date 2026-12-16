@@ -1,3 +1,4 @@
+import type { Interaction, InteractionRef, Decision } from './interactions.js'
 import type { Activity, BackendRetry, ConnectionState, FileSummary, ToolSummary, Usage, Telemetry } from './observation.js'
 export type { Activity } from './observation.js'
 import type { PermissionChange, PermissionReceipt } from './permissions.js'
@@ -56,6 +57,8 @@ interface BaseSpec {
 export interface RemoteAgentSpec extends BaseSpec {
   readonly kind: RemoteKind
   readonly transport?: RemoteTransport
+  readonly approvalPolicy?: 'never' | 'on-request'
+  readonly interactions?: { input: boolean }
   readonly permission?: string
   /** A host-approved launch profile name, never a path or an environment. */
   readonly profileRef?: string
@@ -94,6 +97,7 @@ export type ExecutionResult =
 export type DispatchResult = ExecutionResult | { status: 'busy' }
 
 export interface ExecutionSnapshot extends Telemetry {
+  interactions?: Interaction[]
   taskId: string
   executionId: string
   memberId: string
@@ -112,6 +116,7 @@ export type AgentUpdate =
   | { name: 'tool.changed'; tool: ToolSummary }
   | { name: 'file.changed'; file: FileSummary }
   | { name: 'usage.updated'; usage: Usage }
+  | { name: 'interaction.changed'; interaction: Interaction }
   | { name: 'model.reported'; model: string | null; reasoningEffort: string | null; scope?: 'session' | 'turn' }
   | { name: 'text.delta' | 'text.replace'; text: string }
 
@@ -135,6 +140,8 @@ export interface AgentAdapter {
   readonly bindingKey?: string
   /** Last observed value for the current session, if the driver can confirm it. */
   readonly confirmedPermission?: string
+  readonly confirmedApprovalPolicy?: string
+  respond?(input: InteractionRef & { answer: Decision }): Promise<'submitted' | 'unknown' | 'expired'>
   applyPermissions?(change: PermissionChange): Promise<PermissionReceipt>
   readonly unavailable?: FailureCode
   /** A native adapter that sets its own system instructions can opt out of the first-turn prefix. */

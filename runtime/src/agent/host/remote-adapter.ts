@@ -1,4 +1,5 @@
 import { observe } from '../observation.js'
+import type { InteractionRef, Decision } from '../../contracts/interactions.js'
 import type { ConnectionState } from '../../contracts/observation.js'
 import { randomUUID } from 'node:crypto'
 import type {
@@ -8,7 +9,7 @@ import { request as requestSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
 import type { Supervisor } from './supervisor.js'
-import { acceptsValues, scalarPermission, type PermissionChange, type PermissionReceipt } from '../../contracts/permissions.js'
+import { acceptsValues, approvalPolicy, scalarPermission, type PermissionChange, type PermissionReceipt } from '../../contracts/permissions.js'
 import { resolveRemoteBackend, RemoteConfigurationError } from '../../contracts/configuration.js'
 import { RemoteConfiguration } from './configuration.js'
 
@@ -35,6 +36,7 @@ export class RemoteAdapter implements AgentAdapter {
   private key: string
   private stagedKey?: string
   private observed?: string
+  private observedPolicy?: string
   private configuring = false
   private revision = 0
   private readonly configuration: RemoteConfiguration
@@ -83,6 +85,7 @@ export class RemoteAdapter implements AgentAdapter {
   }
 
   get bindingKey(): string { return this.key }
+  get confirmedApprovalPolicy(): string | undefined { return this.observedPolicy }
   get confirmedPermission(): string | undefined { return this.observed }
   get status(): AdapterStatus { return this.phase }
   get connectionState(): ConnectionState {
@@ -180,6 +183,7 @@ export class RemoteAdapter implements AgentAdapter {
       if (this.resumeId && this.resumeId !== frame.sessionId) return
       this.resumeId ??= frame.sessionId
       this.observed = frame.permission
+      this.observedPolicy = frame.approvalPolicy
       this.bindingChanged()
       return
     }
@@ -275,7 +279,8 @@ export class RemoteAdapter implements AgentAdapter {
     const revision = change.configRevision
     if (!Number.isSafeInteger(revision) || revision <= this.revision) throw new Error('stale-configuration')
     if (!this.configuration.current(kind)) throw new RemoteConfigurationError('binding-mismatch')
-    const next = this.configuration.register({ ...this.spec, permission: value })
+    const policy = approvalPolicy(change.values)
+    const next = this.configuration.register({ ...this.spec, permission: value, approvalPolicy: policy })
     const generation = this.generation
     this.configuring = true
     try {
@@ -302,7 +307,8 @@ export class RemoteAdapter implements AgentAdapter {
         const expected = value ?? field.defaultValue
         if (this.mode === 'oneshot' ? effective !== null :
           !effective || !acceptsValues(fields, effective) || typeof effective[field.name] !== 'string' ||
-            (expected !== undefined && effective[field.name] !== expected)) {
+            (expected !== undefined && effective[field.name] !== expected) ||
+            ((this.spec.approvalPolicy || policy) && effective.approvalPolicy !== (policy ?? 'never'))) {
           throw new Error('confirmation-unavailable')
         }
         this.resumeId ??= reply.sessionId
@@ -312,6 +318,7 @@ export class RemoteAdapter implements AgentAdapter {
       else this.key = next.bindingKey
       this.revision = revision
       const confirmed = effective?.[field.name]
+      this.observedPolicy = typeof effective?.approvalPolicy === 'string' ? effective.approvalPolicy : undefined
       this.observed = typeof confirmed === 'string' ? confirmed : undefined
       return { memberId: this.memberId, configRevision: revision, effective }
     } finally {
@@ -453,6 +460,20 @@ export class RemoteAdapter implements AgentAdapter {
       }
     }
     return snapshot
+  }
+
+  async respond(input: InteractionRef & { answer: Decision }): Promise<'submitted' | 'unknown' | 'expired'> {
+    const current = this.active
+    const connection = this.connection
+    if (!current?.submitted || current.cancelling || !connection?.connected || input.memberId !== this.memberId ||
+        current.request.taskId !== input.taskId || current.request.executionId !== input.executionId ||
+        !this.configuration.current(this.spec.kind)) return 'expired'
+    try {
+      const response = await connection.call({ method: 'interaction.respond', ...this.target, taskId: input.taskId,
+        executionId: input.executionId, interactionId: input.interactionId, answer: input.answer })
+      if (this.connection !== connection || current !== this.active) return 'unknown'
+      return response.status === 'interaction' ? response.state : 'unknown'
+    } catch { return 'unknown' }
   }
 
   async cancel(taskId: string): Promise<boolean> {

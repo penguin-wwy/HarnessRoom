@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { responseInput } from '../contracts/interactions.js'
 import type { createRuntime, PermissionValues, MemberControl, Message, RoomService } from '../index.js'
 
 type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'>
@@ -22,6 +24,25 @@ export async function controlCommand(
     return session
   }
   switch (verb) {
+    case '/requests':
+    case '/respond': {
+      const state = await room.getState(room.id)
+      const cards = state.deliveries.flatMap(d => d.interactions ?? []).filter(c => c.state === 'pending')
+      if (verb === '/requests') return encode(cards)
+      const id = arg.split(/\s+/,1)[0]!
+      const card = cards.find(c => c.interactionId === id)
+      if (!card) throw new Error('interaction-expired')
+      const value = arg.slice(id.length).trim()
+      let fields: object
+      if (card.kind === 'input') {
+        try { fields = { answers: JSON.parse(value) } } catch { throw new Error('Expected a JSON answer list') }
+      } else fields = { decision: value }
+      const input = responseInput.safeParse({ room: room.id, streamId: state.streamId, requestId: randomUUID(),
+        expectedRevision:card.revision, taskId:card.taskId, executionId:card.executionId,
+        memberId:card.memberId, interactionId:id, kind:card.kind, ...fields })
+      if (!input.success) throw new Error('invalid-request')
+      return encode(await room.respond('terminal',input.data))
+    }
     case '/permissions': {
       const [address] = arg.split(/\s+/)
       const { memberId } = member(address)

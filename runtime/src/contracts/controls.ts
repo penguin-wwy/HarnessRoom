@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 export type TaskAction = 'cancel' | 'retry'
 export type SessionAction = 'recover' | 'reset'
-export type RoomAction = TaskAction | SessionAction | 'inspect'
+export type RoomAction = TaskAction | SessionAction | 'inspect' | 'respond'
 export type TaskPhase = 'queued' | 'deferred' | 'dispatching' | 'running' | 'cancelling'
   | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'truncated' | 'refused'
 export type WaitReason = 'member' | 'server-busy' | 'ack-limit'

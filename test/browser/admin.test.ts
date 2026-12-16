@@ -181,9 +181,9 @@ test('the member form auto-selects a single available transport and sends native
   assert.equal(ui.field('模型').value, '')
   assert.equal(ui.hasField('连接方式'), false)
   assert.equal(ui.field('权限').value, '')
-  assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'reject', 'read-only', 'allow'])
+  assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'reject', 'read-only', 'allow', 'ask'])
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.textContent),
-    ['默认 · 拒绝工具', '拒绝工具', '只读', '自动允许工具'])
+    ['默认 · 拒绝工具', '拒绝工具', '只读', '自动允许工具', '每次询问'])
   await setValue(ui.field('权限'), 'read-only')
   await ui.submit()
   assert.deepEqual(inputs.at(-1), { room, name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' })
@@ -479,4 +479,34 @@ test('a late capability answer for another room never replaces the open room cat
   await page.settle()
   assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, option => option.value),
     ['dsh', 'kimi', 'codex', 'mcode'], 'the stale room A answer is ignored')
+})
+
+test('Codex creation can opt into structured questions and choose two independent native fields',async t=>{
+  const host=createMockPanelHost({empty:true})
+  const {admin,inputs}=recording(host)
+  const {page}=await mount(defaultSources(admin))
+  t.after(()=>page.unmount())
+  const ui=controls(page.container)
+  await ui.create('Codex')
+  await ui.openForm()
+  await setValue(ui.field('名字'),'Dev')
+  await setValue(ui.field('后端'),'codex')
+  await setValue(ui.field('连接方式'),'app-server')
+  await setValue(ui.field('权限'),'read-only')
+  await setValue(ui.field('审批策略'),'on-request')
+  await click(page.container.querySelector('.sqr-add input[type=checkbox]')!)
+  await ui.submit()
+  const room=(await host.listRooms()).rooms[0]!.id
+  assert.deepEqual(inputs[0],{room,name:'Dev',kind:'codex',transport:'app-server',
+    permissionValues:{sandbox:'read-only',approvalPolicy:'on-request'},interactions:{input:true}})
+  const member=(await host.getState(room)).members[0]!
+  await click(page.container.querySelector('[data-action=permissions]')!)
+  const tabs=page.container.querySelectorAll<HTMLButtonElement>('.sqr-permissions [aria-pressed]')
+  assert.equal(tabs.length,2)
+  await click(tabs[1]!)
+  const selector=page.container.querySelector<HTMLSelectElement>('.sqr-permissions select')!
+  await setValue(selector,'0')
+  await click(page.container.querySelector('[data-action=save-permissions]')!)
+  assert.deepEqual((await host.getState(room)).members.find(row=>row.id===member.id)!.permissions?.desired,
+    {sandbox:'read-only',approvalPolicy:'never'})
 })

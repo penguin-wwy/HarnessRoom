@@ -59,14 +59,22 @@ export function acceptsValues(fields: readonly PermissionField[], values: Permis
     field.name === name && field.options.some(option => isDeepStrictEqual(option.value, value))))
 }
 
-/** All currently editable routes have a single scalar option. Empty values restore inheritance. */
+/** The original scalar denotes only the primary field. Verify the complete mapping first. */
 export function scalarPermission(fields: readonly PermissionField[], values: PermissionValues): string | undefined {
   const field = fields[0]
-  if (fields.length !== 1 || !field?.updateAt || !acceptsValues(fields, values)) {
+  if (!field?.updateAt || !acceptsValues(fields, values)) {
     throw new RemoteConfigurationError('unsupported-permission')
   }
   if (!Object.hasOwn(values, field.name)) return undefined
   const value = values[field.name]
   if (typeof value !== 'string') throw new RemoteConfigurationError('unsupported-permission')
   return value
+}
+
+export function approvalPolicy(values: PermissionValues): 'never' | 'on-request' | undefined {
+  const policy = values.approvalPolicy
+  if (policy !== undefined && policy !== 'never' && policy !== 'on-request') {
+    throw new RemoteConfigurationError('unsupported-permission')
+  }
+  return policy
 }

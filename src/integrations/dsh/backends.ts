@@ -35,6 +35,7 @@ export function projectRemoteBackend(raw: RemoteBackend): Backend {
   return {
     kind: raw.kind, mode: raw.mode, transport: raw.transport, streaming: raw.streaming,
     permissionFields: raw.permissionFields.map(fieldView),
+    ...(raw.interactions && { interactions: { approval: raw.interactions.approval, input: raw.interactions.input } }),
   } as Backend
 }
 
@@ -46,9 +47,9 @@ export function listPublicBackends(runtime: BackendCatalog): Backend[] {
   return [NATIVE_BACKEND, ...runtime.listRemoteBackends().map(projectRemoteBackend)]
 }
 
-/** Creation accepts at most one onCreate field and only its declared values. */
+/** Legacy scalar permission always names the primary field. */
 export function allowedCreatePermission(fields: readonly PermissionField[], permission: unknown): boolean {
   if (permission === undefined) return true
   const create = fields.filter(field => field.onCreate)
-  return create.length === 1 && create[0]!.options.some(option => option.value === permission)
+  return create.length >= 1 && create[0]!.options.some(option => option.value === permission)
 }

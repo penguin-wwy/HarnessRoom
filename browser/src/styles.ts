@@ -90,6 +90,12 @@ export const CSS = `
 .sqr-progress:empty { display: none; }
 .sqr-receipt:has(.sqr-inspection) { flex-basis: 100%; padding: 6px 8px; }
 .sqr-inspection { flex-basis: 100%; display: grid; gap: 5px; padding: 8px; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 12px; min-width: 0; }
+.sqr-check, .sqr-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sqr-check { font-size: 12px; }
+.sqr-actions [aria-pressed=true] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+.sqr-receipt:has(.sqr-interaction) { flex-basis: 100%; padding: 7px; }
+.sqr-interaction, .sqr-questions { display: grid; min-width: 0; gap: 8px; }
+.sqr-interaction { flex-basis: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 10px; border-radius: 8px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
 .sqr-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sqr-receipt-exec { opacity: .7; font-family: ui-monospace, monospace; }
 .sqr-receipt-cancelling { border-style: dashed; }

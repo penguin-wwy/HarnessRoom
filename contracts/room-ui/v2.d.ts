@@ -25,7 +25,7 @@ export interface PermissionField {
 
 export type TaskAction = 'cancel' | 'retry'
 export type SessionAction = 'recover' | 'reset'
-export type RoomAction = TaskAction | SessionAction | 'inspect'
+export type RoomAction = TaskAction | SessionAction | 'inspect' | 'respond'
 export type TaskPhase = 'queued' | 'deferred' | 'dispatching' | 'running' | 'cancelling'
   | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'truncated' | 'refused'
 export type WaitReason = 'member' | 'server-busy' | 'ack-limit'
@@ -121,7 +121,37 @@ export interface TaskDetail extends TaskQuery, Pick<Telemetry, 'files' | 'filesO
   progress?: Progress
 }
 
+export interface InteractionRef {
+  memberId: string
+  taskId: string
+  executionId: string
+  interactionId: string
+}
+export type Question = { questionId: string; prompt: string } & (
+  | { format: 'choice'; options: Array<{ id: string; label: string }> }
+  | { format: 'text'; maxLength: number }
+)
+export type Answer = { questionId: string } & (
+  | { optionId: string; text?: never }
+  | { text: string; optionId?: never }
+)
+export type Prompt = { title: string; blocking: boolean } & (
+  | { kind: 'approval'; scope: string; options: Array<'allow_once' | 'deny'> }
+  | { kind: 'input'; questions: Question[] }
+)
+export type Decision =
+  | { kind: 'approval'; decision: 'allow_once' | 'deny' }
+  | { kind: 'input'; answers: Answer[] }
+export type Interaction = InteractionRef & Prompt & {
+  revision: number
+  state: 'pending' | 'submitting' | 'submitted' | 'resolved' | 'expired' | 'unknown'
+  openedAt: number
+  allowedActions: 'respond'[]
+}
+export type ResponseInput = Mutation & InteractionRef & Decision
+
 export interface RoomControls {
+  respond(input: ResponseInput): Promise<Receipt>
   inspect(input: TaskQuery): Promise<Success<{ detail: TaskDetail }>>
   cancel(input: TaskMutation): Promise<Receipt>
   retry(input: TaskMutation): Promise<Receipt>
@@ -145,6 +175,8 @@ export type MemberBackend =
   | { kind: 'mcode', transport: 'acp' | 'cli' }
 
 export type MemberInput = MemberBackend & {
+  permissionValues?: PermissionValues
+  interactions?: { input: boolean }
   room: string
   name: string
   handle?: string
@@ -165,6 +197,7 @@ export type BackendRoute =
   | { kind: Product, mode: 'oneshot', transport: 'cli' }
 
 export type Backend = BackendRoute & {
+  readonly interactions?: { approval: boolean; input: boolean }
   readonly streaming: boolean
   readonly permissionFields: readonly PermissionField[]
 }
@@ -172,7 +205,7 @@ export type Backend = BackendRoute & {
 /** Public creation examples use each route's own scalar permission values. */
 export type AddNow = MemberInput & (
   | { kind: 'dsh', permission?: never }
-  | { kind: 'kimi', transport?: 'acp', permission?: 'reject' | 'read-only' | 'allow' }
+  | { kind: 'kimi', transport?: 'acp', permission?: 'reject' | 'read-only' | 'allow' | 'ask' }
   | { kind: 'codex', transport?: 'app-server', permission?: 'read-only' | 'workspace-write' }
   | { kind: 'mcode', transport: 'acp', permission?: 'default' | 'auto' | 'bypassPermissions' }
   | { kind: 'codex', transport: 'cli', permission?: 'read-only' | 'workspace-write' | 'danger-full-access' }
@@ -189,6 +222,7 @@ export interface ModelInfo {
 }
 
 export interface Member {
+  interactions?: { input: boolean }
   control?: SessionControl
   /** Present only for configurable members. Submission alone does not confirm a change. */
   permissions?: MemberPermissions
@@ -221,6 +255,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  interactions?: Interaction[]
   progress?: Progress
   control?: TaskControl
   outcome?: Outcome

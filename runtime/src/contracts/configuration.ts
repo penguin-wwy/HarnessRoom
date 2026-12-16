@@ -59,6 +59,7 @@ export type RemoteRoute =
 export type RemoteBackend = RemoteRoute & {
   readonly ownership: 'external' | 'dedicated'
   readonly streaming: boolean
+  readonly interactions?: { approval: boolean; input: boolean }
   readonly permissionFields: readonly PermissionField[]
 }
 
@@ -75,9 +76,12 @@ function choice(name: string, source: PermissionField['source'], updateAt: Apply
 // One entry per installed driver. Listing or resolving a route never contacts a backend.
 const drivers: readonly RemoteBackend[] = [
   { kind: 'kimi', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
-    permissionFields: [choice('permission', 'local-policy', 'immediate', 'reject', 'read-only', 'allow')] },
+    interactions: { approval: true, input: false },
+    permissionFields: [choice('permission', 'local-policy', 'immediate', 'reject', 'read-only', 'allow', 'ask')] },
   { kind: 'codex', mode: 'persistent', transport: 'app-server', ownership: 'external', streaming: true,
-    permissionFields: [choice('sandbox', 'native', 'next-session', 'read-only', 'workspace-write')] },
+    interactions: { approval: true, input: true },
+    permissionFields: [choice('sandbox', 'native', 'next-session', 'read-only', 'workspace-write'),
+      choice('approvalPolicy', 'native', 'next-session', 'never', 'on-request')] },
   { kind: 'mcode', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
     permissionFields: [{ name: 'permissionMode', source: 'native', onCreate: true, updateAt: 'next-turn',
       options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }] }] },
@@ -128,9 +132,10 @@ export function remoteCapabilities(kind: RemoteKind, transport?: string) {
     supportsProfiles: route.kind === 'kimi' && route.transport === 'acp' }
 }
 
-export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef'>): boolean {
+export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef' | 'approvalPolicy' | 'interactions'>): boolean {
   const route = lookup(spec.kind, spec.transport)
-  return !!route && (spec.permission === undefined ||
+  return !!route && ((spec.approvalPolicy === undefined && spec.interactions === undefined) ||
+    (route.kind === 'codex' && route.transport === 'app-server')) && (spec.permission === undefined ||
     !!route.permissionFields[0]?.options.some(option => option.value === spec.permission)) &&
     (spec.profileRef === undefined || (route.kind === 'kimi' && route.transport === 'acp'))
 }

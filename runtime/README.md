@@ -86,6 +86,21 @@ a result. If a worker dies mid-turn, its active member becomes interrupted.
 Never resubmit an uncertain operation automatically. Idle members can resume
 on demand. Dedupe and unacknowledged results are bounded, process-local state.
 
+## Interactive requests
+
+Use `/requests` to list pending interactions, then `/respond ID allow_once`,
+`/respond ID deny` or `/respond ID JSON` with an array of answers. Each
+answer carries its public question ID and either an option ID or text.
+The terminal never interprets a chat message as approval.
+
+Kimi ACP accepts `permission: 'ask'` for supported one-time requests.
+Codex App Server accepts `approvalPolicy: 'on-request'` and the separate
+option `interactions: { input: true }`. Existing defaults are unchanged.
+An embedding host must authorize the human for both `read` and `respond`.
+The trusted host must keep account credentials and native request IDs
+private. The public response targets the current stream, interaction,
+member, task and execution. Submitted decisions are never auto-replayed.
+
 ## Single-command backends
 
 Use `transport: 'cli'` explicitly on a Codex, Kimi or MiniMax member.

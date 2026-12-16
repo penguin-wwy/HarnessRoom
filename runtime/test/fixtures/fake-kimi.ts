@@ -16,6 +16,7 @@ function settings() {
 }
 let sessionId: string = randomUUID()
 let stubborn = false
+let approvalPrompt: number | undefined
 let checking: { id: number; results: string[] } | undefined
 const lines = createInterface({ input: process.stdin })
 const send = (frame: object) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
@@ -36,6 +37,13 @@ lines.on('line', raw => {
       send({ id: checking.id, result: { stopReason: 'end_turn' } })
       checking = undefined
     }
+    return
+  }
+  if (id === 'approval' && approvalPrompt !== undefined) {
+    const action = result?.outcome?.optionId ?? result?.outcome?.outcome
+    chunk(action === 'once' ? 'one grant' : 'declined')
+    send({id:approvalPrompt,result:{stopReason:'end_turn'}})
+    approvalPrompt = undefined
     return
   }
   if (id === 800) return
@@ -75,6 +83,16 @@ lines.on('line', raw => {
       if (mini && command === 'settings') {
         chunk(model + ' ' + permissionMode)
         reply({ stopReason: 'end_turn' })
+        break
+      }
+      if (command === 'approve-read') {
+        approvalPrompt=id
+        const frame={id:'approval',method:'session/request_permission',params:{sessionId,
+          toolCall:{ kind:'read', title:'PRIVATE_TITLE', locations:[{path:'guide.md'}] },
+          options:[{kind:'allow_always',optionId:'permanent'},{kind:'allow_once',optionId:'once'},
+            {kind:'reject_once',optionId:'denied'}]}}
+        send(frame)
+        send(frame)
         break
       }
       if (command === 'check-profile') {

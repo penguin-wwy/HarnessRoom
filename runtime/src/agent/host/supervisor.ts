@@ -92,6 +92,7 @@ export class Supervisor {
       const response = await connection.call({ method: 'server.initialize', kind, mode })
       if (response.status !== 'ready' || response.kind !== kind || response.mode !== mode || response.pid !== connection.child.pid ||
           !response.capabilities.includes('observation') ||
+          (mode === 'persistent' && kind !== 'mcode' && !response.capabilities.includes('interaction')) ||
           !connection.connected || signal.aborted) throw new Error('Invalid server handshake')
       slot.startedAt = Date.now()
       slot.health.state = 'healthy'

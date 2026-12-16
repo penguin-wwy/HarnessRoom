@@ -1,7 +1,8 @@
+import { Interactions } from './interactions.js'
 import { observe } from '../observation.js'
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { scalarPermission } from '../../contracts/permissions.js'
+import { scalarPermission, approvalPolicy } from '../../contracts/permissions.js'
 import { resolveRemoteBackend } from '../../contracts/configuration.js'
 import type { Mode, RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
@@ -31,6 +32,7 @@ type Run = {
   snapshot: ExecutionSnapshot
   result?: ExecutionResult
   rerouted?: boolean
+  interactions?: Interactions
   resend?: NodeJS.Timeout
   done?: Promise<void>
 }
@@ -107,7 +109,7 @@ export class AgentServer {
     slot.resumeId = session.id
     slot.session = session
     if (announce) this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
-      memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id, permission: session.permission })
+      memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id, permission: session.permission, approvalPolicy: session.approvalPolicy })
     if (session.models) {
       session.models.onChange = modelInfo => {
         if (slot.session !== session || session.closed || slot.lifetime.signal.aborted) return
@@ -143,8 +145,9 @@ export class AgentServer {
     }
     let value: string | undefined
     try { value = scalarPermission(permissionFields, values) } catch { throw new SessionError('unsupported') }
-    const { permission: _prior, ...base } = slot.spec
-    const next = value === undefined ? base : { ...base, permission: value }
+    const { permission: _prior, approvalPolicy: oldPolicy, ...base } = slot.spec
+    const policy = approvalPolicy(values)
+    const next = { ...base, ...(value !== undefined && { permission: value }), ...(policy && { approvalPolicy: policy }) }
     const receipt = { status: 'configured' as const, memberId, sessionGeneration: slot.generation, configRevision }
     const signal = slot.lifetime.signal
     if (field.source === 'local-policy') {
@@ -152,6 +155,7 @@ export class AgentServer {
       signal.throwIfAborted()
       if (slot.session && !slot.session.closed) {
         if (!slot.session.setLocalPermission) throw new SessionError('unsupported')
+        if (value !== 'ask') slot.active?.interactions?.expire(true)
         slot.session.setLocalPermission(value)
       }
       slot.spec = next
@@ -177,10 +181,12 @@ export class AgentServer {
       if (slot.resumeId && slot.resumeId !== session.id) throw new SessionError('resume_failed')
       if (session.closed || !session.permission || (value !== undefined && value !== session.permission) ||
           !field.options.some(o => o.value === session.permission)) throw new SessionError('unsupported')
+      if ((oldPolicy || policy) && session.approvalPolicy !== (policy ?? 'never')) throw new SessionError('unsupported')
       slot.spec = next
       slot.configRevision = configRevision
       this.attach(slot, session, false)
-      return { ...receipt, effective: { [field.name]: session.permission }, sessionId: session.id }
+      return { ...receipt, effective: { [field.name]: session.permission,
+        ...(session.approvalPolicy && { approvalPolicy: session.approvalPolicy }) }, sessionId: session.id }
     } catch (error) {
       await session.dispose()
       throw error
@@ -200,7 +206,8 @@ export class AgentServer {
     snapshot.sequence++
     if (update.name === 'model.reported') run.rerouted = update.scope === 'turn'
     observe(snapshot, update, observedAt)
-    this.publish({ ...this.identity(run), type: 'event', observedAt, update })
+    if (update.name === 'interaction.changed') this.publish({ ...this.identity(run), type: 'interaction', observedAt, update })
+    else this.publish({ ...this.identity(run), type: 'event', observedAt, update })
   }
 
   private async runPersistent(slot: Slot, run: Run): Promise<ExecutionResult> {
@@ -212,7 +219,17 @@ export class AgentServer {
       this.update(run, { name: 'model.reported', scope: 'session', model, reasoningEffort })
     }
     this.prompted(slot, session.id)
-    return session.execute(run.command.request, signal, event => this.update(run, event))
+    const interactions = run.interactions = new Interactions(run.snapshot,
+      interaction => this.update(run, { name: 'interaction.changed', interaction }))
+    const close = () => interactions.expire()
+    signal.addEventListener('abort', close, { once: true })
+    try {
+      return await session.execute(run.command.request, signal, event => this.update(run, event), interactions)
+    } finally {
+      signal.removeEventListener('abort', close)
+      close()
+      run.interactions = undefined
+    }
   }
 
   private prompted(slot: Slot, sessionId: string): void {
@@ -343,7 +360,7 @@ export class AgentServer {
     try {
       if (command.method === 'server.initialize' && command.kind === this.kind && command.mode === this.mode) {
         this.ready = true
-        return { status: 'ready', kind: this.kind, mode: this.mode, pid: process.pid, capabilities: ['observation'] }
+        return { status: 'ready', kind: this.kind, mode: this.mode, pid: process.pid, capabilities: this.mode === 'persistent' && this.kind !== 'mcode' ? ['observation','interaction'] : ['observation'] }
       }
       if (!this.ready) return { status: 'rejected', code: 'invalid_request' }
       switch (command.method) {
@@ -405,6 +422,13 @@ export class AgentServer {
         return { status: 'rejected', code: 'invalid_request' }
       }
       switch (command.method) {
+        case 'interaction.respond': {
+          if (run.result || run.controller.signal.aborted || run.snapshot.taskId !== command.taskId) {
+            return { status: 'interaction', state: 'expired' }
+          }
+          const state = run.interactions?.respond(command.interactionId, command.answer) ?? 'expired'
+          return { status: 'interaction', state }
+        }
         case 'task.snapshot':
           if (run.result) this.publish({ ...this.identity(run), type: 'task.result', result: run.result })
           return { status: 'snapshot', snapshot: { ...run.snapshot } }

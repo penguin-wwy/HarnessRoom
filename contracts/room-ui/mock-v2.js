@@ -13,6 +13,7 @@ import { planMessage } from './segments.js'
  * @param {{mode?:import('./v2.js').ContextMode, roomId?:string, name?:string, cwd?:string, roster?:Member[],
  *   reply?:(input:MockInput) => MockReply, onTurn?:(member:Member, delivery:Delivery) => void}} [options]
  * @returns {import('./v2.js').RoomHost & {
+ *   publishDelivery(delivery:Delivery):void,
  *   changeTask(action:'retry'|'cancel',input:import('./v2.js').TaskMutation):void,
  *   resetMember(memberId:string):void,
  *   roomId:string, advance():boolean, inspect():MockInput[], release(memberId:string):void, publishMember(member:Member):void
@@ -204,6 +205,9 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
   return {
     roomId,
     publishMember,
+    publishDelivery(delivery) {
+      emit({ version: 2, cursor: ++cursor, roomId, type: 'delivery', delivery })
+    },
     changeTask(action, input) {
       const task = deliveries.find(d => d.id === input.taskId)
       const member = members.find(m => m.id === task?.memberId)
@@ -211,6 +215,7 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
           !task.control.allowedActions.includes(action)) throw Object.assign(new Error('Task changed'), { code: 'stale-control' })
       if (action === 'cancel') {
         if (task.state === 'running') member.status = 'idle'
+        delete task.interactions
         task.state = 'cancelled'
         task.completedAt = ++clock
         task.partial = ''
@@ -253,9 +258,10 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
       return () => listeners.delete(fn)
     },
     advance() {
-      const next = lanes.entries().next()
-      if (next.done) return false
-      const [id, lane] = next.value
+      const next = [...lanes.entries()].find(([memberId]) => !deliveries.some(d =>
+        d.memberId === memberId && d.state === 'running' && d.interactions?.some(card => card.state === 'pending')))
+      if (!next) return false
+      const [id, lane] = next
       lanes.delete(id)
       const step = lane.shift()
       if (lane.length) lanes.set(id, lane)

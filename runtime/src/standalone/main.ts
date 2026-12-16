@@ -21,6 +21,8 @@ Use a trusted workspace. Server processes start lazily.
   @all introduce yourselves         address this room's roster
   /status   /servers   /sessions    inspect queues, worker health and member sessions
   /permissions @HANDLE [JSON|reset] inspect or change native permission settings
+  /requests                         list open approvals and questions
+  /respond ID allow_once|deny|JSON  answer one request with a decision or answer list
   /tasks [TASK-ID]                  list tasks or check live progress and past attempts
   /cancel @kimi | TASK-ID           cancel a running or queued task
   /retry TASK-ID                    explicitly retry a known failed or cancelled task
@@ -95,6 +97,9 @@ async function main() {
     }
     if (event.type === 'delivery') {
       const d = event.delivery
+      for (const card of d.interactions ?? []) {
+        if (card.state === 'pending') print('[' + d.handle + '] /requests · ' + card.kind + ' ' + card.interactionId)
+      }
       const status = d.outcome ?? d.state
       print('[' + d.handle + '] ' + status + ' ' + d.id + (d.error ? ' · ' + d.error : '') +
         (d.partial ? ' · ' + d.partial : ''))
@@ -142,7 +147,7 @@ async function main() {
       return
     }
     const [verb = '', arg = '', extra] = line.split(/\s+/)
-    if (verb === '/permissions') {
+    if (verb === '/permissions' || verb === '/respond') {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return
     }

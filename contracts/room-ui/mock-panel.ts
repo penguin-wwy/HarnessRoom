@@ -48,7 +48,24 @@ export function createMockPanelHost(options: {
   const editable = (member: Member) => selectBackend(catalog, member.adapter.kind, member.adapter.transport)
     .permissionFields.find(field => field.updateAt !== null)
   const started = new WeakMap<Member, number>()
+  const active = new WeakMap<Member,Delivery>()
   const onTurn = (member: Member, delivery: Delivery) => {
+    if (delivery.state === 'running' && delivery.executionId) {
+      const target = { taskId: delivery.id, memberId: member.id, executionId: delivery.executionId,
+        interactionId: 'approval-' + delivery.executionId, openedAt: delivery.startedAt!, revision: 0,
+        state: 'pending' as const, blocking: true, allowedActions: ['respond' as const] }
+      if (member.adapter.kind === 'kimi' && member.adapter.permission === 'ask') {
+        delivery.interactions = [{ ...target, kind:'approval', title:'Kimi ACP', scope:'Read · README.md',
+          options:['allow_once','deny'] }]
+      } else if (member.interactions?.input) {
+        delivery.interactions = [{ ...target, kind:'input', title:'Codex',
+          questions:[{questionId:'q1',format:'text',maxLength:2000,prompt:'Which tests should I run?'}] }]
+      }
+      active.set(member,delivery)
+    } else {
+      active.delete(member)
+      delete delivery.interactions
+    }
     const state = member.permissions
     if (!state) return
     const field = editable(member)
@@ -85,7 +102,12 @@ export function createMockPanelHost(options: {
       kind, ...(input.transport === undefined ? {} : { transport: input.transport }),
       ...(permission === undefined ? {} : { permission }),
     })
-    const common = { ...(model === undefined ? {} : { model }), ...(permission === undefined ? {} : { permission }) }
+    if (input.interactions && !route.interactions?.input) refuse('unsupported-action')
+    const values = input.permissionValues
+    if (values && (permission !== undefined || !Object.keys(values).length || !Object.entries(values).every(([key,value]) =>
+        route.permissionFields.some(f => f.onCreate && key === f.name && f.options.some(o => o.value === value))))) refuse('unsupported-permission')
+    const scalar = permission ?? values?.[route.permissionFields[0]?.name ?? '']
+    const common = { ...(model === undefined ? {} : { model }), ...(typeof scalar === 'string' ? { permission: scalar } : {}) }
     let adapter: Member['adapter']
     if (route.kind === 'dsh') {
       adapter = { kind: 'dsh', ...(provider === undefined ? {} : { provider }), ...(preset === undefined ? {} : { preset }) }
@@ -99,10 +121,11 @@ export function createMockPanelHost(options: {
     const member: Member = { id: 'm' + ++nextMember, roomId: room, handle, role, brief, name,
       status: 'idle', lastError: null, createdAt: new Date(Date.UTC(2026, 0, 1) + nextMember).toISOString(),
       adapter }
+    if (input.interactions?.input) member.interactions = {input:true}
     const field = editable(member)
     if (field) {
       member.permissions = {
-        memberId: member.id, configRevision: 0, desired: permission === undefined ? {} : { [field.name]: permission },
+        memberId: member.id, configRevision: 0, desired: values ? structuredClone(values) : permission === undefined ? {} : { [field.name]: permission },
         effective: null, effectiveRevision: null, applyState: 'unknown', error: null,
       }
       if (field.updateAt === 'immediate') confirm(member, field)
@@ -136,14 +159,22 @@ export function createMockPanelHost(options: {
       const field = editable(member) ?? refuse('unsupported-permission')
       if (input.expectedRevision !== state.configRevision) refuse('stale-configuration')
       if (input.action === 'set') {
-        if (Object.keys(input.values).length !== 1 || !Object.hasOwn(input.values, field.name) ||
-            !field.options.some(option => JSON.stringify(option.value) === JSON.stringify(input.values[field.name]))) {
+        const fields = selectBackend(catalog, member.adapter.kind, member.adapter.transport).permissionFields
+        if (!Object.keys(input.values).length || !Object.entries(input.values).every(([name,value]) =>
+          fields.some(f => f.name === name && f.updateAt && f.options.some(o => JSON.stringify(o.value) === JSON.stringify(value))))) {
           refuse('unsupported-permission')
         }
       } else if (input.action !== 'reset' || 'values' in input) refuse('invalid-request')
       member.permissions = { ...state, desired: input.action === 'reset' ? {} : structuredClone(input.values),
         configRevision: state.configRevision + 1, applyState: 'pending', error: null }
-      if (field.updateAt === 'immediate') confirm(member, field)
+      if (field.updateAt === 'immediate') {
+        confirm(member, field)
+        const running = active.get(member)
+        if (running?.interactions && member.adapter.permission !== 'ask') {
+          delete running.interactions
+          feed.publishDelivery(running)
+        }
+      }
       feed.publishMember(member)
       return ok({ permissions: structuredClone(member.permissions) })
     },
@@ -157,7 +188,23 @@ export function createMockPanelHost(options: {
     },
     async getState(id) {
       const { feed, streamId } = find(id)
-      return { ...await feed.getState(id), streamId, capabilities: { actions: ['cancel', 'retry', 'reset'] as const } }
+      return { ...await feed.getState(id), streamId, capabilities: { actions: ['cancel', 'retry', 'reset', 'respond'] as const } }
+    },
+    async respond(input) {
+      const room = find(input.room)
+      const member = room.members.find(m=>m.id===input.memberId) ?? refuse('unknown-member')
+      const running = active.get(member) ?? refuse('interaction-expired')
+      const card = running.interactions?.find(c=>c.interactionId===input.interactionId) ?? refuse('interaction-expired')
+      if (room.streamId !== input.streamId || running.executionId !== input.executionId ||
+          running.id !== input.taskId || running.state !== 'running') refuse('stale-execution')
+      if (card.state !== 'pending' || card.revision !== input.expectedRevision) refuse('interaction-handled')
+      if (card.kind !== input.kind || (input.kind==='input' && (input.answers.length!==1 ||
+          input.answers[0]?.questionId !== 'q1' || !input.answers[0]?.text?.trim()))) refuse('invalid-request')
+      card.state = 'submitted'
+      card.allowedActions = []
+      card.revision++
+      room.feed.publishDelivery(running)
+      return ok({requestId:input.requestId,accepted:true as const})
     },
     async cancel(input) { return command('cancel',input) },
     async retry(input) { return command('retry',input) },

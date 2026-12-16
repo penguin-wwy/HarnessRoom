@@ -1,3 +1,4 @@
+import type { Interaction } from './interactions.js'
 import type { Progress } from './observation.js'
 import type { RoomAction, TaskControl, SessionControl } from './controls.js'
 import type { MemberPermissions } from './permissions.js'
@@ -53,6 +54,8 @@ export interface TaskDetails extends TaskSummary {
 }
 
 export interface MemberOptions {
+  approvalPolicy?: 'never' | 'on-request'
+  interactions?: { input: boolean }
   kind: AgentKind
   /** Private host configuration. Never accepted by the tool or browser application. */
   profileRef?: string
@@ -79,6 +82,7 @@ export interface RoomOptions {
 }
 
 export interface Member {
+  interactions?: { input: boolean }
   control?: SessionControl
   permissions?: MemberPermissions
   modelInfo?: ModelInfo | null
@@ -140,6 +144,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  interactions?: Interaction[]
   progress?: Progress
   control?: TaskControl
   id: string

@@ -12,6 +12,22 @@ export function observe(s: ExecutionSnapshot, update: AgentUpdate, at: number): 
       if (s.activity === 'retrying') s.retry = update.retry ?? { observedAt: at }
       else delete s.retry
       break
+    case 'interaction.changed': {
+      const cards = s.interactions ??= []
+      const item = structuredClone(update.interaction)
+      if (item.taskId !== s.taskId || item.executionId !== s.executionId || item.memberId !== s.memberId) break
+      const index = cards.findIndex(row => row.interactionId === item.interactionId)
+      if (index >= 0 && cards[index]!.revision < item.revision) cards[index] = item
+      else if (index < 0 && item.state === 'pending') {
+        if (cards.length >= 8) {
+          const closed = cards.findIndex(card => card.state === 'resolved' || card.state === 'expired')
+          if (closed < 0) break
+          cards.splice(closed,1)
+        }
+        cards.push(item)
+      }
+      break
+    }
     case 'tool.changed': {
       const tools = s.tools ??= []
       const index = tools.findIndex(row => row.toolCallId === update.tool.toolCallId)
@@ -37,8 +53,9 @@ export function observe(s: ExecutionSnapshot, update: AgentUpdate, at: number): 
 
 export function progressOf(s: ExecutionSnapshot, connection: ConnectionState, live: boolean): Progress {
   const { activity, tools, toolsOmitted, retry } = s
-  return { activity, connection, observedAt: s.lastActivityAt || s.startedAt, lastActivityAt: s.lastActivityAt || null,
+  const waiting = s.interactions?.find(card => card.blocking && card.state === 'pending')
+  return { activity: waiting ? waiting.kind === 'approval' ? 'waiting_approval' : 'waiting_input' : activity, connection, observedAt: s.lastActivityAt || s.startedAt, lastActivityAt: s.lastActivityAt || null,
     freshness: live && connection !== 'disconnected' && connection !== 'unresponsive' ? 'live' : 'last_known',
-    ...(activity === 'retrying' && { retry: retry ?? { observedAt: s.lastActivityAt } }),
+    ...(!waiting && activity === 'retrying' && { retry: retry ?? { observedAt: s.lastActivityAt } }),
     ...(tools && { tools }), ...(toolsOmitted && { toolsOmitted }) }
 }

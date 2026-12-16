@@ -26,7 +26,7 @@ const MEMBER_FIELDS: Record<string, Field> = {
 function memberFields(backends: readonly Backend[]): Record<string, Field> {
   const remote = backends.filter(row => row.transport !== undefined)
   const transports = remote.map(row => `${row.kind}/${row.transport}`)
-  const permissions = remote.flatMap(row => row.permissionFields.filter(field => field.onCreate).map(field =>
+  const permissions = remote.flatMap(row => row.permissionFields.filter(field => field.onCreate).slice(0, 1).map(field =>
     `${row.kind}/${row.transport} (${field.name}) = ${field.options.map(option => option.value).join(', ')}`))
   return {
     ...MEMBER_FIELDS,

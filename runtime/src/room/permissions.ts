@@ -1,12 +1,13 @@
 import type { AgentAdapter, ExecutionResult } from '../contracts/agent.js'
 import { resolveRemoteBackend, type PermissionField, type PermissionValues } from '../contracts/configuration.js'
-import { acceptsValues, scalarPermission, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
+import { acceptsValues, approvalPolicy, scalarPermission, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
 import type { Member, MemberOptions } from '../contracts/room.js'
 import { invalid } from './segments.js'
 
 /** One member's desired settings and last confirmed private binding move together. */
 export class MemberPolicy {
   private readonly field?: PermissionField
+  private readonly fields: readonly PermissionField[] = []
   private readonly cli: boolean
   private prepared?: number
   private key?: string
@@ -21,14 +22,16 @@ export class MemberPolicy {
     this.cli = options.transport === 'cli'
     this.key = adapter.bindingKey
     if (options.kind === 'dsh' || !adapter.applyPermissions) return
-    const field = resolveRemoteBackend({ kind: options.kind, transport: options.transport }).permissionFields[0]
+    this.fields = resolveRemoteBackend({ kind: options.kind, transport: options.transport }).permissionFields
+    const field = this.fields[0]
     if (!field?.updateAt) return
     this.field = field
     if (saved) {
       member.permissions = structuredClone(saved)
       return
     }
-    const desired = options.permission === undefined ? {} : { [field.name]: options.permission }
+    const desired = { ...(options.permission !== undefined && { [field.name]: options.permission }),
+      ...(options.approvalPolicy && { approvalPolicy: options.approvalPolicy }) }
     const local = field.source === 'local-policy'
     member.permissions = {
       memberId: member.id, configRevision: 0, desired, error: null,
@@ -52,7 +55,7 @@ export class MemberPolicy {
       invalid('stale-configuration')
     }
     const desired = update.action === 'reset' ? {} : structuredClone(update.values)
-    scalarPermission([this.field], desired)
+    scalarPermission(this.fields, desired)
     this.prepared = undefined
     return this.member.permissions = { ...state, desired, configRevision: state.configRevision + 1,
       applyState: 'pending', error: null }
@@ -63,8 +66,11 @@ export class MemberPolicy {
     const state = this.member.permissions
     const value = this.adapter.confirmedPermission
     if (!state || state.configRevision !== 0 || this.cli || value === undefined || !this.field) return false
-    const effective = { [this.field.name]: value }
-    if (!acceptsValues([this.field], effective) || state.effective?.[this.field.name] === value) return false
+    const policy = this.adapter.confirmedApprovalPolicy
+    if (this.options.approvalPolicy && this.options.approvalPolicy !== policy) return false
+    const effective = { [this.field.name]: value, ...(policy && { approvalPolicy: policy }) }
+    if (!acceptsValues(this.fields, effective) ||
+        (state.effective?.[this.field.name] === value && state.effective.approvalPolicy === policy)) return false
     this.member.permissions = { ...state, effective, effectiveRevision: 0, applyState: 'applied', error: null }
     return true
   }
@@ -83,10 +89,12 @@ export class MemberPolicy {
         this.prepared = configRevision
         return
       }
-      if (!reply.effective || !acceptsValues([field], reply.effective) ||
+      if (!reply.effective || !acceptsValues(this.fields, reply.effective) ||
           !Object.hasOwn(reply.effective, field.name)) throw new Error('confirmation-unavailable')
       const requested = desired[field.name] ?? field.defaultValue
       if (requested !== undefined && reply.effective[field.name] !== requested) throw new Error('confirmation-unavailable')
+      if ((desired.approvalPolicy || this.options.approvalPolicy) &&
+          reply.effective.approvalPolicy !== (desired.approvalPolicy ?? 'never')) throw new Error('confirmation-unavailable')
       this.confirm(reply.effective)
     } catch (cause) {
       if (state !== this.member.permissions) return
@@ -109,7 +117,10 @@ export class MemberPolicy {
 
   private confirm(effective: PermissionValues): void {
     const state = this.member.permissions!
-    const permission = scalarPermission([this.field!], state.desired)
+    const permission = scalarPermission(this.fields, state.desired)
+    const policy = approvalPolicy(state.desired)
+    if (policy) this.options.approvalPolicy = policy
+    else delete this.options.approvalPolicy
     if (permission === undefined) {
       delete this.options.permission
       delete this.member.adapter.permission

@@ -16,6 +16,8 @@ export interface MemberFormState {
   kind: MemberKind
   transport: BackendTransport | ''
   permission: string
+  additional?: Record<string, string>
+  allowQuestions?: boolean
   cwd: string
   model: string
   preset: string
@@ -29,7 +31,8 @@ export const EMPTY_FORM: MemberFormState = {
 
 const PERMISSION_LABELS: Record<string, string> = {
   reject: 'permission.reject', 'read-only': 'permission.readOnly', allow: 'permission.allow',
-  'workspace-write': 'permission.workspaceWrite',
+  'workspace-write': 'permission.workspaceWrite', ask: 'permission.ask', never: 'permission.never',
+  'on-request': 'permission.onRequest',
 }
 
 /** Product labels are localized; an unknown product falls back to its wire name. */
@@ -101,7 +104,7 @@ export function selectKind(form: MemberFormState, kind: BackendKind, backends: r
   if (routes.length === 0) return form
   return {
     ...form, kind, transport: routes.length === 1 ? routes[0]!.transport ?? '' : '',
-    permission: '', model: '', preset: '', provider: '',
+    permission: '', additional: {}, allowQuestions: false, model: '', preset: '', provider: '',
   }
 }
 
@@ -109,7 +112,7 @@ export function selectTransport(
   form: MemberFormState, transport: BackendTransport, backends: readonly Backend[],
 ): MemberFormState {
   if (!routesForKind(backends, form.kind).some(route => route.transport === transport)) return form
-  return { ...form, transport, permission: '', model: '', preset: '', provider: '' }
+  return { ...form, transport, permission: '', additional: {}, allowQuestions: false, model: '', preset: '', provider: '' }
 }
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -175,7 +178,12 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
   const permission = form.permission === '' ? undefined : form.permission
   if (form.kind === 'codex') {
     if (form.transport !== 'app-server' && form.transport !== 'cli') throw new Error('codex requires a connection')
-    return { ...common, kind: 'codex', transport: form.transport, ...(permission === undefined ? {} : { permission }) }
+    const options = Object.fromEntries(Object.entries(form.additional ?? {}).filter(([, value]) => value !== ''))
+    return { ...common, kind: 'codex', transport: form.transport,
+      ...(form.transport === 'app-server' && form.allowQuestions && { interactions: { input: true } }),
+      ...(form.transport === 'app-server' && Object.keys(options).length
+        ? { permissionValues: { ...options, ...(permission && { sandbox: permission }) } }
+        : permission === undefined ? {} : { permission }) }
   }
   if (form.kind === 'kimi') {
     if (form.transport !== 'acp' && form.transport !== 'cli') throw new Error('kimi requires a connection')
@@ -204,7 +212,7 @@ export interface MemberFormProps {
 }
 
 function createPermissionField(
-  field: PermissionField, value: string, onChange: (value: string) => void,
+  field: PermissionField, value: string, onChange: (value: string) => void, label = t('members.fieldPermission'),
 ): ReactElement {
   const defaultOption = field.defaultValue === undefined ? undefined
     : field.options.find(option => JSON.stringify(option.value) === JSON.stringify(field.defaultValue))
@@ -213,7 +221,7 @@ function createPermissionField(
     : `${t('members.permissionDefault')} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`
   const options = field.options.filter((option): option is { value: string, label?: string } => typeof option.value === 'string')
   const hasHidden = options.length !== field.options.length
-  return h(Field, { label: t('members.fieldPermission') },
+  return h(Field, { label, key: field.name },
     el('select', {
       className: 'sqr-input',
       value,
@@ -266,9 +274,7 @@ export function MemberForm({
   const route = selectedRoute(form, backends)
   const transports = transportsForKind(backends, form.kind)
   const permissionFields = route?.permissionFields.filter(field => field.onCreate) ?? []
-  const permissionField = permissionFields.length === 1 ? permissionFields[0] : undefined
-  const multiplePermissions = permissionFields.length > 1
-  const canSubmit = route !== undefined && !multiplePermissions
+  const canSubmit = route !== undefined
   const routeNote = route === undefined ? null : [
     route.transport === undefined ? null : transportLabel(route.transport),
     t(`backend.mode.${route.mode}`),
@@ -300,9 +306,14 @@ export function MemberForm({
       },
       el('option', { value: '' }, t('members.connectionPlaceholder')),
       transports.map(transport => el('option', { key: transport, value: transport }, transportLabel(transport))))) : null,
-      permissionField === undefined
-        ? multiplePermissions ? el('div', { className: 'sqr-form-error', role: 'alert' }, t('members.permissionMultiple')) : null
-        : createPermissionField(permissionField, form.permission, value => set({ permission: value })),
+      permissionFields.map((field,index) => index === 0
+        ? createPermissionField(field, form.permission, value => set({ permission: value }))
+        : createPermissionField(field, form.additional?.[field.name] ?? '',
+          value => set({ additional: { ...form.additional, [field.name]: value } }),
+          field.name === 'approvalPolicy' ? t('permission.approval') : field.name)),
+      route?.interactions?.input ? el('label', { className: 'sqr-check' },
+        el('input', { type: 'checkbox', checked: form.allowQuestions ?? false,
+          onChange: event => set({ allowQuestions: event.target.checked }) }), t('interaction.optIn')) : null,
       h(Field, { label: t('members.fieldHandle') }, el('input', {
         className: 'sqr-input',
         value: form.handle,

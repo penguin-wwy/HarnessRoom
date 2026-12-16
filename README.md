@@ -96,6 +96,24 @@ requests use POST to `/task/cancel`, `/task/retry`, `/member/recover` and
 `/member/reset`. Use the current stream ID, object revision and available
 actions from the room feed.
 
+### Progress, approvals and questions
+
+Open **Details** on a receipt for observations and recent attempts. The
+panel displays a countdown only for a reported retry deadline. Two minutes
+without activity triggers a hint. No idle duration cancels or replays work.
+
+- Choose the Kimi ACP local policy `ask` to review one-time read and edit
+  requests with verifiable workspace targets. The default remains `reject`.
+- Codex App Server defaults to `approvalPolicy=never`. Use `on-request`
+  for scoped file changes and supported status queries. Opt into
+  non-sensitive structured questions when creating the member.
+- Answer a request on its card. Chat and permission edits never grant a
+  pending request. Unclear scopes, persistent grants and secret questions
+  are declined. Keep credentials out of answers.
+- Closing the panel leaves work running. Reconnect to read pending cards.
+  When delivery is unconfirmed, check the original execution. The Host
+  will not resend an approval.
+
 ## Context and storage
 
 | Mode | What enters a member's subsequent requests |

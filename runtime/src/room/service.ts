@@ -12,6 +12,7 @@ import type { ActiveExecution, ExecutionRef, ReadableMessage } from '../contract
 import { observe, progressOf } from '../agent/observation.js'
 import type { ConnectionState, TaskDetail, TaskQuery } from '../contracts/observation.js'
 import { RoomEvents } from './events.js'
+import { validAnswer, type Decision, type ResponseInput } from '../contracts/interactions.js'
 import { CommandReceipts } from './commands.js'
 import { canRetry, sessionControl, taskControl } from './controls.js'
 import type { MemberMutation, TaskMutation, TaskAction, SessionAction, CommandReceipt } from '../contracts/controls.js'
@@ -99,6 +100,7 @@ export class RoomService {
       id: prior?.id ?? randomUUID(), roomId: this.id, handle, name: config.name ?? handle,
       role: config.role ?? '', brief: config.brief ?? '', createdAt: prior?.createdAt ?? timestamp(),
       status: 'idle', lastError: null,
+      ...(config.interactions && { interactions: { ...config.interactions } }),
       adapter: config.kind !== 'dsh' && config.transport === 'cli' ? { kind: config.kind, transport: 'cli' }
         : config.kind === 'kimi' || config.kind === 'mcode' ? { kind: config.kind, transport: 'acp' }
         : config.kind === 'codex' ? { kind: 'codex', transport: 'app-server' }
@@ -209,7 +211,7 @@ export class RoomService {
   async getState(room: string): Promise<Snapshot> {
     this.check(room)
     return structuredClone({ version: 2, ok: true, streamId: this.events.streamId, serverTime: Date.now(),
-      capabilities: { actions: ['cancel', 'retry', 'recover', 'reset', 'inspect'] },
+      capabilities: { actions: ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'] },
       cursor: this.events.cursor, room: this.room, members: this.roster.map(member => this.memberView(member)),
       messages: this.messages, deliveries: [...this.jobs.values()].map(j => this.deliveryView(j)) })
   }
@@ -320,7 +322,58 @@ export class RoomService {
     const lane = this.lanes.get(job.delivery.memberId)
     const active = job.delivery.state === 'running'
     return { ...job.delivery, control: taskControl(job, lane, this.limit),
+      ...(active && !job.cancelling && job.observation?.interactions && { interactions: job.observation.interactions }),
       ...(active && job.observation && { progress: progressOf(job.observation, this.connection(lane), true) }) }
+  }
+
+  /** One choice per native interaction. Keep only keyed digests in the room. */
+  respond(principal: string, input: ResponseInput): Promise<CommandReceipt> {
+    this.check(input.room)
+    if (input.streamId !== this.events.streamId) invalid('stale-stream')
+    const lane = this.memberLane(input.memberId)
+    const current = () => {
+      this.check(input.room)
+      const job = lane.running
+      if (lane.retired || !job || job.cancelling || job.delivery.state !== 'running' ||
+          job.delivery.id !== input.taskId || job.delivery.executionId !== input.executionId) invalid('stale-execution')
+      const card = job.observation?.interactions?.find(c => c.interactionId === input.interactionId)
+      if (!card || card.state === 'expired' || card.state === 'resolved' || card.state === 'unknown') invalid('interaction-expired')
+      return { job, card }
+    }
+    current()
+    return this.commands.run(principal, 'respond', input, async () => {
+      const { job, card } = current()
+      const answer: Decision = input.kind === 'approval'
+        ? { kind: 'approval', decision: input.decision } : { kind: 'input', answers: input.answers }
+      if (!validAnswer(card, answer)) invalid('invalid-request')
+      if (!lane.adapter.respond) invalid('unsupported-action')
+      const decisions = job.decisions ??= new Map()
+      const digest = this.commands.fingerprint(answer)
+      if (decisions.has(card.interactionId)) {
+        if (decisions.get(card.interactionId) !== digest) invalid('interaction-handled')
+        return
+      }
+      if (card.revision !== input.expectedRevision) invalid('stale-control')
+      if (card.state !== 'pending' || !card.allowedActions.includes('respond')) invalid('interaction-handled')
+      if (answer.kind === 'approval' && answer.decision === 'allow_once' && (lane.applying || lane.policy.blocked ||
+          lane.policy.pending && lane.policy.immediate)) invalid('member-busy')
+      decisions.set(card.interactionId, digest)
+      card.state = 'submitting'
+      card.allowedActions = []
+      card.revision++
+      this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
+      const status = await lane.adapter.respond({ answer, interactionId: input.interactionId,
+        memberId: lane.member.id, taskId: input.taskId, executionId: input.executionId }).catch(() => 'unknown' as const)
+      if (this.stopped || lane.retired || lane.running !== job || job.cancelling ||
+          job.delivery.executionId !== input.executionId || job.delivery.state !== 'running') return
+      const same = job.observation?.interactions?.find(c => c.interactionId === input.interactionId)
+      if (same && same.state === 'submitting') {
+        same.state = status
+        same.revision++
+        this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
+      }
+      if (status === 'expired') invalid('interaction-expired')
+    })
   }
 
   async inspectTask(input: TaskQuery): Promise<TaskDetail> {
@@ -631,7 +684,12 @@ export class RoomService {
       const restored = event.restoredSnapshot
       if (restored.memberId !== d.memberId || restored.taskId !== d.id || restored.executionId !== d.executionId ||
           restored.sequence !== event.sequence) return
+      const previous = job.observation?.interactions
       job.observation = structuredClone(restored)
+      if (restored.interactions) job.observation.interactions = restored.interactions.map(card => {
+        const old = previous?.find(item => item.interactionId === card.interactionId)
+        return old && old.revision > card.revision ? old : structuredClone(card)
+      })
     } else if (job.observation) {
       observe(job.observation, event, now)
       job.observation.sequence = event.sequence
@@ -706,6 +764,7 @@ export class RoomService {
     d.state = 'running'
     d.startedAt = Date.now()
     job.lastReportedAt = undefined
+    job.decisions = undefined
     job.observation = { memberId: member.id, taskId: d.id, executionId, sequence: 0, status: 'running',
       activity: 'initializing', startedAt: d.startedAt, lastActivityAt: 0, preview: '' }
     member.status = 'running'
@@ -788,6 +847,8 @@ export class RoomService {
     d.outcome = result.status
     if (job.observation) {
       job.observation.preview = ''
+      job.decisions = undefined
+      delete job.observation.interactions
       job.observation.status = 'settled'
       delete job.observation.retry
       job.observation.activity = 'unknown'
@@ -851,6 +912,7 @@ export class RoomService {
     if (d.state !== 'running') return false
     job.cancelling = true
     d.partial = ''
+    if (job.observation) delete job.observation.interactions
     this.transition(job)
     if (d.executionId) this.waiters.close(d.memberId, d.executionId)
     await lane.adapter.cancel(taskId).catch(() => false)

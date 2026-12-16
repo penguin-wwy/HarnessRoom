@@ -108,3 +108,28 @@ test('permission projections only include declared fields, options and safe stat
   }
   assert.equal(memberView({ ...raw, adapter: { kind: 'dsh' } }).permissions, undefined)
 })
+
+test('the panel stores Codex approval policy separately from the sandbox and rejects incompatible inputs',async t=>{
+  const {dir,request,plugin}=mountHost(t)
+  const room=plugin.runtime.rooms.create({name:'Native fields',cwd:dir}).id
+  const values={sandbox:'workspace-write',approvalPolicy:'on-request'}
+  const spec={room,name:'Dev',kind:'codex',transport:'app-server',permissionValues:values,interactions:{input:true}}
+  for(const input of [
+    {...spec,permission:'read-only'}, {...spec,transport:'cli'}, {...spec,kind:'kimi',transport:'acp'},
+    {...spec,permissionValues:{approvalPolicy:'allow'}},{...spec,permissionValues:{sandbox:'read-only',foreign:'x'}},
+  ])assert.equal((await request('POST','/v2/member',input)).status,400)
+  const added=await request('POST','/v2/member',spec)
+  assert.equal(added.status,200)
+  const m=added.payload.member as Member
+  assert.deepEqual(m.permissions?.desired,values)
+  assert.deepEqual(m.interactions,{input:true})
+  assert.equal(m.permissions?.effective,null)
+  await plugin.runtime.rooms.close(room)
+  const state=(await request('GET','/v2/state?room='+room)).payload.members as Member[]
+  assert.deepEqual(state[0]?.permissions?.desired,values)
+  assert.deepEqual(state[0]?.interactions,m.interactions)
+  assert.deepEqual(plugin.runtime.servers(),[])
+  const malformed=await request('POST','/v2/interaction/respond',{ room,body:'approve' })
+  assert.equal(malformed.status,400)
+  assert.equal(malformed.payload.code,'invalid-request')
+})

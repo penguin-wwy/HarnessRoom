@@ -29,6 +29,8 @@ const SAFE: Record<string, string> = {
   'stale-control': 'the task or member has changed. Review its current state',
   'request-conflict': 'this request ID already names another operation',
   'not-cancellable': 'this task cannot be cancelled',
+  'interaction-expired': 'this request is no longer active',
+  'interaction-handled': 'this request already has a decision',
   'unsupported-action': 'the action is unavailable for this target',
   'stale-configuration': 'member permissions have changed. Refresh the room before editing again',
   'not-retryable': 'this task cannot be retried',
@@ -70,7 +72,7 @@ export function statusOf(code: string): number {
   if (code === 'forbidden') return 403
   if (code === 'member-removed' || code === 'unknown-room' || code === 'unknown-member' || code === 'unknown-task') return 404
   if (code === 'internal') return 500
-  if (['stale-stream', 'stale-control', 'request-conflict', 'not-cancellable', 'no-interrupted-task'].includes(code)) return 409
+  if (['interaction-expired', 'interaction-handled', 'stale-stream', 'stale-control', 'request-conflict', 'not-cancellable', 'no-interrupted-task'].includes(code)) return 409
   if (code === 'queue-full' || code === 'budget-exhausted' || code === 'stale-execution' || code === 'stale-configuration' || code === 'not-retryable'
     || code === 'member-busy' || code === 'recovery-required' || code === 'recovery-unconfirmed' || code === 'room-closing'
     || code === 'unsupported-protocol' || code === 'storage-failed' || code === 'duplicate-room' || code === 'duplicate-member') return 409

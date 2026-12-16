@@ -6,6 +6,8 @@ export interface Monitor {
   streamId?: string
   serverTime?: number
   inspect?: PanelSources['inspect']
+  respond?: PanelSources['respond']
+  reload?(): void
   online?: boolean
 }
 export interface Display extends Monitor { now: number }

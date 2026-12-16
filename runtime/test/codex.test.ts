@@ -23,7 +23,7 @@ async function until(check: () => boolean) {
   assert.fail('Expected daemon state was not reached')
 }
 
-async function setup(t: TestContext, testPermissions = false) {
+async function setup(t: TestContext, testPermissions = false, interactive = false) {
   const cwd = mkdtempSync(join(tmpdir(), 'room-ws-'))
   const http = createServer()
   const daemon = new WebSocketServer({ server: http, path: '/rpc' })
@@ -34,6 +34,7 @@ async function setup(t: TestContext, testPermissions = false) {
   const modelParams: object[] = []
   const sandboxes: string[] = []
   const approvals: string[] = []
+  const replies = new Map<string,unknown>()
   let delayed: (() => void) | undefined
   let finishHeld: (() => void) | undefined
   let rejectResume = false
@@ -45,6 +46,7 @@ async function setup(t: TestContext, testPermissions = false) {
     socket.on('message', data => {
       const { id, method, params, result } = JSON.parse(data.toString())
       if (result) {
+        replies.set(String(id),result)
         approvals.push(result.decision)
         return
       }
@@ -55,7 +57,7 @@ async function setup(t: TestContext, testPermissions = false) {
       if (method === 'thread/start' || method === 'thread/resume') {
         if (!testPermissions) assert.equal(params.sandbox, 'read-only')
         sandboxes.push(params.sandbox)
-        assert.equal(params.approvalPolicy, 'never')
+        if (!interactive) assert.equal(params.approvalPolicy, 'never')
         if (rejectResume && method === 'thread/resume') {
           return send({ id, error: { code: -1, message: 'PRIVATE' } })
         }
@@ -66,7 +68,7 @@ async function setup(t: TestContext, testPermissions = false) {
         if (params.model) return reply({ thread: { id: threadId, status: { type } },
           model: method === 'thread/resume' ? 'restored' : 'selected', reasoningEffort: 'high', token: 'PRIVATE' })
         const sandbox = params.sandbox === 'workspace-write' ? 'workspaceWrite' : 'readOnly'
-        return reply({ thread: { id: threadId, status: { type } }, sandbox: { type: sandbox } })
+        return reply({ ...(interactive && { approvalPolicy: params.approvalPolicy }), thread: { id: threadId, status: { type } }, sandbox: { type: sandbox } })
       }
       const threadId = params.threadId
       assert.equal(conversations.get(threadId), socket)
@@ -87,6 +89,15 @@ async function setup(t: TestContext, testPermissions = false) {
       if (input === 'delay') { delayed = start; return }
       if (input === 'bad-id') return reply({})
       if (input === 'denied') return send({ id, error: { code: -1, message: 'PRIVATE' } })
+      if (interactive && input.endsWith('hold-change')) {
+        const base = {threadId,turnId,itemId:'item',isBlocking:true}
+        const q = {id:'internal',header:'Scope',question:'Which test?',options:[{label:'First'},{label:'Second'}]}
+        send({id:'secret',method:'item/tool/requestUserInput',params:{ ...base,questions:[{...q,isSecret:true}] }})
+        send({id:'wrong',method:'item/tool/requestUserInput',params:{ ...base,turnId:'foreign',questions:[q] }})
+        send({id:'q',method:'item/tool/requestUserInput',params:{ ...base,questions:[q,
+          {id:'note',header:'Note',question:'Any additional instructions?'}] }})
+        send({id:'a',method:'item/commandExecution/requestApproval',params:{ ...base,command:'pwd',cwd }})
+      }
       if (input !== 'early') start()
       if (input === 'hold' || input.endsWith('hold-change')) {
         finishHeld = () => {
@@ -125,7 +136,7 @@ async function setup(t: TestContext, testPermissions = false) {
   function member(memberId: string) {
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
-  return { member, rt, conversations, trace, prompts, modelParams, approvals, http, cwd, sandboxes,
+  return { member, rt, conversations, trace, prompts, modelParams, approvals, replies, http, cwd, sandboxes,
     completeHeld() { finishHeld?.() },
     setResumeStatus(status: string) { resumeStatus = status },
     release() { delayed?.() }, setRejectResume() { rejectResume = true } }
@@ -445,4 +456,53 @@ test('sandbox updates wait for the current turn, resume only this thread, and fe
   assert.equal(prompts.length, 2)
   assert.equal(room.getTasks().at(-1)?.state, 'deferred')
   assert(http.listening)
+})
+
+test('Codex binds early multi-question requests and one-shot decisions to the right turn',bounds,async t=>{
+  const {rt,cwd,replies,completeHeld,conversations}=await setup(t,true,true)
+  const room=rt.rooms.create({name:'interactive',cwd,members:[
+    {kind:'codex',handle:'a',transport:'app-server',interactions:{input:true},approvalPolicy:'on-request'},
+  ]})
+  const human={kind:'human',permissions:['read','respond','manage']} as const
+  const cards = new Map<string,import('../src/index.js').Interaction>()
+  room.subscribe(room.id,e=>{
+    if(e.type==='delivery')for(const card of e.delivery.interactions??[])cards.set(card.interactionId,card)
+  })
+  await room.send('@a hold-change')
+  await until(()=>cards.size===2)
+  const s=await room.getState(room.id)
+  assert.deepEqual(s.members[0]?.permissions?.effective,{sandbox:'read-only',approvalPolicy:'on-request'})
+  assert.equal(s.deliveries[0]?.progress?.activity,'waiting_input')
+  const q=[...cards.values()].find(card=>card.kind==='input')!
+  const a=[...cards.values()].find(card=>card.kind==='approval')!
+  const target={ room:room.id, streamId:s.streamId, taskId:q.taskId, executionId:q.executionId, memberId:q.memberId,
+    interactionId:q.interactionId, requestId:'answer',expectedRevision:0,kind:'input',answers:[{questionId:'q1',optionId:'q1-o2'}] }
+  await assert.rejects(rt.application.respond(human,{...target,requestId:'bad'}),/invalid-request/)
+  await rt.application.respond(human,{...target,answers:[...target.answers,{questionId:'q2',text:'@all literal'}]})
+  const approve={room:room.id, streamId:s.streamId, taskId:a.taskId,executionId:a.executionId,memberId:a.memberId,
+    interactionId:a.interactionId,expectedRevision:0,requestId:'approval',kind:'approval',decision:'allow_once'}
+  await rt.application.respond(human,approve)
+  await assert.rejects(rt.application.respond(human,{...approve,requestId:'other',decision:'deny'}),/interaction-handled/)
+  await until(()=>replies.size===4)
+  assert.deepEqual(replies.get('q'),{answers:{internal:{answers:['Second']},note:{answers:['@all literal']}}})
+  assert.deepEqual(replies.get('wrong'),{answers:{}})
+  assert.deepEqual(replies.get('secret'),{answers:{}})
+  assert.deepEqual(replies.get('a'),{decision:'accept'})
+  const [thread,socket]=[...conversations][0]!
+  socket.send(JSON.stringify({method:'serverRequest/resolved', params:{threadId:thread,requestId:'q'}}))
+  await until(()=>cards.get(q.interactionId)?.state==='resolved')
+  assert.equal(cards.get(a.interactionId)?.state,'submitted')
+  assert.doesNotMatch(JSON.stringify(await room.getState(room.id)), /@all literal|internal|PRIVATE/)
+  completeHeld()
+  await room.waitForIdle()
+  await assert.rejects(rt.application.respond(human,approve),/stale-execution/)
+  assert.equal((await room.getState(room.id)).messages.length,2)
+  const revision=await room.setPermissions({room:room.id,memberId:a.memberId,expectedRevision:0,action:'set',
+    values:{approvalPolicy:'never',sandbox:'workspace-write'}})
+  assert.equal(revision.applyState,'pending')
+  await room.send('@a verify')
+  await room.waitForIdle()
+  const applied=(await room.getState(room.id)).members[0]?.permissions
+  assert.deepEqual(applied?.effective,{approvalPolicy:'never',sandbox:'workspace-write'})
+  assert.equal(applied?.effectiveRevision,1)
 })

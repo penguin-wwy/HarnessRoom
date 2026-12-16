@@ -2,6 +2,7 @@
 import { el, h, hooks, type ReactElement, type RefObject } from '../react.js'
 import { t } from '../locale.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
+import { InteractionCard } from './InteractionCard.js'
 import { Inspection, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
 import { memberLabel, ModelTags } from './primitives.js'
 
@@ -130,6 +131,9 @@ function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRet
       onClick: () => warning ? setConfirm(entry.control?.revision ?? null) : onRetry?.(),
     }, t('action.retry'))
     : null,
+  display.respond && active && !cancelling ? entry.interactions?.filter(card =>
+    card.memberId === entry.memberId && card.taskId === entry.id && card.executionId === executionId)
+    .map(card => h(InteractionCard, { key: card.interactionId, card, room: entry.roomId, display })) : null,
   inspecting ? h(Inspection,{ key: entry.executionId ?? 'queued', entry, display }) : null,
   )
 }
@@ -250,6 +254,7 @@ export function MessageList(props: MessageListProps): ReactElement {
       })),
     // One-shot jobs report progress via their receipt and only publish a final message.
     deliveries.filter(entry => entry.state === 'running' && entry.control?.phase !== 'cancelling'
+      && (entry.partial || !entry.progress || entry.progress.activity === 'generating')
       && !members.some(member => member.id === entry.memberId && member.adapter.transport === 'cli'))
       .map(entry => h(Draft, { key: `stream-${entry.id}`, entry, members })),
   )

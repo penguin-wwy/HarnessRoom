@@ -20,6 +20,7 @@ export interface Job {
   lastControl?: string
   sequence?: number
   observation?: ExecutionSnapshot
+  decisions?: Map<string, string>
   lastReportedAt?: number
   historical?: boolean
   peerIds?: string[]
@@ -103,7 +104,8 @@ export class MemberLane {
     const spec: AgentSpec = config.kind === 'dsh'
       ? { ...common, kind: config.kind, roomId: room.id, provider: config.provider,
           preset: config.preset, permission: config.permission }
-      : { ...common, kind: config.kind, transport: config.transport, profileRef: config.profileRef, permission: config.permission }
+      : { ...common, kind: config.kind, transport: config.transport, profileRef: config.profileRef, permission: config.permission,
+          approvalPolicy: config.approvalPolicy, interactions: config.interactions }
     const adapter = this.adapter = adapters.register(spec, prior?.binding)
     this.policy = new MemberPolicy(member, config, adapter, prior?.permissions)
     const wake = () => hooks.wake(this)

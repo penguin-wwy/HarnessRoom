@@ -1,3 +1,4 @@
+import { responseInput } from '../contracts/interactions.js'
 import { taskQuery } from '../contracts/observation.js'
 import type { PermissionUpdate } from '../contracts/permissions.js'
 import type { ExecutionRef, HistoryQuery, RoomCaller, SayCommand, WaitQuery } from '../contracts/application.js'
@@ -7,7 +8,7 @@ import type { RoomManager } from './manager.js'
 import type { RoomService } from './service.js'
 import { invalid } from './segments.js'
 
-type Permission = 'manage' | 'read' | 'say' | 'control'
+type Permission = 'manage' | 'read' | 'say' | 'control' | 'respond'
 
 function human(caller: RoomCaller, action: Permission, room?: string): asserts caller is Extract<RoomCaller, { kind: 'human' }> {
   if (caller?.kind !== 'human' || (caller.permissions && !caller.permissions.includes(action)) ||
@@ -145,9 +146,13 @@ export class RoomApplication {
     human(caller, 'read', room)
     return this.rooms.open(room).getState(room).then(state => {
       if (caller.permissions && !caller.permissions.includes('control')) {
-        state.capabilities.actions = ['inspect']
+        state.capabilities.actions = state.capabilities.actions.filter(a => a === 'inspect' || a === 'respond')
         for (const m of state.members) delete m.control
         for (const d of state.deliveries) delete d.control
+      }
+      if (!caller.permissions?.includes('respond')) {
+        state.capabilities.actions = state.capabilities.actions.filter(a => a !== 'respond')
+        for (const d of state.deliveries) delete d.interactions
       }
       return state
     })
@@ -160,8 +165,17 @@ export class RoomApplication {
         if (event.type === 'member') delete event.member.control
         if (event.type === 'delivery') delete event.delivery.control
       }
+      if (!caller.permissions?.includes('respond') && event.type === 'delivery') delete event.delivery.interactions
       listener(event)
     }, connection)
+  }
+
+  async respond(caller: RoomCaller, input: unknown) {
+    const parsed = responseInput.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    human(caller, 'respond', parsed.data.room)
+    if (!caller.permissions?.includes('respond') || !caller.permissions.includes('read')) invalid('forbidden')
+    return this.rooms.open(parsed.data.room).respond(caller.principalId ?? 'local', parsed.data)
   }
 
   async inspectTask(caller: RoomCaller, input: unknown) {

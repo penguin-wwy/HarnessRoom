@@ -14,6 +14,7 @@ import { validateProfiles } from '../transport/launch-profiles.js'
 const hostSettings = z.strictObject({
   memberId: z.string().min(1).max(256), cwd: z.string().refine(value => isAbsolute(value) && !value.includes('\0')), kind,
   model: z.string().optional(), instructions: z.string().optional(), transport: z.string().optional(),
+  approvalPolicy: z.enum(['never','on-request']).optional(), interactions: z.strictObject({ input: z.boolean() }).optional(),
   permission: z.string().optional(), profileRef: z.string().optional(),
   home: z.string().optional(), command: z.string().optional(), args: z.array(z.string()).optional(),
   env: z.record(z.string(), z.string()).optional(),
@@ -58,6 +59,8 @@ export class RemoteConfiguration {
     if (!checked.success) throw new RemoteConfigurationError('invalid-configuration')
     const { kind, transport, home, env, command, args, permission, profileRef, ...common } = checked.data
     const caps = remoteCapabilities(kind, transport)
+    if (common.approvalPolicy === undefined) delete common.approvalPolicy
+    if (common.interactions === undefined) delete common.interactions
     if (permission !== undefined && !caps.permissions.includes(permission)) {
       throw new RemoteConfigurationError('unsupported-permission')
     }
@@ -87,6 +90,7 @@ export class RemoteConfiguration {
       this.#identity, this.#initial[kind], common.memberId, kind, caps.transport, common.cwd,
       ref, selected?.identityRef, selected?.home, selected?.command, Object.entries(selected?.env ?? {}).sort(),
       permission ?? caps.defaultPermission,
+      ...(common.approvalPolicy || common.interactions ? [common.approvalPolicy, common.interactions?.input] : []),
     ])).digest('hex')
     if (prior) {
       if (prior.memberId !== common.memberId || prior.kind !== kind || prior.cwd !== common.cwd ||
@@ -96,7 +100,7 @@ export class RemoteConfiguration {
             (typeof id !== 'string' || !id.trim() || id.length > 256))) {
         throw new RemoteConfigurationError('binding-mismatch')
       }
-      if (prior.sessionId && !prior.bindingKey && (kind === 'mcode' || caps.transport === 'cli' || ref || this.#identity || (permission && permission !== caps.defaultPermission))) {
+      if (prior.sessionId && !prior.bindingKey && (kind === 'mcode' || caps.transport === 'cli' || ref || this.#identity || common.approvalPolicy || common.interactions || (permission && permission !== caps.defaultPermission))) {
         throw new RemoteConfigurationError('binding-key-required')
       }
     }

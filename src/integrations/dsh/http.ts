@@ -1,7 +1,7 @@
 /* One room protocol for the directory, administration, snapshots and events. */
 import type { RoomApplication } from './application.js'
 import { refusal, statusOf } from './errors.js'
-import { capabilities, optionalView, progress, sessionControl, taskControl } from './controls.js'
+import { capabilities, interactions, optionalView, progress, sessionControl, taskControl } from './controls.js'
 import { permissionView } from './permissions.js'
 
 export const API_PREFIX = '/dsh-harness-room/api'
@@ -41,7 +41,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask'>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -126,6 +126,9 @@ export function memberView(raw: unknown): Record<string, unknown> {
     if (key === 'permission' && adapter.kind === 'dsh') continue
     if (typeof adapter[key] === 'string') (view.adapter as Record<string, unknown>)[key] = adapter[key]
   }
+  if (adapter.kind === 'codex' && adapter.transport === 'app-server' && fields(member.interactions).input === true) {
+    view.interactions = { input: true }
+  }
   const control = optionalView(sessionControl, member.control)
   if (control) view.control = control
   if (member.permissions !== undefined) {
@@ -190,7 +193,10 @@ export function deliveryView(raw: unknown): Record<string, unknown> {
   const delivery = fields(raw)
   const control = optionalView(taskControl, delivery.control)
   const observation = optionalView(progress, delivery.progress)
+  const cards = optionalView(interactions, delivery.interactions)?.filter(card => delivery.state === 'running' &&
+    card.memberId === delivery.memberId && card.taskId === delivery.id && card.executionId === delivery.executionId)
   return {
+    ...(cards && { interactions: cards }),
     ...(observation && { progress: observation }),
     ...(control && { control }),
     id: str(delivery.id),
@@ -371,7 +377,7 @@ const commands = new Map<string, 'cancel' | 'retry' | 'recover' | 'reset'>([
   ['/v2/task/cancel', 'cancel'], ['/v2/task/retry', 'retry'],
   ['/v2/member/recover', 'recover'], ['/v2/member/reset', 'reset'],
 ])
-const POST = new Set([...commands.keys(), '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
+const POST = new Set([...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'required'; handler(req: unknown, res: unknown, peer?: WebPeer): Promise<void> }
@@ -497,6 +503,7 @@ export function createRoomHttp(options: HttpOptions): {
         return write(res, 200, { ok: true, message: messageView(result.message) })
       }
       if (!admin) return unknown()
+      if (path === '/v2/interaction/respond') return write(res, 200, { ok: true, ...await admin.respond(body) })
       const command = commands.get(path)
       if (command) return write(res, 200, { ok: true, ...await admin.command(command, body) })
       if (path === '/v2/room') {

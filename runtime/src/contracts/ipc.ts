@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { interaction, decision } from './interactions.js'
 import { permissionValues } from './permissions.js'
 import { supportedSelection } from './configuration.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, ModelInfo, WorkerStats } from './agent.js'
@@ -17,6 +18,7 @@ export const transport = z.enum(['acp', 'app-server', 'cli'])
 export const profileRef = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)
 export const spec = z.strictObject({
   memberId: id, kind, transport: transport.optional(), cwd: z.string().min(1).max(4096),
+  approvalPolicy: z.enum(['never','on-request']).optional(), interactions: z.strictObject({ input: z.boolean() }).optional(),
   permission: id.optional(), profileRef: profileRef.optional(),
   instructions: z.string().max(16_000).optional(), model: z.string().trim().max(256).transform(s => s || undefined).optional(),
 }).refine(supportedSelection) satisfies z.ZodType<RemoteAgentSpec>
@@ -50,7 +52,7 @@ const snapshot = z.strictObject({
   taskId: id, executionId: id, memberId: id, sequence: z.int().nonnegative(),
   status: z.enum(['running', 'cancelling', 'settled']), ...observationFields, ...detailFields,
   startedAt: z.int(), lastActivityAt: z.int(), preview: z.string().max(4000),
-  modelInfo: modelInfo.optional(),
+  modelInfo: modelInfo.optional(), interactions: z.array(interaction).max(8).optional(),
 }) satisfies z.ZodType<ExecutionSnapshot>
 const binding = { spec, sessionGeneration: id, resumeId: id.optional(), firstTurnPending: z.boolean().optional() }
 const command = z.discriminatedUnion('method', [
@@ -63,6 +65,7 @@ const command = z.discriminatedUnion('method', [
   z.strictObject({ method: z.literal('session.recover'), ...binding, resumeId: id, executionId: id }),
   z.strictObject({ method: z.literal('session.dispose'), ...target }),
   z.strictObject({ method: z.literal('task.execute'), ...binding, request }),
+  z.strictObject({ method: z.literal('interaction.respond'), ...run, taskId: id, interactionId: id, answer: decision }),
   z.strictObject({ method: z.literal('task.cancel'), ...run }),
   z.strictObject({ method: z.literal('task.snapshot'), ...run }),
   z.strictObject({ method: z.literal('task.ack'), ...run }),
@@ -74,10 +77,11 @@ const stats = z.strictObject({
 }) satisfies z.ZodType<WorkerStats>
 const response = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('stats'), stats }),
-  z.strictObject({ status: z.literal('ready'), kind, mode, pid: z.int().positive(), capabilities: z.array(z.literal('observation')) }),
+  z.strictObject({ status: z.literal('ready'), kind, mode, pid: z.int().positive(), capabilities: z.array(z.enum(['observation','interaction'])) }),
   z.strictObject({ status: z.literal('ok') }),
   z.strictObject({ status: z.literal('configured'), ...target, configRevision: z.int().positive(),
     effective: permissionValues.nullable(), sessionId: id.optional() }),
+  z.strictObject({ status: z.literal('interaction'), state: z.enum(['submitted','unknown','expired']) }),
   z.strictObject({ status: z.literal('accepted') }),
   z.strictObject({ status: z.literal('busy') }),
   z.strictObject({ status: z.literal('rejected'), code }),
@@ -91,10 +95,12 @@ export const outgoing = z.discriminatedUnion('type', [
   z.strictObject({ ...lease, type: z.literal('process.claim'), pid: z.int().min(2).max(2_147_483_647) }),
   z.strictObject({ ...lease, type: z.literal('process.release') }),
   z.strictObject({ ...header, type: z.literal('response'), requestId: id, response }),
-  z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id, permission: id.optional() }),
+  z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id, permission: id.optional(), approvalPolicy: id.optional() }),
   z.strictObject({ ...header, type: z.literal('session.model'), ...target, sessionId: id, modelInfo: modelInfo.nullable() }),
   z.strictObject({ ...header, type: z.literal('session.prompted'), ...target, sessionId: id }),
   z.strictObject({ ...header, type: z.literal('event'), ...run, taskId: id, sequence: z.int().positive(), observedAt: z.int().nonnegative().optional(), update }),
+  z.strictObject({ ...header, type: z.literal('interaction'), ...run, taskId: id, sequence: z.int().positive(),
+    observedAt: z.int().nonnegative(), update: z.strictObject({ name: z.literal('interaction.changed'), interaction }) }),
   z.strictObject({ ...header, type: z.literal('task.result'), ...run, taskId: id, sequence: z.int().positive(), result }),
 ])
 export type Command = z.infer<typeof command>
