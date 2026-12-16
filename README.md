@@ -9,7 +9,8 @@ selected by the room's context mode.
 
 ## Getting started
 
-Use a DSH Web profile with `@deepseek-ai/dsh-web-app` and DSH `^0.2.3-alpha.4`.
+Use a DSH Web profile with `@deepseek-ai/dsh-web-app`. The supported DSH
+version range is `^0.2.3-alpha.4 || ^0.3.0-rc.3`.
 For a source checkout, [build the project](#development) before adding it.
 In **Plugins** → **Add plugin**, select the local bundle and enable **Squad
 rooms**. You can also install the built directory from a terminal.

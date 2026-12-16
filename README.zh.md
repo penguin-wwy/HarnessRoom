@@ -6,7 +6,7 @@
 
 ## 安装和使用
 
-使用包含 `@deepseek-ai/dsh-web-app` 的 DSH Web profile，DSH 版本要求为 `^0.2.3-alpha.4`。从源码安装时先完成[构建](#开发)。在 **插件 → 添加插件** 中选择本地目录并启用 **小队群聊**。也可以通过终端安装已构建的目录。
+使用包含 `@deepseek-ai/dsh-web-app` 的 DSH Web profile，支持的 DSH 版本范围为 `^0.2.3-alpha.4 || ^0.3.0-rc.3`。从源码安装时先完成[构建](#开发)。在 **插件 → 添加插件** 中选择本地目录并启用 **小队群聊**。也可以通过终端安装已构建的目录。
 
 ```sh
 dsh plugin --profile web add <path-to-this-repository>
