@@ -1,3 +1,5 @@
+import type { Activity, BackendRetry, ConnectionState, FileSummary, ToolSummary, Usage, Telemetry } from './observation.js'
+export type { Activity } from './observation.js'
 import type { PermissionChange, PermissionReceipt } from './permissions.js'
 
 /** Public contracts. A member owns one logical conversation across executions. */
@@ -91,8 +93,7 @@ export type ExecutionResult =
 // A backend failure (even with code 'busy') is an executed attempt.
 export type DispatchResult = ExecutionResult | { status: 'busy' }
 
-export type Activity = 'initializing' | 'generating' | 'retrying' | 'executing_tool' | 'unknown'
-export interface ExecutionSnapshot {
+export interface ExecutionSnapshot extends Telemetry {
   taskId: string
   executionId: string
   memberId: string
@@ -107,13 +108,18 @@ export interface ExecutionSnapshot {
 
 export type AgentUpdate =
   | { name: 'task.started' }
-  | { name: 'activity.changed'; activity: Activity }
+  | { name: 'activity.changed'; activity: Activity; retry?: BackendRetry }
+  | { name: 'tool.changed'; tool: ToolSummary }
+  | { name: 'file.changed'; file: FileSummary }
+  | { name: 'usage.updated'; usage: Usage }
   | { name: 'model.reported'; model: string | null; reasoningEffort: string | null; scope?: 'session' | 'turn' }
   | { name: 'text.delta' | 'text.replace'; text: string }
 
 export type AgentEvent = AgentUpdate & {
   /** Selection accompanying a synthesized preview replacement after an event gap. */
   restoredModel?: ModelInfo
+  restoredSnapshot?: ExecutionSnapshot
+  observedAt?: number
   memberId: string
   taskId: string
   executionId: string
@@ -134,6 +140,8 @@ export interface AgentAdapter {
   /** A native adapter that sets its own system instructions can opt out of the first-turn prefix. */
   readonly usesSessionInstructions?: boolean
   readonly status: AdapterStatus
+  readonly connectionState?: ConnectionState
+  subscribeHealth?(listener: () => void): () => void
   /** Private resume reference. Never use an arbitrary user thread as input. */
   readonly sessionId?: string
   readonly firstPromptPending?: boolean

@@ -30,15 +30,17 @@ test('1,000 queued executions keep FIFO, identity and one reply per task across 
   t.after(async () => { await room.dispose(); await runtime.dispose() })
   assert.deepEqual(await runtime.inspect(), [])
   const settled = new Map<string, number>()
-  const active = new Set<string>()
+  const active = new Map<string, string>()
   let maxParallel = 0
   let overlap = false
   room.subscribe(room.id, event => {
     if (event.type !== 'delivery') return
     const d = event.delivery
     if (d.state === 'running') {
-      if (active.has(d.memberId)) overlap = true
-      active.add(d.memberId)
+      // A member can publish many observations for the same running execution.
+      assert.ok(d.executionId)
+      if (active.has(d.memberId) && active.get(d.memberId) !== d.executionId) overlap = true
+      active.set(d.memberId, d.executionId)
       maxParallel = Math.max(active.size, maxParallel)
     }
     if (d.completedAt) {

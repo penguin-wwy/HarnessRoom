@@ -140,7 +140,7 @@ test('a changed stream and an unauthorized caller cannot reuse a prior command',
   const reader={kind:'human',permissions:['read']} as const
   await assert.rejects(s.app.cancel(reader,target),/forbidden/)
   const snap=await s.app.getState(reader,target.room)
-  assert.deepEqual(snap.capabilities.actions,[])
+  assert.deepEqual(snap.capabilities.actions,['inspect'])
   assert.equal(snap.members[0]?.control,undefined)
   assert.equal(snap.deliveries[0]?.control,undefined)
   await s.finish({status:'cancelled'})

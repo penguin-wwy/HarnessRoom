@@ -1,5 +1,7 @@
 export * from './contracts/agent.js'
 export * from './contracts/controls.js'
+export type { BackendRetry, ToolSummary, Progress, Usage, FileSummary, ConnectionState, TaskQuery, TaskDetail } from './contracts/observation.js'
+export { taskQuery, progress, detailFields } from './contracts/observation.js'
 export type { MemberPermissions, PermissionChange, PermissionReceipt, PermissionUpdate } from './contracts/permissions.js'
 export { acceptsValues, permissionState, permissionUpdate } from './contracts/permissions.js'
 export { RemoteConfigurationError, remoteCapabilities, listRemoteBackends, resolveRemoteBackend } from './contracts/configuration.js'

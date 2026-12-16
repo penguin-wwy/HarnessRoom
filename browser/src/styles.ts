@@ -85,7 +85,12 @@ export const CSS = `
 .sqr-groups { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .sqr-group { border-left: 2px solid var(--dsw-alias-border-l1); padding-left: 6px; }
 .sqr-group-head { font-size: 10px; color: var(--dsw-alias-label-secondary); margin-bottom: 2px; }
-.sqr-receipt { display: inline-flex; align-items: center; gap: 4px; }
+.sqr-receipt { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%; border-radius: 12px; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.sqr-progress { font-variant-numeric: tabular-nums; }
+.sqr-progress:empty { display: none; }
+.sqr-receipt:has(.sqr-inspection) { flex-basis: 100%; padding: 6px 8px; }
+.sqr-inspection { flex-basis: 100%; display: grid; gap: 5px; padding: 8px; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 12px; min-width: 0; }
+.sqr-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sqr-receipt-exec { opacity: .7; font-family: ui-monospace, monospace; }
 .sqr-receipt-cancelling { border-style: dashed; }
 .sqr-uncertain { color: var(--dsw-alias-state-error-primary); }

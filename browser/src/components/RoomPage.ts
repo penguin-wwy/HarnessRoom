@@ -426,6 +426,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
             state.connected ? null : el('div', { className: 'sqr-offline' }, t('connection.offline')),
             h(MessageList, {
               key: 'messages-' + (streamId ?? room.id),
+              monitor: { streamId, serverTime: state.serverTime, online: feed.synchronized,
+                inspect: feed.synchronized && allowed?.includes('inspect') ? resolved.inspect : undefined },
               messages: state.messages,
               deliveries: state.deliveries,
               members: state.members,

@@ -5,6 +5,7 @@ import { SessionError, SessionModels, type OpenSession } from '../server/session
 import { reportedModel } from '../../contracts/model.js'
 import { supportedSelection } from '../../contracts/configuration.js'
 import { fields, RpcPeer, type Fields } from '../transport/json-rpc.js'
+import { backendRetry, fileInfo, tokenUsage, toolInfo } from './telemetry.js'
 import { ExternalProvider } from '../server/backend.js'
 
 function defaultSocket(): string {
@@ -64,7 +65,7 @@ export function codexProvider(path = defaultSocket()): OpenSession {
         permission: fields(opened.sandbox).type === expected ? sandbox : undefined,
         get closed() { return lease.closed },
         async execute(request, abort, emit) {
-          const outcome = await turn(rpc, id, request.input, abort, emit)
+          const outcome = await turn(rpc, id, request.input, abort, emit, spec.cwd)
           if (outcome.status === 'interrupted') await lease.invalidate()
           return outcome
         },
@@ -80,11 +81,12 @@ export function codexProvider(path = defaultSocket()): OpenSession {
 
 /** Bind notifications to both thread and turn, including responses received in one socket read. */
 async function turn(
-  rpc: RpcPeer, threadId: string, input: string, signal: AbortSignal, emit: (update: AgentUpdate) => void,
+  rpc: RpcPeer, threadId: string, input: string, signal: AbortSignal, emit: (update: AgentUpdate) => void, cwd: string,
 ): Promise<ExecutionResult> {
   if (signal.aborted) return { status: 'cancelled' }
   let turnId: string | undefined
   let activeItem: string | undefined
+  let generating = false
   let final = ''
   let plain = ''
   let settled = false
@@ -117,19 +119,37 @@ async function turn(
       if (modelInfo) emit({ name: 'model.reported', scope: 'turn', model: modelInfo.model, reasoningEffort: null })
     } else if (method === 'item/agentMessage/delta' && typeof params.delta === 'string'
         && typeof params.itemId === 'string' && params.delta) {
-      if (activeItem !== params.itemId) emit({ name: 'activity.changed', activity: 'generating' })
+      if (!generating || activeItem !== params.itemId) emit({ name: 'activity.changed', activity: 'generating' })
+      generating = true
       emit({ name: activeItem && activeItem !== params.itemId ? 'text.replace' : 'text.delta',
         text: params.delta.slice(-256_000) })
       activeItem = params.itemId
-    } else if (method === 'item/completed') {
+    } else if (method === 'thread/tokenUsage/updated') {
+      const usage = tokenUsage(fields(params.tokenUsage).total, 'session')
+      if (usage) emit({ name: 'usage.updated', usage })
+    } else if (method === 'item/started' || method === 'item/completed') {
       const item = fields(params.item)
+      if (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall') {
+        generating = false
+        const done = method === 'item/completed'
+        const tool = toolInfo(item.id,item.type,done ? item.status === 'failed' ? 'failed' : 'completed' : 'running')
+        if (tool) emit({ name: 'tool.changed', tool })
+        emit({ name: 'activity.changed', activity: done ? 'unknown' : 'executing_tool' })
+        if (done && item.type === 'fileChange' && item.status === 'completed' && Array.isArray(item.changes)) {
+          for (const change of item.changes.slice(0, 100)) {
+            const file = fileInfo(cwd,change)
+            if (file) emit({ name: 'file.changed', file })
+          }
+        }
+        return
+      }
+      if (method !== 'item/completed') return
       if (item.type !== 'agentMessage' || typeof item.text !== 'string') return
       if (item.phase === 'final_answer') final = item.text
       else if (item.phase == null) plain = item.text
     } else if (method === 'error' && params.willRetry === true) {
-      emit({ name: 'activity.changed', activity: 'retrying' })
-    } else if (method === 'item/started' && fields(params.item).type === 'commandExecution') {
-      emit({ name: 'activity.changed', activity: 'executing_tool' })
+      generating = false
+      emit({ name: 'activity.changed', activity: 'retrying', retry: backendRetry(params) })
     }
   }
 
@@ -149,7 +169,7 @@ async function turn(
     settings?.(method, params)
     if (settled || params.threadId !== threadId) return
     if (method === 'thread/closed') return interrupted()
-    if (!['turn/completed', 'item/completed', 'item/agentMessage/delta', 'item/started', 'error', 'model/rerouted'].includes(method)) return
+    if (!['turn/completed', 'item/completed', 'item/agentMessage/delta', 'item/started', 'error', 'model/rerouted', 'thread/tokenUsage/updated'].includes(method)) return
     if (turnId) return consume(method, params)
     bufferedBytes += JSON.stringify(params).length
     if (buffered.length >= 256 || bufferedBytes > 2_000_000) return interrupted()

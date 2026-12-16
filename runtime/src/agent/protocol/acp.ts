@@ -1,4 +1,5 @@
 import type { ExecutionResult } from '../../contracts/agent.js'
+import { toolInfo, tokenUsage } from './telemetry.js'
 import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
 import { fields, type Fields } from '../transport/json-rpc.js'
 import { reportedModel } from '../../contracts/model.js'
@@ -127,6 +128,7 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
         dispose: () => lease.release(),
         async execute(request, abort, emit) {
           let draft = ''
+          let generating = false
           let overflow = false
           activeSession = id
           const cancel = () => {
@@ -136,11 +138,17 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
           abort.addEventListener('abort', cancel, { once: true })
           activeUpdate = update => {
             if (abort.aborted || overflow) return
-            if (update.sessionUpdate === 'tool_call') emit({ name: 'activity.changed', activity: 'executing_tool' })
+            if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+              generating = false
+              const tool = toolInfo(update.toolCallId,update.kind,update.status)
+              if (tool) emit({ name: 'tool.changed', tool })
+              emit({ name: 'activity.changed', activity: tool && ['completed','failed'].includes(tool.state) ? 'unknown' : 'executing_tool' })
+            }
             if (update.sessionUpdate !== 'agent_message_chunk') return
             const delta = contentText(update.content)
             if (!delta) return
-            if (!draft) emit({ name: 'activity.changed', activity: 'generating' })
+            if (!generating) emit({ name: 'activity.changed', activity: 'generating' })
+            generating = true
             const accepted = delta.slice(0, 256_000 - draft.length)
             overflow = accepted.length < delta.length
             draft += accepted
@@ -153,6 +161,8 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
               sessionId: id, prompt: [{ type: 'text', text }],
             }, { signal: abort })
             needsInstructions = false
+            const usage = tokenUsage(response.usage,'execution')
+            if (usage) emit({ name: 'usage.updated', usage })
             const outcome = classify(response.stopReason, draft.trim())
             if (abort.aborted || outcome.status === 'cancelled' || outcome.status === 'failed') {
               // ACP session/update identifies only the session, not the turn.

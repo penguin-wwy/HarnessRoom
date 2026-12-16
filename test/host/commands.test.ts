@@ -69,3 +69,25 @@ test('HTTP controls cancel only the selected queue entry and reject stale or for
   assert.equal((await request('POST','/v2/member/reset',{...reset,requestId:'later'})).status,409)
   assert.equal((await state()).deliveries[0]?.control?.allowedActions.length,0)
 })
+
+test('task detail is owner-only, validates the exact execution and never includes prompt or private state', async t => {
+  const {dir,plugin,request} = mountHost(t)
+  const service = plugin.runtime.rooms.create({ name:'Monitor',cwd:dir,members:[{kind:'kimi',handle:'worker',model:'receiver'}] })
+  const room = service.id
+  await service.send('@worker PRIVATE_REQUEST')
+  await service.waitForIdle()
+  const state=(await request('GET','/v2/state?room='+room)).payload as unknown as Snapshot
+  const row=state.deliveries[0]!
+  assert.ok(state.capabilities?.actions.includes('inspect'))
+  const query='/v2/task?room='+room+'&streamId='+state.streamId+'&taskId='+row.id
+  assert.equal((await request('GET',query)).payload.code,'stale-execution')
+  const path=query+'&executionId='+row.executionId
+  assert.equal((await request('GET',path+'&extra=1')).status,400)
+  assert.equal((await request('GET',path,undefined,undefined,null)).status,401)
+  const detail=await request('GET',path)
+  assert.equal(detail.status,200)
+  assert.doesNotMatch(JSON.stringify(detail.payload),/PRIVATE|sessionId|bindingKey|preview|serverGeneration/)
+  const record=detail.payload.detail as { attempts: Array<{outcome:string}>,revision:number }
+  assert.equal(record.attempts[0]?.outcome,'completed')
+  assert.equal(record.revision,row.control?.revision)
+})

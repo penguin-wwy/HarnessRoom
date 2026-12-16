@@ -1,3 +1,5 @@
+import { observe } from '../observation.js'
+import type { ConnectionState } from '../../contracts/observation.js'
 import { randomUUID } from 'node:crypto'
 import type {
   Mode, AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, RemoteAgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
@@ -5,7 +7,6 @@ import type {
 import { request as requestSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
-import { reportedModel } from '../../contracts/model.js'
 import type { Supervisor } from './supervisor.js'
 import { acceptsValues, scalarPermission, type PermissionChange, type PermissionReceipt } from '../../contracts/permissions.js'
 import { resolveRemoteBackend, RemoteConfigurationError } from '../../contracts/configuration.js'
@@ -84,6 +85,15 @@ export class RemoteAdapter implements AgentAdapter {
   get bindingKey(): string { return this.key }
   get confirmedPermission(): string | undefined { return this.observed }
   get status(): AdapterStatus { return this.phase }
+  get connectionState(): ConnectionState {
+    if (this.recovering) return 'recovering'
+    if (this.phase === 'connecting') return 'connecting'
+    if (!this.connection?.connected) return 'disconnected'
+    return this.supervisor.unresponsive(this.spec.kind, this.mode) ? 'unresponsive' : 'connected'
+  }
+  subscribeHealth(listener: () => void): () => void {
+    return this.supervisor.subscribeHealth(this.spec.kind, this.mode, listener)
+  }
   get sessionId(): string | undefined { return this.resumeId }
   get firstPromptPending(): boolean { return this.firstTurnPending }
 
@@ -203,25 +213,20 @@ export class RemoteAdapter implements AgentAdapter {
         return
       }
       active.sequence = frame.sequence
-      const now = Date.now()
+      const now = frame.observedAt ?? Date.now()
       const current = this.latest ??= { memberId: this.memberId, taskId: frame.taskId, executionId: frame.executionId,
         status: 'running', sequence: 0, activity: 'initializing', startedAt: now, lastActivityAt: now, preview: '' }
       current.sequence = frame.sequence
-      current.lastActivityAt = now
-      const update = frame.update
-      if (update.name === 'activity.changed') current.activity = update.activity
-      if (update.name === 'model.reported') current.modelInfo = reportedModel(update.model, update.reasoningEffort)
-      if (update.name === 'text.delta') current.preview = (current.preview + update.text).slice(-4000)
-      if (update.name === 'text.replace') current.preview = update.text.slice(-4000)
+      observe(current, frame.update, now)
       this.emit({ memberId: this.memberId, taskId: frame.taskId, executionId: frame.executionId,
-        sequence: frame.sequence, ...update })
+        sequence: frame.sequence, observedAt: now, ...frame.update })
     }
   }
 
   private emit(event: AgentEvent): void {
     for (const listener of this.listeners) {
       try {
-        listener(event.restoredModel ? structuredClone(event) : { ...event })
+        listener(event.name === 'text.delta' ? { ...event } : structuredClone(event))
       } catch {
         // A UI subscriber cannot take down a shared worker connection.
       }
@@ -443,7 +448,8 @@ export class RemoteAdapter implements AgentAdapter {
       this.latest = structuredClone(snapshot)
       if (changed && !active.cancelling) {
         this.emit({ name: 'text.replace', memberId: this.memberId, taskId, executionId,
-          sequence: snapshot.sequence, text: snapshot.preview, restoredModel: snapshot.modelInfo })
+          sequence: snapshot.sequence, text: snapshot.preview, restoredModel: snapshot.modelInfo,
+          observedAt: snapshot.lastActivityAt, restoredSnapshot: snapshot })
       }
     }
     return snapshot

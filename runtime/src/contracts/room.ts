@@ -1,3 +1,4 @@
+import type { Progress } from './observation.js'
 import type { RoomAction, TaskControl, SessionControl } from './controls.js'
 import type { MemberPermissions } from './permissions.js'
 import type { RemoteTransport, AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot, ModelInfo } from './agent.js'
@@ -139,6 +140,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  progress?: Progress
   control?: TaskControl
   id: string
   roomId: string
@@ -171,6 +173,7 @@ export type FeedUpdate =
 export type RoomEvent = FeedUpdate & { version: 2; roomId: string; cursor: number; streamId: string }
 
 export interface Snapshot {
+  serverTime: number
   streamId: string
   capabilities: { actions: readonly RoomAction[] }
   version: 2

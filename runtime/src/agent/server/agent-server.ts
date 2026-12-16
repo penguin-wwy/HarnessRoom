@@ -1,3 +1,4 @@
+import { observe } from '../observation.js'
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { scalarPermission } from '../../contracts/permissions.js'
@@ -7,7 +8,6 @@ import { result, version, type Command, type Notice, type Response } from '../..
 import { SessionError, type AgentSession, type SessionDriver } from './session.js'
 import { RetiredIds } from '../retired-ids.js'
 import { RESULT_CAPACITY } from '../../contracts/agent.js'
-import { reportedModel } from '../../contracts/model.js'
 
 type Binding = { spec: RemoteAgentSpec; sessionGeneration: string; resumeId?: string; firstTurnPending?: boolean }
 type Execute = Extract<Command, {method:'task.execute'}>
@@ -196,16 +196,11 @@ export class AgentServer {
   private update(run: Run, update: AgentUpdate): void {
     if (run.result || run.controller.signal.aborted) return
     const snapshot = run.snapshot
-    snapshot.lastActivityAt = Date.now()
+    const observedAt = Date.now()
     snapshot.sequence++
-    if (update.name === 'activity.changed') snapshot.activity = update.activity
-    if (update.name === 'model.reported') {
-      run.rerouted = update.scope === 'turn'
-      snapshot.modelInfo = reportedModel(update.model, update.reasoningEffort)
-    }
-    if (update.name === 'text.delta') snapshot.preview = (snapshot.preview + update.text).slice(-4000)
-    if (update.name === 'text.replace') snapshot.preview = update.text.slice(-4000)
-    this.publish({ ...this.identity(run), type: 'event', update })
+    if (update.name === 'model.reported') run.rerouted = update.scope === 'turn'
+    observe(snapshot, update, observedAt)
+    this.publish({ ...this.identity(run), type: 'event', observedAt, update })
   }
 
   private async runPersistent(slot: Slot, run: Run): Promise<ExecutionResult> {
@@ -348,7 +343,7 @@ export class AgentServer {
     try {
       if (command.method === 'server.initialize' && command.kind === this.kind && command.mode === this.mode) {
         this.ready = true
-        return { status: 'ready', kind: this.kind, mode: this.mode, pid: process.pid }
+        return { status: 'ready', kind: this.kind, mode: this.mode, pid: process.pid, capabilities: ['observation'] }
       }
       if (!this.ready) return { status: 'rejected', code: 'invalid_request' }
       switch (command.method) {

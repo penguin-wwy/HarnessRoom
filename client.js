@@ -160,6 +160,60 @@
     "composer.candidates": "收件人候选",
     "composer.staleRecipient": "有收件人已不在房间，删除该标签后才能发送。",
     "composer.empty": "没有可发送的正文。",
+    "monitor.task": "任务",
+    "monitor.details": "详情",
+    "monitor.refresh": "刷新",
+    "monitor.start": "开始",
+    "monitor.last": "最近活动",
+    "monitor.noActivity": "尚未收到活动",
+    "monitor.silent": "暂无新进展",
+    "monitor.unavailable": "无法核对当前执行，请刷新",
+    "monitor.omitted": "仅显示最近的部分记录",
+    "monitor.live": "实时",
+    "monitor.last_known": "上次观测",
+    "monitor.session": "会话累计",
+    "monitor.execution": "本次执行",
+    "monitor.initializing": "初始化中",
+    "monitor.generating": "正在生成",
+    "monitor.requesting_model": "正在请求模型",
+    "monitor.executing_tool": "执行工具中",
+    "monitor.compacting": "整理上下文",
+    "monitor.restoring": "恢复中",
+    "monitor.waiting_approval": "等待审批",
+    "monitor.waiting_input": "等待回答",
+    "monitor.retrying": "后端正在重试",
+    "monitor.waiting": "等待后端更新",
+    "connection.unresponsive": "Worker 暂无响应",
+    "connection.disconnected": "后端已断开",
+    "connection.connected": "已连接",
+    "connection.unknown": "连接状态未知",
+    "connection.recovering": "核对连接中",
+    "connection.connecting": "正在连接",
+    "wait.member": "等待成员空闲",
+    "wait.server-busy": "等待后端容量",
+    "wait.ack-limit": "等待结果确认",
+    "wait.permission-pending": "等待应用权限",
+    "wait.permission-blocked": "请先核对权限",
+    "wait.paused": "已暂停",
+    "wait.recovery-required": "请先核对中断的会话",
+    "wait.member-control": "等待会话操作",
+    "tool.command": "执行命令",
+    "tool.write": "修改文件",
+    "tool.read": "读取",
+    "tool.other": "工具",
+    "tool.running": "进行中",
+    "tool.waiting": "等待中",
+    "tool.completed": "已完成",
+    "tool.failed": "失败",
+    "file.create": "新建",
+    "file.modify": "修改",
+    "file.delete": "删除",
+    "outcome.completed": "完成",
+    "outcome.failed": "失败",
+    "outcome.interrupted": "中断",
+    "outcome.cancelled": "已取消",
+    "outcome.truncated": "输出截断",
+    "outcome.refused": "后端拒绝",
     "action.cancel": "取消",
     "action.queued": "保留排队任务",
     "action.external": "原任务可能仍在外部运行",
@@ -318,6 +372,60 @@
     "composer.candidates": "Recipient candidates",
     "composer.staleRecipient": "A recipient left the room; remove its tag before sending.",
     "composer.empty": "Nothing addressed to send.",
+    "monitor.task": "Task",
+    "monitor.details": "Details",
+    "monitor.refresh": "Refresh",
+    "monitor.start": "Started",
+    "monitor.last": "Last activity",
+    "monitor.noActivity": "No activity yet",
+    "monitor.silent": "No recent activity",
+    "monitor.unavailable": "Could not verify this execution. Refresh to try again.",
+    "monitor.omitted": "Some records are omitted",
+    "monitor.live": "Live",
+    "monitor.last_known": "Last observed",
+    "monitor.session": "Session total",
+    "monitor.execution": "This execution",
+    "monitor.initializing": "Initializing",
+    "monitor.generating": "Generating",
+    "monitor.requesting_model": "Requesting model",
+    "monitor.executing_tool": "Running tools",
+    "monitor.compacting": "Compacting context",
+    "monitor.restoring": "Restoring",
+    "monitor.waiting_approval": "Awaiting approval",
+    "monitor.waiting_input": "Awaiting input",
+    "monitor.retrying": "Backend retrying",
+    "monitor.waiting": "Waiting for the backend",
+    "connection.unresponsive": "Worker unresponsive",
+    "connection.disconnected": "Backend disconnected",
+    "connection.connected": "Connected",
+    "connection.unknown": "Connection unknown",
+    "connection.recovering": "Checking connection",
+    "connection.connecting": "Connecting",
+    "wait.member": "Waiting for member",
+    "wait.server-busy": "Waiting for backend capacity",
+    "wait.ack-limit": "Waiting for acknowledgement",
+    "wait.permission-pending": "Applying permissions",
+    "wait.permission-blocked": "Review permissions",
+    "wait.paused": "Paused",
+    "wait.recovery-required": "Check interrupted session",
+    "wait.member-control": "Waiting for session control",
+    "tool.command": "Command",
+    "tool.write": "Edit",
+    "tool.read": "Read",
+    "tool.other": "Tool",
+    "tool.running": "Running",
+    "tool.waiting": "Waiting",
+    "tool.completed": "Completed",
+    "tool.failed": "Failed",
+    "file.create": "Created",
+    "file.modify": "Changed",
+    "file.delete": "Deleted",
+    "outcome.completed": "Completed",
+    "outcome.failed": "Failed",
+    "outcome.interrupted": "Interrupted",
+    "outcome.cancelled": "Cancelled",
+    "outcome.truncated": "Truncated",
+    "outcome.refused": "Refused",
     "action.cancel": "Cancel",
     "action.queued": "Queued tasks retained",
     "action.external": "The original task may still run externally",
@@ -473,6 +581,11 @@
       archiveRoom: (input) => call("/room/archive", input),
       addMember: (input) => call("/member", input),
       setPermissions: (input) => call("/member/permissions", input),
+      inspect: (input) => {
+        const params = new URLSearchParams({ room: input.room, streamId: input.streamId, taskId: input.taskId });
+        if (input.executionId !== null) params.set("executionId", input.executionId);
+        return call("/task?" + params.toString());
+      },
       cancel: (input) => call("/task/cancel", input),
       retry: (input) => call("/task/retry", input),
       recover: (input) => call("/member/recover", input),
@@ -508,6 +621,7 @@
       directory: { list: async () => (await host.listRooms()).rooms },
       admin: host,
       stream: host,
+      inspect: host.inspect?.bind(host),
       controls: {
         allowed: ["cancel", "retry", "recover", "reset"],
         cancel: host.cancel?.bind(host),
@@ -555,6 +669,7 @@
   function applySnapshot(previous, snapshot) {
     return {
       roomId: snapshot.room.id,
+      ...snapshot.serverTime !== void 0 && { serverTime: snapshot.serverTime },
       ...snapshot.streamId && { streamId: snapshot.streamId },
       ...snapshot.capabilities && { allowed: snapshot.capabilities.actions },
       room: snapshot.room,
@@ -1424,6 +1539,118 @@
     );
   }
 
+  // browser/src/components/TaskProgress.ts
+  function useClock(serverTime, live) {
+    const anchor = hooks.useMemo(() => ({ at: window.performance.now(), value: serverTime ?? Date.now() }), [serverTime]);
+    const [, tick] = hooks.useState(0);
+    hooks.useEffect(() => {
+      if (!live) return;
+      const timer = window.setInterval(() => tick((n) => n + 1), 1e3);
+      return () => window.clearInterval(timer);
+    }, [live]);
+    return anchor.value + window.performance.now() - anchor.at;
+  }
+  function elapsed(ms) {
+    const seconds = Math.max(0, Math.floor(ms / 1e3));
+    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  }
+  function progressText(entry, now) {
+    if (entry.state === "accepted") {
+      const reason = entry.control?.waitReason;
+      return reason ? t("wait." + reason) : "";
+    }
+    const p = entry.progress;
+    if (!p || entry.state !== "running" || entry.control?.phase === "cancelling") return "";
+    const parts = [];
+    if (p.connection !== "connected" && p.connection !== "unknown") parts.push(t("connection." + p.connection));
+    const activity = p.activity;
+    if (activity === "retrying") {
+      const retry = p.retry;
+      const duration = retry?.nextRetryAt;
+      const remaining = duration === void 0 ? null : Math.max(0, Math.ceil((duration - now) / 1e3));
+      if (remaining === 0) parts.push(t("monitor.waiting"));
+      else {
+        parts.push(t("monitor.retrying"));
+        if (retry?.attempt !== void 0) parts.push("#" + retry.attempt + (retry.maxAttempts ? "/" + retry.maxAttempts : ""));
+        if (remaining !== null) parts.push(remaining + "s");
+      }
+    } else {
+      if (activity !== "unknown") parts.push(t("monitor." + activity));
+      const last = p.lastActivityAt ?? entry.startedAt;
+      if (last !== null && now - last >= 12e4 && !activity.startsWith("waiting_")) parts.push(t("monitor.silent"));
+    }
+    if (entry.startedAt !== null) parts.push(elapsed(now - entry.startedAt));
+    return parts.join(" · ");
+  }
+  function signalText(signal) {
+    const last = signal.lastActivityAt;
+    return [
+      t("monitor." + signal.freshness),
+      t("connection." + signal.connection),
+      last ? t("monitor.last") + " " + new Date(last).toLocaleTimeString() : t("monitor.noActivity")
+    ].join(" · ");
+  }
+  function Inspection({ entry, display }) {
+    const { useState, useEffect } = hooks;
+    const [detail, setDetail] = useState(null);
+    const [failed, setFailed] = useState(false);
+    const [request, setRequest] = useState(0);
+    const { streamId, inspect } = display;
+    const { roomId: room, id: taskId, executionId, control } = entry;
+    const revision = control?.revision;
+    useEffect(() => {
+      if (!streamId || !inspect || revision === void 0) return;
+      let active = true;
+      setFailed(false);
+      setDetail(null);
+      inspect({ room, streamId, taskId, executionId }).then(({ detail: value }) => {
+        if (!active) return;
+        if (value.room !== room || value.streamId !== streamId || value.taskId !== taskId || value.executionId !== executionId || value.revision !== revision) setFailed(true);
+        else setDetail(value);
+      }).catch(() => {
+        if (active) setFailed(true);
+      });
+      return () => {
+        active = false;
+      };
+    }, [request, room, streamId, taskId, executionId, revision, inspect]);
+    if (!inspect || !streamId || revision === void 0) return null;
+    const p = entry.progress ?? detail?.progress;
+    const usage = detail?.usage;
+    return el(
+      "span",
+      { className: "sqr-inspection", "data-detail": taskId },
+      el(
+        "span",
+        { className: "sqr-between" },
+        el("strong", null, t("monitor.task") + " · " + taskId.slice(0, 8)),
+        el("button", { type: "button", className: "sqr-action", onClick: () => setRequest((n) => n + 1) }, t("monitor.refresh"))
+      ),
+      failed ? el("span", { role: "alert" }, t("monitor.unavailable")) : !detail ? t("loading") : null,
+      p ? el("span", null, signalText(p)) : null,
+      entry.startedAt !== null ? el("span", null, t("monitor.start") + " " + new Date(entry.startedAt).toLocaleTimeString()) : null,
+      p?.tools?.map((tool) => el(
+        "span",
+        { key: tool.toolCallId },
+        t("tool." + tool.category) + " · " + t("tool." + tool.state) + " · " + tool.toolCallId.slice(0, 8)
+      )),
+      detail?.files?.map((file) => el(
+        "span",
+        { key: file.relativePath },
+        t("file." + file.change) + " · " + file.relativePath,
+        file.added === void 0 ? null : " +" + file.added,
+        file.removed === void 0 ? null : " −" + file.removed
+      )),
+      usage ? el("span", null, t("monitor." + usage.scope) + " · Tokens ↑ " + (usage.input ?? "—") + " ↓ " + (usage.output ?? "—")) : null,
+      detail?.attempts.map((row) => el(
+        "span",
+        { key: row.executionId },
+        row.executionId.slice(0, 8) + " · " + t("outcome." + row.outcome) + " · " + elapsed(row.completedAt - row.startedAt)
+      )),
+      p?.toolsOmitted || detail?.filesOmitted || detail?.attemptsOmitted ? el("span", { className: "sqr-muted" }, t("monitor.omitted")) : null
+    );
+  }
+
   // browser/src/components/MessageList.ts
   function groupReceipts(message, deliveries) {
     const own = deliveries.filter((entry) => entry.messageId === message.id);
@@ -1459,8 +1686,9 @@
     if (error === "unavailable") return t("delivery.unavailable");
     return error;
   }
-  function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }) {
+  function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRetry }) {
     const active = entry.state === "running" || entry.state === "accepted";
+    const [inspecting, setInspecting] = hooks.useState(false);
     const [confirm, setConfirm] = hooks.useState(null);
     const cancelling = pending?.action === "cancel" && active || entry.control?.phase === "cancelling";
     const uncertain = isUncertain(entry);
@@ -1478,6 +1706,14 @@
       entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
       executionId === null ? null : el("span", { className: "sqr-receipt-exec", title: executionId }, executionId.slice(0, 8)),
       uncertain && !retryable ? el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
+      !cancelling && entry.control ? el("span", { className: "sqr-progress" }, progressText(entry, display.now)) : null,
+      display.inspect && entry.control ? el("button", {
+        type: "button",
+        "data-action": "inspect",
+        "aria-expanded": inspecting,
+        className: "sqr-action",
+        onClick: () => setInspecting((v) => !v)
+      }, t(inspecting ? "permission.close" : "monitor.details")) : null,
       canCancel && active && entry.control?.allowedActions.includes("cancel") ? el("button", {
         type: "button",
         className: "sqr-action",
@@ -1506,15 +1742,17 @@
         "data-action": "retry",
         disabled: pending !== void 0,
         onClick: () => warning ? setConfirm(entry.control?.revision ?? null) : onRetry?.()
-      }, t("action.retry")) : null
+      }, t("action.retry")) : null,
+      inspecting ? h(Inspection, { key: entry.executionId ?? "queued", entry, display }) : null
     );
   }
-  function Receipts({ message, deliveries, pending, canCancel, canRetry, onCancel, onRetry }) {
+  function Receipts({ message, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }) {
     const groups = groupReceipts(message, deliveries);
     if (groups.length === 0) return null;
     const receipt = (entry) => h(Receipt, {
       key: entry.id,
       entry,
+      display,
       pending: pending[entry.id],
       canCancel,
       canRetry,
@@ -1540,7 +1778,7 @@
     const group = groupReceipts(trigger, deliveries).findIndex((entry) => entry.groupId === source.groupId) + 1;
     return el("span", { className: "sqr-reply" }, `${t("reply.to")} #${trigger.seq}${group === 0 ? "" : ` · G${group}`}`);
   }
-  function MessageItem({ message, messages, deliveries, pending, canCancel, canRetry, onCancel, onRetry }) {
+  function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }) {
     const system = message.from.kind === "system";
     const mine = message.from.kind === "human";
     const label = mine ? t("chat.you") : system ? t("chat.system") : memberLabel(message.from);
@@ -1561,7 +1799,7 @@
         el("span", { className: "sqr-message-time" }, time(message.createdAt))
       ),
       el("div", { className: "sqr-message-text" }, message.text),
-      h(Receipts, { message, deliveries, pending, canCancel, canRetry, onCancel, onRetry })
+      h(Receipts, { message, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry })
     );
   }
   function Draft({ entry, members }) {
@@ -1581,6 +1819,9 @@
   }
   function MessageList(props) {
     const { messages, deliveries, members, listRef, onScroll, actions = [], pending = {}, onCancel, onRetry } = props;
+    const live = !!props.monitor?.online && deliveries.some((row) => row.state === "running");
+    const now = useClock(props.monitor?.serverTime, live);
+    const display = { ...props.monitor, now };
     return el(
       "div",
       { className: "sqr-messages", ref: listRef, onScroll },
@@ -1590,6 +1831,7 @@
         messages,
         deliveries,
         pending,
+        display,
         canCancel: actions.includes("cancel"),
         canRetry: actions.includes("retry"),
         onCancel,
@@ -2082,7 +2324,12 @@
 .sqr-groups { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .sqr-group { border-left: 2px solid var(--dsw-alias-border-l1); padding-left: 6px; }
 .sqr-group-head { font-size: 10px; color: var(--dsw-alias-label-secondary); margin-bottom: 2px; }
-.sqr-receipt { display: inline-flex; align-items: center; gap: 4px; }
+.sqr-receipt { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%; border-radius: 12px; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.sqr-progress { font-variant-numeric: tabular-nums; }
+.sqr-progress:empty { display: none; }
+.sqr-receipt:has(.sqr-inspection) { flex-basis: 100%; padding: 6px 8px; }
+.sqr-inspection { flex-basis: 100%; display: grid; gap: 5px; padding: 8px; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 12px; min-width: 0; }
+.sqr-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sqr-receipt-exec { opacity: .7; font-family: ui-monospace, monospace; }
 .sqr-receipt-cancelling { border-style: dashed; }
 .sqr-uncertain { color: var(--dsw-alias-state-error-primary); }
@@ -2543,6 +2790,12 @@
           state.connected ? null : el("div", { className: "sqr-offline" }, t("connection.offline")),
           h(MessageList, {
             key: "messages-" + (streamId ?? room.id),
+            monitor: {
+              streamId,
+              serverTime: state.serverTime,
+              online: feed.synchronized,
+              inspect: feed.synchronized && allowed?.includes("inspect") ? resolved.inspect : void 0
+            },
             messages: state.messages,
             deliveries: state.deliveries,
             members: state.members,

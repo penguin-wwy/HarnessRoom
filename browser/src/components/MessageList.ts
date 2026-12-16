@@ -2,6 +2,7 @@
 import { el, h, hooks, type ReactElement, type RefObject } from '../react.js'
 import { t } from '../locale.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
+import { Inspection, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
 import { memberLabel, ModelTags } from './primitives.js'
 
 /** A task control the user has requested and the host has not yet reflected in an event. */
@@ -14,6 +15,7 @@ export interface PendingTask {
 }
 
 export interface MessageListProps {
+  monitor?: Monitor
   messages: readonly FeedMessage[]
   deliveries: readonly FeedDelivery[]
   members: readonly Member[]
@@ -67,6 +69,7 @@ function time(createdAt: string): string {
 interface ReceiptProps {
   entry: FeedDelivery
   pending?: PendingTask
+  display: Display
   canCancel: boolean
   canRetry: boolean
   onCancel?(): void
@@ -81,9 +84,10 @@ function failureHint(error: string): string {
   return error
 }
 
-function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: ReceiptProps): ReactElement {
+function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRetry }: ReceiptProps): ReactElement {
   const active = entry.state === 'running' || entry.state === 'accepted'
   // An accepted cancellation is not a result: the receipt waits for the host's event.
+  const [inspecting, setInspecting] = hooks.useState(false)
   const [confirm, setConfirm] = hooks.useState<number | null>(null)
   const cancelling = (pending?.action === 'cancel' && active) || entry.control?.phase === 'cancelling'
   const uncertain = isUncertain(entry)
@@ -99,6 +103,10 @@ function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: Rec
   entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
   executionId === null ? null : el('span', { className: 'sqr-receipt-exec', title: executionId }, executionId.slice(0, 8)),
   uncertain && !retryable ? el('span', { className: 'sqr-uncertain' }, t('delivery.uncertain')) : null,
+  !cancelling && entry.control ? el('span',{className:'sqr-progress'},progressText(entry, display.now)) : null,
+  display.inspect && entry.control
+    ? el('button',{ type:'button', 'data-action':'inspect', 'aria-expanded':inspecting,
+      className:'sqr-action', onClick:()=>setInspecting(v=>!v) },t(inspecting?'permission.close':'monitor.details')) : null,
   canCancel && active && entry.control?.allowedActions.includes('cancel')
     ? el('button', {
       type: 'button',
@@ -122,6 +130,7 @@ function Receipt({ entry, pending, canCancel, canRetry, onCancel, onRetry }: Rec
       onClick: () => warning ? setConfirm(entry.control?.revision ?? null) : onRetry?.(),
     }, t('action.retry'))
     : null,
+  inspecting ? h(Inspection,{ key: entry.executionId ?? 'queued', entry, display }) : null,
   )
 }
 
@@ -129,18 +138,20 @@ interface ReceiptsProps {
   message: FeedMessage
   deliveries: readonly FeedDelivery[]
   pending: Readonly<Record<string, PendingTask>>
+  display: Display
   canCancel: boolean
   canRetry: boolean
   onCancel?(delivery: FeedDelivery): void
   onRetry?(delivery: FeedDelivery): void
 }
 
-function Receipts({ message, deliveries, pending, canCancel, canRetry, onCancel, onRetry }: ReceiptsProps): ReactElement | null {
+function Receipts({ message, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }: ReceiptsProps): ReactElement | null {
   const groups = groupReceipts(message, deliveries)
   if (groups.length === 0) return null
   const receipt = (entry: FeedDelivery): ReactElement => h(Receipt, {
     key: entry.id,
     entry,
+    display,
     pending: pending[entry.id],
     canCancel,
     canRetry,
@@ -174,13 +185,14 @@ interface MessageItemProps {
   messages: readonly FeedMessage[]
   deliveries: readonly FeedDelivery[]
   pending: Readonly<Record<string, PendingTask>>
+  display: Display
   canCancel: boolean
   canRetry: boolean
   onCancel?(delivery: FeedDelivery): void
   onRetry?(delivery: FeedDelivery): void
 }
 
-function MessageItem({ message, messages, deliveries, pending, canCancel, canRetry, onCancel, onRetry }: MessageItemProps): ReactElement {
+function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }: MessageItemProps): ReactElement {
   const system = message.from.kind === 'system'
   const mine = message.from.kind === 'human'
   const label = mine ? t('chat.you') : system ? t('chat.system') : memberLabel(message.from)
@@ -199,7 +211,7 @@ function MessageItem({ message, messages, deliveries, pending, canCancel, canRet
     el('span', { className: 'sqr-message-time' }, time(message.createdAt)),
   ),
   el('div', { className: 'sqr-message-text' }, message.text),
-  h(Receipts, { message, deliveries, pending, canCancel, canRetry, onCancel, onRetry }),
+  h(Receipts, { message, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }),
   )
 }
 
@@ -218,6 +230,9 @@ function Draft({ entry, members }: { entry: FeedDelivery; members: readonly Memb
 
 export function MessageList(props: MessageListProps): ReactElement {
   const { messages, deliveries, members, listRef, onScroll, actions = [], pending = {}, onCancel, onRetry } = props
+  const live = !!props.monitor?.online && deliveries.some(row => row.state === 'running')
+  const now = useClock(props.monitor?.serverTime,live)
+  const display: Display = { ...props.monitor, now }
   return el('div', { className: 'sqr-messages', ref: listRef, onScroll },
     messages.length === 0
       ? el('div', { className: 'sqr-center sqr-muted' }, t('chat.empty'))
@@ -227,6 +242,7 @@ export function MessageList(props: MessageListProps): ReactElement {
         messages,
         deliveries,
         pending,
+        display,
         canCancel: actions.includes('cancel'),
         canRetry: actions.includes('retry'),
         onCancel,

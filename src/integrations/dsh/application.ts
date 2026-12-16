@@ -4,6 +4,7 @@ import type { Backend } from '../../../contracts/room-ui/v2.js'
 import { permissionUpdate, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
 import { allowedCreatePermission, listPublicBackends, NATIVE_BACKEND, projectRemoteBackend } from './backends.js'
 import { memberView } from './http.js'
+import { taskDetail } from './controls.js'
 import { permissionView } from './permissions.js'
 import { HOST_CALLER, type Runtime } from './runtime.js'
 
@@ -122,6 +123,11 @@ export class RoomApplication {
     const permissions = permissionView(result.permissions, update.data.memberId)
     if (!permissions) reject('internal')
     return { permissions }
+  }
+
+  async inspectTask(input: Input) {
+    const detail = await this.runtime.application.inspectTask(HOST_CALLER, input)
+    return { detail: taskDetail.parse(detail) }
   }
 
   async command(action: 'cancel' | 'retry' | 'recover' | 'reset', input: Input) {

@@ -1,13 +1,13 @@
 /** The panel speaks only the public room protocol. */
 import type {
-  RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
+  TaskDetail, TaskQuery, Progress, RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, Message as MessageV2, Mode, ModelInfo,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, Room as RoomV2, RoomAdmin, RoomAdminM44,
   RoomEvent as RoomEventV2, RoomHost as RoomHostV2, RoomRef, SegmentInput, Update,
 } from '../../contracts/room-ui/v2.js'
 
 export type {
-  RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, DeliveryV2, Json, ListBackends,
+  TaskDetail, TaskQuery, Progress, RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, MessageV2, Mode, ModelInfo,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, RoomAdmin, RoomAdminM44,
   RoomEventV2, RoomHostV2, RoomRef, RoomV2, SegmentInput, Update,
@@ -54,6 +54,7 @@ export interface PanelSources {
     setContextMode?(input: { room: string; contextMode: ContextMode }): Promise<void>
   }
   stream: RoomHostV2
+  inspect?: PanelHost['inspect']
   controls?: TaskControls
 }
 
@@ -63,6 +64,7 @@ export type FeedEvent = RoomEventV2
 
 export interface FeedState {
   streamId?: string
+  serverTime?: number
   allowed?: readonly RoomAction[]
   roomId: string | null
   room: RoomV2 | null

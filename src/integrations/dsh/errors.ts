@@ -4,6 +4,7 @@ const SAFE: Record<string, string> = {
   'invalid-request': 'the request is malformed',
   forbidden: 'this caller may not do that',
   'unknown-room': 'this room does not exist',
+  'member-removed': 'the member has left this room',
   'unknown-member': 'no such member in this room',
   'ambiguous-member': 'more than one member matches; use its id',
   'unknown-recipient': 'a recipient is no longer in this room',
@@ -67,7 +68,7 @@ export function refusal(cause: unknown): { code: string; message: string } {
 /** The HTTP status for one refusal code. */
 export function statusOf(code: string): number {
   if (code === 'forbidden') return 403
-  if (code === 'unknown-room' || code === 'unknown-member' || code === 'unknown-task') return 404
+  if (code === 'member-removed' || code === 'unknown-room' || code === 'unknown-member' || code === 'unknown-task') return 404
   if (code === 'internal') return 500
   if (['stale-stream', 'stale-control', 'request-conflict', 'not-cancellable', 'no-interrupted-task'].includes(code)) return 409
   if (code === 'queue-full' || code === 'budget-exhausted' || code === 'stale-execution' || code === 'stale-configuration' || code === 'not-retryable'

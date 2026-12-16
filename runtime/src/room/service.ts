@@ -9,6 +9,8 @@ import type {
 } from '../contracts/room.js'
 import type { RoomRecord, StoredMember } from '../contracts/storage.js'
 import type { ActiveExecution, ExecutionRef, ReadableMessage } from '../contracts/application.js'
+import { observe, progressOf } from '../agent/observation.js'
+import type { ConnectionState, TaskDetail, TaskQuery } from '../contracts/observation.js'
 import { RoomEvents } from './events.js'
 import { CommandReceipts } from './commands.js'
 import { canRetry, sessionControl, taskControl } from './controls.js'
@@ -110,6 +112,10 @@ export class RoomService {
       adapters: this.adapters, current: target => !this.stopped && this.lanes.get(member.id) === target,
       preview: event => this.preview(event), model: target => this.displayModel(target),
       policy: target => this.publishMember(target),
+      health: target => {
+        const job = target.running
+        if (job?.delivery.state === 'running') this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
+      },
       checkpoint: () => this.checkpoint(), wake: target => this.drain(target),
     })
     this.lanes.set(member.id, lane)
@@ -202,8 +208,8 @@ export class RoomService {
 
   async getState(room: string): Promise<Snapshot> {
     this.check(room)
-    return structuredClone({ version: 2, ok: true, streamId: this.events.streamId,
-      capabilities: { actions: ['cancel', 'retry', 'recover', 'reset'] },
+    return structuredClone({ version: 2, ok: true, streamId: this.events.streamId, serverTime: Date.now(),
+      capabilities: { actions: ['cancel', 'retry', 'recover', 'reset', 'inspect'] },
       cursor: this.events.cursor, room: this.room, members: this.roster.map(member => this.memberView(member)),
       messages: this.messages, deliveries: [...this.jobs.values()].map(j => this.deliveryView(j)) })
   }
@@ -301,8 +307,43 @@ export class RoomService {
     return lane ? { ...member, control: sessionControl(lane) } : { ...member }
   }
 
+  private connection(lane?: Lane): ConnectionState {
+    if (!lane) return 'disconnected'
+    if (lane.adapter.connectionState) return lane.adapter.connectionState
+    const status = lane.adapter.status
+    if (status === 'connecting') return 'connecting'
+    if (status === 'interrupted' || status === 'disconnected' || status === 'disposed') return 'disconnected'
+    return status === 'created' ? 'unknown' : 'connected'
+  }
+
   private deliveryView(job: Job): Delivery {
-    return { ...job.delivery, control: taskControl(job, this.lanes.get(job.delivery.memberId), this.limit) }
+    const lane = this.lanes.get(job.delivery.memberId)
+    const active = job.delivery.state === 'running'
+    return { ...job.delivery, control: taskControl(job, lane, this.limit),
+      ...(active && job.observation && { progress: progressOf(job.observation, this.connection(lane), true) }) }
+  }
+
+  async inspectTask(input: TaskQuery): Promise<TaskDetail> {
+    this.check(input.room)
+    if (this.events.streamId !== input.streamId) invalid('stale-stream')
+    const job = this.jobs.get(input.taskId)
+    if (!job) invalid('unknown-task')
+    const d = job.delivery
+    if (d.executionId !== input.executionId) invalid('stale-execution')
+    const lane = this.lanes.get(d.memberId)
+    const revision = job.revision
+    const live = d.state === 'running' && lane?.running === job
+      ? await lane.adapter.snapshot().catch(() => null) : null
+    this.check(input.room)
+    if (revision !== job.revision || d.executionId !== input.executionId || this.lanes.get(d.memberId) !== lane) invalid('stale-execution')
+    const matched = live && live.taskId === d.id && live.memberId === d.memberId && live.executionId === d.executionId
+      && live.sequence >= (job.sequence ?? 0) && live.status !== 'settled'
+    const current = matched ? live : job.observation
+    return structuredClone({ ...input, revision, attempts: job.attempts.slice(-20),
+      attemptsOmitted: Math.max(0, job.attempts.length - 20),
+      ...(current && { progress: progressOf(current, d.state === 'running' ? this.connection(lane) : 'unknown', !!matched) }),
+      ...(current?.files && { files: current.files }), ...(current?.filesOmitted && { filesOmitted: current.filesOmitted }),
+      ...(current?.usage && { usage: current.usage }) })
   }
 
   private publishMember(lane: Lane, force = true): void {
@@ -583,7 +624,18 @@ export class RoomService {
     const d = job.delivery
     if (event.taskId !== d.id || event.executionId !== d.executionId || d.state !== 'running') return
     if (!Number.isSafeInteger(event.sequence) || event.sequence <= (job.sequence ?? 0)) return
+    const first = !job.sequence
     job.sequence = event.sequence
+    const now = event.observedAt ?? Date.now()
+    if (event.restoredSnapshot) {
+      const restored = event.restoredSnapshot
+      if (restored.memberId !== d.memberId || restored.taskId !== d.id || restored.executionId !== d.executionId ||
+          restored.sequence !== event.sequence) return
+      job.observation = structuredClone(restored)
+    } else if (job.observation) {
+      observe(job.observation, event, now)
+      job.observation.sequence = event.sequence
+    }
     if (event.name === 'model.reported') {
       const lane = this.lanes.get(event.memberId)!
       const selection = reportedModel(event.model, event.reasoningEffort)
@@ -599,6 +651,9 @@ export class RoomService {
         this.displayModel(this.lanes.get(event.memberId)!)
       }
       d.partial = event.text.slice(-4000)
+    }
+    if (first || event.name !== 'text.delta' || now - (job.lastReportedAt ?? 0) >= 1000) {
+      job.lastReportedAt = now
       this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
     }
   }
@@ -650,6 +705,9 @@ export class RoomService {
     d.executionId = executionId
     d.state = 'running'
     d.startedAt = Date.now()
+    job.lastReportedAt = undefined
+    job.observation = { memberId: member.id, taskId: d.id, executionId, sequence: 0, status: 'running',
+      activity: 'initializing', startedAt: d.startedAt, lastActivityAt: 0, preview: '' }
     member.status = 'running'
     member.lastError = null
     this.checkpoint()
@@ -693,6 +751,7 @@ export class RoomService {
       // other members run while this one waits at the head of its lane.
       d.state = 'accepted'
       d.startedAt = null
+      job.observation = undefined
       d.partial = ''
       member.status = 'idle'
       lane.queue.unshift(job)
@@ -727,6 +786,12 @@ export class RoomService {
     }
     lane.policy.onResult(result)
     d.outcome = result.status
+    if (job.observation) {
+      job.observation.preview = ''
+      job.observation.status = 'settled'
+      delete job.observation.retry
+      job.observation.activity = 'unknown'
+    }
     d.partial = ''
     d.completedAt = Date.now()
     member.status = 'idle'
@@ -805,6 +870,7 @@ export class RoomService {
     }
     job.cancelling = false
     job.busyDelay = undefined
+    job.observation = undefined
     d.state = 'accepted'
     d.startedAt = d.completedAt = null
     d.executionId = d.error = null

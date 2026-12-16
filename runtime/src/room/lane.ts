@@ -1,4 +1,4 @@
-import type { AdapterBinding, AgentAdapter, AgentEvent, AgentSpec, ModelInfo } from '../contracts/agent.js'
+import type { AdapterBinding, AgentAdapter, AgentEvent, AgentSpec, ExecutionSnapshot, ModelInfo } from '../contracts/agent.js'
 import type { Delivery, Member, MemberControl, MemberOptions, MemberSession, Message, Room, TaskAttempt } from '../contracts/room.js'
 import type { StoredMember } from '../contracts/storage.js'
 import { configuredModel, projectModel } from '../contracts/model.js'
@@ -19,6 +19,8 @@ export interface Job {
   retiredInput?: boolean
   lastControl?: string
   sequence?: number
+  observation?: ExecutionSnapshot
+  lastReportedAt?: number
   historical?: boolean
   peerIds?: string[]
   delivery: Delivery
@@ -44,6 +46,7 @@ interface LaneOptions {
   preview: (event: AgentEvent) => void
   model: (lane: MemberLane) => void
   policy: (lane: MemberLane) => void
+  health: (lane: MemberLane) => void
   checkpoint: () => void
   wake: (lane: MemberLane) => void
 }
@@ -122,6 +125,9 @@ export class MemberLane {
       if (this.configured) member.adapter.model = this.configured.model
       this.stops.push(adapter.subscribe(event => {
         if (event.memberId === member.id && hooks.current(this)) hooks.preview(event)
+      }))
+      if (adapter.subscribeHealth) this.stops.push(adapter.subscribeHealth(() => {
+        if (hooks.current(this)) hooks.health(this)
       }))
       if (adapter.subscribeModel) this.stops.push(adapter.subscribeModel(info => {
         if (!hooks.current(this)) return

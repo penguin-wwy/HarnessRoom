@@ -28,6 +28,7 @@ const defaults = {
 
 /** Health is per worker generation. A missed ping is never a task deadline. */
 export class Supervisor {
+  private readonly listeners = new Map<ServerKey, Set<() => void>>()
   private readonly slots = new Map<ServerKey, Slot>()
   private readonly workers = new Set<ServerConnection>()
   private readonly entry: URL
@@ -90,6 +91,7 @@ export class Supervisor {
       })
       const response = await connection.call({ method: 'server.initialize', kind, mode })
       if (response.status !== 'ready' || response.kind !== kind || response.mode !== mode || response.pid !== connection.child.pid ||
+          !response.capabilities.includes('observation') ||
           !connection.connected || signal.aborted) throw new Error('Invalid server handshake')
       slot.startedAt = Date.now()
       slot.health.state = 'healthy'
@@ -125,6 +127,7 @@ export class Supervisor {
         .catch(() => null)
       if (slot.connection !== connection || this.lifetime.signal.aborted) return
       const health = slot.health
+      const previous = health.state
       if (response?.status === 'ok') {
         health.state = 'healthy'
         health.lastResponseAt = Date.now()
@@ -134,9 +137,27 @@ export class Supervisor {
         health.state = 'unresponsive'
         health.misses++
       }
+      if (previous !== health.state) for (const notify of this.listeners.get(health.key) ?? []) {
+        try { notify() } catch { /* Monitoring must outlive any observer. */ }
+      }
       this.monitor(slot, connection)
     }, this.policy.heartbeatMs)
     slot.heartbeat.unref()
+  }
+
+  unresponsive(kind: RemoteKind, mode: Mode): boolean {
+    return this.slots.get(serverKey(kind, mode))?.health.state === 'unresponsive'
+  }
+
+  subscribeHealth(kind: RemoteKind, mode: Mode, listener: () => void): () => void {
+    const key = serverKey(kind, mode)
+    const listeners = this.listeners.get(key) ?? new Set()
+    this.listeners.set(key, listeners)
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.listeners.delete(key)
+    }
   }
 
   health(): ServerHealth[] {

@@ -1,7 +1,7 @@
 /* One room protocol for the directory, administration, snapshots and events. */
 import type { RoomApplication } from './application.js'
 import { refusal, statusOf } from './errors.js'
-import { capabilities, optionalView, sessionControl, taskControl } from './controls.js'
+import { capabilities, optionalView, progress, sessionControl, taskControl } from './controls.js'
 import { permissionView } from './permissions.js'
 
 export const API_PREFIX = '/dsh-harness-room/api'
@@ -41,7 +41,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command'>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask'>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -189,7 +189,9 @@ export function messageView(raw: unknown): Record<string, unknown> {
 export function deliveryView(raw: unknown): Record<string, unknown> {
   const delivery = fields(raw)
   const control = optionalView(taskControl, delivery.control)
+  const observation = optionalView(progress, delivery.progress)
   return {
+    ...(observation && { progress: observation }),
     ...(control && { control }),
     id: str(delivery.id),
     roomId: str(delivery.roomId),
@@ -229,6 +231,7 @@ export function snapshotView(raw: unknown): Record<string, unknown> {
   const snapshot = fields(raw)
   const actions = optionalView(capabilities, snapshot.capabilities)
   return {
+    ...(numberOrNull(snapshot.serverTime) !== null && { serverTime: snapshot.serverTime }),
     ...(typeof snapshot.streamId === 'string' && { streamId: snapshot.streamId }),
     ...(actions && { capabilities: actions }),
     room: roomView(snapshot.room),
@@ -449,6 +452,15 @@ export function createRoomHttp(options: HttpOptions): {
         if (path === '/v2/rooms' && admin) {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
           return write(res, 200, { ok: true, rooms })
+        }
+        if (path === '/v2/task' && admin) {
+          const params = url.searchParams
+          const keys = ['room', 'streamId', 'taskId', 'executionId']
+          if ([...params.keys()].some(key => !keys.includes(key) || params.getAll(key).length !== 1)) {
+            return refuse(res, 400, 'invalid-request', 'supply one target')
+          }
+          const query = Object.fromEntries(keys.map(key => [key, params.get(key)]))
+          return write(res, 200, { ok: true, ...await admin.inspectTask(query) })
         }
         if (path === '/v2/backends' && admin) {
           const room = url.searchParams.get('room')

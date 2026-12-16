@@ -39,7 +39,7 @@ export function taskControl(job: Job, lane: MemberLane | undefined, limit: numbe
     const reason = waitReason(job, lane)
     return { revision, phase: reason === 'member' ? 'queued' : 'deferred', waitReason: reason, allowedActions: ['cancel'] }
   }
-  if (d.state === 'running') return { revision, phase: job.cancelling ? 'cancelling' : 'running',
+  if (d.state === 'running') return { revision, phase: job.cancelling ? 'cancelling' : job.sequence ? 'running' : 'dispatching',
     allowedActions: job.cancelling || !lane ? [] : ['cancel'] }
   const retry = canRetry(job, lane, limit)
   return { revision, phase: d.outcome ?? 'failed', allowedActions: retry ? ['retry'] : [],

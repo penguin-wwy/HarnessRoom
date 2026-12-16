@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { progress, detailFields, taskQuery } from '../../../vendor/agent-room-runtime/index.js'
+export { progress }
 import type { SessionControl, TaskControl, RoomAction } from '../../../contracts/room-ui/v2.js'
 
 const id = z.string().min(1).max(256)
@@ -15,9 +17,17 @@ export const sessionControl = z.object({ revision, inProgress: memberAction.null
 export const taskControl = z.object({ revision, phase, allowedActions: z.array(taskAction),
   waitReason: waitReason.optional(), retryWarning: z.literal('check-side-effects').optional(),
 }) satisfies z.ZodType<TaskControl>
-export const capabilities = z.object({ actions: z.array(z.union([memberAction, taskAction])) }) satisfies z.ZodType<{actions: RoomAction[]}>
+export const capabilities = z.object({ actions: z.array(z.union([memberAction, taskAction, z.literal('inspect')])) }) satisfies z.ZodType<{actions: RoomAction[]}>
 
 /** Strip unknown fields. Older or malformed feeds must not enable buttons. */
 export function optionalView<T>(schema: z.ZodType<T>, value: unknown): T | undefined {
   return value === undefined ? undefined : schema.safeParse(value).data
 }
+export const taskDetail = taskQuery.extend({
+  revision, ...detailFields, progress: progress.optional(), attemptsOmitted: z.int().nonnegative(),
+  attempts: z.array(z.object({ executionId: id, startedAt: z.int(), completedAt: z.int(),
+    outcome: z.enum(['completed','failed','interrupted','cancelled','truncated','refused']),
+    error: z.enum(['unavailable','invalid_request','authentication_required','resume_failed','rejected',
+      'backend_failure','unsupported','busy','disposed','interrupted']).nullable(),
+  })).max(20),
+})

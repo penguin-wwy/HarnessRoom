@@ -1,3 +1,4 @@
+import { taskQuery } from '../contracts/observation.js'
 import type { PermissionUpdate } from '../contracts/permissions.js'
 import type { ExecutionRef, HistoryQuery, RoomCaller, SayCommand, WaitQuery } from '../contracts/application.js'
 import { taskMutation, memberMutation, type TaskMutation, type MemberMutation, type SessionAction } from '../contracts/controls.js'
@@ -144,7 +145,7 @@ export class RoomApplication {
     human(caller, 'read', room)
     return this.rooms.open(room).getState(room).then(state => {
       if (caller.permissions && !caller.permissions.includes('control')) {
-        state.capabilities.actions = []
+        state.capabilities.actions = ['inspect']
         for (const m of state.members) delete m.control
         for (const d of state.deliveries) delete d.control
       }
@@ -161,6 +162,13 @@ export class RoomApplication {
       }
       listener(event)
     }, connection)
+  }
+
+  async inspectTask(caller: RoomCaller, input: unknown) {
+    const parsed = taskQuery.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    human(caller, 'read', parsed.data.room)
+    return this.rooms.open(parsed.data.room).inspectTask(parsed.data)
   }
 
   async cancel(caller: RoomCaller, input: TaskMutation) {

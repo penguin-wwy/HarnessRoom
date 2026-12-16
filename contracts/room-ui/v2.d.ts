@@ -25,7 +25,7 @@ export interface PermissionField {
 
 export type TaskAction = 'cancel' | 'retry'
 export type SessionAction = 'recover' | 'reset'
-export type RoomAction = TaskAction | SessionAction
+export type RoomAction = TaskAction | SessionAction | 'inspect'
 export type TaskPhase = 'queued' | 'deferred' | 'dispatching' | 'running' | 'cancelling'
   | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'truncated' | 'refused'
 export type WaitReason = 'member' | 'server-busy' | 'ack-limit'
@@ -66,7 +66,63 @@ export interface SessionControl {
 }
 
 export type Receipt = Success<{ requestId: string; accepted: true }>
+export type Activity = 'initializing' | 'restoring' | 'requesting_model' | 'generating' | 'executing_tool'
+  | 'retrying' | 'waiting_approval' | 'waiting_input' | 'compacting' | 'unknown'
+export type ConnectionState = 'connecting' | 'connected' | 'unresponsive' | 'disconnected' | 'recovering' | 'unknown'
+export interface BackendRetry {
+  observedAt: number
+  attempt?: number
+  maxAttempts?: number
+  nextRetryAt?: number
+  reason?: 'rate_limited' | 'backend_unavailable' | 'other'
+}
+export interface ToolSummary {
+  toolCallId: string
+  category: 'read' | 'write' | 'command' | 'other'
+  state: 'running' | 'waiting' | 'completed' | 'failed'
+}
+export interface FileSummary {
+  relativePath: string
+  change: 'create' | 'modify' | 'delete'
+  added?: number
+  removed?: number
+}
+export interface Usage {
+  scope: 'execution' | 'session'
+  unit: 'tokens'
+  input?: number
+  output?: number
+}
+export interface Telemetry {
+  retry?: BackendRetry
+  tools?: ToolSummary[]
+  toolsOmitted?: number
+  files?: FileSummary[]
+  filesOmitted?: number
+  usage?: Usage
+}
+export interface Progress extends Pick<Telemetry, 'retry' | 'tools' | 'toolsOmitted'> {
+  connection: ConnectionState
+  activity: Activity
+  lastActivityAt: number | null
+  observedAt: number
+  freshness: 'live' | 'last_known'
+}
+export interface TaskQuery {
+  room: string
+  streamId: string
+  taskId: string
+  executionId: string | null
+}
+export interface TaskDetail extends TaskQuery, Pick<Telemetry, 'files' | 'filesOmitted' | 'usage'> {
+  revision: number
+  attempts: Array<{ executionId: string; startedAt: number; completedAt: number; outcome: Outcome; error: string | null }>
+  attemptsOmitted: number
+  progress?: Progress
+}
+
 export interface RoomControls {
+  inspect(input: TaskQuery): Promise<Success<{ detail: TaskDetail }>>
   cancel(input: TaskMutation): Promise<Receipt>
   retry(input: TaskMutation): Promise<Receipt>
   recover(input: MemberMutation): Promise<Receipt>
@@ -165,6 +221,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  progress?: Progress
   control?: TaskControl
   outcome?: Outcome
   id: string
@@ -218,6 +275,7 @@ export interface ReplySource {
 
 export interface Snapshot {
   streamId?: string
+  serverTime?: number
   capabilities?: { actions: readonly RoomAction[] }
   room: Room
   members: Member[]
