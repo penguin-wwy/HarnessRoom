@@ -105,7 +105,9 @@ function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRet
   `@${entry.handle} ${cancelling ? t('delivery.cancelling') : t(`delivery.${entry.state}`)}`,
   entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
   executionId === null ? null : el('span', { className: 'sqr-receipt-exec', title: executionId }, executionId.slice(0, 8)),
-  uncertain && !retryable ? el('span', { className: 'sqr-uncertain' }, t('delivery.uncertain')) : null,
+  uncertain && !retryable ? entry.control?.recoveryClosed
+    ? el('span', { className: 'sqr-muted' }, t('delivery.pastInterruption'))
+    : el('span', { className: 'sqr-uncertain' }, t('delivery.uncertain')) : null,
   !cancelling && entry.control ? el('span',{className:'sqr-progress'},progressText(entry, display.now)) : null,
   entry.workload?.shared && entry.state === 'running' ? el('span',{ className:'sqr-shared', title:t('workspace.hint') },
     t('workspace.shared'), entry.workload.otherVisible ? ' +' + entry.workload.otherVisible : '') : null,

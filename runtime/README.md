@@ -363,8 +363,10 @@ member has at most 256 pending ACKs. A full set pauses new admissions for
 that member. Each worker retains the last 2,048 acknowledged execution IDs.
 Each member adapter also rejects the last 2,048 submitted terminal IDs,
 including interrupted attempts, across worker replacements and resets.
-Always generate a fresh execution ID on manual retry. A Host restart
-does not restore the in-memory queue or duplicate detection window.
+Always generate a fresh execution ID on manual retry. The worker's cache
+and outstanding ACK attempts end with the original connection. After a
+Host restart, SQLite restores committed deliveries and pauses eligible
+work for review. Memory-only and JSON rooms lose their waiting queues.
 
 ## Worker health and reconciliation
 

@@ -1,18 +1,20 @@
 import type { ImportCounts } from './preflight.js'
 import type { ArchivePage, ArchiveQuery, HistoryPage, TimelineQuery } from '../contracts/history.js'
 import type { Viewer } from './history.js'
+import { isBuiltin } from 'node:module'
 import { Worker } from 'node:worker_threads'
 import { StorageError, type StorageCode } from './files.js'
-import type { RoomWrite, LoadedRoom } from './commit.js'
+import type { RoomWrite, LoadedRoom, PackedRoom } from './commit.js'
 
 export type MigrationResult = ImportCounts & { ok: true; status: 'imported' | 'unchanged' }
 
 export interface StorageCalls {
-  readOnly: {input:{directory:string};output:void}
-  archives: {input:{access:Viewer;input:ArchiveQuery};output:ArchivePage}
-  timeline: {input:{access:Viewer;input:TimelineQuery};output:HistoryPage}
+  readOnly: { input: { directory: string }; output: void }
+  archives: { input: { access: Viewer; input: ArchiveQuery }; output: ArchivePage }
+  timeline: { input: { access: Viewer; input: TimelineQuery }; output: HistoryPage }
   migrate: { input: { directory: string }; output: MigrationResult }
   open: { input: { directory: string }; output: LoadedRoom[] }
+  directory: { input: { directory: string }; output: PackedRoom[] }
   commit: { input: RoomWrite; output: number }
   reconcile: { input: string; output: LoadedRoom }
   close: { input: null; output: null }
@@ -36,7 +38,10 @@ export class StorageConnection {
   private closing?: Promise<void>
 
   constructor() {
-    this.worker = new Worker(new URL('./worker.js', import.meta.url), { execArgv: [], name: 'room-storage' })
+    // A worker with a clean execArgv must still respect the embedding process's SQLite policy.
+    if (!isBuiltin('node:sqlite')) throw new StorageError('unsupported-sqlite')
+    const execArgv = process.execArgv.filter(arg => arg === '--experimental-sqlite')
+    this.worker = new Worker(new URL('./worker.js', import.meta.url), { execArgv, name: 'room-storage' })
     const fail = () => {
       this.failed = true
       for (const row of this.pending.values()) row.reject(new StorageError('storage-failed'))
@@ -66,7 +71,7 @@ export class StorageConnection {
   }
 
   close() {
-    this.closing ??= (this.failed ? Promise.resolve() : this.request('close', null).then(() => {}))
+    this.closing ??= (this.failed ? Promise.resolve() : this.request('close', null).then(() => { }))
       .finally(async () => { await this.worker.terminate() })
     return this.closing
   }

@@ -21,7 +21,10 @@ export function sessionControl(lane: MemberLane): SessionControl {
   const canContinue = !lane.blocked && !lane.running && !lane.applying && !lane.control && !lane.stopping &&
     !lane.retired && !lane.policy.blocked && !lane.adapter.unavailable && lane.queue[0]?.awaitingReview === true
   return { revision: lane.revision, allowedActions, queued: lane.queue.length,
-    ...(held.length && { recovery: { taskIds:held.slice(0,1000).map(job=>job.delivery.id), canContinue } }),
+    ...(held.length && { recovery: {
+      taskIds: held.slice(0, 1000).map(job => job.delivery.id), canContinue,
+      workspace: lane.options.cwd ? 'member' as const : 'room' as const,
+    } }),
     interruptedTaskId: lane.blocked?.delivery.id ?? null,
     inProgress: lane.control === 'recover' || lane.control === 'reset' ? lane.control : null }
 }
@@ -49,5 +52,6 @@ export function taskControl(job: Job, lane: MemberLane | undefined, limit: numbe
     allowedActions: job.cancelling || !lane ? [] : ['cancel'] }
   const retry = canRetry(job, lane, limit)
   return { revision, phase: d.outcome ?? 'failed', allowedActions: retry ? ['retry'] : [],
+    ...(d.outcome === 'interrupted' && lane?.blocked !== job && { recoveryClosed: true as const }),
     ...(retry && d.outcome === 'interrupted' ? { retryWarning: 'check-side-effects' as const } : {}) }
 }

@@ -75,12 +75,13 @@ export class RoomJournal {
 
   locate(job: Job) {
     if (job.phase !== 'intent' && job.phase !== 'accepted') return
-    this.phase(job,job.phase,undefined,false,true)
+    this.phase(job, job.phase, undefined, false, true)
   }
 
   phase(job: Job, phase: Phase, result?: ExecutionResult, needsAck?: boolean, location = false) {
     const d = job.delivery
-    if (!d.executionId || job.phase === phase && !result && !location) return
+    // Re-entering prepared after a restart retains the execution but needs a fresh grant and owner.
+    if (!d.executionId || job.phase === phase && phase !== 'prepared' && !result && !location) return
     job.phase = phase
     const execution = d.executionId
     const signature = result && createHash('sha256').update(JSON.stringify([
@@ -90,7 +91,7 @@ export class RoomJournal {
     this.batch.executions.push({ execution, member: d.memberId, task: d.id,
       phase, attempt: job.attempts.length + (job.attempts.at(-1)?.executionId === execution ? 0 : 1),
       started: d.startedAt, ended: d.completedAt, admission: job.admission,
-      outcome: result?.status, signature, needsAck, ...job.route })
+      outcome: result?.status, signature, needsAck, workspaceUnavailable: d.error === 'workspace_unavailable', ...job.route })
     this.task(job)
     const action = location ? 'located' : phase === 'settled' ? result!.status : phase
     this.event(`execution.${action}`, this.ref(job))
@@ -102,17 +103,17 @@ export class RoomJournal {
         card.memberId !== job.delivery.memberId) return
     const known = job.cardRevisions ??= new Map()
     if (revision <= (known.get(interactionId) ?? -1)) return
-    known.set(interactionId,revision)
+    known.set(interactionId, revision)
     const event = state === 'pending' ? kind : state === 'submitting' ? decision : state
     if (!event) return
-    this.batch.cards.push({kind, state, interactionId, executionId, revision, decision})
-    this.event(`interaction.${event}`, { ...this.ref(job), interaction:interactionId })
+    this.batch.cards.push({ kind, state, interactionId, executionId, revision, decision })
+    this.event(`interaction.${event}`, { ...this.ref(job), interaction: interactionId })
   }
 
   expireCards(job: Job) {
     for (const card of job.observation?.interactions ?? []) {
       if (card.state === 'expired' || card.state === 'resolved' || card.state === 'unknown') continue
-      this.card(job,{ ...card, state:card.state === 'pending' ? 'expired' : 'unknown', revision:card.revision+1 })
+      this.card(job, { ...card, state: card.state === 'pending' ? 'expired' : 'unknown', revision: card.revision + 1 })
     }
     job.cardRevisions = undefined
   }

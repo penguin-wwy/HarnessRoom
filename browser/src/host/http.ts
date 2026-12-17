@@ -17,24 +17,26 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
       headers: { accept: 'application/json', 'content-type': 'application/json' },
       ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     })
+    // A host or proxy may reject a session before the plugin can return its own error envelope.
+    const accessError = response.status === 401 ? 'unauthenticated' : response.status === 403 ? 'forbidden' : undefined
     let payload: unknown
     try {
       payload = await response.json()
     } catch {
-      const code = response.status === 401 ? 'unauthenticated' : response.status === 403 ? 'forbidden' : undefined
-      throw Object.assign(new Error(`HTTP ${response.status}`), { code })
+      throw Object.assign(new Error(`HTTP ${response.status}`), { code: accessError })
     }
     const envelope = payload as { version?: unknown; ok?: unknown; error?: unknown; code?: unknown } | null
     if (!response.ok || envelope?.ok === false) {
       const message = typeof envelope?.error === 'string' ? envelope.error : `HTTP ${response.status}`
-      throw Object.assign(new Error(message), typeof envelope?.code === 'string' ? { code: envelope.code } : {})
+      const code = accessError ?? (typeof envelope?.code === 'string' ? envelope.code : undefined)
+      throw Object.assign(new Error(message), { code })
     }
     if (envelope?.version !== 2 || envelope.ok !== true) throw new Error('Unsupported room response')
     return payload as T
   }
   const search = (args: object) => {
     const params = new URLSearchParams()
-    for (const [name,value] of Object.entries(args)) if (value !== undefined) params.set(name,String(value))
+    for (const [name, value] of Object.entries(args)) if (value !== undefined) params.set(name, String(value))
     return params.toString()
   }
   return {

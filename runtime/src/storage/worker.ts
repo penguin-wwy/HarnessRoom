@@ -1,7 +1,7 @@
 import { ArchiveQueries } from './queries.js'
 import { parentPort } from 'node:worker_threads'
 import { reconcile } from './recovery.js'
-import { loadRooms, writeRoom } from './commit.js'
+import { loadRooms, packRoom, writeRoom } from './commit.js'
 import { directory, requireStorage, StorageError } from './files.js'
 import { ImportError } from './preflight.js'
 import type { Sql } from './sql.js'
@@ -40,11 +40,12 @@ async function run(request: StorageRequest): Promise<unknown> {
       requireStorage(reader, 'storage-closed')
       return reader.timeline(request.input.access, request.input.input)
     case 'migrate':
+    case 'directory':
     case 'open': {
       requireStorage(!db && !lease)
       const { Sql, claim } = await import('./sql.js').catch(() => { throw new StorageError('unsupported-sqlite') })
-      const { activate, selectedPath, verifyIdentity } = await import('./migration.js')
-      const root = directory(request.input.directory, request.method === 'open')
+      const { activate, confirmSelection, selectedPath, verifyIdentity } = await import('./migration.js')
+      const root = directory(request.input.directory, request.method !== 'migrate')
       lease = claim(root)
       if (request.method === 'migrate') {
         try { return activate(root, true) } finally { close() }
@@ -54,13 +55,15 @@ async function run(request: StorageRequest): Promise<unknown> {
       db = new Sql(path, 'open')
       verifyIdentity(db, current)
       db.integrity()
+      confirmSelection(db)
       reconcile(db)
-      return loadRooms(db)
+      const rooms = loadRooms(db)
+      return request.method === 'directory' ? rooms.map(packRoom) : rooms
     }
     case 'reconcile': {
-      requireStorage(db,'storage-closed')
+      requireStorage(db, 'storage-closed')
       reconcile(db, request.input)
-      return loadRooms(db,request.input)[0]
+      return loadRooms(db, request.input)[0]
     }
     case 'commit': {
       const writer = db
@@ -81,7 +84,7 @@ port.on('message', (request: StorageRequest) => {
     try {
       reply = { id: request.id, ok: true, value: await run(request) }
     } catch (error) {
-      if (request.method === 'open' || request.method === 'readOnly') close()
+      if (request.method === 'open' || request.method === 'directory' || request.method === 'readOnly') close()
       reply = { id: request.id, ok: false, code: error instanceof StorageError ? error.code : error instanceof ImportError ? 'invalid-record' : 'storage-failed' }
     }
     port.postMessage(reply)

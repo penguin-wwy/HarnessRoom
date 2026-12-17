@@ -15,6 +15,8 @@ interface Position {
 
 /** One worker per data directory. Each room advances on its own commit chain. */
 export class SqliteRoomStore implements RoomStore {
+  readonly validated = true
+  private readonly unopened = new Map<string, string>()
   private readonly journalByRoom = new Map<string, {
     tasks: Map<string, StoredTask>
     budgets: Map<string, number>
@@ -31,13 +33,13 @@ export class SqliteRoomStore implements RoomStore {
   constructor(directory: string) { this.directory = directory }
 
   initialize(): Promise<void> {
-    this.opening ??= this.connection.request('open', { directory: this.directory }).then(rows => {
-      this.restored = rows.map(({ record, revision, journal }) => {
-        if (journal) this.update(record.room.id, journal)
-        this.positions.set(record.room.id, {
-          revision, nextSeq: record.room.nextSeq, length: record.messages.length, pending: Promise.resolve(),
+    this.opening ??= this.connection.request('directory', { directory: this.directory }).then(rows => {
+      this.restored = rows.map(({ header, revision, length, messages, journal }) => {
+        if (journal) this.unopened.set(header.room.id, journal)
+        this.positions.set(header.room.id, {
+          revision, nextSeq: header.room.nextSeq, length, pending: Promise.resolve(),
         })
-        return record
+        return lazyRecord(header, messages)
       })
     })
     return this.opening
@@ -55,21 +57,21 @@ export class SqliteRoomStore implements RoomStore {
     return this.reader ??= new HistoryReader(this.directory)
   }
 
-  listArchives(caller: RoomCaller,input: ArchiveQuery) {
-    return this.history().listArchives(caller,input)
+  listArchives(caller: RoomCaller, input: ArchiveQuery) {
+    return this.history().listArchives(caller, input)
   }
 
-  getTimeline(caller: RoomCaller,input: TimelineQuery) {
-    return this.history().getTimeline(caller,input)
+  getTimeline(caller: RoomCaller, input: TimelineQuery) {
+    return this.history().getTimeline(caller, input)
   }
 
   async reconcile(room: string) {
     const last = this.positions.get(room)
     requireStorage(last, 'invalid-record')
     await last.pending
-    const {record,journal} = await this.connection.request('reconcile',room)
+    const { record, journal } = await this.connection.request('reconcile', room)
     this.journalByRoom.delete(room)
-    if (journal) this.update(room,journal)
+    if (journal) this.update(room, journal)
     return record
   }
 
@@ -82,11 +84,16 @@ export class SqliteRoomStore implements RoomStore {
   }
 
   journal(room: string): RoomJournalState {
+    const raw = this.unopened.get(room)
+    if (raw) {
+      this.update(room, JSON.parse(raw) as RoomJournalState)
+      this.unopened.delete(room)
+    }
     const state = this.journalByRoom.get(room)
     if (!state) return { tasks: [], budget: [], receipts: [] }
     return structuredClone({
-      tasks: [...state.tasks.values()].sort((a,b) => a.ticket - b.ticket),
-      budget: [...state.budgets].map(([root,remaining]) => ({root,remaining})),
+      tasks: [...state.tasks.values()].sort((a, b) => a.ticket - b.ticket),
+      budget: [...state.budgets].map(([root, remaining]) => ({ root, remaining })),
       receipts: state.receipts,
     })
   }
@@ -115,12 +122,24 @@ export class SqliteRoomStore implements RoomStore {
   }
 
   private async shutdown() {
-    await this.opening?.catch(() => {})
+    await this.opening?.catch(() => { })
     const flushed = await Promise.allSettled([...this.positions.values()].map(row => row.pending))
     try { await this.reader?.close() } finally { await this.connection.close() }
     this.positions.clear()
     this.journalByRoom.clear()
+    this.unopened.clear()
     this.restored = undefined
     requireStorage(!flushed.some(row => row.status === 'rejected'))
+  }
+}
+
+function lazyRecord(header: Omit<RoomRecord, 'messages'>, encoded: string): RoomRecord {
+  return {
+    ...header,
+    get messages() {
+      const messages = JSON.parse(encoded) as RoomRecord['messages']
+      Object.defineProperty(this, 'messages', { value: messages, enumerable: true })
+      return messages
+    },
   }
 }

@@ -11,16 +11,17 @@ const phase = z.enum(['queued','deferred','dispatching','running','cancelling','
   'failed','interrupted','truncated','refused'])
 export const workload = z.object({ shared: z.boolean(), otherVisible: z.int().positive().optional() })
 const waitReason = z.enum(['global-limit','room-limit','unresolved-limit','member','server-busy','ack-limit','permission-pending','permission-blocked',
-  'paused','recovery-required','review-queue','member-control'])
+  'paused', 'recovery-required', 'review-queue', 'member-control'])
 export const sessionControl = z.object({ revision, inProgress: memberAction.nullable(),
-  recovery: z.object({taskIds:z.array(id).min(1).max(1000), canContinue:z.boolean()}).optional(),
+  recovery: z.object({ taskIds: z.array(id).min(1).max(1000), canContinue: z.boolean(),
+    workspace: z.enum(['room', 'member']).optional() }).optional(),
   allowedActions: z.array(memberAction), queued: z.int().nonnegative(), interruptedTaskId: id.nullable(),
 }) satisfies z.ZodType<SessionControl>
-export const taskControl = z.object({ revision, phase, allowedActions: z.array(taskAction),
+export const taskControl = z.object({ revision, phase, recoveryClosed: z.literal(true).optional(), allowedActions: z.array(taskAction),
   waitReason: waitReason.optional(), retryWarning: z.literal('check-side-effects').optional(),
 }) satisfies z.ZodType<TaskControl>
 export const interactions = z.array(interaction).max(8)
-export const capabilities = z.object({ actions: z.array(z.union([memberAction, taskAction, z.literal('inspect'), z.literal('respond')])), sendReceipts: z.literal(true).optional(), continueQueue:z.literal(true).optional() }) satisfies z.ZodType<{actions: RoomAction[]; sendReceipts?: true}>
+export const capabilities = z.object({ actions: z.array(z.union([memberAction, taskAction, z.literal('inspect'), z.literal('respond')])), sendReceipts: z.literal(true).optional(), continueQueue: z.literal(true).optional() }) satisfies z.ZodType<{ actions: RoomAction[]; sendReceipts?: true }>
 
 /** Strip unknown fields. Older or malformed feeds must not enable buttons. */
 export function optionalView<T>(schema: z.ZodType<T>, value: unknown): T | undefined {

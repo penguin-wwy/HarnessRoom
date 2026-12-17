@@ -26,11 +26,11 @@ test('queue review is explicit, scoped to the displayed revision, and can releas
   t.after(()=>page.unmount())
   const row=(revision:number,canContinue=true):Member=>member('m1',{handle:'kimi',control:{
     revision,queued:2,interruptedTaskId:null,inProgress:null,allowedActions:[],
-    recovery:{taskIds:['d1','d2'],canContinue},
+    recovery:{taskIds:['d1','d2'],canContinue,workspace:'member'},
   }})
   await run(()=>{
     host.emit({type:'message',message:message('msg-1',1,{segments:[
-      {id:'msg-1-s1',groupId:'group',to:['m1'],labels:['@kimi'],recipients:['m1'],text:'selected content'},
+      {id:'msg-1-s1',groupId:'msg-1-g1',to:['m1'],labels:['@kimi'],recipients:['m1'],text:'selected content' + 'x'.repeat(200) + 'end-of-input'},
       {id:'private',groupId:'other',to:['m2'],labels:['@codex'],recipients:['m2'],text:'other content'},
     ]})})
     host.emit({type:'delivery',delivery:delivery('d1')})
@@ -46,7 +46,13 @@ test('queue review is explicit, scoped to the displayed revision, and can releas
   await click(btn('review-queue')!)
   const text=page.container.querySelector('.sqr-queue-review')!.textContent!
   assert.match(text,/selected content/)
+  assert.match(text,/end-of-input/)
+  assert.match(text,/使用成员指定的工作目录/)
   assert.doesNotMatch(text,/other content/)
+  await run(()=>host.emit({type:'delivery',delivery:delivery('d2',{messageId:'missing'})}))
+  assert(!btn('continue-all'))
+  assert.match(page.container.querySelector('.sqr-queue-review')!.textContent!,/未能核对完整任务/)
+  await run(()=>host.emit({type:'delivery',delivery:delivery('d2')}))
   await run(()=>host.emit({type:'member',member:row(3)}))
   assert(!btn('continue-first'))
   await click(btn('review-queue')!)

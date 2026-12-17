@@ -31,6 +31,8 @@ export interface RoomRecord {
 export interface RoomStore {
   /** Optional asynchronous initialization. Do not open rooms before this completes. */
   initialize?(): Promise<void>
+  /** Trusted stores may validate and isolate records in a dedicated worker. */
+  readonly validated?: true
   load(): RoomRecord[]
   journal?(room: string): RoomJournalState
   reconcile?(room: string): Promise<RoomRecord>

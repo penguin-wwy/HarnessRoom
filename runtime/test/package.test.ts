@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -78,6 +78,18 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
     assert.equal(output.split('\n').filter(line => line === '[]').length, 2)
     assert.match(output, /fixture-backend · off/)
     assert.doesNotMatch(output, /fixture-thread/)
+    if (process.allowedNodeEnvironmentFlags.has('--no-experimental-sqlite')) {
+      const noSqlite = (...args: string[]) => execFileSync(process.execPath, ['--no-experimental-sqlite', executable, ...args], {
+        cwd: consumer, env, input: '/status\n', encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      assert.match(noSqlite(), /"tasks":0/)
+      assert.deepEqual(JSON.parse(noSqlite('--data-dir', 'saved', '--list')), listing)
+      assert.throws(() => noSqlite('--storage', 'sqlite', '--data-dir', 'blocked', '--list'), /unsupported-sqlite/)
+      assert.equal(existsSync(join(consumer, 'blocked')), false)
+    }
+    const piped = cli('/status\n/servers\n', '--data-dir', 'fresh', '--storage', 'sqlite', '--member', 'dev=codex:app-server')
+    assert.match(piped, /"tasks":0/)
+    assert.equal(piped.trim().split('\n').at(-1), '[]')
     const saved = ['--data-dir', 'saved']
     const report = JSON.parse(cli('', ...saved, '--preflight'))
     assert.equal(report.rooms, 1)

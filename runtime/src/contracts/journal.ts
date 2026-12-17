@@ -44,9 +44,11 @@ export interface ExecutionWrite {
   outcome?: ExecutionResult['status']
   signature?: string
   needsAck?: boolean
+  /** Local rejection before a new admission. There is no backend result to acknowledge. */
+  workspaceUnavailable?: boolean
 }
 
-export type CardWrite = Pick<Interaction,'interactionId' | 'executionId' | 'kind' | 'revision' | 'state'> & {
+export type CardWrite = Pick<Interaction, 'interactionId' | 'executionId' | 'kind' | 'revision' | 'state'> & {
   decision?: 'allow_once' | 'deny' | 'answered'
 }
 

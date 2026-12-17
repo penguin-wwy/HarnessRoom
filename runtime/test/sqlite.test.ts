@@ -1,10 +1,12 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { StorageConnection } from '../src/storage/transport.js'
-import { databaseName } from '../src/storage/files.js'
+import { activeName, databaseName } from '../src/storage/files.js'
+import { Sql } from '../src/storage/sql.js'
+import { writeRoom } from '../src/storage/commit.js'
 import type { RoomRecord } from '../src/index.js'
 
 function scratch(t: TestContext) {
@@ -70,4 +72,52 @@ test('SQLite never opens foreign files, aliases or silently replaces JSON', asyn
   await assert.rejects(conn.request('open', { directory }), /storage-failed|unknown-database/)
   assert.equal(readFileSync(path, 'utf8'), 'not-a-room-database')
   assert.equal(readFileSync(json, 'utf8'), 'private-must-not-change')
+})
+
+test('an actual SQLITE_FULL error rolls back an append and leaves the previous room readable', async t => {
+  const { directory, worker, record, path } = scratch(t)
+  const first = worker()
+  await first.request('open', { directory })
+  await first.request('commit', { record, revision: 0, previousSeq: 1 })
+  await first.close()
+  const db = new Sql(path, 'open')
+  try {
+    // Constrain this connection only. Never consume disk space outside the database to force an error.
+    const pages = db.number('PRAGMA page_count')
+    assert.equal(db.number('PRAGMA max_page_count=' + pages), pages)
+    const next = structuredClone(record)
+    next.room.nextSeq = 2
+    next.messages.push({ id: 'm', seq: 1, createdAt: 'now', kind: 'chat',
+      from: { kind: 'human', name: 'User' }, text: 'x'.repeat(256 * 1024), segments: [], hop: 0, source: null })
+    assert.throws(() => db.transaction(() => writeRoom(db, { record: next, revision: 1, previousSeq: 1 })),
+      { errcode: 13 })
+    db.integrity()
+  } finally { db.close() }
+  const after = await worker().request('open', { directory })
+  assert.deepEqual(after, [{ record, revision: 1 }])
+})
+
+test('an unrecognized database version is left in place for a compatible host', async t => {
+  const { directory, worker, record, path } = scratch(t)
+  const first = worker()
+  await first.request('open', { directory })
+  await first.request('commit', { record, revision: 0, previousSeq: 1 })
+  await first.close()
+  const db = new Sql(path, 'open')
+  try { db.run('PRAGMA user_version=9876') } finally { db.close() }
+  const bytes = readFileSync(path)
+  await assert.rejects(worker().request('open', { directory }), /unknown-database/)
+  assert.deepEqual(readFileSync(path), bytes)
+  assert.equal(existsSync(join(directory, 'runtime-v2.json')), false)
+})
+
+test('a read-only directory cannot be silently switched to a new empty store', async t => {
+  const { directory, worker, path } = scratch(t)
+  if (process.platform === 'win32' || process.getuid?.() === 0) return
+  chmodSync(directory, 0o500)
+  try {
+    await assert.rejects(worker().request('open', { directory }), /storage-failed|unsafe-path/)
+    assert.equal(existsSync(path), false)
+    assert.equal(existsSync(join(directory, activeName)), false)
+  } finally { chmodSync(directory, 0o700) }
 })

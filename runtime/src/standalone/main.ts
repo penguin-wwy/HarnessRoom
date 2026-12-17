@@ -64,26 +64,26 @@ async function main() {
     questions: { type: 'string', multiple: true },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
-    archives: {type:'boolean'}, timeline:{type:'string'}, root:{type:'string'}, task:{type:'string'}, messages:{type:'boolean'},
+    archives: { type: 'boolean' }, timeline: { type: 'string' }, root: { type: 'string' }, task: { type: 'string' }, messages: { type: 'boolean' },
     storage: { type: 'string' }, preflight: { type: 'boolean' }, migrate: { type: 'boolean' }, 'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
   if (values.archives || values.timeline !== undefined || values.root !== undefined || values.task !== undefined || values.messages) {
     const dir = values['data-dir']
-    const allowed = values.archives ? ['data-dir','archives'] : ['data-dir','timeline','root','task','messages']
+    const allowed = values.archives ? ['data-dir', 'archives'] : ['data-dir', 'timeline', 'root', 'task', 'messages']
     if (!dir?.trim() || !values.archives && !values.timeline?.trim() || values.root && values.task ||
-        Object.keys(values).some(key=>!allowed.includes(key))) throw new Error('Use --archives or --timeline ROOM with --data-dir DIR')
-    const reader = await openHistory(resolve(process.env.INIT_CWD || process.cwd(),dir),
-      {kind:'human',principalId:'terminal',permissions:['read','history']})
+        Object.keys(values).some(key => !allowed.includes(key))) throw new Error('Use --archives or --timeline ROOM with --data-dir DIR')
+    const reader = await openHistory(resolve(process.env.INIT_CWD || process.cwd(), dir),
+      { kind: 'human', principalId: 'terminal', permissions: ['read', 'history'] })
     try {
       let page: string | undefined
       do {
-        const data = values.archives ? await reader.listArchives({page}) : await reader.getTimeline({
-          room:values.timeline!, rootMessageId:values.root, taskId:values.task, page, view:values.messages?'messages':'events',
+        const data = values.archives ? await reader.listArchives({ page }) : await reader.getTimeline({
+          room: values.timeline!, rootMessageId: values.root, taskId: values.task, page, view: values.messages ? 'messages' : 'events',
         })
         for (const row of 'rooms' in data ? data.rooms : data.items) console.log(safe(JSON.stringify(row)))
         page = data.next
-      } while(page)
+      } while (page)
     } finally { await reader.close() }
     return
   }
@@ -147,6 +147,8 @@ async function main() {
   }
   const interactive = !!(process.stdin.isTTY && process.stdout.isTTY)
   const input = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive })
+  // Register the iterator before the first asynchronous room checkpoint. Piped lines and EOF can arrive immediately.
+  const lines = input[Symbol.asyncIterator]()
   let exiting = false
   function print(text: string) {
     if (interactive && !exiting) {
@@ -236,7 +238,7 @@ async function main() {
 
   try {
     if (interactive) print('Use /help for commands. Messages may use model quota.')
-    for await (const line of input) {
+    for await (const line of lines) {
       if (exiting) break
       try { await command(line.trim()) } catch (error) {
         if (!interactive) process.exitCode = 1

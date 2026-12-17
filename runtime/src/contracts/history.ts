@@ -32,10 +32,12 @@ export interface HistoryEntry {
   memberName?: string
   groupId?: string
   segmentIds?: string[]
+  /** Original addressed segments only. Never includes the generated model input or answer to a question. */
+  trigger?: { seq: number; text: string }
   interactionId?: string
-  message?: { seq: number; createdAt: string; sender: string; text: string; replyTo?: string;
+  message?: { seq: number; createdAt: string; sender: string; text: string; replyTo?: string; replySeq?: number;
     role?: string; model?: string; reasoningEffort?: string;
-    legacySource?: {taskId:string;executionId:string} }
+    legacySource?: { taskId: string; executionId: string } }
   detail?: 'legacy' | 'session_only' | 'turn_mapped' | 'unavailable'
 }
 export interface HistoryPage {
@@ -52,7 +54,7 @@ export interface HistoryRoom {
   archivedAt: string
 }
 export interface ArchiveQuery { limit?: number; page?: string }
-export interface ArchivePage {version: 2; ok: true; rooms: HistoryRoom[]; next?: string}
+export interface ArchivePage { version: 2; ok: true; rooms: HistoryRoom[]; next?: string }
 export interface HistoryHost {
   listArchives(query: ArchiveQuery): Promise<ArchivePage>
   getTimeline(query: TimelineQuery): Promise<HistoryPage>

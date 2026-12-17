@@ -38,7 +38,7 @@ export class RoomManager {
         await store.close()
         throw error
       })
-      void this.ready.catch(() => {})
+      void this.ready.catch(() => { })
     } else {
       this.restore()
       this.ready = Promise.resolve()
@@ -47,7 +47,7 @@ export class RoomManager {
 
   private restore() {
     for (const raw of this.store?.load() ?? []) {
-      const record = validateRecord(raw)
+      const record = this.store?.validated ? raw : validateRecord(raw)
       this.checkIds(record)
       this.registerRestored(record)
     }
@@ -58,7 +58,7 @@ export class RoomManager {
     this.records.set(record.room.id, record)
     if (this.store?.journal && !record.archivedAt) for (const member of record.members) {
       const d = member.pending
-      if (d?.executionId) this.scheduler.reserve(record.room.id,member.id,d.id,d.executionId,member.options.cwd ?? record.room.cwd)
+      if (d?.executionId) this.scheduler.reserve(record.room.id, member.id, d.id, d.executionId, member.options.cwd ?? record.room.cwd)
     }
   }
 
@@ -224,13 +224,13 @@ export class RoomManager {
   async listArchives(caller: RoomCaller, query: ArchiveQuery) {
     this.check()
     if (!this.store?.listArchives) invalid('unsupported-action')
-    return this.store.listArchives(caller,query)
+    return this.store.listArchives(caller, query)
   }
 
   async getTimeline(caller: RoomCaller, query: TimelineQuery) {
     this.check()
     if (!this.store?.getTimeline) invalid('unsupported-action')
-    return this.store.getTimeline(caller,query)
+    return this.store.getTimeline(caller, query)
   }
 
   /** Trusted read-only history, including archived rooms. Never initializes an adapter. */

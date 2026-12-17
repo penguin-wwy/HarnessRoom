@@ -88,7 +88,8 @@ export class RoomService {
     }
     if (restored?.archivedAt) invalid('archived-room')
     this.events = new RoomEvents(this.id, restored?.cursor)
-    this.messages = structuredClone(restored?.messages ?? [])
+    // Managed journal messages are private validated snapshots, and are never mutated in place.
+    this.messages = lifecycle.journal ? restored?.messages.slice() ?? [] : structuredClone(restored?.messages ?? [])
     this.adapters = adapters
     this.roster = []
     const inputs = (restored?.members.map(m => m.options) ?? options.members).map(config => this.normalize(config))
@@ -104,26 +105,27 @@ export class RoomService {
   }
 
   private restoreTasks(state: RoomJournalState) {
-    const budgets = new Map(state.budget.map(b => [b.root, { rootMessageId:b.root, remaining:b.remaining }]))
-    const messages = new Map(this.messages.map(m => [m.id,m]))
+    if (!state.tasks.length) return
+    const budgets = new Map(state.budget.map(b => [b.root, { rootMessageId: b.root, remaining: b.remaining }]))
+    const messages = new Map(this.messages.map(m => [m.id, m]))
     for (const row of state.tasks) {
       const d = row.delivery
       const trigger = messages.get(d.messageId)
-      const budget = row.root ? budgets.get(row.root) : { remaining:0 }
+      const budget = row.root ? budgets.get(row.root) : { remaining: 0 }
       const lane = this.lanes.get(d.memberId)
       if (!trigger || !budget || trigger.seq !== d.seq || d.roomId !== this.id || d.state === 'running') {
         invalid('invalid-execution-fence')
       }
       const queued = d.state === 'accepted'
       const job: Job = {
-        ...row, trigger, budget, cancelling:false, historical:!queued, awaitingReview:queued,
-        uncertain:row.phase === 'interrupted',
+        ...row, trigger, budget, cancelling: false, historical: !queued, awaitingReview: queued,
+        uncertain: row.phase === 'interrupted',
       }
       this.jobs.set(d.id, job)
       if (queued) {
         const expected = trigger.segments.filter(s => s.groupId === d.groupId && s.recipients.includes(d.memberId))
         if (!lane || !row.root || !d.segmentIds.length || expected.length !== d.segmentIds.length ||
-            expected.some((s,i) => s.id !== d.segmentIds[i]) || job.after !== undefined && job.after >= this.room.nextSeq) {
+            expected.some((s, i) => s.id !== d.segmentIds[i]) || job.after !== undefined && job.after >= this.room.nextSeq) {
           invalid('invalid-execution-fence')
         }
         lane.queue.push(job)
@@ -131,7 +133,7 @@ export class RoomService {
       if (row.phase === 'interrupted') {
         if (lane?.blocked?.delivery.id !== d.id || !d.executionId) invalid('invalid-execution-fence')
         lane.blocked = job
-        lane.grant = this.scheduler.reserve(this.id,d.memberId,d.id,d.executionId,lane.options.cwd ?? this.room.cwd)
+        lane.grant = this.scheduler.reserve(this.id, d.memberId, d.id, d.executionId, lane.options.cwd ?? this.room.cwd)
       }
     }
   }
@@ -173,12 +175,12 @@ export class RoomService {
         }
         if (job.delivery.executionId !== event.executionId || job.delivery.state !== 'running' || job.cancelling) return
         if (event.kind === 'route') {
-          job.route = { serverGeneration:event.serverGeneration, sessionGeneration:event.sessionGeneration }
+          job.route = { serverGeneration: event.serverGeneration, sessionGeneration: event.sessionGeneration }
         } else if (event.kind === 'accepted' && job.phase === 'intent') {
-          this.journal.phase(job,'accepted')
+          this.journal.phase(job, 'accepted')
           this.checkpoint()
         } else if (event.kind === 'located') {
-          job.route = { ...job.route, nativeTurn:event.turn }
+          job.route = { ...job.route, nativeTurn: event.turn }
           this.journal.locate(job)
           this.checkpoint()
         }
@@ -276,7 +278,7 @@ export class RoomService {
       throw error
     }
     this.publishMember(this.memberLane(member.id))
-    for (const other of this.lanes.values()) if (other.queue.some(job=>job.awaitingReview)) this.refresh(other)
+    for (const other of this.lanes.values()) if (other.queue.some(job => job.awaitingReview)) this.refresh(other)
     this.afterCommit(() => this.lifecycle.rosterChanged?.())
     return structuredClone(this.memberView(member))
   }
@@ -304,7 +306,7 @@ export class RoomService {
       })
       if (this.writing) await this.flush()
       this.waiters.close(memberId)
-      for (const other of this.lanes.values()) if (other.queue.some(job=>job.awaitingReview)) this.refresh(other)
+      for (const other of this.lanes.values()) if (other.queue.some(job => job.awaitingReview)) this.refresh(other)
       this.lifecycle.rosterChanged?.()
       this.notifyIdle()
     } finally {
@@ -333,7 +335,7 @@ export class RoomService {
     let timeout: NodeJS.Timeout | undefined
     try {
       if (this.journal) {
-        for (const lane of lanes) this.journal.event('member.stopping',{member:lane.member.id})
+        for (const lane of lanes) this.journal.event('member.stopping', { member: lane.member.id })
         this.checkpoint()
       }
       const cancelling: Promise<boolean>[] = []
@@ -556,7 +558,7 @@ export class RoomService {
       card.allowedActions = []
       card.revision++
       if (this.journal) {
-        this.journal.card(job,card,answer.kind === 'approval' ? answer.decision : 'answered')
+        this.journal.card(job, card, answer.kind === 'approval' ? answer.decision : 'answered')
         this.checkpoint()
       }
       this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
@@ -576,7 +578,7 @@ export class RoomService {
         same.state = status
         same.revision++
         if (this.journal) {
-          this.journal.card(job,same)
+          this.journal.card(job, same)
           this.checkpoint()
         }
         this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
@@ -614,7 +616,7 @@ export class RoomService {
     if (lane.retired || this.stopped) return
     const next = sessionControl(lane)
     const key = JSON.stringify({ ...next, revision: undefined,
-      ...(next.recovery && { config:lane.member.permissions?.configRevision, peers:this.roster.map(m=>m.id) }) })
+      ...(next.recovery && { config: lane.member.permissions?.configRevision, peers: this.roster.map(m => m.id) }) })
     if (key !== lane.lastControl) {
       lane.lastControl = key
       lane.revision++
@@ -720,7 +722,7 @@ export class RoomService {
     }
     if (lane.stopping || lane.control || lane.applying) invalid('member-busy')
     lane.policy.request(checked.data)
-    this.journal?.event('member.permissions',{member:lane.member.id})
+    this.journal?.event('member.permissions', { member: lane.member.id })
     this.publishPolicy(lane)
     if (this.writing) await this.flush()
     this.drain(lane)
@@ -746,19 +748,19 @@ export class RoomService {
       const lane = this.memberLane(input.memberId)
       const control = sessionControl(lane)
       if (control.revision !== input.expectedRevision || !control.recovery?.canContinue ||
-          !input.taskIds.length || input.taskIds.some((id,i) => control.recovery?.taskIds[i] !== id)) invalid('stale-control')
-      const prefix = lane.queue.slice(0,input.taskIds.length)
+          !input.taskIds.length || input.taskIds.some((id, i) => control.recovery?.taskIds[i] !== id)) invalid('stale-control')
+      const prefix = lane.queue.slice(0, input.taskIds.length)
       for (const job of prefix) {
         if (!job.awaitingReview || job.delivery.state !== 'accepted') invalid('stale-control')
         if (job.peerIds) {
           const peers = this.roster.filter(m => m !== lane.member).map(m => m.id)
-          if (peers.length !== job.peerIds.length || job.peerIds.some((id,i)=>id !== peers[i])) invalid('input-changed')
+          if (peers.length !== job.peerIds.length || job.peerIds.some((id, i) => id !== peers[i])) invalid('input-changed')
         }
       }
       lane.paused = false
       for (const job of prefix) {
         job.awaitingReview = false
-        this.journal?.task(job,'task.continued')
+        this.journal?.task(job, 'task.continued')
       }
       this.checkpoint()
       this.refresh(lane)
@@ -785,7 +787,7 @@ export class RoomService {
     try {
       if (this.journal && operation === 'reset') {
         lane.paused = true
-        this.journal.event('member.reset-requested',{member:memberId})
+        this.journal.event('member.reset-requested', { member: memberId })
         this.checkpoint()
         await this.flush()
       }
@@ -796,7 +798,7 @@ export class RoomService {
         lane.paused = true
         if (operation === 'disconnect') {
           await lane.adapter.disconnect()
-          this.journal?.event('member.paused',{member:memberId})
+          this.journal?.event('member.paused', { member: memberId })
           return
         }
         if (operation === 'reconnect') {
@@ -813,7 +815,7 @@ export class RoomService {
           lane.after = boundary
           for (const job of lane.queue) {
             if (this.journal && (job.phase === 'busy' || job.phase === 'prepared')) {
-              this.journal.phase(job,'released')
+              this.journal.phase(job, 'released')
               job.delivery.executionId = null
               job.phase = undefined
               job.busyDelay = undefined
@@ -834,10 +836,10 @@ export class RoomService {
       }
       if (this.stopped || lane.retired) return
       lane.paused = false
-      if (this.journal && lane.blocked) this.journal.phase(lane.blocked,'released')
+      if (this.journal && lane.blocked) this.journal.phase(lane.blocked, 'released')
       lane.blocked = undefined
       this.journal?.event(operation === 'reset' ? 'member.reset' : operation === 'recover'
-        ? 'member.recovered' : 'member.resumed', {member:memberId})
+        ? 'member.recovered' : 'member.resumed', { member: memberId })
       lane.member.status = 'idle'
       lane.member.lastError = null
     } finally {
@@ -876,7 +878,7 @@ export class RoomService {
   async say(input: { room: string; segments: SegmentInput[]; requestId?: string }, actor = 'owner') {
     this.check(input?.room)
     if (this.archiving) invalid('room-closing')
-    if (Object.keys(input).some(key => !['room','segments','requestId'].includes(key))) invalid('invalid-message')
+    if (Object.keys(input).some(key => !['room', 'segments', 'requestId'].includes(key))) invalid('invalid-message')
     if (input.requestId !== undefined && !this.journal) invalid('unsupported-action')
     const key = input.requestId === undefined ? undefined : operationKey(actor, input.requestId, input.segments)
     const message = this.append(input.segments, null, { remaining: 24 }, key)
@@ -900,9 +902,9 @@ export class RoomService {
     return { message: { id: message.id, seq: message.seq } }
   }
 
-  private append(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'], key?: Omit<Receipt,'msg'>): Message {
+  private append(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'], key?: Omit<Receipt, 'msg'>): Message {
     if (key) {
-      const id = this.journal?.receipt(key.actor,key.request,key.digest)
+      const id = this.journal?.receipt(key.actor, key.request, key.digest)
       if (id) {
         const saved = this.messages.find(m => m.id === id)
         if (!saved) invalid('storage-failed')
@@ -930,7 +932,7 @@ export class RoomService {
   }
 
   private recordMessage(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'],
-    work: Set<Lane>, key?: Omit<Receipt,'msg'>): Message {
+    work: Set<Lane>, key?: Omit<Receipt, 'msg'>): Message {
     const source = reply?.source ?? null
     const { segments, groups } = planSegments(inputs, this.roster, this.room.contextMode, source, reply?.member.id)
     if (reply && reply.text === undefined) {
@@ -1027,11 +1029,11 @@ export class RoomService {
       job.observation.sequence = event.sequence
     }
     if (this.journal && (event.name === 'interaction.changed' || event.restoredSnapshot)) {
-      for (const card of job.observation?.interactions ?? []) this.journal.card(job,card)
+      for (const card of job.observation?.interactions ?? []) this.journal.card(job, card)
       this.checkpoint()
     }
     if (this.journal && event.name === 'activity.changed' && event.activity === 'retrying') {
-      this.journal.event('execution.retrying',this.journal.ref(job))
+      this.journal.event('execution.retrying', this.journal.ref(job))
       this.checkpoint()
     }
     if (job.decisions && (event.name === 'interaction.changed' || event.restoredSnapshot)) {
@@ -1099,7 +1101,7 @@ export class RoomService {
       return
     }
     if (lane.running) return
-    if (lane.queue[0]?.awaitingReview) return this.scheduler.withdraw(this.id,memberId)
+    if (lane.queue[0]?.awaitingReview) return this.scheduler.withdraw(this.id, memberId)
     const job = lane.queue[0]
     if (!job) return this.scheduler.withdraw(this.id,memberId)
     const eligible = () => !job.awaitingReview && !this.blocked(lane) && !lane.policy.pending && !lane.running && lane.queue[0] === job
@@ -1116,8 +1118,8 @@ export class RoomService {
         d.error = 'workspace_unavailable'
         d.completedAt = Date.now()
         if (this.journal) {
-          if (d.executionId) this.journal.phase(job, 'settled', { status:'failed', code:'unavailable' })
-          this.journal.task(job,'execution.failed')
+          if (d.executionId) this.journal.phase(job, 'settled', { status: 'failed', code: 'unavailable' })
+          else this.journal.task(job, 'execution.failed')
           this.checkpoint()
         }
         this.transition(job)
@@ -1185,13 +1187,13 @@ export class RoomService {
       const update = changed ? 'Updated peers: ' + (peers(member, this.roster) || '(none)') + '\n\n' : ''
       job.input = update + buildInput(this.room.contextMode, member.id, job.after, this.messages, trigger, d.groupId)
     }
-    this.journal?.phase(job,'prepared')
+    this.journal?.phase(job, 'prepared')
     this.checkpoint()
     this.publishMember(lane)
     this.transition(job)
     if (this.writing) await this.flush()
     if (this.journal && !job.cancelling && !this.stopped && !lane.retired) {
-      this.journal.phase(job,'intent')
+      this.journal.phase(job, 'intent')
       this.checkpoint()
       await this.flush()
     }
@@ -1233,7 +1235,7 @@ export class RoomService {
       d.partial = ''
       member.status = 'idle'
       lane.queue.unshift(job)
-      this.journal?.phase(job,'busy')
+      this.journal?.phase(job, 'busy')
       this.checkpoint()
       job.busyDelay = Math.min((job.busyDelay ?? 25) * 2, 2000)
       lane.wake = setTimeout(() => {
@@ -1279,7 +1281,7 @@ export class RoomService {
     }
     d.partial = ''
     d.completedAt = Date.now()
-    this.journal?.phase(job,result.status === 'interrupted' ? 'interrupted' : 'settled',result,needsAck)
+    this.journal?.phase(job, result.status === 'interrupted' ? 'interrupted' : 'settled', result, needsAck)
     member.status = 'idle'
     if (result.status === 'failed' || result.status === 'interrupted') {
       d.state = 'failed'
@@ -1332,8 +1334,8 @@ export class RoomService {
       d.outcome = 'cancelled'
       d.completedAt = Date.now()
       if (this.journal) {
-        if (d.executionId) this.journal.phase(job,'settled',{status:'cancelled'})
-        this.journal.task(job,'task.cancelled')
+        if (d.executionId) this.journal.phase(job, 'settled', { status: 'cancelled' })
+        this.journal.task(job, 'task.cancelled')
         this.checkpoint()
       }
       this.transition(job)
@@ -1349,7 +1351,7 @@ export class RoomService {
     this.journal?.expireCards(job)
     if (job.observation) delete job.observation.interactions
     if (this.journal) {
-      this.journal.phase(job,'cancelling')
+      this.journal.phase(job, 'cancelling')
       this.checkpoint()
     }
     this.transition(job)

@@ -46,14 +46,21 @@ export function storeExecution(db: Sql, room: string, owner: string, e: Executio
     requireStorage(prior.member === e.member && prior.task === e.task, 'revision-conflict')
     if (e.phase === 'prepared') {
       requireStorage(prior.phase === 'busy' || prior.phase === 'prepared', 'revision-conflict')
-    } else if (e.phase === 'settled' && e.outcome === 'cancelled' &&
-        (prior.phase === 'busy' || prior.phase === 'prepared')) {
-      // An explicitly unadmitted queue head can be cancelled after a host restart.
     } else if (e.phase === 'released') {
-      requireStorage(['interrupted','prepared','busy'].includes(prior.phase), 'revision-conflict')
+      requireStorage(['interrupted', 'prepared', 'busy'].includes(prior.phase), 'revision-conflict')
+      // A later host abandoning an interrupted turn must not replace its original execution evidence.
+      db.run("UPDATE executions SET phase='released' WHERE execution=?", e.execution)
+      return
+    } else if (e.phase === 'settled' && (prior.phase === 'busy' || prior.phase === 'prepared') &&
+        (e.outcome === 'cancelled' || (e.outcome === 'failed' && e.workspaceUnavailable))) {
+      // Cancellation and workspace checks can finish an unadmitted job without a new grant.
+      requireStorage(!e.needsAck, 'revision-conflict')
+      db.run("UPDATE executions SET phase='settled',outcome=?,ended=?,signature=? WHERE execution=?",
+        e.outcome, e.ended, e.signature ?? null, e.execution)
+      return
     } else {
       requireStorage(prior.owner === owner && prior.admission === (e.admission ?? null) &&
-        !['settled','released','interrupted'].includes(prior.phase), 'revision-conflict')
+        !['settled', 'released', 'interrupted'].includes(prior.phase), 'revision-conflict')
     }
   }
   db.run(`INSERT INTO executions(room,task,member,execution,attempt,binding,owner,admission,
@@ -65,11 +72,11 @@ export function storeExecution(db: Sql, room: string, owner: string, e: Executio
       ack=CASE WHEN excluded.ack='pending' THEN 'pending' ELSE executions.ack END,
       started=COALESCE(excluded.started,executions.started),ended=excluded.ended,
       signature=COALESCE(excluded.signature,executions.signature)`,
-    room,e.task,e.member,e.execution,
-    prior ? e.attempt : db.number('SELECT coalesce(max(attempt),0)+1 FROM executions WHERE task=?',e.task),
-    prior?.binding ?? binding,owner,e.admission ?? null,
-    e.serverGeneration ?? null,e.sessionGeneration ?? null,e.nativeTurn ?? null,e.phase,e.outcome ?? null,
-    e.needsAck ? 'pending' : 'none',e.started,e.ended,e.signature ?? null)
+    room, e.task, e.member, e.execution,
+    prior ? e.attempt : db.number('SELECT coalesce(max(attempt),0)+1 FROM executions WHERE task=?', e.task),
+    prior?.binding ?? binding, owner, e.admission ?? null,
+    e.serverGeneration ?? null, e.sessionGeneration ?? null, e.nativeTurn ?? null, e.phase, e.outcome ?? null,
+    e.needsAck ? 'pending' : 'none', e.started, e.ended, e.signature ?? null)
 }
 
 export function writeChanges(db: Sql, room: string, batch: JournalBatch) {
@@ -87,38 +94,38 @@ export function writeChanges(db: Sql, room: string, batch: JournalBatch) {
       WHERE interactions.execution=excluded.execution AND interactions.kind=excluded.kind
         AND interactions.revision<excluded.revision AND interactions.state NOT IN ('expired','resolved')
         AND (excluded.decision IS NULL OR interactions.decision IS NULL)`,
-      room,c.executionId,c.interactionId,c.kind,c.state,c.revision,c.decision??null)
-    requireStorage(count === 1,'revision-conflict')
+      room, c.executionId, c.interactionId, c.kind, c.state, c.revision, c.decision ?? null)
+    requireStorage(count === 1, 'revision-conflict')
   }
   for (const receipt of batch.receipts) {
-    db.run('INSERT INTO commands VALUES(?,?,?,?,?)',room,receipt.actor,receipt.request,receipt.digest,receipt.msg)
+    db.run('INSERT INTO commands VALUES(?,?,?,?,?)', room, receipt.actor, receipt.request, receipt.digest, receipt.msg)
   }
-  for (const entry of batch.events) event(db,room,entry.kind,entry,entry.recorded)
+  for (const entry of batch.events) event(db, room, entry.kind, entry, entry.recorded)
   for (const ack of batch.acks) {
     const ref = db.get<EventRef>(`SELECT d.root,d.msg,d.task,d.member,e.execution FROM deliveries d JOIN executions e
       ON d.task=e.task WHERE e.room=? AND e.execution=? AND e.owner=? AND e.ack='pending'`,
-      room,ack.execution,batch.owner)
+      room, ack.execution, batch.owner)
     if (!ref) continue
-    db.run('UPDATE executions SET ack=? WHERE execution=?',ack.status,ack.execution)
-    event(db,room,`ack.${ack.status}`,ref)
+    db.run('UPDATE executions SET ack=? WHERE execution=?', ack.status, ack.execution)
+    event(db, room, `ack.${ack.status}`, ref)
   }
 }
 
 export function loadJournal(db: Sql, room: string): RoomJournalState {
-  const tasks = db.all<{payload:string;task:string;member:string;state:string;ticket:number;root:string|null;
-      execution:string|null;phase:string|null;msg:string;group_id:string}>(`SELECT d.*,e.phase FROM deliveries d
-      LEFT JOIN executions e ON d.execution=e.execution WHERE d.room=? ORDER BY d.ticket`,room)
+  const tasks = db.all<{ payload: string; task: string; member: string; state: string; ticket: number; root: string | null;
+      execution: string | null; phase: string | null; msg: string; group_id: string }>(`SELECT d.*,e.phase FROM deliveries d
+      LEFT JOIN executions e ON d.execution=e.execution WHERE d.room=? ORDER BY d.ticket`, room)
     .map(row => {
       const job = validateTask(row.payload)
       const d = job.delivery
-      requireStorage(d.id===row.task && d.memberId===row.member && d.roomId===room && d.messageId===row.msg &&
-        d.groupId===row.group_id && d.state===row.state && d.executionId===row.execution && job.ticket===row.ticket &&
-        (job.root??null)===row.root && (job.phase??null)===row.phase, 'invalid-record')
+      requireStorage(d.id === row.task && d.memberId === row.member && d.roomId === room && d.messageId === row.msg &&
+        d.groupId === row.group_id && d.state === row.state && d.executionId === row.execution && job.ticket === row.ticket &&
+        (job.root ?? null) === row.root && (job.phase ?? null) === row.phase, 'invalid-record')
       return job
     })
   return {
     tasks,
-    budget: db.all('SELECT root,remaining FROM budgets WHERE room=?',room),
-    receipts: db.all('SELECT actor,request,digest,msg FROM commands WHERE room=?',room),
+    budget: db.all('SELECT root,remaining FROM budgets WHERE room=?', room),
+    receipts: db.all('SELECT actor,request,digest,msg FROM commands WHERE room=?', room),
   }
 }

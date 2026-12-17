@@ -33,6 +33,7 @@ export interface TaskControl {
   waitReason?: WaitReason
   /** Only the running room can confirm an interrupted attempt is eligible for explicit replay. */
   retryWarning?: 'check-side-effects'
+  recoveryClosed?: true
 }
 export interface SessionControl {
   revision: number
@@ -40,7 +41,7 @@ export interface SessionControl {
   interruptedTaskId: string | null
   inProgress: SessionAction | null
   queued: number
-  recovery?: { taskIds: string[]; canContinue: boolean }
+  recovery?: { taskIds: string[]; canContinue: boolean; workspace?: 'room' | 'member' }
 }
 
 const id = z.string().min(1).max(256)
@@ -49,6 +50,6 @@ export const taskMutation = z.strictObject({ ...mutationTarget, taskId: id, exec
 export const memberMutation = z.strictObject({ ...mutationTarget, memberId: id, interruptedTaskId: id.nullable() }) satisfies z.ZodType<MemberMutation>
 export interface ContinueQueue extends Mutation { memberId: string; taskIds: string[] }
 export const continueQueue = z.strictObject({
-  ...mutationTarget, memberId:id, taskIds:z.array(id).min(1).max(1000),
+  ...mutationTarget, memberId: id, taskIds: z.array(id).min(1).max(1000),
 }) satisfies z.ZodType<ContinueQueue>
 export type CommandReceipt = { requestId: string; accepted: true }

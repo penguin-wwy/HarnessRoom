@@ -14,6 +14,21 @@ export interface LoadedRoom {
   journal?: RoomJournalState
 }
 
+/** Large immutable graphs are decoded only for a room that someone opens. */
+export interface PackedRoom {
+  header: Omit<RoomRecord, 'messages'>
+  revision: number
+  length: number
+  messages: string
+  journal?: string
+}
+
+export function packRoom({ record, revision, journal }: LoadedRoom): PackedRoom {
+  const { messages, ...header } = record
+  return { header, revision, length: messages.length, messages: JSON.stringify(messages),
+    ...(journal && { journal: JSON.stringify(journal) }) }
+}
+
 export interface RoomWrite {
   /** The unchanged prefix stays in the database. Only newly appended messages cross the worker boundary. */
   record: RoomRecord
@@ -31,14 +46,14 @@ interface RoomRow {
 
 export function loadRooms(db: Sql, only?: string): LoadedRoom[] {
   return db.all<RoomRow>('SELECT room,revision,header,archived_at FROM rooms WHERE (? IS NULL OR room=?) ORDER BY rowid',
-    only??null,only??null).map(row => {
+    only ?? null, only ?? null).map(row => {
     const members = db.all<{ settings: string }>(
       'SELECT settings FROM members WHERE room=? AND removed_at IS NULL ORDER BY ordinal', row.room)
     const messages = db.all<{ body: string }>('SELECT body FROM messages WHERE room=? ORDER BY seq', row.room)
     const record = validateRecord({ ...JSON.parse(row.header),
       members: members.map(m => JSON.parse(m.settings)), messages: messages.map(m => JSON.parse(m.body)) })
     requireStorage(record.room.id === row.room && (record.archivedAt ?? null) === row.archived_at, 'invalid-record')
-    const journal = loadJournal(db,row.room)
+    const journal = loadJournal(db, row.room)
     return { record, revision: row.revision, ...(journal.tasks.length || journal.receipts.length ? { journal } : {}) }
   })
 }
@@ -70,8 +85,8 @@ function saveMembers(db: Sql, room: string, members: StoredMember[], archived: b
   for (const { member } of db.all<{ member: string }>(
     'SELECT member FROM members WHERE room=? AND removed_at IS NULL', room)) {
     if (remaining.has(member)) continue
-    cancelWaiting(db,room,member)
-    event(db,room,'member.removed',{member})
+    cancelWaiting(db, room, member)
+    event(db, room, 'member.removed', { member })
     db.run('UPDATE members SET removed_at=? WHERE member=?', now, member)
     db.run('UPDATE bindings SET ended_at=? WHERE member=? AND ended_at IS NULL', now, member)
   }
@@ -86,7 +101,7 @@ function saveMembers(db: Sql, room: string, members: StoredMember[], archived: b
     } else {
       db.run('INSERT INTO members(room,member,handle,ordinal,settings) VALUES(?,?,?,?,?)',
         room, m.id, m.options.handle, ordinal, settings)
-      if (!archived) event(db,room,'member.added',{member:m.id})
+      if (!archived) event(db, room, 'member.added', { member: m.id })
     }
     saveBinding(db, room, m, archived, now, resets.has(m.id))
   }
@@ -127,7 +142,7 @@ export function writeRoom(db: Sql, change: RoomWrite) {
   }
   const resets = new Set(change.changes?.events.filter(e => e.kind === 'member.reset').map(e => e.member))
   saveMembers(db, room, members, !!archived, resets)
-  const origins = new Map(change.changes?.messages.map(m => [m.id,m.origin]))
+  const origins = new Map(change.changes?.messages.map(m => [m.id, m.origin]))
   for (const m of messages) {
     requireStorage(m.seq >= change.previousSeq && m.seq < meta.room.nextSeq, 'invalid-record')
     const origin = origins.get(m.id)
@@ -136,18 +151,18 @@ export function writeRoom(db: Sql, change: RoomWrite) {
       msg: m.id, root: root ?? undefined, member: m.from.kind === 'member' ? m.from.id : undefined,
     })
   }
-  if (change.changes) writeChanges(db,room,change.changes)
+  if (change.changes) writeChanges(db, room, change.changes)
   else if (!old) {
-    for (const member of members) importFence(db,room,member)
-    event(db,room,'history.imported')
+    for (const member of members) importFence(db, room, member)
+    event(db, room, 'history.imported')
   }
   if (archived) {
     cancelWaiting(db, room)
-    const pending = db.all<{ execution:string; member:string; task:string }>(
-      "SELECT execution,member,task FROM executions WHERE room=? AND ack='pending'",room)
-    for (const item of pending) event(db,room,'ack.detached',item)
-    db.run("UPDATE executions SET ack='detached' WHERE room=? AND ack='pending'",room)
-    event(db,room,'room.archived')
+    const pending = db.all<{ execution: string; member: string; task: string }>(
+      "SELECT execution,member,task FROM executions WHERE room=? AND ack='pending'", room)
+    for (const item of pending) event(db, room, 'ack.detached', item)
+    db.run("UPDATE executions SET ack='detached' WHERE room=? AND ack='pending'", room)
+    event(db, room, 'room.archived')
   }
   return revision
 }

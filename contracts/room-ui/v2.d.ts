@@ -56,6 +56,7 @@ export interface TaskControl {
   waitReason?: WaitReason
   /** Only the running room can confirm an interrupted attempt is eligible for explicit replay. */
   retryWarning?: 'check-side-effects'
+  recoveryClosed?: true
 }
 export interface SessionControl {
   revision: number
@@ -63,7 +64,7 @@ export interface SessionControl {
   interruptedTaskId: string | null
   inProgress: SessionAction | null
   queued: number
-  recovery?: { taskIds: string[]; canContinue: boolean }
+  recovery?: { taskIds: string[]; canContinue: boolean; workspace?: 'room' | 'member' }
 }
 
 export type Receipt = Success<{ requestId: string; accepted: true }>
@@ -151,7 +152,7 @@ export type Interaction = InteractionRef & Prompt & {
 }
 export type ResponseInput = Mutation & InteractionRef & Decision
 
-export type ContinueQueue = Mutation & {memberId: string; taskIds: string[]}
+export type ContinueQueue = Mutation & { memberId: string; taskIds: string[] }
 export interface RoomControls {
   continueQueue?(input: ContinueQueue): Promise<Receipt>
   respond(input: ResponseInput): Promise<Receipt>
@@ -389,10 +390,11 @@ export interface HistoryEntry {
   memberName?: string
   groupId?: string
   segmentIds?: string[]
+  trigger?: { seq: number; text: string }
   interactionId?: string
-  message?: { seq: number; createdAt: string; sender: string; text: string; replyTo?: string;
+  message?: { seq: number; createdAt: string; sender: string; text: string; replyTo?: string; replySeq?: number;
     role?: string; model?: string; reasoningEffort?: string;
-    legacySource?: {taskId:string;executionId:string} }
+    legacySource?: { taskId: string; executionId: string } }
   detail?: 'legacy' | 'session_only' | 'turn_mapped' | 'unavailable'
 }
 export interface HistoryPage {
@@ -409,7 +411,7 @@ export interface HistoryRoom {
   archivedAt: string
 }
 export interface ArchiveQuery { limit?: number; page?: string }
-export interface ArchivePage {version: 2; ok: true; rooms: HistoryRoom[]; next?: string}
+export interface ArchivePage { version: 2; ok: true; rooms: HistoryRoom[]; next?: string }
 export interface HistoryHost {
   listArchives(query: ArchiveQuery): Promise<ArchivePage>
   getTimeline(query: TimelineQuery): Promise<HistoryPage>

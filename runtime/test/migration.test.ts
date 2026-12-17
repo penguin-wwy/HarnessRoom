@@ -1,9 +1,12 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { createRuntime, JsonRoomStore, migrateStorage, preflightStorage } from '../src/index.js'
+import { createRuntime, openRuntime, JsonRoomStore, migrateStorage, preflightStorage } from '../src/index.js'
 import { activeName, databaseName } from '../src/storage/files.js'
 import { StorageConnection } from '../src/storage/transport.js'
 
@@ -18,11 +21,11 @@ function scratch(t: TestContext) {
 
 test('offline migration preserves active bindings, permissions, pending fences, removed senders and archives', async t => {
   const { dir, file, conn } = scratch(t)
-  let release: () => void = () => {}
+  let release: () => void = () => { }
   const rt = createRuntime({ dataDir: dir, nativeFactory: spec => ({
     memberId: spec.memberId, status: 'ready', sessionId: 'PRIVATE_SESSION_' + spec.memberId,
-    async connect() {}, async disconnect() {}, async reconnect() {}, async reset() {}, async recover() { return false },
-    async cancel() { return false }, async ack() {}, subscribe() { return () => {} }, async snapshot() { return null },
+    async connect() { }, async disconnect() { }, async reconnect() { }, async reset() { }, async recover() { return false },
+    async cancel() { return false }, async ack() { }, subscribe() { return () => { } }, async snapshot() { return null },
     async dispose() { release() },
     async execute(req) {
       if (req.input.endsWith('hold')) return new Promise(resolve => { release = () => resolve({ status: 'interrupted' }) })
@@ -99,3 +102,45 @@ test('an in-use database cannot be re-imported and deleting its marker cannot au
   await assert.rejects(migrateStorage(dir), /migration-conflict/)
   assert.throws(() => new JsonRoomStore(dir), /migration-conflict/)
 })
+
+for (const phase of ['backup', 'database', 'marker']) {
+  test('offline import survives a SIGKILL after publishing the ' + phase,
+    { skip: process.platform === 'win32', timeout: 15_000 }, async t => {
+      const { dir, file } = scratch(t)
+      const old = createRuntime({ dataDir: dir })
+      old.rooms.create({ id: 'original', name: 'test', cwd: dir })
+      await old.dispose()
+      const bytes = readFileSync(file)
+      const nonce = randomUUID()
+      writeFileSync(join(dir, 'nonce'), nonce)
+      const child = fileURLToPath(new URL('./fixtures/crash-import.js', import.meta.url))
+      const result = spawnSync(process.execPath, [child, dir, phase, nonce], { encoding: 'utf8', timeout: 8_000 })
+      assert.equal(result.error, undefined)
+      assert.equal(result.signal, 'SIGKILL', result.stderr)
+      assert.equal(existsSync(join(dir, databaseName)), phase !== 'backup')
+      assert.equal(existsSync(join(dir, activeName)), phase === 'marker')
+      if (phase === 'database') {
+        await assert.rejects(openRuntime({ dataDir: dir }), /source-changed|migration-required/)
+        assert.throws(() => new JsonRoomStore(dir), /migration-conflict/)
+      }
+      if (phase !== 'marker') assert.equal((await migrateStorage(dir)).status, 'imported')
+      const current = await openRuntime({ dataDir: dir })
+      try {
+        assert.deepEqual(current.rooms.list().map(r => r.id), ['original'])
+        assert.deepEqual(current.servers(), [])
+        await current.rooms.create({ id: 'new', name: 'added', cwd: dir }).flush()
+      } finally { await current.dispose() }
+      const stamp = readFileSync(join(dir, activeName))
+      rmSync(join(dir, activeName))
+      await assert.rejects(migrateStorage(dir), /migration-conflict/)
+      assert.throws(() => new JsonRoomStore(dir), /migration-conflict/)
+      writeFileSync(join(dir, activeName), stamp, { mode: 0o600 })
+      assert.equal((await migrateStorage(dir)).status, 'unchanged')
+      const reopened = await openRuntime({ dataDir: dir })
+      try { assert.equal(reopened.rooms.list().length, 2) } finally { await reopened.dispose() }
+      assert.deepEqual(readFileSync(file), bytes)
+      const backups = readdirSync(dir).filter(f => f.endsWith('.bak'))
+      assert.equal(backups.length, 1)
+      assert.deepEqual(readFileSync(join(dir, backups[0]!)), bytes)
+    })
+}

@@ -63,6 +63,11 @@ export function verifyIdentity(db: Sql, current: Selection) {
   requireStorage(isDeepStrictEqual(identity(db), current), 'migration-conflict')
 }
 
+/** The marker is durable first. Repair a crash in the gap before allowing any new writes. */
+export function confirmSelection(db: Sql) {
+  db.run("INSERT OR IGNORE INTO metadata VALUES('activated','1')")
+}
+
 function verifySource(root: string, source: string) {
   requireStorage(hash(readSource(root)) === source, 'source-changed')
   const backup = join(root, 'runtime-v2.' + source + '.bak')
@@ -135,10 +140,14 @@ export function activate(root: string, importing: boolean): MigrationResult {
       if (!published) {
         requireStorage(!db.get("SELECT value FROM metadata WHERE key='activated'"), 'migration-conflict')
         db.integrity()
+        if (existing) {
+          // This is a sealed but never selected file from an interrupted migration.
+          requireStorage(isDeepStrictEqual(loadRooms(db).map(r => r.record), records), 'migration-conflict')
+        }
         if (source) verifySource(root, source)
         publish(root, activeName, JSON.stringify(selected) + '\n')
       } else verifyIdentity(db, published)
-      db.run("INSERT OR IGNORE INTO metadata VALUES('activated','1')")
+      confirmSelection(db)
     } finally { db.close() }
     return { ok: true, ...summary, status: published ? 'unchanged' : 'imported' }
   } finally { release() }

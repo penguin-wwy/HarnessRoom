@@ -114,6 +114,7 @@
     "history.session_only": "仅有会话引用",
     "history.turn_mapped": "已关联原生回合",
     "history.trigger": "触发消息",
+    "history.event": "事件",
     "history.until": "记录截至事件",
     "history.taskId": "任务",
     "history.runId": "执行",
@@ -126,7 +127,7 @@
     "page.title": "小队群聊",
     "page.subtitle": "把不同后端放进同一个房间，用 @ 点名让谁回复",
     "rooms.title": "房间",
-    "rooms.empty": "还没有房间",
+    "rooms.empty": "暂无活动房间",
     "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi 或 MiniMax 成员。",
     "rooms.new": "新建房间",
     "rooms.namePlaceholder": "房间名字，例如 发布评审",
@@ -186,6 +187,7 @@
     "delivery.streaming": "正在回复…",
     "delivery.cancelling": "正在取消",
     "delivery.uncertain": "结果不明，需先恢复",
+    "delivery.pastInterruption": "历史中断，原执行结果未核实",
     "delivery.signIn": "需要登录。请在运行 DSH 的环境中登录对应的 Agent 后重试。",
     "delivery.resumeFailed": "无法恢复原会话。请检查登录账号和会话是否仍可用。",
     "delivery.unavailable": "无法连接。请检查本机的 Agent 程序或服务是否可用。",
@@ -282,6 +284,9 @@
     "wait.paused": "已暂停",
     "wait.review-queue": "等待确认继续",
     "queue.title": "任务已暂停",
+    "queue.room": "使用房间工作目录",
+    "queue.member": "使用成员指定的工作目录",
+    "queue.incomplete": "未能核对完整任务，请刷新房间。",
     "queue.review": "核对队列",
     "queue.hint": "以下任务尚未启动。请先检查内容、工作目录和权限。可以在消息回执中取消个别任务。",
     "queue.all": "继续所列任务",
@@ -392,6 +397,7 @@
     "history.session_only": "Session reference only",
     "history.turn_mapped": "Native turn linked",
     "history.trigger": "In reply to",
+    "history.event": "Event",
     "history.until": "Through event",
     "history.taskId": "Task",
     "history.runId": "Execution",
@@ -404,7 +410,7 @@
     "page.title": "Squad rooms",
     "page.subtitle": "One room for different backends; @-mention the members that should answer",
     "rooms.title": "Rooms",
-    "rooms.empty": "No rooms yet",
+    "rooms.empty": "No active rooms",
     "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi or MiniMax members.",
     "rooms.new": "New room",
     "rooms.namePlaceholder": "Room name, such as release review",
@@ -463,7 +469,8 @@
     "delivery.cancelled": "cancelled",
     "delivery.streaming": "replying…",
     "delivery.cancelling": "cancelling",
-    "delivery.uncertain": "outcome unknown; recover first",
+    "delivery.uncertain": "Outcome unknown. Recover first.",
+    "delivery.pastInterruption": "Past interruption. The original outcome remains unknown.",
     "delivery.signIn": "Sign in to this agent in the environment running DSH, then retry.",
     "delivery.resumeFailed": "Could not resume the session. Check the account and the saved session.",
     "delivery.unavailable": "Could not connect. Check the local agent installation or service.",
@@ -561,6 +568,9 @@
     "wait.review-queue": "Awaiting queue review",
     "queue.title": "Paused tasks",
     "queue.review": "Review queue",
+    "queue.room": "Room working directory",
+    "queue.member": "Member-specific working directory",
+    "queue.incomplete": "Some original inputs are unavailable. Refresh this room.",
     "queue.hint": "Review pending inputs, workspaces and permissions before continuing. Cancel individual tasks on their receipts.",
     "queue.all": "Continue listed tasks",
     "queue.first": "Continue first only",
@@ -744,17 +754,18 @@
         headers: { accept: "application/json", "content-type": "application/json" },
         ...body === void 0 ? {} : { method: "POST", body: JSON.stringify(body) }
       });
+      const accessError = response.status === 401 ? "unauthenticated" : response.status === 403 ? "forbidden" : void 0;
       let payload;
       try {
         payload = await response.json();
       } catch {
-        const code = response.status === 401 ? "unauthenticated" : response.status === 403 ? "forbidden" : void 0;
-        throw Object.assign(new Error(`HTTP ${response.status}`), { code });
+        throw Object.assign(new Error(`HTTP ${response.status}`), { code: accessError });
       }
       const envelope = payload;
       if (!response.ok || envelope?.ok === false) {
         const message = typeof envelope?.error === "string" ? envelope.error : `HTTP ${response.status}`;
-        throw Object.assign(new Error(message), typeof envelope?.code === "string" ? { code: envelope.code } : {});
+        const code = accessError ?? (typeof envelope?.code === "string" ? envelope.code : void 0);
+        throw Object.assign(new Error(message), { code });
       }
       if (envelope?.version !== 2 || envelope.ok !== true) throw new Error("Unsupported room response");
       return payload;
@@ -1131,7 +1142,7 @@
   // browser/src/components/HistoryPanel.ts
   var empty = () => ({ entries: [], archives: [] });
   var short = (id) => id.slice(0, 8);
-  function Entry({ row, filter, choose }) {
+  function Entry({ row, filter, choose, messages }) {
     const m = row.message;
     const task = row.taskId;
     const root = row.rootMessageId;
@@ -1148,7 +1159,8 @@
     ].filter((item) => !!item[1]);
     const warning = ["execution.interrupted", "execution.failed", "interaction.unknown", "task.full", "ack.detached"].includes(row.kind);
     const at = m?.createdAt ?? row.recordedAt;
-    const actor = m?.sender ?? row.memberName;
+    const actor = m?.sender === "User" ? t("chat.you") : m?.sender ?? row.memberName;
+    const link = !!m || row.kind === "task.queued" || row.kind === "task.retry" || row.kind === "task.full";
     return el(
       "li",
       {
@@ -1159,24 +1171,32 @@
       el(
         "div",
         { className: "sqr-history-line" },
-        el("span", { className: "sqr-history-seq" }, m ? "#" + m.seq : "·" + row.roomEventSeq),
+        el("span", { className: "sqr-history-seq" }, messages && m ? "#" + m.seq : t("history.event") + " " + row.roomEventSeq),
         actor ? el("strong", null, actor) : null,
         el("span", { className: "sqr-history-kind" }, t("timeline." + row.kind)),
+        !messages && m ? el("span", { className: "sqr-badge" }, t("history.messageId") + " #" + m.seq) : null,
+        m?.replySeq ? el("span", { className: "sqr-badge" }, t("history.trigger") + " #" + m.replySeq) : null,
         m?.model ? el("span", { className: "sqr-badge" }, [m.model, m.reasoningEffort].filter(Boolean).join(" · ")) : null,
         el("time", { dateTime: at }, new Date(at).toLocaleString())
       ),
+      row.trigger ? el(
+        "div",
+        { className: "sqr-history-trigger", dir: "auto" },
+        el("strong", null, "#" + row.trigger.seq + " "),
+        row.trigger.text
+      ) : null,
       m ? el("div", { className: "sqr-history-body", dir: "auto" }, m.text) : null,
       el(
         "div",
         { className: "sqr-history-line sqr-history-actions" },
         execution ? el("code", { title: execution }, t("history.runId") + " " + short(execution)) : null,
-        task && filter.taskId !== task ? el("button", {
+        link && task && filter.taskId !== task ? el("button", {
           type: "button",
           className: "sqr-action",
           "data-action": "filter-task",
           onClick: () => choose({ taskId: task })
         }, t("history.task") + " " + short(task)) : null,
-        root && filter.rootMessageId !== root ? el("button", {
+        link && root && filter.rootMessageId !== root ? el("button", {
           type: "button",
           className: "sqr-action",
           "data-action": "filter-thread",
@@ -1314,7 +1334,7 @@
       el(
         "div",
         { className: "sqr-history-scroll", ref: list },
-        room ? el("ol", { className: "sqr-history-list" }, page.entries.map((row) => h(Entry, { key: row.roomEventSeq, row, filter, choose }))) : page.archives.map((item) => el(
+        room ? el("ol", { className: "sqr-history-list" }, page.entries.map((row) => h(Entry, { key: row.roomEventSeq, row, filter, choose, messages: view === "messages" }))) : page.archives.map((item) => el(
           "button",
           {
             key: item.id,
@@ -1358,8 +1378,20 @@
     const streamId = state.streamId;
     if (!streamId || !control || !recovery?.taskIds.length) return null;
     const ids = recovery.taskIds;
-    const tasks = ids.map((id) => state.deliveries.find((row) => row.id === id && row.memberId === member.id && row.state === "accepted"));
-    const canContinue = recovery.canContinue && tasks.every(Boolean);
+    const queued = new Map(state.deliveries.filter((d) => d.memberId === member.id && d.state === "accepted").map((d) => [d.id, d]));
+    const messages = new Map(state.messages.map((m) => [m.id, m]));
+    const tasks = ids.map((id) => {
+      const row = queued.get(id);
+      const msg = row && messages.get(row.messageId);
+      if (!row || !msg || msg.seq !== row.seq || !row.segmentIds.length) return;
+      const parts = msg.segments.filter((s) => s.groupId === row.groupId && s.recipients.includes(member.id));
+      if (parts.length !== row.segmentIds.length || parts.some((part, i) => part.id !== row.segmentIds[i])) return;
+      return "#" + msg.seq + " · " + new Date(msg.createdAt).toLocaleString() + " · " + parts.map((s) => s.text).join("\n");
+    });
+    const complete = tasks.every(Boolean);
+    const canContinue = recovery.canContinue && complete;
+    const policy = member.permissions;
+    const settings = policy && Object.entries(policy.desired).map(([key, value]) => key + "=" + value).join(", ");
     async function confirm(count) {
       if (!alive.current || sent.current || !canContinue || !open || !streamId || !control) return;
       sent.current = true;
@@ -1386,7 +1418,7 @@
     }
     return el(
       "div",
-      { className: "sqr-queue-review", "data-queue": member.id },
+      { className: "sqr-queue-review", "data-queue": member.id, "data-ready": String(canContinue) },
       el(
         "div",
         { className: "sqr-between" },
@@ -1396,6 +1428,7 @@
           className: "sqr-action",
           "data-action": "review-queue",
           "aria-expanded": open,
+          disabled: busy || !!control.inProgress,
           onClick: () => setOpen(!open)
         }, t(open ? "permission.close" : "queue.review"))
       ),
@@ -1403,11 +1436,11 @@
         "div",
         null,
         el("p", null, t("queue.hint")),
-        el("ol", null, tasks.map((row, i) => {
-          const msg = row && state.messages.find((m) => m.id === row.messageId);
-          const body = msg && row ? msg.segments.filter((s) => row.segmentIds.includes(s.id)).map((s) => s.text).join(" ") : "";
-          return el("li", { key: ids[i] }, msg ? "#" + msg.seq + " · " + new Date(msg.createdAt).toLocaleString() + " · " + body.slice(0, 160) : t("loading"));
-        })),
+        el("div", { className: "sqr-muted" }, [
+          recovery.workspace && t("queue." + recovery.workspace),
+          policy && t("permission.desired") + " " + settings + " (" + t("permission." + policy.applyState) + ")"
+        ].filter(Boolean).join(" · ")),
+        el("ol", null, tasks.map((text, i) => el("li", { key: ids[i], dir: "auto" }, text ?? t("loading")))),
         canContinue ? el(
           "div",
           { className: "sqr-actions" },
@@ -1429,7 +1462,7 @@
               void confirm(1);
             }
           }, t("queue.first")) : null
-        ) : el("span", { className: "sqr-muted" }, t("queue.blocked"))
+        ) : el("span", { className: "sqr-muted" }, t(complete ? "queue.blocked" : "queue.incomplete"))
       ) : null
     );
   }
@@ -2392,7 +2425,7 @@
       `@${entry.handle} ${cancelling ? t("delivery.cancelling") : t(`delivery.${entry.state}`)}`,
       entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
       executionId === null ? null : el("span", { className: "sqr-receipt-exec", title: executionId }, executionId.slice(0, 8)),
-      uncertain && !retryable ? el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
+      uncertain && !retryable ? entry.control?.recoveryClosed ? el("span", { className: "sqr-muted" }, t("delivery.pastInterruption")) : el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
       !cancelling && entry.control ? el("span", { className: "sqr-progress" }, progressText(entry, display.now)) : null,
       entry.workload?.shared && entry.state === "running" ? el(
         "span",
@@ -3079,6 +3112,7 @@
 .sqr-history-warning .sqr-history-kind { color: var(--dsw-alias-state-error-primary); }
 .sqr-history-line time,.sqr-history-seq,.sqr-history-links,.sqr-archive-row time { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .sqr-history-kind { font-size: 12px; }
+.sqr-history-trigger { white-space: pre-wrap; padding: 8px 10px; margin: 8px 0; line-height: 1.65; background: var(--dsw-alias-bg-layer-2); border-radius: 8px; }
 .sqr-history-body { margin: 7px 0; white-space: pre-wrap; line-height: 1.65; font-size: 14px; }
 .sqr-history-actions:not(:empty) { margin: 5px 0; }
 .sqr-history-actions code { color: var(--dsw-alias-label-secondary); font-size: 11px; }
@@ -3089,6 +3123,7 @@
 .sqr-archive-row:hover,.sqr-archives-button:hover { background: var(--dsw-alias-bg-layer-2); }
 .sqr-queue-review { flex: none; margin: 6px 16px; padding: 10px 12px; line-height: 1.6; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); overflow-wrap: anywhere; }
 .sqr-queue-review ol { padding-left: 20px; max-height: 165px; overflow-y: auto; }
+.sqr-queue-review li { white-space: pre-wrap; }
 .sqr-queue-review p { margin: 6px 0; }
 @container sqr-panel (max-width: 800px) {
   .sqr-sidebar { width: 168px; }
