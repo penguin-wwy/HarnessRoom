@@ -85,7 +85,9 @@ export class RoomApplication {
     human(caller, 'manage', input.room)
     if (input.profileRef !== undefined) invalid('forbidden-setting')
     const { room, ...config } = input
-    return { member: this.rooms.addMember(room, config) }
+    const member = this.rooms.addMember(room, config)
+    await this.rooms.open(room).flush()
+    return { member }
   }
 
   async setPermissions(caller: RoomCaller, input: PermissionUpdate) {
@@ -119,6 +121,7 @@ export class RoomApplication {
 
   async history(caller: RoomCaller, query: HistoryQuery) {
     const { room, memberId } = this.viewer(caller, query.room, 'history')
+    await room.flush()
     return { messages: room.read(memberId, query.sinceSeq, query.limit) }
   }
 

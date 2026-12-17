@@ -3,12 +3,13 @@ import { createInterface, clearLine, cursorTo } from 'node:readline'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createRuntime, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
+import { openRuntime, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
 import { controlCommand, formatMessage } from './controls.js'
 
 const help = `Agent Room · standalone
 Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --data-dir DIR [--list | --room ROOM-ID]
+       agent-room --data-dir DIR --storage sqlite    initialize an empty SQLite directory
        agent-room --data-dir DIR --preflight    check existing V2 data without writing
        agent-room --data-dir DIR --migrate      import offline V2 data into SQLite
        agent-room --backends
@@ -60,7 +61,7 @@ async function main() {
     questions: { type: 'string', multiple: true },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
-    preflight: { type: 'boolean' }, migrate: { type: 'boolean' }, 'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
+    storage: { type: 'string' }, preflight: { type: 'boolean' }, migrate: { type: 'boolean' }, 'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
   if (values.migrate) {
@@ -106,7 +107,11 @@ async function main() {
     if (values.context !== undefined || values.cwd !== undefined) throw new Error('Only new rooms accept --context and --cwd')
   }
   const limit = (raw?: string) => raw === undefined ? undefined : /^[1-9]\d*$/.test(raw) ? Number(raw) : NaN
-  const runtime = createRuntime({ dataDir: directory ? resolve(base, directory) : undefined, scheduling: {
+  if (values.storage && !directory) throw new Error('Use --data-dir with --storage')
+  if (values.storage !== undefined && values.storage !== 'json' && values.storage !== 'sqlite') {
+    throw new Error('Use --storage sqlite or json')
+  }
+  const runtime = await openRuntime({ dataDir: directory ? resolve(base, directory) : undefined, storage: values.storage, scheduling: {
     maxRunning: limit(values['max-running']), maxRunningPerRoom: limit(values['max-running-per-room']),
   } })
   if (values.list) {

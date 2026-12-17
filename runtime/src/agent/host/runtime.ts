@@ -1,6 +1,8 @@
 import { AdapterRegistry } from './registry.js'
 import { RemoteAdapter } from './remote-adapter.js'
 import { Supervisor, type SupervisionOptions } from './supervisor.js'
+import { hasDatabase } from '../../storage/guard.js'
+import { SqliteRoomStore } from '../../storage/sqlite.js'
 import { JsonRoomStore } from '../../storage/json.js'
 import { Scheduler, type Scheduling } from '../../room/scheduler.js'
 import { RoomManager } from '../../room/manager.js'
@@ -24,6 +26,7 @@ export interface RuntimeOptions {
   supervision?: SupervisionOptions
   scheduling?: Scheduling
   dataDir?: string
+  storage?: 'sqlite' | 'json'
   store?: RoomStore
   /** Stable, non-secret host identity/profile reference for binding checks. */
   identityRef?: string
@@ -35,6 +38,9 @@ export interface RuntimeOptions {
 /** The entry URL is a trusted host option, never a member or room setting. */
 export function createRuntime(options: RuntimeOptions = {}) {
   if (options.store && options.dataDir !== undefined) throw new Error('Choose one room store')
+  if (options.storage !== undefined && (!options.dataDir || !['sqlite', 'json'].includes(options.storage))) {
+    throw new Error('invalid-configuration')
+  }
   const configuration = new RemoteConfiguration(options.kimiProfiles, options.identityRef)
   const supervisor = new Supervisor(options.entry, options.supervision, configuration.launchProfiles())
   let native = options.nativeFactory
@@ -51,10 +57,15 @@ export function createRuntime(options: RuntimeOptions = {}) {
     }
     return new RemoteAdapter(spec, supervisor, binding, configuration)
   })
-  const store = options.store ?? (options.dataDir === undefined ? undefined : new JsonRoomStore(options.dataDir))
-  const prepareRemoteMember = configuration.prepare.bind(configuration)
   const scheduler = new Scheduler(options.scheduling)
-  const rooms = new RoomManager(adapters, store, options.identityRef, scheduler)
+  const useSqlite = options.dataDir !== undefined && (options.storage === 'sqlite' ||
+    (options.storage === undefined && hasDatabase(options.dataDir)))
+  const store = options.store ?? (options.dataDir === undefined ? undefined :
+    useSqlite ? new SqliteRoomStore(options.dataDir) : new JsonRoomStore(options.dataDir))
+  const prepareRemoteMember = configuration.prepare.bind(configuration)
+  let rooms: RoomManager
+  try { rooms = new RoomManager(adapters, store, options.identityRef, scheduler) }
+  catch (error) { void store?.close(); throw error }
   let closing: Promise<void> | undefined
   async function close(): Promise<void> {
     try {
@@ -64,7 +75,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
     }
   }
   return {
-    adapters, rooms, application: new RoomApplication(rooms),
+    adapters, rooms, ready: rooms.ready, application: new RoomApplication(rooms),
     prepareRemoteMember, listRemoteBackends, resolveRemoteBackend,
     ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },
     useNative(factory: NativeFactory) {
@@ -77,5 +88,17 @@ export function createRuntime(options: RuntimeOptions = {}) {
     health: () => supervisor.health(),
     inspect: () => supervisor.inspect(),
     dispose() { return closing ??= close() },
+  }
+}
+
+/** Async entry for hosts using persisted data, including directories that have been migrated. */
+export async function openRuntime(options: RuntimeOptions = {}) {
+  const runtime = createRuntime(options)
+  try {
+    await runtime.ready
+    return runtime
+  } catch (error) {
+    await runtime.dispose().catch(() => {})
+    throw error
   }
 }

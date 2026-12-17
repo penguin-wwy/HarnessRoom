@@ -11,7 +11,7 @@ export type { ApplyAt, BackendSelection, Json, PermissionField, PermissionValues
   RemoteMemberInput } from './contracts/configuration.js'
 export { AdapterRegistry } from './agent/host/registry.js'
 export { unavailable as unavailableAdapter } from './agent/host/unavailable.js'
-export { createRuntime, type RuntimeOptions } from './agent/host/runtime.js'
+export { createRuntime, openRuntime, type RuntimeOptions } from './agent/host/runtime.js'
 export * from './contracts/storage.js'
 export * from './contracts/application.js'
 export { RoomFeed } from './room/feed.js'

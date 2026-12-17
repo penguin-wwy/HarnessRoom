@@ -144,11 +144,17 @@ The current request is always scoped to its recipient group. Context modes
 govern the room history supplied to a backend. A persistent conversation
 also retains its own previous turns.
 
-The plugin stores active and archived rooms in `runtime-v2.json` under
+By default the plugin stores rooms in `runtime-v2.json` under
 `$DSH_HOME/dsh-harness-room`. The default home is `~/.dsh`. The optional
 bundle settings are `dataDir`, a stable non-secret `identityRef` for binding
 checks, and trusted `kimiProfiles` for the [Runtime](runtime/README.md).
 Keep this directory private. A workspace can be shared by several members.
+
+Set `storage: sqlite` for a new directory to use SQLite with an independent
+writer thread. To import a V2 directory, stop DSH and other writers, back
+up the directory, and use the [Runtime migration commands](runtime/README.md#importing-a-v2-directory).
+After selection the plugin automatically opens the SQLite database.
+Keep using a SQLite-aware Host with this directory.
 
 Archiving a room preserves its history and retires its active bindings.
 Only the current room store is opened. Older `state.json` files are left

@@ -25,6 +25,7 @@ export interface PluginContext {
 
 export interface PluginConfig {
   dataDir?: string
+  storage?: 'sqlite' | 'json'
   scheduling?: Scheduling
   /** Stable, non-secret host identity used to bind saved remote sessions. */
   identityRef?: string
@@ -55,7 +56,9 @@ function refuse(res: { writeHead(status: number, headers: Record<string, string>
 }
 
 export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlugin> {
-  return assembleRoomPlugin(options)
+  const plugin = assembleRoomPlugin(options)
+  try { await plugin.runtime.ready; return plugin }
+  catch (error) { await plugin.dispose().catch(() => {}); throw error }
 }
 
 /**
@@ -74,6 +77,7 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
     // Registration order is the reverse of release order: the Runtime goes last.
     const runtime = options.runtime ?? createRuntime({
       dataDir: directory,
+      ...(options.config?.storage === undefined ? {} : { storage: options.config.storage }),
       scheduling: options.config?.scheduling,
       ...(options.entry === undefined ? {} : { entry: options.entry }),
       ...(identityRef === undefined ? {} : { identityRef }),
@@ -82,11 +86,21 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
     disposers.add('runtime', () => runtime.dispose())
     runtime.useNative((spec, binding) => createNativeAdapter({ ctx, logger: ctx.logger }, spec, binding))
     let accepting = true
+    const ready = runtime.ready.then(() => true, () => {
+      ctx.logger.warn('harness-room: storage unavailable')
+      return false
+    })
     const app = new RoomApplication(runtime)
     const http = createRoomHttp({ rooms: runtime.rooms, admin: app, logger: ctx.logger })
     disposers.add('route', ctx.webServer.register({
       ...http.route,
-      handler: (req: unknown, res: Parameters<typeof refuse>[0], peer?: WebPeer) => {
+      handler: async (req: unknown, res: Parameters<typeof refuse>[0], peer?: WebPeer) => {
+        const available = runtime.rooms.isReady || await ready
+        if (!available) {
+          res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ version: 2, ok: false, code: 'storage-failed', error: 'storage unavailable' }))
+          return
+        }
         if (!accepting) {
           refuse(res)
           return undefined
@@ -98,6 +112,7 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
       disposers.add(`tool:${tool.name}`, ctx.tools.register({
         ...tool,
         execute: async (args: unknown, exec: unknown) => {
+          if (!runtime.rooms.isReady && !await ready) throw new Error('storage unavailable')
           if (!accepting) throw new Error('harness-room is unloading')
           return tool.execute(args, exec as ToolExec | undefined)
         },

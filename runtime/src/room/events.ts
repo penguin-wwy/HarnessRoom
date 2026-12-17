@@ -29,11 +29,24 @@ export class RoomEvents {
     return () => this.subscribers.delete(client)
   }
 
+  /** Hold notifications while the storage writer owns an uncommitted batch. */
+  hold(): () => void {
+    this.depth++
+    return () => {
+      this.depth--
+      this.flush()
+    }
+  }
+
   /** Register an entire message and its receipts before invoking a reentrant listener. */
   batch<T>(commit: () => T): T {
     this.depth++
+    const start = this.pending.length
     try {
       return commit()
+    } catch (error) {
+      this.pending.splice(start)
+      throw error
     } finally {
       this.depth--
       this.flush()

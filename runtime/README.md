@@ -25,6 +25,22 @@ only `runtime-v2.json`. It does not start an agent or print any messages,
 paths, credentials or native IDs. A queued message without a delivery record
 cannot establish what work was pending.
 
+### Selecting storage
+
+Use `agent-room --data-dir DIR --storage sqlite` for a new, private
+SQLite directory. For existing V2 data use the import command below.
+After selection, the directory opens as SQLite without a flag. A missing
+or mismatched database fails closed. An unmarked directory retains JSON
+compatibility by default. A room without a data directory stays temporary.
+
+In an embedding host, use `await openRuntime({ dataDir, storage: 'sqlite' })`.
+With the synchronous `createRuntime` factory, await `runtime.ready` before
+accessing rooms. Direct room creation and roster edits schedule writes.
+Use `await room.flush()` before relying on their durability. The application
+API awaits writes. Always await `runtime.dispose()` to drain and release
+the worker. SQLite is loaded in that worker only. Use Node 22.16 or newer
+on the 22.x line, or Node 24+, with built-in SQLite enabled.
+
 ### Importing a V2 directory
 
 Stop every writer to the directory, including any older DSH instance.

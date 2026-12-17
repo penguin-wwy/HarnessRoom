@@ -23,6 +23,7 @@ export const name = 'harness-room'
  * @param {import('@deepseek-ai/cordis').Context} ctx - the Host context.
  * @param {{
  *   dataDir?: string,
+ *   storage?: 'sqlite' | 'json',
  *   scheduling?: { maxRunning?: number, maxRunningPerRoom?: number },
  *   identityRef?: string,
  *   kimiProfiles?: Record<string, { identityRef: string, home?: string, command?: string, env?: Record<string, string> }>,

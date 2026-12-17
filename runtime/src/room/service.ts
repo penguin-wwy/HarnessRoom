@@ -28,7 +28,7 @@ interface RoomLifecycle {
   scheduler?: Scheduler
   restored?: RoomRecord
   identityRef?: string
-  save?(record: RoomRecord): void
+  save?(record: RoomRecord): void | Promise<void>
   rosterChanged?(): void
   closing?(room: RoomService, done: Promise<void>): void
 }
@@ -59,6 +59,9 @@ export class RoomService {
   private readonly adapters: RoomAdapters
   private readonly lifecycle: RoomLifecycle
   private storageFailed = false
+  private writing?: Promise<void>
+  private readonly deferred = new Set<() => void>()
+  private readonly postponed = new Set<Lane>()
   private archiving = false
   private closing?: Promise<void>
   private stopped = false
@@ -139,18 +142,55 @@ export class RoomService {
     }
   }
 
+  /** Only the storage acknowledgement may release observable effects. */
+  afterCommit(effect: () => void): void {
+    if (this.storageFailed || this.stopped) return
+    if (this.writing) this.deferred.add(effect)
+    else effect()
+  }
+
+  async flush(): Promise<void> {
+    while (this.writing) await this.writing
+    if (this.storageFailed) invalid('storage-failed')
+  }
+
+  private failedWrite() {
+    this.storageFailed = true
+    this.deferred.clear()
+    this.postponed.clear()
+    this.events.close()
+    this.waiters.close()
+    for (const lane of this.lanes.values()) this.scheduler.withdraw(this.id, lane.member.id)
+    this.notifyIdle()
+  }
+
+  private trackWrite(saving: Promise<void>) {
+    const release = this.events.hold()
+    const writing = saving.catch(() => this.failedWrite()).then(() => {
+      if (this.writing === writing) this.writing = undefined
+      release()
+      if (this.writing || this.storageFailed || this.stopped) return
+      const effects = [...this.deferred]
+      this.deferred.clear()
+      for (const effect of effects) effect()
+      const lanes = [...this.postponed]
+      this.postponed.clear()
+      for (const lane of lanes) this.drain(lane)
+      this.notifyIdle()
+    })
+    this.writing = writing
+  }
+
   private checkpoint(): void {
     if (!this.lifecycle.save || this.stopped) return
     if (this.storageFailed) invalid('storage-failed')
     const members = [...this.lanes.values()].map(lane => lane.record())
     try {
-      // Completed messages are immutable. The manager clones only at the external store boundary.
-      this.lifecycle.save({ room: { ...this.room }, members, messages: this.messages.slice(),
+      const saving = this.lifecycle.save({ room: { ...this.room }, members, messages: this.messages.slice(),
         cursor: this.events.cursor, queueLimit: this.limit })
+      if (saving) this.trackWrite(saving)
     } catch {
-      this.storageFailed = true
-      this.waiters.close()
-      this.notifyIdle()
+      this.failedWrite()
       invalid('storage-failed')
     }
   }
@@ -174,7 +214,7 @@ export class RoomService {
       throw error
     }
     this.publishMember(this.memberLane(member.id))
-    this.lifecycle.rosterChanged?.()
+    this.afterCommit(() => this.lifecycle.rosterChanged?.())
     return structuredClone(this.memberView(member))
   }
 
@@ -200,6 +240,7 @@ export class RoomService {
     const retiring = lane.release().finally(() => this.releaseGrant(lane))
     try {
       this.checkpoint()
+      if (this.writing) await this.flush()
       this.lifecycle.rosterChanged?.()
       this.notifyIdle()
     } finally {
@@ -251,7 +292,10 @@ export class RoomService {
     if (this.archiving) invalid('room-closing')
     this.archiving = true
     const lanes = [...this.lanes.values()]
-    try { await this.stopBeforeRemoval(lanes) }
+    try {
+      await this.stopBeforeRemoval(lanes)
+      if (this.writing) await this.flush()
+    }
     catch (error) { this.archiving = false; throw error }
     return () => {
       this.archiving = false
@@ -277,6 +321,7 @@ export class RoomService {
   }
 
   async getState(room: string): Promise<Snapshot> {
+    while (this.writing) await this.writing
     this.check(room)
     return structuredClone({ version: 2, ok: true, streamId: this.events.streamId, serverTime: Date.now(),
       capabilities: { actions: ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'] },
@@ -285,6 +330,7 @@ export class RoomService {
   }
 
   async getHistory(room: string, since = 0) {
+    while (this.writing) await this.writing
     this.check(room)
     validateRange(since, 1)
     return { version: 2, ok: true, messages: structuredClone(this.messages.filter(m => m.seq > since)) } as const
@@ -325,6 +371,7 @@ export class RoomService {
   }
 
   async rosterFor(memberId: string) {
+    while (this.writing) await this.writing
     this.memberLane(memberId)
     const members = this.roster.map(({ id, roomId, name, handle, role, status, createdAt, adapter }) => ({
       id, roomId, name, handle, role, status, createdAt, brief: '', lastError: null,
@@ -349,12 +396,14 @@ export class RoomService {
   }
 
   async historyFor(memberId: string, since = 0, limit = 50) {
+    while (this.writing) await this.writing
     this.memberLane(memberId)
     return { messages: this.read(memberId, since, limit) }
   }
 
   async waitFor(memberId: string | undefined, since = 0, timeoutMs = 60_000, signal?: AbortSignal, limit = 50,
     executionId?: string) {
+    while (this.writing) await this.writing
     if (executionId && (!memberId || this.active(memberId)?.executionId !== executionId)) invalid('stale-execution')
     const initial = this.read(memberId, since, limit)
     if (signal?.aborted) return { messages: [] }
@@ -446,6 +495,7 @@ export class RoomService {
   }
 
   async inspectTask(input: TaskQuery): Promise<TaskDetail> {
+    while (this.writing) await this.writing
     this.check(input.room)
     if (this.events.streamId !== input.streamId) invalid('stale-stream')
     const job = this.jobs.get(input.taskId)
@@ -575,8 +625,10 @@ export class RoomService {
     if (lane.stopping || lane.control || lane.applying) invalid('member-busy')
     lane.policy.request(checked.data)
     this.publishPolicy(lane)
+    if (this.writing) await this.flush()
     this.drain(lane)
     if (lane.policy.immediate && lane.applying) await lane.applying
+    if (this.writing) await this.flush()
     this.check(this.id)
     if (lane.retired) invalid('unknown-member')
     return structuredClone(lane.member.permissions!)
@@ -642,6 +694,7 @@ export class RoomService {
       lane.control = undefined
       lane.revision++
       this.checkpoint()
+      if (this.writing) await this.flush()
       if (!lane.blocked) this.releaseGrant(lane)
       this.publishMember(lane)
       this.refresh(lane)
@@ -661,6 +714,7 @@ export class RoomService {
     if (this.archiving) invalid('room-closing')
     if (Object.keys(input).some(key => key !== 'room' && key !== 'segments')) invalid('invalid-message')
     const message = this.append(input.segments, null, { remaining: 24 })
+    if (this.writing) await this.flush()
     return { version: 2, ok: true, message: structuredClone(message) } as const
   }
 
@@ -676,6 +730,7 @@ export class RoomService {
     const source: Source = { taskId: d.id, executionId: active.executionId, messageId: d.messageId,
       groupId: d.groupId, segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
     const message = this.append(segments, { member: lane.member, source, hop: job.trigger.hop + 1 }, job.budget)
+    if (this.writing) await this.flush()
     return { message: { id: message.id, seq: message.seq } }
   }
 
@@ -701,7 +756,7 @@ export class RoomService {
     this.messages.push(message)
     budget.rootMessageId ??= message.id
     this.checkpoint()
-    this.waiters.send(message)
+    this.afterCommit(() => this.waiters.send(message))
     this.events.publish({ type: 'message', message })
     if (message.hop > 6) return message
     for (const group of groups) {
@@ -807,6 +862,10 @@ export class RoomService {
   }
 
   private drain(lane: Lane): void {
+    if (this.writing && !this.storageFailed && !this.stopped) {
+      this.postponed.add(lane)
+      return
+    }
     const memberId = lane.member.id
     if (this.blocked(lane)) {
       this.scheduler.withdraw(this.id,memberId)
@@ -906,6 +965,7 @@ export class RoomService {
     this.checkpoint()
     this.publishMember(lane)
     this.transition(job)
+    if (this.writing) await this.flush()
     if (job.input === undefined) {
       const current = this.roster.filter(m => m !== member).map(m => m.id)
       const changed = current.length !== lane.peerIds.length || current.some((id, i) => lane.peerIds[i] !== id)
@@ -963,7 +1023,7 @@ export class RoomService {
       this.checkpoint()
       return true
     })
-    // The in-memory commit is complete. ACK retries must not block this lane.
+    if (this.writing) await this.flush()
     if (committed) confirm?.()
   }
 
@@ -1080,6 +1140,7 @@ export class RoomService {
   }
 
   private hasRunnable(): boolean {
+    if (this.writing && !this.storageFailed) return true
     return !this.stopped && !this.storageFailed && [...this.lanes.values()].some(lane =>
       lane.running || lane.control || lane.applying || (!lane.blocked && !lane.paused && !lane.policy.blocked && lane.queue.length))
   }
@@ -1109,6 +1170,9 @@ export class RoomService {
   private async closeAll(): Promise<void> {
     this.waiters.close()
     this.events.close()
+    this.postponed.clear()
+    this.deferred.clear()
+    while (this.writing) await this.writing
     const results = await Promise.allSettled([...this.lanes.values()].map(lane => lane.release().finally(() => this.releaseGrant(lane))))
     this.notifyIdle()
     if (results.some(r => r.status === 'rejected')) throw new Error('Member cleanup failed')

@@ -78,7 +78,9 @@ DSH Web 接口要求使用本机已登录的 owner 会话。仅访问回环地�
 
 当前请求始终按收件人分组。上下文模式控制房间补充给后端的历史范围。长连接会话还会保留自身的对话记忆。
 
-插件在 `$DSH_HOME/dsh-harness-room/runtime-v2.json` 中保存房间和归档历史。`DSH_HOME` 默认是 `~/.dsh`。插件配置可指定 `dataDir`、用于绑定校验的非敏感身份标识 `identityRef`，以及由管理员维护的 [Runtime Kimi 配置](runtime/README.md) `kimiProfiles`。请妥善保护数据目录。多名成员可以共享工作目录。
+插件默认在 `$DSH_HOME/dsh-harness-room/runtime-v2.json` 中保存房间和归档历史。`DSH_HOME` 默认是 `~/.dsh`。插件配置可指定 `dataDir`、用于绑定校验的非敏感身份标识 `identityRef`，以及由管理员维护的 [Runtime Kimi 配置](runtime/README.md) `kimiProfiles`。请妥善保护数据目录。多名成员可以共享工作目录。
+
+新目录可配置 `storage: sqlite`，由 Runtime 的专用线程负责写入。已有 V2 数据需先停止 DSH 和其他写入者，备份目录并运行 [Runtime 预检与迁移](runtime/README.md#importing-a-v2-directory)。切换成功后插件将自动读取 SQLite，后续不要用仅支持 JSON 的旧版访问该目录。
 
 归档房间会保留历史，释放活动会话绑定。插件只打开当前存储，原有的 `state.json` 文件保持原样。重启后恢复成员和正式消息，结果不明的执行保留中断标记，等待核对。尚未执行的队列和已完成的回执只保存在内存中。面板断线重连后会读取最新快照。
 

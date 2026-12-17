@@ -26,9 +26,11 @@ export interface RoomRecord {
 
 /** Trusted, single-writer host port. Public room state never exposes these records. */
 export interface RoomStore {
+  /** Optional asynchronous initialization. Do not open rooms before this completes. */
+  initialize?(): Promise<void>
   load(): RoomRecord[]
-  save(record: RoomRecord): void
-  close(): void
+  save(record: RoomRecord): void | Promise<void>
+  close(): void | Promise<void>
 }
 
 export interface RoomRef {

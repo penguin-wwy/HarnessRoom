@@ -20,6 +20,8 @@ export class RoomManager {
   private readonly retiring = new Map<string, Promise<void>>()
   private readonly listeners = new Set<(event: DirectoryEvent) => void>()
   private closing?: Promise<void>
+  private initialized = false
+  readonly ready: Promise<void>
 
   private readonly scheduler: Scheduler
 
@@ -28,11 +30,25 @@ export class RoomManager {
     this.identityRef = identityRef
     this.adapters = adapters
     this.store = store
-    for (const raw of store?.load() ?? []) {
+    if (store?.initialize) {
+      this.ready = store.initialize().then(() => this.restore()).catch(async error => {
+        await store.close()
+        throw error
+      })
+      void this.ready.catch(() => {})
+    } else {
+      this.restore()
+      this.ready = Promise.resolve()
+    }
+  }
+
+  private restore() {
+    for (const raw of this.store?.load() ?? []) {
       const record = validateRecord(raw)
       this.checkIds(record)
       this.records.set(record.room.id, record)
     }
+    this.initialized = true
   }
 
   private checkIds(record: RoomRecord): void {
@@ -43,8 +59,11 @@ export class RoomManager {
     }
   }
 
+  get isReady() { return this.initialized && !this.closing }
+
   private check(): void {
     if (this.closing) invalid('directory-closed')
+    if (!this.initialized) invalid('storage-initializing')
   }
 
   private notify(type: DirectoryEvent['type'], roomId: string): void {
@@ -106,7 +125,8 @@ export class RoomManager {
     const service = new RoomService(options, this.adapters, {
       restored, scheduler: this.scheduler, identityRef: this.identityRef,
       save: record => {
-        this.store?.save(structuredClone(record))
+        const saving = this.store?.save(this.store.initialize ? record : structuredClone(record))
+        if (saving) return saving.then(() => { this.records.set(record.room.id, record) })
         this.records.set(record.room.id, record)
       },
       rosterChanged: () => this.notify('roster', service.id),
@@ -126,9 +146,9 @@ export class RoomManager {
 
   create(options: CreateRoomOptions): RoomService {
     this.check()
-    if (options.id && this.records.has(options.id)) invalid('duplicate-room')
+    if (options.id && (this.records.has(options.id) || this.active.has(options.id))) invalid('duplicate-room')
     const service = this.mount({ ...options, members: options.members ?? [] })
-    this.notify('created', service.id)
+    service.afterCommit(() => this.notify('created', service.id))
     return service
   }
 
@@ -136,8 +156,10 @@ export class RoomManager {
     this.check()
     if (this.retiring.has(id)) invalid('room-closing')
     const record = this.records.get(id)
+    const active = this.active.get(id)
+    if (active && !record?.archivedAt) return active
     if (!record || record.archivedAt) invalid('unknown-room')
-    return this.active.get(id) ?? this.mount({ ...record.room, members: [] }, record)
+    return this.mount({ ...record.room, members: [] }, record)
   }
 
   addMember(room: string, input: MemberOptions): Member {
@@ -165,7 +187,7 @@ export class RoomManager {
       const archived: RoomRecord = { ...record, archivedAt: new Date().toISOString(),
         members: record.members.map(({ id, options, lastSeq, createdAt }) =>
           ({ id, options, lastSeq, createdAt, paused: true })) }
-      this.store?.save(structuredClone(archived))
+      await this.store?.save(structuredClone(archived))
       this.records.set(id, archived)
     } catch (error) {
       rollback?.()
@@ -189,7 +211,7 @@ export class RoomManager {
       this.scheduler.close()
       const closed = await Promise.allSettled([...new Set([...this.active.keys(), ...this.retiring.keys()])].map(id => this.close(id)))
       this.listeners.clear()
-      this.store?.close()
+      await this.store?.close()
       this.records.clear()
       if (closed.some(c => c.status === 'rejected')) throw new Error('Room cleanup failed')
     })

@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assembleRoomPlugin, mountRoomPlugin } from '../../src/integrations/dsh/plugin.js'
+import type { Member, Room, Snapshot } from '../../contracts/room-ui/v2.js'
+import { fakeContext, workerEntry } from './fakes.js'
+import { clientFor } from './mount.js'
+
+test('SQLite plugin startup, busy load, unload, and reopen preserve an offline room', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'dsh-sqlite-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const first = fakeContext()
+  const plugin = await mountRoomPlugin({ctx:first.ctx, config:{dataDir,storage:'sqlite'},entry:workerEntry})
+  const request = clientFor(first)
+  let saved: Snapshot
+  try {
+    const busy = fakeContext()
+    await assert.rejects(mountRoomPlugin({ctx:busy.ctx,config:{dataDir}}),/writer-busy/)
+    assert.equal(busy.routes.length + busy.tools.length,0)
+    const created = await request('POST','/v2/room',{ name:'one' })
+    const room = (created.payload.room as Room).id
+    const added = await request('POST','/v2/member',{room,name:'review',kind:'kimi',model:'stress'})
+    const member = added.payload.member as Member
+    assert.equal((await request('POST','/v2/say',{room,segments:[{to:[member.id],text:'check'}]})).status,200)
+    await plugin.runtime.rooms.open(room).waitForIdle()
+    saved = (await request('GET','/v2/state?room='+room)).payload as unknown as Snapshot
+    assert.equal(saved.messages.length,2)
+    assert(!existsSync(join(dataDir,'runtime-v2.json')))
+  } finally { await plugin.dispose() }
+  const next = fakeContext()
+  const restored = assembleRoomPlugin({ctx:next.ctx,config:{dataDir},entry:workerEntry})
+  try {
+    const read = clientFor(next)
+    const result = await read('GET','/v2/state?room='+saved.room.id)
+    assert.equal(result.status,200)
+    assert.deepEqual(result.payload.messages,saved.messages)
+    assert.notEqual(result.payload.streamId,saved.streamId)
+    assert.deepEqual(restored.runtime.servers(),[])
+  } finally { await restored.dispose() }
+  assert.equal(first.routes.length+next.routes.length,0)
+  assert.equal(first.tools.length+next.tools.length,0)
+})
+
+test('unloading during SQLite startup does not leak the writer',async t=>{
+  const dataDir=mkdtempSync(join(tmpdir(),'dsh-startup-'))
+  t.after(()=>rmSync(dataDir,{recursive:true,force:true}))
+  const config={dataDir,storage:'sqlite' as const}
+  await assembleRoomPlugin({ctx:fakeContext().ctx,config}).dispose()
+  const next=await mountRoomPlugin({ctx:fakeContext().ctx,config})
+  await next.dispose()
+})
