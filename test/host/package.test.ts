@@ -54,7 +54,8 @@ test('the tarball installs outside the repository with its vendored Runtime', as
 
   for (const entry of ['index.js', 'client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json',
     'contracts/room-ui/v2.d.ts', 'dist/src/integrations/dsh/plugin.js',
-    'dist/vendor/agent-room-runtime/index.js', 'dist/vendor/agent-room-runtime/agent/server/entry.js']) {
+    'dist/vendor/agent-room-runtime/index.js', 'dist/vendor/agent-room-runtime/agent/server/entry.js',
+    'dist/vendor/agent-room-runtime/storage/worker.js']) {
     assert.ok(files.includes(entry), `the package ships ${entry}`)
   }
   // No fixtures, mocks, design notes, local configuration or the Runtime checkout travel with it.
@@ -141,6 +142,21 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   } finally {
     await unload()
   }
+
+  const database = join(dir, 'sqlite')
+  const disposeSqlite = entry.apply(fake.ctx, { dataDir: database, storage: 'sqlite' })
+  const testRoom = await fake.tool('harness_room_create').execute({ name: 'SQLite' }) as { room: { id: string } }
+  assert.ok(testRoom.room.id)
+  await disposeSqlite()
+  assert.ok(existsSync(join(database,'runtime-v3.sqlite')))
+  assert.equal(existsSync(join(database,'runtime-v2.json')),false)
+  const reopen = entry.apply(fake.ctx, { dataDir: database })
+  try {
+    const result = await request('GET', '/v2/state?room=' + testRoom.room.id)
+    assert.equal(result.status,200)
+    assert.equal((result.payload.room as {name:string}).name,'SQLite')
+    assert.equal(fake.dsh.creates,0)
+  } finally { await reopen() }
 
   // A Host row owns the cleanup through its Cordis fiber. Releasing that effect
   // must release the route and tools even though no apply return value is used.
