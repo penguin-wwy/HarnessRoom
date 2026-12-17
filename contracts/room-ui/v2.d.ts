@@ -354,8 +354,73 @@ export type RoomRef = Pick<Room, 'id' | 'name' | 'contextMode'> & { protocol: 2 
 export type CreateRoomInput = { name: string, contextMode?: ContextMode, cwd?: string }
 
 /** The directory lists active rooms without opening sessions. Archiving preserves history. */
+/** Read-only history is an optional directory capability. No timeline item is an executable command. */
+export type HistoryKind =
+  | 'message.user' | 'message.legacy' | 'message.transfer' | 'message.final'
+  | 'task.queued' | 'task.full' | 'task.retry' | 'task.cancelled'
+  | 'execution.prepared' | 'execution.intent' | 'execution.accepted' | 'execution.busy'
+  | 'execution.cancelling' | 'execution.completed' | 'execution.interrupted' | 'execution.released'
+  | 'execution.cancelled' | 'execution.failed' | 'execution.refused' | 'execution.truncated'
+  | 'interaction.approval' | 'interaction.input' | 'interaction.allow_once' | 'interaction.deny'
+  | 'interaction.answered' | 'interaction.submitted' | 'interaction.expired' | 'interaction.unknown'
+  | 'interaction.resolved' | 'ack.confirmed' | 'ack.detached' | 'member.removed' | 'member.reset'
+  | 'room.archived' | 'history.imported' | 'task.continued' | 'member.added'
+  | 'member.recovered' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
+  | 'execution.retrying' | 'execution.located' | 'execution.cancel-requested' | 'member.stopping'
+
+export interface TimelineQuery {
+  view?: 'events' | 'messages'
+  room: string
+  rootMessageId?: string
+  taskId?: string
+  limit?: number
+  /** Room- and filter-bound. Never use an SSE cursor here. */
+  page?: string
+}
+export interface HistoryEntry {
+  roomEventSeq: number
+  recordedAt: string
+  kind: HistoryKind
+  rootMessageId?: string
+  messageId?: string
+  taskId?: string
+  executionId?: string
+  memberId?: string
+  memberName?: string
+  groupId?: string
+  segmentIds?: string[]
+  interactionId?: string
+  message?: { seq: number; createdAt: string; sender: string; text: string; replyTo?: string;
+    role?: string; model?: string; reasoningEffort?: string;
+    legacySource?: {taskId:string;executionId:string} }
+  detail?: 'legacy' | 'session_only' | 'turn_mapped' | 'unavailable'
+}
+export interface HistoryPage {
+  version: 2
+  ok: true
+  room: string
+  through: number
+  items: HistoryEntry[]
+  next?: string
+}
+export interface HistoryRoom {
+  id: string
+  name: string
+  archivedAt: string
+}
+export interface ArchiveQuery { limit?: number; page?: string }
+export interface ArchivePage {version: 2; ok: true; rooms: HistoryRoom[]; next?: string}
+export interface HistoryHost {
+  listArchives(query: ArchiveQuery): Promise<ArchivePage>
+  getTimeline(query: TimelineQuery): Promise<HistoryPage>
+}
+
+export interface DirectoryCapabilities {
+  history?: { archives: boolean; timeline: boolean }
+}
+
 export interface RoomAdmin {
-  listRooms(): Promise<Success<{ rooms: RoomRef[] }>>
+  listRooms(): Promise<Success<{ rooms: RoomRef[]; capabilities?: DirectoryCapabilities }>>
   /** Read-only capability catalog for one active room. Never starts a backend or session. */
   listBackends(input: { room: string }): Promise<ListBackends>
   createRoom(input: CreateRoomInput): Promise<Success<{ room: Room }>>
@@ -367,7 +432,7 @@ export interface RoomAdmin {
 }
 
 /** A complete HTTP panel host. A standalone room may expose just the feed. */
-export type PanelHost = RoomHost & RoomAdmin & Partial<RoomControls>
+export type PanelHost = RoomHost & RoomAdmin & Partial<RoomControls & HistoryHost>
 
 /** A change may be pending or refused while an older setting is still in effect. */
 export interface MemberPermissions {

@@ -516,6 +516,31 @@ carry categories, times and delivery status. Question text, answers,
 native RPC payloads and streamed drafts are excluded. Stored native
 session and turn references remain private.
 
+### Read-only timelines
+
+Read a selected SQLite directory without initializing agents, checking
+model credentials or creating another writer.
+
+```sh
+agent-room --data-dir DIR --archives
+agent-room --data-dir DIR --timeline ROOM-ID --messages
+agent-room --data-dir DIR --timeline ROOM-ID --root MESSAGE-ID
+agent-room --data-dir DIR --timeline ROOM-ID --task TASK-ID
+```
+
+The CLI prints one JSON object per line. Embedding hosts call
+`await openHistory(dataDir, caller)`, use `listArchives({})` or
+`getTimeline({room})`, and await `close()`. Live hosts may also use
+`runtime.application.listArchives(caller)` and
+`runtime.application.getTimeline(caller, query)`. Only a verified human
+principal with explicit `read` and `history` permissions may access the
+timeline. Room restrictions apply to both calls.
+
+Pages include at most 100 rows. Pass the opaque `next` value as `page`
+to continue with the same room, principal, view and filters. Refresh to
+pick up newer events. An old receipt may lack a native turn reference.
+Never infer one from timestamps or adjacent messages.
+
 ## Native host integration
 
 Register a trusted native factory once per runtime, before opening rooms

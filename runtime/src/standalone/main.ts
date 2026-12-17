@@ -3,7 +3,7 @@ import { createInterface, clearLine, cursorTo } from 'node:readline'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { openRuntime, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
+import { openRuntime, openHistory, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
 import { controlCommand, formatMessage } from './controls.js'
 
 const help = `Agent Room · standalone
@@ -11,6 +11,8 @@ Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --data-dir DIR [--list | --room ROOM-ID]
        agent-room --data-dir DIR --storage sqlite    initialize an empty SQLite directory
        agent-room --data-dir DIR --preflight    check existing V2 data without writing
+       agent-room --data-dir DIR --archives
+       agent-room --data-dir DIR --timeline ROOM [--root MESSAGE | --task TASK] [--messages]
        agent-room --data-dir DIR --migrate      import offline V2 data into SQLite
        agent-room --backends
        agent-room --member dev=codex:app-server --member qa=mcode:acp
@@ -62,9 +64,29 @@ async function main() {
     questions: { type: 'string', multiple: true },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
+    archives: {type:'boolean'}, timeline:{type:'string'}, root:{type:'string'}, task:{type:'string'}, messages:{type:'boolean'},
     storage: { type: 'string' }, preflight: { type: 'boolean' }, migrate: { type: 'boolean' }, 'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
+  if (values.archives || values.timeline !== undefined || values.root !== undefined || values.task !== undefined || values.messages) {
+    const dir = values['data-dir']
+    const allowed = values.archives ? ['data-dir','archives'] : ['data-dir','timeline','root','task','messages']
+    if (!dir?.trim() || !values.archives && !values.timeline?.trim() || values.root && values.task ||
+        Object.keys(values).some(key=>!allowed.includes(key))) throw new Error('Use --archives or --timeline ROOM with --data-dir DIR')
+    const reader = await openHistory(resolve(process.env.INIT_CWD || process.cwd(),dir),
+      {kind:'human',principalId:'terminal',permissions:['read','history']})
+    try {
+      let page: string | undefined
+      do {
+        const data = values.archives ? await reader.listArchives({page}) : await reader.getTimeline({
+          room:values.timeline!, rootMessageId:values.root, taskId:values.task, page, view:values.messages?'messages':'events',
+        })
+        for (const row of 'rooms' in data ? data.rooms : data.items) console.log(safe(JSON.stringify(row)))
+        page = data.next
+      } while(page)
+    } finally { await reader.close() }
+    return
+  }
   if (values.migrate) {
     const dir = values['data-dir']
     if (!dir?.trim() || Object.keys(values).some(key => !['migrate', 'data-dir'].includes(key))) {

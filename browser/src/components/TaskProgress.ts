@@ -9,6 +9,7 @@ export interface Monitor {
   respond?: PanelSources['respond']
   reload?(): void
   online?: boolean
+  history?(taskId: string): void
 }
 export interface Display extends Monitor { now: number }
 
@@ -93,6 +94,8 @@ export function Inspection({ entry, display }: { entry: FeedDelivery; display: D
     el('span', { className: 'sqr-between' },
       el('strong', null, t('monitor.task') + ' · ' + taskId.slice(0,8)),
       el('button',{ type:'button',className:'sqr-action',onClick:()=>setRequest(n=>n+1) },t('monitor.refresh'))),
+    display.history ? el('button',{type:'button',className:'sqr-action','data-action':'task-history',
+      onClick:()=>display.history?.(taskId)},t('history.events')) : null,
     failed ? el('span',{ role:'alert' },t('monitor.unavailable')) : !detail ? t('loading') : null,
     p ? el('span', null, signalText(p,active)) : null,
     entry.startedAt !== null ? el('span',null,t('monitor.start') + ' ' + new Date(entry.startedAt).toLocaleTimeString()) : null,

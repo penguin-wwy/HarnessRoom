@@ -7,7 +7,8 @@ export const leaseName = 'runtime-writer.sqlite'
 
 export const storageCodes = ['unsafe-path', 'unsupported-sqlite', 'unknown-database', 'writer-busy',
   'storage-failed', 'storage-closed', 'revision-conflict', 'migration-required', 'source-changed',
-  'migration-conflict', 'missing-database', 'invalid-record', 'invalid-configuration'] as const
+  'migration-conflict', 'missing-database', 'invalid-record', 'invalid-configuration', 'forbidden',
+  'unknown-room', 'invalid-request', 'stale-page'] as const
 export type StorageCode = typeof storageCodes[number]
 
 export class StorageError extends Error {

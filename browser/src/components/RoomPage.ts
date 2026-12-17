@@ -11,6 +11,7 @@ import {
 } from '../types.js'
 import { Banner } from './primitives.js'
 import { RoomSidebar } from './RoomSidebar.js'
+import { HistoryPanel, type HistorySelection } from './HistoryPanel.js'
 import { QueueReview } from './QueueReview.js'
 import { MemberBar } from './MemberBar.js'
 import { PermissionPanel } from './PermissionPanel.js'
@@ -31,6 +32,8 @@ export interface RoomPageProps {
 
 export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}): ReactElement {
   const { useCallback, useEffect, useMemo, useRef, useState } = hooks
+  const [reading, setReading] = useState<HistorySelection|null>(null)
+  const [canRead, setCanRead] = useState(false)
   const [rooms, setRooms] = useState<RoomRef[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -58,7 +61,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const inFlight = useRef(new Map<string, string>())
 
   const selected = rooms.find(room => room.id === selectedId) ?? null
-  const feed = useRoomFeed(resolved, selected)
+  const feed = useRoomFeed(resolved, reading ? null : selected)
   // An action is offered only when the host declares it and allows it for this user.
   const { streamId, allowed } = feed.state
   const actions = useMemo(() => TASK_ACTIONS.filter(action => feed.synchronized && streamId &&
@@ -81,6 +84,10 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     const list = await resolved.directory.list()
     if (request !== directoryRequest.current) return
     setRooms(list)
+    const history = resolved.directory.capabilities?.()?.history
+    const available = !!(resolved.history && history?.archives && history.timeline)
+    setCanRead(available)
+    if (!available || prefer) setReading(null)
     setSelectedId(current => {
       const wanted = prefer ?? current
       return wanted !== null && list.some(room => room.id === wanted) ? wanted : list[0]?.id ?? null
@@ -344,7 +351,15 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     editor.current?.insertMember(member)
   }
 
+  const navigate = (target: HistorySelection | null) => {
+    closeForm()
+    setError(null)
+    setConfirmRemove(false)
+    setReading(target)
+  }
+
   const select = (id: string): void => {
+    setReading(null)
     stick.current = true
     closeForm()
     setConfirmRemove(false)
@@ -356,10 +371,22 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
 
   return el('div', { className: 'sqr-root' },
     el('style', null, CSS),
-    h(RoomSidebar, { rooms, selected: selectedId, canCreate: canManage, onSelect: select, onCreate: createRoom }),
+    h(RoomSidebar, { rooms, selected:reading?null:selectedId, canCreate:canManage, onSelect:select, onCreate:createRoom,
+      readingArchives:reading?.kind==='archives'||reading?.kind==='room'&&reading.archived,
+      onArchives:canRead?()=>navigate({kind:'archives'}):undefined }),
     el('main', { className: 'sqr-main' },
       error !== null ? h(Banner, { message: error, onDismiss: () => setError(null) }) : null,
-      pending
+      reading && resolved.history && canRead
+        ? h(HistoryPanel,{key:reading.kind==='archives'?'archives':reading.room,host:resolved.history,selection:reading,navigate,
+          denied:()=>{
+            directoryRequest.current++
+            setRooms([])
+            setSelectedId(null)
+            setReading(null)
+            setCanRead(false)
+            setError(t('history.denied'))
+          }})
+        : pending
         ? el('div', { className: 'sqr-center' }, t('loading'))
         : room === null
           ? el('div', { className: 'sqr-center' }, t('noRoom'))
@@ -380,14 +407,16 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                     ))
                   : el('span', { className: 'sqr-badge' }, t(`context.${room.contextMode}`)),
               ),
-              canManage
+              canManage || canRead
                 ? el('div', { className: 'sqr-header-actions' },
-                  el('button', {
+                  canManage ? el('button', {
                     type: 'button',
                     className: 'sqr-ghost-button',
                     onClick: openForm,
-                  }, `＋ ${t('members.add')}`),
-                  confirmRemove
+                  }, `＋ ${t('members.add')}`) : null,
+                  canRead ? el('button',{type:'button',className:'sqr-ghost-button','data-action':'room-history',
+                    onClick:()=>navigate({kind:'room',room:room.id,name:room.name,archived:false})},t('history.title')) : null,
+                  canManage && confirmRemove
                     ? el('span', { className: 'sqr-confirm' },
                       el('span', null, t('rooms.confirmArchive')),
                       el('button', {
@@ -402,11 +431,11 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                         'data-action': 'cancel-remove-room',
                         onClick: () => setConfirmRemove(false),
                       }, t('action.cancel')))
-                    : el('button', {
+                    : canManage ? el('button', {
                       type: 'button',
                       className: 'sqr-ghost-button',
                       onClick: () => setConfirmRemove(true),
-                    }, t('rooms.archive')),
+                    }, t('rooms.archive')) : null,
                 )
                 : null,
             ),
@@ -453,7 +482,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
             state.connected ? null : el('div', { className: 'sqr-offline' }, t('connection.offline')),
             h(MessageList, {
               key: 'messages-' + (streamId ?? room.id),
-              monitor: { streamId, serverTime: state.serverTime, online: feed.synchronized,
+              monitor: { streamId, history:canRead?(taskId:string)=>navigate({kind:'room',room:room.id,name:room.name,archived:false,taskId}):undefined,
+                serverTime: state.serverTime, online: feed.synchronized,
                 respond: feed.synchronized && allowed?.includes('respond') ? resolved.respond : undefined,
                 reload: feed.reload,
                 inspect: feed.synchronized && allowed?.includes('inspect') ? resolved.inspect : undefined },

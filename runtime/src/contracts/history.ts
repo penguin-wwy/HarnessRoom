@@ -11,7 +11,8 @@ export type HistoryKind =
   | 'member.recovered' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
   | 'execution.retrying' | 'execution.located' | 'execution.cancel-requested' | 'member.stopping'
 
-export interface HistoryQuery {
+export interface TimelineQuery {
+  view?: 'events' | 'messages'
   room: string
   rootMessageId?: string
   taskId?: string
@@ -28,8 +29,12 @@ export interface HistoryEntry {
   taskId?: string
   executionId?: string
   memberId?: string
+  memberName?: string
+  groupId?: string
+  segmentIds?: string[]
   interactionId?: string
   message?: { seq: number; createdAt: string; sender: string; text: string; replyTo?: string;
+    role?: string; model?: string; reasoningEffort?: string;
     legacySource?: {taskId:string;executionId:string} }
   detail?: 'legacy' | 'session_only' | 'turn_mapped' | 'unavailable'
 }
@@ -46,9 +51,9 @@ export interface HistoryRoom {
   name: string
   archivedAt: string
 }
+export interface ArchiveQuery { limit?: number; page?: string }
+export interface ArchivePage {version: 2; ok: true; rooms: HistoryRoom[]; next?: string}
 export interface HistoryHost {
-  listArchives(query: { limit?: number; page?: string }): Promise<{
-    version: 2; ok: true; rooms: HistoryRoom[]; next?: string
-  }>
-  getTimeline(query: HistoryQuery): Promise<HistoryPage>
+  listArchives(query: ArchiveQuery): Promise<ArchivePage>
+  getTimeline(query: TimelineQuery): Promise<HistoryPage>
 }

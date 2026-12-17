@@ -1,3 +1,5 @@
+import type { RoomCaller } from '../contracts/application.js'
+import type { ArchiveQuery, TimelineQuery } from '../contracts/history.js'
 import type { Member, MemberOptions, RoomOptions } from '../contracts/room.js'
 import type { RoomRecord, RoomRef, RoomStore } from '../contracts/storage.js'
 import { validateRecord } from '../storage/records.js'
@@ -215,6 +217,20 @@ export class RoomManager {
     await this.close(id)
     this.notify('archived', id)
     return true
+  }
+
+  get hasHistory() { return !!this.store?.listArchives && !!this.store.getTimeline }
+
+  async listArchives(caller: RoomCaller, query: ArchiveQuery) {
+    this.check()
+    if (!this.store?.listArchives) invalid('unsupported-action')
+    return this.store.listArchives(caller,query)
+  }
+
+  async getTimeline(caller: RoomCaller, query: TimelineQuery) {
+    this.check()
+    if (!this.store?.getTimeline) invalid('unsupported-action')
+    return this.store.getTimeline(caller,query)
   }
 
   /** Trusted read-only history, including archived rooms. Never initializes an adapter. */

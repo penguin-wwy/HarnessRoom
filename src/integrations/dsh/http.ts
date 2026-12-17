@@ -1,5 +1,6 @@
 /* One room protocol for the directory, administration, snapshots and events. */
 import type { RoomApplication } from './application.js'
+import { historyRequest, historyResponse } from './history.js'
 import { refusal, statusOf } from './errors.js'
 import { capabilities, interactions, optionalView, progress, sessionControl, taskControl, workload } from './controls.js'
 import { permissionView } from './permissions.js'
@@ -43,7 +44,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication,'continueQueue'>>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication,'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline'>>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -463,7 +464,17 @@ export function createRoomHttp(options: HttpOptions): {
       if (req.method === 'GET') {
         if (path === '/v2/rooms' && admin) {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
-          return write(res, 200, { ok: true, rooms })
+          return write(res, 200, { ok: true, rooms, ...(admin.hasHistory &&
+            { capabilities: { history: { archives: !!admin.listArchives, timeline: !!admin.getTimeline } } }) })
+        }
+        if (path === '/v2/archives' || path === '/v2/timeline') {
+          // Archive reads never call resolveRoom(), even for an active but dormant room.
+          if (!admin?.hasHistory || !admin.listArchives || !admin.getTimeline) return unknown()
+          const input = historyRequest(url.searchParams,path === '/v2/timeline')
+          if (!input) return refuse(res,400,'invalid-request','invalid history selection')
+          const page = 'room' in input ? await admin.getTimeline(input) : await admin.listArchives(input)
+          if (peer.signal.aborted) return refuse(res,401,'unauthenticated','sign in to DSH')
+          return write(res,200,historyResponse(page))
         }
         if (path === '/v2/send-receipt') {
           const params = url.searchParams

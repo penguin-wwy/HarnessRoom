@@ -34,9 +34,94 @@
     };
   }
 
+  // browser/src/history-labels.ts
+  var labels = {
+    "message.user": ["发起请求", "Request"],
+    "message.transfer": ["转交", "Handoff"],
+    "message.final": ["最终回复", "Final reply"],
+    "message.legacy": ["已导入消息", "Imported message"],
+    "task.queued": ["投递入队", "Queued"],
+    "task.full": ["队列已满", "Queue full"],
+    "task.cancelled": ["取消排队", "Removed from queue"],
+    "task.retry": ["手动重试", "Manual retry"],
+    "task.continued": ["确认继续", "Resumed by user"],
+    "execution.prepared": ["准备执行", "Prepared"],
+    "execution.intent": ["已登记派发意图", "Dispatch intent saved"],
+    "execution.accepted": ["后端已受理", "Accepted by backend"],
+    "execution.busy": ["后端忙，未受理", "Busy before admission"],
+    "execution.cancelling": ["请求取消", "Cancellation requested"],
+    "execution.cancel-requested": ["等待取消确认", "Waiting for cancellation"],
+    "execution.completed": ["执行完成", "Completed"],
+    "execution.failed": ["执行失败", "Failed"],
+    "execution.interrupted": ["执行中断，结果待核对", "Interrupted, outcome unknown"],
+    "execution.released": ["已解除原占用", "Reservation released"],
+    "execution.cancelled": ["确认取消", "Cancelled"],
+    "execution.refused": ["后端拒绝", "Refused"],
+    "execution.truncated": ["回复截断", "Truncated"],
+    "execution.retrying": ["后端正在重试", "Backend retry"],
+    "execution.located": ["已关联原生回合", "Turn linked"],
+    "interaction.approval": ["请求审批", "Approval requested"],
+    "interaction.input": ["请求补充信息", "Question asked"],
+    "interaction.allow_once": ["用户允许一次", "User allowed once"],
+    "interaction.deny": ["用户拒绝", "User declined"],
+    "interaction.answered": ["用户已回答", "User answered"],
+    "interaction.submitted": ["已向原连接提交", "Submitted to original connection"],
+    "interaction.resolved": ["后端确认请求结束", "Resolved by backend"],
+    "interaction.expired": ["请求已失效", "Request expired"],
+    "interaction.unknown": ["交互结果未核实", "Interaction unconfirmed"],
+    "ack.confirmed": ["Worker 已确认结果", "Worker acknowledged"],
+    "ack.detached": ["原连接失效，确认未知", "Original connection lost"],
+    "room.archived": ["房间已归档", "Room archived"],
+    "history.imported": ["已导入旧记录", "History imported"],
+    "member.stopping": ["停止接收任务", "Stopping admission"],
+    "member.added": ["成员加入", "Member added"],
+    "member.removed": ["移除成员", "Member removed"],
+    "member.reset-requested": ["请求重置", "Reset requested"],
+    "member.reset": ["已重置会话", "Conversation reset"],
+    "member.recovered": ["已核对原会话", "Conversation verified"],
+    "member.permissions": ["已更新权限设置", "Permission settings changed"],
+    "member.paused": ["成员已暂停", "Member paused"],
+    "member.resumed": ["成员已重新连接", "Member reconnected"]
+  };
+  function historyLabels(locale) {
+    return Object.fromEntries(Object.entries(labels).map(([name, values]) => ["timeline." + name, values[locale === "zh" ? 0 : 1]]));
+  }
+
   // browser/src/locale.ts
   var NAMESPACE = "dsh-harness-room";
   var ZH = {
+    ...historyLabels("zh"),
+    "history.archives": "已归档",
+    "history.title": "历史记录",
+    "history.readOnly": "只读",
+    "history.messages": "正式消息",
+    "history.events": "执行过程",
+    "history.task": "查看任务",
+    "history.root": "整段协作",
+    "history.clear": "清除筛选",
+    "history.back": "返回房间",
+    "history.list": "归档记录",
+    "history.none": "暂无归档房间",
+    "history.empty": "此范围内没有记录",
+    "history.more": "加载更多",
+    "history.failed": "无法读取历史，请刷新后重试。",
+    "history.denied": "无权访问这些历史记录。",
+    "history.stale": "历史分页已过期，请刷新。",
+    "history.scope": "历史记录仅供查看，不会重新执行任务或提交审批。",
+    "history.details": "关联信息",
+    "history.legacy": "旧记录缺少完整执行时序",
+    "history.unavailable": "未取得原生记录引用",
+    "history.session_only": "仅有会话引用",
+    "history.turn_mapped": "已关联原生回合",
+    "history.trigger": "触发消息",
+    "history.until": "记录截至事件",
+    "history.taskId": "任务",
+    "history.runId": "执行",
+    "history.member": "成员",
+    "history.group": "收件人组",
+    "history.interaction": "交互",
+    "history.messageId": "消息",
+    "history.rootId": "根消息",
     "entry.label": "小队群聊",
     "page.title": "小队群聊",
     "page.subtitle": "把不同后端放进同一个房间，用 @ 点名让谁回复",
@@ -283,6 +368,38 @@
     "connection.offline": "连接已断开，显示的是最近一次快照。"
   };
   var EN = {
+    ...historyLabels("en"),
+    "history.archives": "Archived",
+    "history.title": "History",
+    "history.readOnly": "Read only",
+    "history.messages": "Messages",
+    "history.events": "Execution history",
+    "history.task": "View task",
+    "history.root": "Full thread",
+    "history.clear": "Clear filter",
+    "history.back": "Back to rooms",
+    "history.list": "Archived rooms",
+    "history.none": "No archived rooms",
+    "history.empty": "No records in this selection",
+    "history.more": "Load more",
+    "history.failed": "History unavailable. Refresh to try again.",
+    "history.denied": "Access to history denied.",
+    "history.stale": "This page expired. Refresh history.",
+    "history.scope": "Browsing history never executes tasks or submits approvals.",
+    "history.details": "References",
+    "history.legacy": "Imported with limited execution history",
+    "history.unavailable": "No native reference",
+    "history.session_only": "Session reference only",
+    "history.turn_mapped": "Native turn linked",
+    "history.trigger": "In reply to",
+    "history.until": "Through event",
+    "history.taskId": "Task",
+    "history.runId": "Execution",
+    "history.member": "Member",
+    "history.group": "Recipient group",
+    "history.interaction": "Interaction",
+    "history.messageId": "Message",
+    "history.rootId": "Root message",
     "entry.label": "Squad rooms",
     "page.title": "Squad rooms",
     "page.subtitle": "One room for different backends; @-mention the members that should answer",
@@ -642,8 +759,15 @@
       if (envelope?.version !== 2 || envelope.ok !== true) throw new Error("Unsupported room response");
       return payload;
     }
+    const search = (args) => {
+      const params = new URLSearchParams();
+      for (const [name, value] of Object.entries(args)) if (value !== void 0) params.set(name, String(value));
+      return params.toString();
+    };
     return {
       listRooms: () => call("/rooms"),
+      listArchives: (input) => call("/archives?" + search(input)),
+      getTimeline: (input) => call("/timeline?" + search(input)),
       listBackends: (input) => call(`/backends?room=${encodeURIComponent(input.room)}`),
       createRoom: (input) => call("/room", input),
       archiveRoom: (input) => call("/room/archive", input),
@@ -688,8 +812,20 @@
 
   // browser/src/host/sources.ts
   function defaultSources(host) {
+    let capabilities;
     return {
-      directory: { list: async () => (await host.listRooms()).rooms },
+      directory: {
+        async list() {
+          const result = await host.listRooms();
+          capabilities = result.capabilities;
+          return result.rooms;
+        },
+        capabilities: () => capabilities
+      },
+      ...host.listArchives && host.getTimeline && { history: {
+        listArchives: host.listArchives.bind(host),
+        getTimeline: host.getTimeline.bind(host)
+      } },
       admin: host,
       stream: host,
       inspect: host.inspect?.bind(host),
@@ -909,7 +1045,7 @@
 
   // browser/src/components/RoomSidebar.ts
   var MODES = ["full", "group", "direct"];
-  function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate }) {
+  function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, onArchives, readingArchives }) {
     const { useState } = hooks;
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState("");
@@ -974,6 +1110,13 @@
       el(
         "div",
         { className: "sqr-room-list" },
+        onArchives ? el("button", {
+          type: "button",
+          className: "sqr-archives-button",
+          "data-action": "archives",
+          "aria-pressed": !!readingArchives,
+          onClick: onArchives
+        }, t("history.list")) : null,
         rooms.length === 0 ? el("div", { className: "sqr-empty" }, t("rooms.empty"), el("br"), el("span", { className: "sqr-muted" }, t("rooms.emptyHint"))) : rooms.map((entry) => el("button", {
           key: entry.id,
           type: "button",
@@ -981,6 +1124,219 @@
           "aria-current": entry.id === selected ? "true" : void 0,
           onClick: () => onSelect(entry.id)
         }, entry.name))
+      )
+    );
+  }
+
+  // browser/src/components/HistoryPanel.ts
+  var empty = () => ({ entries: [], archives: [] });
+  var short = (id) => id.slice(0, 8);
+  function Entry({ row, filter, choose }) {
+    const m = row.message;
+    const task = row.taskId;
+    const root = row.rootMessageId;
+    const execution = row.executionId;
+    const refs = [
+      ["rootId", root],
+      ["messageId", row.messageId],
+      ["trigger", m?.replyTo],
+      ["taskId", task ?? m?.legacySource?.taskId],
+      ["runId", execution ?? m?.legacySource?.executionId],
+      ["member", row.memberId],
+      ["group", row.groupId],
+      ["interaction", row.interactionId]
+    ].filter((item) => !!item[1]);
+    const warning = ["execution.interrupted", "execution.failed", "interaction.unknown", "task.full", "ack.detached"].includes(row.kind);
+    const at = m?.createdAt ?? row.recordedAt;
+    const actor = m?.sender ?? row.memberName;
+    return el(
+      "li",
+      {
+        className: "sqr-history-row" + (m ? " sqr-history-message" : "") + (warning ? " sqr-history-warning" : ""),
+        "data-event": String(row.roomEventSeq),
+        "data-kind": row.kind
+      },
+      el(
+        "div",
+        { className: "sqr-history-line" },
+        el("span", { className: "sqr-history-seq" }, m ? "#" + m.seq : "·" + row.roomEventSeq),
+        actor ? el("strong", null, actor) : null,
+        el("span", { className: "sqr-history-kind" }, t("timeline." + row.kind)),
+        m?.model ? el("span", { className: "sqr-badge" }, [m.model, m.reasoningEffort].filter(Boolean).join(" · ")) : null,
+        el("time", { dateTime: at }, new Date(at).toLocaleString())
+      ),
+      m ? el("div", { className: "sqr-history-body", dir: "auto" }, m.text) : null,
+      el(
+        "div",
+        { className: "sqr-history-line sqr-history-actions" },
+        execution ? el("code", { title: execution }, t("history.runId") + " " + short(execution)) : null,
+        task && filter.taskId !== task ? el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "filter-task",
+          onClick: () => choose({ taskId: task })
+        }, t("history.task") + " " + short(task)) : null,
+        root && filter.rootMessageId !== root ? el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "filter-thread",
+          onClick: () => choose({ rootMessageId: root })
+        }, t("history.root")) : null,
+        row.detail === "legacy" ? el("span", { className: "sqr-muted" }, t("history.legacy")) : null
+      ),
+      refs.length ? el(
+        "details",
+        { className: "sqr-history-links" },
+        el("summary", null, t("history.details")),
+        el("dl", null, refs.flatMap(([label, value]) => [
+          el("dt", { key: label }, t("history." + label)),
+          el("dd", { key: "v-" + label }, value)
+        ])),
+        row.detail ? el("div", null, t("history." + row.detail)) : null
+      ) : null
+    );
+  }
+  function HistoryPanel({ host, selection, navigate, denied }) {
+    const { useState, useEffect, useRef } = hooks;
+    const room = selection.kind === "room" ? selection.room : null;
+    const initialTask = selection.kind === "room" ? selection.taskId : void 0;
+    const [view, setView] = useState(initialTask ? "events" : "messages");
+    const [filter, setFilter] = useState(initialTask ? { taskId: initialTask } : {});
+    const [page, setPage] = useState(empty);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
+    const [refresh, setRefresh] = useState(0);
+    const epoch = useRef(0);
+    const list = useRef(null);
+    const request = async (next) => {
+      const generation = ++epoch.current;
+      setLoading(true);
+      setError(null);
+      if (!next) {
+        setPage(empty());
+        if (list.current) list.current.scrollTop = 0;
+      }
+      try {
+        if (room) {
+          const result = await host.getTimeline({ room, view, ...filter, ...next && { page: next } });
+          if (generation !== epoch.current) return;
+          const prior = next ? page.entries : [];
+          if (result.room !== room || next && result.through !== page.through) throw new Error("Changed history scope");
+          let last = prior.at(-1)?.roomEventSeq ?? 0;
+          for (const entry of result.items) {
+            if (!Number.isSafeInteger(entry.roomEventSeq) || entry.roomEventSeq <= last || entry.roomEventSeq > result.through || filter.taskId && filter.taskId !== entry.taskId || filter.rootMessageId && filter.rootMessageId !== entry.rootMessageId || view === "messages" && !entry.message) throw new Error("Invalid history page");
+            last = entry.roomEventSeq;
+          }
+          setPage({ archives: [], entries: [...prior, ...result.items], through: result.through, next: result.next });
+        } else {
+          const result = await host.listArchives(next ? { page: next } : {});
+          if (generation !== epoch.current) return;
+          setPage({ archives: [...next ? page.archives : [], ...result.rooms], entries: [], next: result.next });
+        }
+      } catch (cause) {
+        if (generation !== epoch.current) return;
+        const code = errorCode(cause);
+        if (code === "unauthenticated" || code === "forbidden") {
+          setPage(empty());
+          denied();
+          return;
+        }
+        setError(t(code === "stale-page" ? "history.stale" : "history.failed"));
+      } finally {
+        if (generation === epoch.current) setLoading(false);
+      }
+    };
+    useEffect(() => {
+      void request();
+      return () => {
+        epoch.current++;
+      };
+    }, [host, room, view, filter, refresh]);
+    function choose(next) {
+      setView("events");
+      setFilter(next);
+    }
+    const archived = selection.kind === "room" && selection.archived;
+    return el(
+      "section",
+      { className: "sqr-history", "aria-busy": loading },
+      el(
+        "header",
+        { className: "sqr-header" },
+        el(
+          "div",
+          { className: "sqr-header-title" },
+          el(
+            "h1",
+            { className: "sqr-title" },
+            selection.kind === "room" ? selection.name : t("history.list"),
+            " ",
+            el("span", { className: "sqr-badge" }, t("history.readOnly"))
+          ),
+          el("div", { className: "sqr-muted" }, t("history.scope"))
+        ),
+        el(
+          "div",
+          { className: "sqr-actions" },
+          el("button", {
+            type: "button",
+            className: "sqr-ghost-button",
+            "data-action": "history-refresh",
+            onClick: () => setRefresh((n) => n + 1)
+          }, t("monitor.refresh")),
+          el("button", {
+            type: "button",
+            className: "sqr-ghost-button",
+            "data-action": "history-back",
+            onClick: () => navigate(archived ? { kind: "archives" } : null)
+          }, t(archived ? "history.list" : "history.back"))
+        )
+      ),
+      room ? el(
+        "div",
+        { className: "sqr-history-toolbar" },
+        ...["messages", "events"].map((v) => el("button", {
+          key: v,
+          type: "button",
+          className: "sqr-ghost-button",
+          "aria-pressed": view === v,
+          "data-action": "history-" + v,
+          onClick: () => setView(v)
+        }, t("history." + v))),
+        filter.taskId || filter.rootMessageId ? el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "history-clear",
+          onClick: () => setFilter({})
+        }, t("history.clear") + " · " + t(filter.taskId ? "history.taskId" : "history.rootId") + " " + short(filter.taskId ?? filter.rootMessageId)) : null,
+        page.through !== void 0 ? el("small", { className: "sqr-muted" }, t("history.until") + " " + page.through) : null
+      ) : null,
+      el(
+        "div",
+        { className: "sqr-history-scroll", ref: list },
+        room ? el("ol", { className: "sqr-history-list" }, page.entries.map((row) => h(Entry, { key: row.roomEventSeq, row, filter, choose }))) : page.archives.map((item) => el(
+          "button",
+          {
+            key: item.id,
+            type: "button",
+            className: "sqr-archive-row",
+            "data-action": "view-archive",
+            onClick: () => navigate({ kind: "room", archived: true, room: item.id, name: item.name })
+          },
+          el("strong", null, item.name),
+          el("time", { dateTime: item.archivedAt }, new Date(item.archivedAt).toLocaleString())
+        )),
+        error ? el("div", { className: "sqr-banner", role: "alert" }, error) : null,
+        loading ? el("div", { className: "sqr-empty", role: "status" }, t("loading")) : !error && !page.entries.length && !page.archives.length ? el("div", { className: "sqr-empty" }, t(room ? "history.empty" : "history.none")) : null,
+        page.next && !error ? el("button", {
+          type: "button",
+          className: "sqr-ghost-button",
+          "data-action": "history-more",
+          disabled: loading,
+          onClick: () => {
+            void request(page.next);
+          }
+        }, t("history.more")) : null
       )
     );
   }
@@ -1950,6 +2306,12 @@
         el("strong", null, t("monitor.task") + " · " + taskId.slice(0, 8)),
         el("button", { type: "button", className: "sqr-action", onClick: () => setRequest((n) => n + 1) }, t("monitor.refresh"))
       ),
+      display.history ? el("button", {
+        type: "button",
+        className: "sqr-action",
+        "data-action": "task-history",
+        onClick: () => display.history?.(taskId)
+      }, t("history.events")) : null,
       failed ? el("span", { role: "alert" }, t("monitor.unavailable")) : !detail ? t("loading") : null,
       p ? el("span", null, signalText(p, active)) : null,
       entry.startedAt !== null ? el("span", null, t("monitor.start") + " " + new Date(entry.startedAt).toLocaleTimeString()) : null,
@@ -2703,6 +3065,28 @@
 .sqr-empty { padding: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.6; }
 .sqr-muted { color: var(--dsw-alias-label-secondary); }
 .sqr-center { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-secondary); padding: 24px; text-align: center; }
+.sqr-archives-button { text-align: left; flex: none; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); background: transparent; border-radius: 8px; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; margin-bottom: 6px; }
+.sqr-history { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.sqr-history-toolbar,.sqr-history-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sqr-history-toolbar { padding: 8px 16px 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.sqr-history-toolbar small,.sqr-history-line time { margin-left: auto; }
+.sqr-history-toolbar [aria-pressed=true],.sqr-archives-button[aria-pressed=true] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.sqr-history-scroll { min-height: 0; flex: 1; overflow: auto; padding: 8px 18px 24px; }
+.sqr-history-list { padding: 0 0 0 7px; margin: 0; list-style: none; }
+.sqr-history-row { padding: 10px 0 12px 18px; border-left: 1px solid var(--dsw-alias-border-l1); position: relative; overflow-wrap: anywhere; font-size: 13px; }
+.sqr-history-row::before { content: ''; width: 7px; height: 7px; background: var(--dsw-alias-label-tertiary,currentColor); border-radius: 50%; position: absolute; left: -4px; top: 18px; }
+.sqr-history-message::before { background: var(--dsw-alias-brand-primary,currentColor); }
+.sqr-history-warning .sqr-history-kind { color: var(--dsw-alias-state-error-primary); }
+.sqr-history-line time,.sqr-history-seq,.sqr-history-links,.sqr-archive-row time { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.sqr-history-kind { font-size: 12px; }
+.sqr-history-body { margin: 7px 0; white-space: pre-wrap; line-height: 1.65; font-size: 14px; }
+.sqr-history-actions:not(:empty) { margin: 5px 0; }
+.sqr-history-actions code { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.sqr-history-links summary { cursor: pointer; width: fit-content; }
+.sqr-history-links dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; padding: 9px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.sqr-history-links dd { margin: 0; font-family: ui-monospace,monospace; }
+.sqr-archive-row { width: 100%; font: inherit; color: inherit; cursor: pointer; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 14px; margin: 6px 0; background: transparent; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); text-align: left; overflow-wrap: anywhere; }
+.sqr-archive-row:hover,.sqr-archives-button:hover { background: var(--dsw-alias-bg-layer-2); }
 .sqr-queue-review { flex: none; margin: 6px 16px; padding: 10px 12px; line-height: 1.6; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); overflow-wrap: anywhere; }
 .sqr-queue-review ol { padding-left: 20px; max-height: 165px; overflow-y: auto; }
 .sqr-queue-review p { margin: 6px 0; }
@@ -2735,6 +3119,8 @@
   var httpSources = defaultSources(createHttpHostV2());
   function RoomPage({ sources: resolved = httpSources } = {}) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
+    const [reading, setReading] = useState(null);
+    const [canRead, setCanRead] = useState(false);
     const [rooms, setRooms] = useState([]);
     const [selectedId, setSelectedId] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -2761,7 +3147,7 @@
     const capabilityRequest = useRef(0);
     const inFlight = useRef(/* @__PURE__ */ new Map());
     const selected = rooms.find((room2) => room2.id === selectedId) ?? null;
-    const feed = useRoomFeed(resolved, selected);
+    const feed = useRoomFeed(resolved, reading ? null : selected);
     const { streamId, allowed } = feed.state;
     const actions = useMemo(() => TASK_ACTIONS.filter((action) => feed.synchronized && streamId && allowed?.includes(action) && permitted(resolved.controls, action)), [allowed, feed.synchronized, resolved, streamId]);
     useEffect(() => {
@@ -2781,6 +3167,10 @@
       const list = await resolved.directory.list();
       if (request !== directoryRequest.current) return;
       setRooms(list);
+      const history = resolved.directory.capabilities?.()?.history;
+      const available = !!(resolved.history && history?.archives && history.timeline);
+      setCanRead(available);
+      if (!available || prefer) setReading(null);
       setSelectedId((current2) => {
         const wanted = prefer ?? current2;
         return wanted !== null && list.some((room2) => room2.id === wanted) ? wanted : list[0]?.id ?? null;
@@ -3030,7 +3420,14 @@
     const pick = (member) => {
       editor.current?.insertMember(member);
     };
+    const navigate = (target) => {
+      closeForm();
+      setError(null);
+      setConfirmRemove(false);
+      setReading(target);
+    };
     const select = (id) => {
+      setReading(null);
       stick.current = true;
       closeForm();
       setConfirmRemove(false);
@@ -3042,12 +3439,33 @@
       "div",
       { className: "sqr-root" },
       el("style", null, CSS),
-      h(RoomSidebar, { rooms, selected: selectedId, canCreate: canManage, onSelect: select, onCreate: createRoom }),
+      h(RoomSidebar, {
+        rooms,
+        selected: reading ? null : selectedId,
+        canCreate: canManage,
+        onSelect: select,
+        onCreate: createRoom,
+        readingArchives: reading?.kind === "archives" || reading?.kind === "room" && reading.archived,
+        onArchives: canRead ? () => navigate({ kind: "archives" }) : void 0
+      }),
       el(
         "main",
         { className: "sqr-main" },
         error !== null ? h(Banner, { message: error, onDismiss: () => setError(null) }) : null,
-        pending ? el("div", { className: "sqr-center" }, t("loading")) : room === null ? el("div", { className: "sqr-center" }, t("noRoom")) : h(
+        reading && resolved.history && canRead ? h(HistoryPanel, {
+          key: reading.kind === "archives" ? "archives" : reading.room,
+          host: resolved.history,
+          selection: reading,
+          navigate,
+          denied: () => {
+            directoryRequest.current++;
+            setRooms([]);
+            setSelectedId(null);
+            setReading(null);
+            setCanRead(false);
+            setError(t("history.denied"));
+          }
+        }) : pending ? el("div", { className: "sqr-center" }, t("loading")) : room === null ? el("div", { className: "sqr-center" }, t("noRoom")) : h(
           Fragment,
           null,
           el(
@@ -3073,15 +3491,21 @@
                 )
               ) : el("span", { className: "sqr-badge" }, t(`context.${room.contextMode}`))
             ),
-            canManage ? el(
+            canManage || canRead ? el(
               "div",
               { className: "sqr-header-actions" },
-              el("button", {
+              canManage ? el("button", {
                 type: "button",
                 className: "sqr-ghost-button",
                 onClick: openForm
-              }, `＋ ${t("members.add")}`),
-              confirmRemove ? el(
+              }, `＋ ${t("members.add")}`) : null,
+              canRead ? el("button", {
+                type: "button",
+                className: "sqr-ghost-button",
+                "data-action": "room-history",
+                onClick: () => navigate({ kind: "room", room: room.id, name: room.name, archived: false })
+              }, t("history.title")) : null,
+              canManage && confirmRemove ? el(
                 "span",
                 { className: "sqr-confirm" },
                 el("span", null, t("rooms.confirmArchive")),
@@ -3097,11 +3521,11 @@
                   "data-action": "cancel-remove-room",
                   onClick: () => setConfirmRemove(false)
                 }, t("action.cancel"))
-              ) : el("button", {
+              ) : canManage ? el("button", {
                 type: "button",
                 className: "sqr-ghost-button",
                 onClick: () => setConfirmRemove(true)
-              }, t("rooms.archive"))
+              }, t("rooms.archive")) : null
             ) : null
           ),
           h(MemberBar, {
@@ -3160,6 +3584,7 @@
             key: "messages-" + (streamId ?? room.id),
             monitor: {
               streamId,
+              history: canRead ? (taskId) => navigate({ kind: "room", room: room.id, name: room.name, archived: false, taskId }) : void 0,
               serverTime: state.serverTime,
               online: feed.synchronized,
               respond: feed.synchronized && allowed?.includes("respond") ? resolved.respond : void 0,

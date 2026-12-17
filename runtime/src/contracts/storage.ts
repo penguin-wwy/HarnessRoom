@@ -1,3 +1,5 @@
+import type { ArchivePage, ArchiveQuery, HistoryPage, TimelineQuery } from './history.js'
+import type { RoomCaller } from './application.js'
 import type { MemberPermissions } from './permissions.js'
 import type { AdapterBinding } from './agent.js'
 import type { JournalBatch, RoomJournalState } from './journal.js'
@@ -32,6 +34,8 @@ export interface RoomStore {
   load(): RoomRecord[]
   journal?(room: string): RoomJournalState
   reconcile?(room: string): Promise<RoomRecord>
+  listArchives?(caller: RoomCaller, input: ArchiveQuery): Promise<ArchivePage>
+  getTimeline?(caller: RoomCaller, input: TimelineQuery): Promise<HistoryPage>
   save(record: RoomRecord, changes?: JournalBatch): void | Promise<void>
   close(): void | Promise<void>
 }

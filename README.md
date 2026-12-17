@@ -169,6 +169,14 @@ batch. Cancel unwanted work on its receipt. An uncertain execution keeps
 its slot until verified or explicitly reset. Previously submitted answers
 and approvals are never replayed.
 
+### Read-only history
+
+In SQLite rooms, **History** opens the message log. Select **Archived
+rooms** to browse closed rooms. Switch to **Execution history** to trace
+a retry, a handoff or a decision by task or by the original message.
+History never opens an agent or repeats an approval. Native credentials,
+turn IDs and answer bodies stay out of this view.
+
 ## Tools and panel API
 
 The panel and the seven `harness_room_*` tools use the same Runtime.
@@ -194,7 +202,11 @@ HTTP interface under `/dsh-harness-room/api/v2`. The panel reads `/rooms`,
 `/task/cancel`, `/task/retry`, `/member/recover`, `/member/reset`,
 `/interaction/respond` and `/say`. A panel message contains a room ID and structured segments with
 recipient IDs. Permission updates include the member's `expectedRevision`.
-Read the snapshot or member events for confirmation.
+Read the snapshot or member events for confirmation. When the host
+advertises the corresponding capabilities, `/archives` and `/timeline`
+are owner-only GET routes. Use `/send-receipt` to check a send ID after
+a lost reply. `/member/continue` requires a new confirmation for an
+ordered prefix of the current queue.
 
 ## Development
 

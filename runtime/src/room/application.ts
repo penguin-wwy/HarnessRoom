@@ -1,5 +1,6 @@
 import { responseInput } from '../contracts/interactions.js'
 import { taskQuery } from '../contracts/observation.js'
+import type { ArchiveQuery, TimelineQuery } from '../contracts/history.js'
 import type { PermissionUpdate } from '../contracts/permissions.js'
 import type { ExecutionRef, HistoryQuery, RoomCaller, SayCommand, WaitQuery } from '../contracts/application.js'
 import { taskMutation, memberMutation, continueQueue, type TaskMutation, type MemberMutation, type SessionAction } from '../contracts/controls.js'
@@ -117,6 +118,15 @@ export class RoomApplication {
     const { room, memberId } = this.viewer(caller, id, 'roster')
     if (memberId) return room.rosterFor(memberId)
     return { members: (await room.getState(id)).members }
+  }
+
+  /** Independent of the active feed. This path never opens an adapter or resolves a model caller. */
+  async listArchives(caller: RoomCaller, input: ArchiveQuery = {}) {
+    return this.rooms.listArchives(caller,input)
+  }
+
+  async getTimeline(caller: RoomCaller, input: TimelineQuery) {
+    return this.rooms.getTimeline(caller,input)
   }
 
   async history(caller: RoomCaller, query: HistoryQuery) {

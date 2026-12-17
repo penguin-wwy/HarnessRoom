@@ -1,8 +1,20 @@
-import type { PanelHost, PanelSources, RoomDirectory, RoomRef } from '../types.js'
+import type { DirectoryCapabilities, PanelHost, PanelSources, RoomDirectory, RoomRef } from '../types.js'
 
 export function defaultSources(host: PanelHost): PanelSources {
+  let capabilities: DirectoryCapabilities | undefined
   return {
-    directory: { list: async () => (await host.listRooms()).rooms }, admin: host, stream: host, inspect: host.inspect?.bind(host),
+    directory: {
+      async list() {
+        const result = await host.listRooms()
+        capabilities = result.capabilities
+        return result.rooms
+      },
+      capabilities: () => capabilities,
+    },
+    ...(host.listArchives && host.getTimeline && { history: {
+      listArchives: host.listArchives.bind(host), getTimeline: host.getTimeline.bind(host),
+    } }),
+    admin: host, stream: host, inspect: host.inspect?.bind(host),
     respond: host.respond?.bind(host), continueQueue:host.continueQueue?.bind(host),
     controls: {
       allowed: ['cancel', 'retry', 'recover', 'reset'],

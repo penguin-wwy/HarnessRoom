@@ -1,4 +1,5 @@
 /** Deterministic directory and member administration for the offline panel. */
+import { MockHistory } from './mock-history.js'
 import { selectBackend, todayBackends, validateBackend } from './m4-catalog.js'
 import { createMockRoomHostV2 } from './mock-v2.js'
 import type { Backend, Delivery, Member, MockInput, MockReply, PanelHost, PermissionField, TaskMutation, MemberMutation, Room, RoomRef } from './v2.js'
@@ -27,6 +28,7 @@ export function createMockPanelHost(options: {
   backends?: readonly Backend[]
 } = {}): PanelHost & { advance(): boolean } {
   const rooms = new Map<string, MockRoom>()
+  const history = new MockHistory()
   const catalog = options.backends ?? todayBackends
   let nextRoom = 0
   let nextMember = 0
@@ -87,6 +89,7 @@ export function createMockPanelHost(options: {
     const id = 'room-' + ++nextRoom
     const members: Member[] = []
     const feed = createMockRoomHostV2({ roomId: id, name, mode, cwd, roster: members, reply: options.reply, onTurn })
+    feed.subscribe(id,history.track(id),()=>{})
     rooms.set(id, { streamId: 'stream-' + id, info: { id, name, protocol: 2, contextMode: mode }, members, feed })
     return id
   }
@@ -141,7 +144,10 @@ export function createMockPanelHost(options: {
     if (catalog.some(backend => backend.kind === 'dsh')) add({ room, kind: 'dsh', name: 'Tester', role: '测试员' })
   }
   return {
-    async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })) }) },
+    async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })),
+      capabilities: {history:{archives:true,timeline:true}} }) },
+    listArchives: query=>history.listArchives(query),
+    getTimeline: query=>history.getTimeline(query),
     async listBackends({ room }) {
       find(room)
       return ok({ backends: structuredClone(catalog) })
@@ -150,7 +156,11 @@ export function createMockPanelHost(options: {
       const id = create(input.name, input.contextMode, input.cwd)
       return ok({ room: (await find(id).feed.getState(id)).room })
     },
-    async archiveRoom({ room }) { return ok({ removed: rooms.delete(room) }) },
+    async archiveRoom({ room }) {
+      const row=rooms.get(room)
+      if(row)history.archive(room,row.info.name)
+      return ok({removed:rooms.delete(room)})
+    },
     async addMember(input) { return ok({ member: add(input) }) },
     async setPermissions(input) {
       const { members, feed } = find(input.room)

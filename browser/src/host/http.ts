@@ -32,8 +32,15 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
     if (envelope?.version !== 2 || envelope.ok !== true) throw new Error('Unsupported room response')
     return payload as T
   }
+  const search = (args: object) => {
+    const params = new URLSearchParams()
+    for (const [name,value] of Object.entries(args)) if (value !== undefined) params.set(name,String(value))
+    return params.toString()
+  }
   return {
     listRooms: () => call('/rooms'),
+    listArchives: input => call('/archives?' + search(input)),
+    getTimeline: input => call('/timeline?' + search(input)),
     listBackends: input => call(`/backends?room=${encodeURIComponent(input.room)}`),
     createRoom: input => call('/room', input),
     archiveRoom: input => call('/room/archive', input),

@@ -86,6 +86,10 @@ DSH Web 接口要求使用本机已登录的 owner 会话。仅访问回环地�
 
 SQLite 模式下，重启后打开**核对队列**，检查原始任务和当前权限，再选择**只继续第一项**或**继续所列任务**。不打算执行的任务可在原回执取消。结果待核对的执行会占用并发名额，直至核对成功或用户确认重置。已发出的审批和追问答案不会自动重发。
 
+### 查看历史
+
+在 SQLite 房间打开**历史记录**，或从侧栏的**归档记录**选择已归档房间。**正式消息**显示当时的聊天内容，**执行过程**可按任务或原始问题追溯转交、重试、审批和结算。历史页不会创建 Agent、重发消息或再次授权。原生会话 ID、用户答案和凭据不会出现在历史页。
+
 ## 工具和面板接口
 
 面板与七个 `harness_room_*` 工具共用同一个 Runtime。
@@ -102,7 +106,7 @@ SQLite 模式下，重启后打开**核对队列**，检查原始任务和当前
 
 工具添加成员时，`kind` 可选 `dsh`、`codex`、`kimi` 或 `mcode`。DSH 省略 `transport`。Codex 长连接使用 `app-server`，Kimi 和 MiniMax 长连接使用 `acp`，单次执行使用 `cli`。
 
-[RoomHost v2 契约](contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/backends?room=…`、`/state`、`/history` 和 `/events`（SSE），通过 GET 查询 `/task` 的受控详情，通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove`、`/member/permissions`、`/task/cancel`、`/task/retry`、`/member/recover`、`/member/reset`、`/interaction/respond` 和 `/say`。发送消息时提交房间 ID 和带收件人 ID 的结构化片段。修改权限时提交成员的 `expectedRevision`，通过快照或成员事件确认生效结果。
+[RoomHost v2 契约](contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/backends?room=…`、`/state`、`/history` 和 `/events`（SSE），通过 GET 查询 `/task` 的受控详情，通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove`、`/member/permissions`、`/task/cancel`、`/task/retry`、`/member/recover`、`/member/reset`、`/interaction/respond` 和 `/say`。宿主声明能力后，可通过 GET 读取 `/archives` 和 `/timeline`，通过 POST `/member/continue` 继续确认过的队列。发送消息时提交房间 ID 和带收件人 ID 的结构化片段。支持发送回执时可附带 `requestId`，丢失响应后使用 GET `/send-receipt` 核对。修改权限时提交成员的 `expectedRevision`，通过快照或成员事件确认生效结果。
 
 ## 开发
 

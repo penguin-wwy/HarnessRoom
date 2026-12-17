@@ -98,3 +98,35 @@ test('only a verified owner can release the restored prefix and the same command
     assert.equal(final.messages.length,3)
   }finally{await host.dispose()}
 })
+
+test('archive HTTP checks identity before reading, accepts only public filters and never opens a room',async t=>{
+  const dataDir=mkdtempSync(join(tmpdir(),'dsh-archives-'))
+  t.after(()=>rmSync(dataDir,{recursive:true,force:true}))
+  const first=await mountRoomPlugin({ctx:fakeContext().ctx,config:{dataDir,storage:'sqlite'},entry:workerEntry})
+  const room=first.runtime.rooms.create({name:'Example',cwd:dataDir,members:[{kind:'kimi',handle:'a',model:'stress'}]})
+  const id=room.getSessions()[0]!.memberId
+  await room.send('@a hello')
+  await room.waitForIdle()
+  await first.runtime.rooms.archive(room.id)
+  await first.dispose()
+  const fake=fakeContext()
+  const next=await mountRoomPlugin({ctx:fake.ctx,config:{dataDir},entry:workerEntry})
+  t.after(()=>next.dispose())
+  const read=clientFor(fake)
+  const path='/v2/timeline?room='+room.id
+  assert.equal((await read('GET',path,undefined,undefined,null)).status,401)
+  assert.equal((await read('GET','/v2/archives',undefined,undefined,{principal:{kind:'agent'},signal:new AbortController().signal})).status,403)
+  assert.equal((await read('GET',path+'&sessionId=forged')).status,400)
+  assert.equal((await read('GET',path+'&room='+room.id)).status,400)
+  assert.equal((await read('GET',path+'&rootMessageId=x&taskId=t')).status,400)
+  assert.equal((await read('GET',path+'&page=x')).status,409)
+  const archives=await read('GET','/v2/archives')
+  assert.equal((archives.payload.rooms as {id:string}[])[0]?.id,room.id)
+  const data=(await read('GET',path+'&view=messages')).payload
+  assert.equal((data.items as unknown[]).length,2)
+  assert.doesNotMatch(JSON.stringify([archives.payload,data]),/cwd|sessionId|private_ref|bindingKey|serverGeneration|PRIVATE/)
+  assert.equal((await read('GET','/v2/state?room='+room.id)).status,404)
+  assert.throws(()=>next.runtime.adapters.get(id),/Unknown member/)
+  assert.deepEqual(next.runtime.servers(),[])
+  assert.equal(fake.dsh.creates,0)
+})

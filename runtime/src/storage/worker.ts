@@ -1,3 +1,4 @@
+import { ArchiveQueries } from './queries.js'
 import { parentPort } from 'node:worker_threads'
 import { reconcile } from './recovery.js'
 import { loadRooms, writeRoom } from './commit.js'
@@ -8,11 +9,13 @@ import type { StorageRequest, StorageReply } from './transport.js'
 
 const port = parentPort!
 let db: Sql | undefined
+let reader: ArchiveQueries | undefined
 let lease: { close(): void } | undefined
 
 function close() {
   try { db?.close() } finally {
     db = undefined
+    reader = undefined
     lease?.close()
     lease = undefined
   }
@@ -20,6 +23,22 @@ function close() {
 
 async function run(request: StorageRequest): Promise<unknown> {
   switch (request.method) {
+    case 'readOnly': {
+      requireStorage(!db && !lease)
+      const { Sql } = await import('./sql.js').catch(() => { throw new StorageError('unsupported-sqlite') })
+      const { selectedPath, verifyIdentity } = await import('./migration.js')
+      const { path, current } = selectedPath(directory(request.input.directory))
+      db = new Sql(path, 'read')
+      verifyIdentity(db, current)
+      reader = new ArchiveQueries(db)
+      return
+    }
+    case 'archives':
+      requireStorage(reader, 'storage-closed')
+      return reader.archives(request.input.access, request.input.input)
+    case 'timeline':
+      requireStorage(reader, 'storage-closed')
+      return reader.timeline(request.input.access, request.input.input)
     case 'migrate':
     case 'open': {
       requireStorage(!db && !lease)
@@ -62,7 +81,7 @@ port.on('message', (request: StorageRequest) => {
     try {
       reply = { id: request.id, ok: true, value: await run(request) }
     } catch (error) {
-      if (request.method === 'open') close()
+      if (request.method === 'open' || request.method === 'readOnly') close()
       reply = { id: request.id, ok: false, code: error instanceof StorageError ? error.code : error instanceof ImportError ? 'invalid-record' : 'storage-failed' }
     }
     port.postMessage(reply)

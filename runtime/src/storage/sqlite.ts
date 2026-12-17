@@ -1,5 +1,8 @@
 import type { JournalBatch, Receipt, RoomJournalState, StoredTask } from '../contracts/journal.js'
 import type { RoomRecord, RoomStore } from '../contracts/storage.js'
+import type { ArchiveQuery, TimelineQuery } from '../contracts/history.js'
+import type { RoomCaller } from '../contracts/application.js'
+import { HistoryReader } from './history.js'
 import { StorageConnection } from './transport.js'
 import { requireStorage } from './files.js'
 
@@ -23,6 +26,7 @@ export class SqliteRoomStore implements RoomStore {
   private opening?: Promise<void>
   private closing?: Promise<void>
   private restored?: RoomRecord[]
+  private reader?: HistoryReader
 
   constructor(directory: string) { this.directory = directory }
 
@@ -44,6 +48,19 @@ export class SqliteRoomStore implements RoomStore {
     const rows = this.restored
     this.restored = []
     return rows
+  }
+
+  private history() {
+    requireStorage(this.restored && !this.closing, 'storage-closed')
+    return this.reader ??= new HistoryReader(this.directory)
+  }
+
+  listArchives(caller: RoomCaller,input: ArchiveQuery) {
+    return this.history().listArchives(caller,input)
+  }
+
+  getTimeline(caller: RoomCaller,input: TimelineQuery) {
+    return this.history().getTimeline(caller,input)
   }
 
   async reconcile(room: string) {
@@ -100,7 +117,7 @@ export class SqliteRoomStore implements RoomStore {
   private async shutdown() {
     await this.opening?.catch(() => {})
     const flushed = await Promise.allSettled([...this.positions.values()].map(row => row.pending))
-    await this.connection.close()
+    try { await this.reader?.close() } finally { await this.connection.close() }
     this.positions.clear()
     this.journalByRoom.clear()
     this.restored = undefined

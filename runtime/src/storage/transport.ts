@@ -1,4 +1,6 @@
 import type { ImportCounts } from './preflight.js'
+import type { ArchivePage, ArchiveQuery, HistoryPage, TimelineQuery } from '../contracts/history.js'
+import type { Viewer } from './history.js'
 import { Worker } from 'node:worker_threads'
 import { StorageError, type StorageCode } from './files.js'
 import type { RoomWrite, LoadedRoom } from './commit.js'
@@ -6,6 +8,9 @@ import type { RoomWrite, LoadedRoom } from './commit.js'
 export type MigrationResult = ImportCounts & { ok: true; status: 'imported' | 'unchanged' }
 
 export interface StorageCalls {
+  readOnly: {input:{directory:string};output:void}
+  archives: {input:{access:Viewer;input:ArchiveQuery};output:ArchivePage}
+  timeline: {input:{access:Viewer;input:TimelineQuery};output:HistoryPage}
   migrate: { input: { directory: string }; output: MigrationResult }
   open: { input: { directory: string }; output: LoadedRoom[] }
   commit: { input: RoomWrite; output: number }

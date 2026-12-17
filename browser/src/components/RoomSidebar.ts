@@ -7,13 +7,15 @@ export interface RoomSidebarProps {
   rooms: readonly RoomRef[]
   selected: string | null
   canCreate: boolean
+  onArchives?(): void
+  readingArchives?: boolean
   onSelect(id: string): void
   onCreate(input: CreateRoomInput): void
 }
 
 const MODES = ['full', 'group', 'direct'] as const
 
-export function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate }: RoomSidebarProps): ReactElement {
+export function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, onArchives, readingArchives }: RoomSidebarProps): ReactElement {
   const { useState } = hooks
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
@@ -63,6 +65,8 @@ export function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate }: 
       ),
     ) : null,
     el('div', { className: 'sqr-room-list' },
+      onArchives ? el('button', {type:'button',className:'sqr-archives-button', 'data-action':'archives',
+        'aria-pressed':!!readingArchives, onClick:onArchives},t('history.list')) : null,
       rooms.length === 0
         ? el('div', { className: 'sqr-empty' }, t('rooms.empty'), el('br'), el('span', { className: 'sqr-muted' }, t('rooms.emptyHint')))
         : rooms.map(entry => el('button', {

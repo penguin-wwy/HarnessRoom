@@ -1,6 +1,6 @@
 /** DSH identity resolution and shared validation for panel and tool commands. */
 import { z } from 'zod'
-import type { Backend } from '../../../contracts/room-ui/v2.js'
+import type { ArchiveQuery, TimelineQuery, HistoryPage, ArchivePage, Backend } from '../../../contracts/room-ui/v2.js'
 import { acceptsValues, permissionUpdate, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
 import { allowedCreatePermission, listPublicBackends, NATIVE_BACKEND, projectRemoteBackend } from './backends.js'
 import { memberView } from './http.js'
@@ -61,6 +61,16 @@ export class RoomApplication {
       reject('forbidden')
     }
     return caller
+  }
+
+  get hasHistory() { return this.runtime.rooms.hasHistory }
+
+  async listArchives(input: ArchiveQuery): Promise<ArchivePage> {
+    return this.runtime.application.listArchives(HOST_CALLER,input)
+  }
+
+  async getTimeline(input: TimelineQuery): Promise<HistoryPage> {
+    return this.runtime.application.getTimeline(HOST_CALLER,input)
   }
 
   listRooms() {
