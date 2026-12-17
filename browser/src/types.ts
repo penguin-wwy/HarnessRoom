@@ -67,6 +67,7 @@ export interface FeedState {
   streamId?: string
   serverTime?: number
   allowed?: readonly RoomAction[]
+  sendReceipts?: true
   roomId: string | null
   room: RoomV2 | null
   members: Member[]

@@ -24,7 +24,7 @@ function binding(caller: Extract<RoomCaller, { kind: 'member' }>, room: RoomServ
 }
 
 function inputFor(room: RoomService, input: SayCommand): SegmentInput[] {
-  if (Object.keys(input).some(k => !['room', 'segments', 'text'].includes(k)) ||
+  if (Object.keys(input).some(k => !['room', 'segments', 'text', 'requestId'].includes(k)) ||
       ('text' in input) === ('segments' in input)) invalid('invalid-message')
   if (typeof input.text === 'string') return room.parse(input.text)
   if (!Array.isArray(input.segments)) invalid('invalid-message')
@@ -136,11 +136,12 @@ export class RoomApplication {
       if (caller.roomId !== input.room) invalid('forbidden')
       const room = this.rooms.open(input.room)
       const current = binding(caller, room)
-      return room.sayAs(caller.memberId, inputFor(room, input), current)
+      return room.sayAs(caller.memberId, inputFor(room, input), current, input.requestId)
     }
     human(caller, 'say', input.room)
     const room = this.rooms.open(input.room)
-    const { message } = await room.say({ room: room.id, segments: inputFor(room, input) })
+    const { message } = await room.say({ room: room.id, segments: inputFor(room, input),
+      requestId: room.supportsReceipts ? input.requestId : undefined }, caller.principalId ?? 'owner')
     return { message: { id: message.id, seq: message.seq } }
   }
 

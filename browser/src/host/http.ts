@@ -53,6 +53,7 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
     getState: room => call(`/state?room=${encodeURIComponent(room)}`),
     getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),
     say: input => call('/say', input),
+    getSendReceipt: input => call('/send-receipt?' + new URLSearchParams(input).toString()),
     subscribe(room, onEvent, onConnection) {
       const Source = options.eventSource ?? globalThis.EventSource
       if (typeof Source === 'undefined') return () => {}

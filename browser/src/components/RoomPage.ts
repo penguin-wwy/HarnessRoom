@@ -51,6 +51,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const editor = useRef<SegmentEditorHandle | null>(null)
   const stick = useRef(true)
   const sending = useRef(false)
+  const sendIds = useRef(new Map<string,{ value:string; requestId:string }>())
   const directoryRequest = useRef(0)
   const capabilityRequest = useRef(0)
   const inFlight = useRef(new Map<string, string>())
@@ -239,12 +240,31 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     if (selected === null || sending.current) return
     sending.current = true
     setBusy(true)
+    const room = selected.id
+    const value = JSON.stringify(segments)
+    const previous = sendIds.current.get(room)
+    const key = state.sendReceipts && resolved.stream.getSendReceipt
+      ? previous?.value === value ? previous : { value, requestId: window.crypto.randomUUID() }
+      : undefined
+    if (key) sendIds.current.set(room,key)
+    const clear = () => {
+      sendIds.current.delete(room)
+      setDrafts(current => ({ ...current, [room]: [] }))
+      setClearSignals(current => ({ ...current, [room]: (current[room] ?? 0) + 1 }))
+    }
     try {
-      await resolved.stream.say({ room: selected.id, segments })
-      setDraft([])
-      setClearSignals(current => ({ ...current, [selected.id]: (current[selected.id] ?? 0) + 1 }))
+      const reply = await resolved.stream.say({ room, segments, ...(key && {requestId:key.requestId}) })
+      if (key && reply.requestId !== key.requestId) throw new Error('Missing message receipt')
+      clear()
     } catch (cause) {
-      // The draft stays; a lost response is reconciled by the snapshot below.
+      if (key && resolved.stream.getSendReceipt && !errorCode(cause)) {
+        const receipt = await resolved.stream.getSendReceipt({room,requestId:key.requestId}).catch(() => undefined)
+        if (receipt?.known && receipt.requestId === key.requestId) {
+          clear()
+          return
+        }
+      }
+      // With an uncertain result keep the ID for an explicit retry of this exact draft.
       setError(errorText(cause))
     } finally {
       sending.current = false

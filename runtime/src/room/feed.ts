@@ -14,7 +14,9 @@ export class RoomFeed {
 
   getState() { return this.room.getState(this.id) }
   getHistory(since = 0) { return this.room.getHistory(this.id, since) }
-  say(segments: SegmentInput[]) { return this.room.say({ room: this.id, segments }) }
+  get supportsReceipts() { return this.room.supportsReceipts }
+  sendReceipt(requestId: string) { return this.room.sendReceipt('owner', requestId) }
+  say(segments: SegmentInput[], requestId?: string) { return this.room.say({ room: this.id, segments, requestId }) }
   subscribe(listener: (event: RoomEvent) => void, connection?: (connected: boolean) => void) {
     return this.room.subscribe(this.id, listener, connection)
   }

@@ -29,6 +29,7 @@ export function applySnapshot(previous: FeedState, snapshot: FeedSnapshot): Feed
     ...(snapshot.serverTime !== undefined && { serverTime: snapshot.serverTime }),
     ...(snapshot.streamId && { streamId: snapshot.streamId }),
     ...(snapshot.capabilities && { allowed: snapshot.capabilities.actions }),
+    ...(snapshot.capabilities?.sendReceipts && {sendReceipts:true as const}),
     room: snapshot.room,
     members: [...snapshot.members],
     messages: [...snapshot.messages].sort(bySeq),

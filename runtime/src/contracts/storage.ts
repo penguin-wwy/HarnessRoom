@@ -1,5 +1,6 @@
 import type { MemberPermissions } from './permissions.js'
 import type { AdapterBinding } from './agent.js'
+import type { JournalBatch, RoomJournalState } from './journal.js'
 import type { Delivery, MemberOptions, Message, Room } from './room.js'
 
 export interface StoredMember {
@@ -29,7 +30,8 @@ export interface RoomStore {
   /** Optional asynchronous initialization. Do not open rooms before this completes. */
   initialize?(): Promise<void>
   load(): RoomRecord[]
-  save(record: RoomRecord): void | Promise<void>
+  journal?(room: string): RoomJournalState
+  save(record: RoomRecord, changes?: JournalBatch): void | Promise<void>
   close(): void | Promise<void>
 }
 

@@ -134,6 +134,14 @@ export type AgentEvent = AgentUpdate & {
 export type AdapterStatus = 'created' | 'connecting' | 'ready' | 'running'
   | 'cancelling' | 'disconnected' | 'interrupted' | 'disposed'
 
+/** Private transport evidence. Never project these identifiers onto the room feed. */
+export type ExecutionEvidence = { taskId: string; executionId: string } & (
+  | { kind: 'route'; serverGeneration: string; sessionGeneration: string }
+  | { kind: 'accepted' }
+  | { kind: 'located'; turn: string }
+  | { kind: 'ack'; status: 'confirmed' | 'detached' }
+)
+
 export interface AgentAdapter {
   readonly memberId: string
   /** Host-private fingerprint. Keep it alongside the session ID. */
@@ -153,6 +161,7 @@ export interface AgentAdapter {
   readonly sessionId?: string
   readonly firstPromptPending?: boolean
   subscribeBinding?(listener: () => void): () => void
+  subscribeEvidence?(listener: (event: ExecutionEvidence) => void): () => void
   /** Current session selection. A per-turn reroute never changes this default. */
   readonly modelInfo?: ModelInfo
   subscribeModel?(listener: (model: ModelInfo | undefined) => void): () => void

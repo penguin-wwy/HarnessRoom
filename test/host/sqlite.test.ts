@@ -23,10 +23,19 @@ test('SQLite plugin startup, busy load, unload, and reopen preserve an offline r
     const room = (created.payload.room as Room).id
     const added = await request('POST','/v2/member',{room,name:'review',kind:'kimi',model:'stress'})
     const member = added.payload.member as Member
-    assert.equal((await request('POST','/v2/say',{room,segments:[{to:[member.id],text:'check'}]})).status,200)
+    const input={room,segments:[{to:[member.id],text:'check'}],requestId:'initial-send'}
+    const sent=await request('POST','/v2/say',input)
+    assert.equal(sent.status,200)
+    assert.equal(sent.payload.requestId,input.requestId)
+    assert.deepEqual((await request('POST','/v2/say',input)).payload,sent.payload)
+    assert.equal((await request('POST','/v2/say',{...input,segments:[{to:[member.id],text:'other'}]})).status,409)
+    const path='/v2/send-receipt?room='+room+'&requestId=initial-send'
+    assert.equal((await request('GET',path,undefined,undefined,null)).status,401)
+    assert.equal((await request('GET',path+'&requestId=forged')).status,400)
     await plugin.runtime.rooms.open(room).waitForIdle()
     saved = (await request('GET','/v2/state?room='+room)).payload as unknown as Snapshot
     assert.equal(saved.messages.length,2)
+    assert.equal(saved.capabilities?.sendReceipts,true)
     assert(!existsSync(join(dataDir,'runtime-v2.json')))
   } finally { await plugin.dispose() }
   const next = fakeContext()
@@ -36,6 +45,9 @@ test('SQLite plugin startup, busy load, unload, and reopen preserve an offline r
     const result = await read('GET','/v2/state?room='+saved.room.id)
     assert.equal(result.status,200)
     assert.deepEqual(result.payload.messages,saved.messages)
+    const checked=await read('GET','/v2/send-receipt?room='+saved.room.id+'&requestId=initial-send')
+    assert.deepEqual(checked.payload,{ok:true,version:2,requestId:'initial-send',known:true,
+      messageId:saved.messages[0]?.id,seq:1})
     assert.notEqual(result.payload.streamId,saved.streamId)
     assert.deepEqual(restored.runtime.servers(),[])
   } finally { await restored.dispose() }

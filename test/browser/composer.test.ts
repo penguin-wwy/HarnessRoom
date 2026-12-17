@@ -253,3 +253,46 @@ test('a pending send ignores repeated clicks and a lost response is reconciled b
   await click(ui.send())
   assert.equal(control.sent.length, 2, 'only the user retries')
 })
+
+test('a lost durable send looks up the receipt and preserves the request identity until confirmed',async t=>{
+  const mock = createMockRoomHostV2({reply:scriptedReply}) as MockV2
+  const ids:string[]=[]
+  const reads:string[]=[]
+  const {page}=await mount({
+    directory:createStaticDirectory([{id:mock.roomId,name:'Review',protocol:2,contextMode:'group'}]),
+    stream:{
+      ...mock,
+      async getState(room){
+        const state=await mock.getState(room)
+        return {...state,capabilities:{actions:[],sendReceipts:true}}
+      },
+      async say(input){
+        assert(input.requestId)
+        ids.push(input.requestId)
+        throw new Error('lost')
+      },
+      async getSendReceipt({requestId}){
+        reads.push(requestId)
+        return reads.length===1 ? {version:2,ok:true,requestId,known:false}
+          : {version:2,ok:true,requestId,known:true,seq:1,messageId:'one'}
+      },
+    },
+  })
+  t.after(()=>page.unmount())
+  const editor=()=>page.container.querySelector<HTMLElement>('.sqr-editor')!
+  await typeInto(editor(),'@kimi')
+  await keyDown(editor(),'Enter')
+  await typeInto(editor(),'review')
+  const submit=()=>page.container.querySelector<HTMLButtonElement>('.sqr-composer .sqr-button')!
+  await click(submit())
+  await page.settle()
+  assert.equal(ids.length,1)
+  assert.equal(reads.length,1)
+  assert.ok(editor().textContent?.includes('review'))
+  await click(submit())
+  await page.settle()
+  assert.equal(ids.length,2)
+  assert.equal(ids[0],ids[1])
+  assert.deepEqual(reads,ids)
+  assert.equal(editor().textContent?.includes('review'),false)
+})

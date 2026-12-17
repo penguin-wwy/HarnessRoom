@@ -3,11 +3,14 @@ import type { Message } from '../contracts/room.js'
 import type { RoomRecord, StoredMember } from '../contracts/storage.js'
 import { validateRecord } from './records.js'
 import { requireStorage } from './files.js'
+import { loadJournal, writeChanges, event } from './journal.js'
+import type { JournalBatch, RoomJournalState } from '../contracts/journal.js'
 import type { Sql } from './sql.js'
 
 export interface LoadedRoom {
   record: RoomRecord
   revision: number
+  journal?: RoomJournalState
 }
 
 export interface RoomWrite {
@@ -15,6 +18,7 @@ export interface RoomWrite {
   record: RoomRecord
   revision: number
   previousSeq: number
+  changes?: JournalBatch
 }
 
 interface RoomRow {
@@ -32,7 +36,8 @@ export function loadRooms(db: Sql): LoadedRoom[] {
     const record = validateRecord({ ...JSON.parse(row.header),
       members: members.map(m => JSON.parse(m.settings)), messages: messages.map(m => JSON.parse(m.body)) })
     requireStorage(record.room.id === row.room && (record.archivedAt ?? null) === row.archived_at, 'invalid-record')
-    return { record, revision: row.revision }
+    const journal = loadJournal(db,row.room)
+    return { record, revision: row.revision, ...(journal.tasks.length || journal.receipts.length ? { journal } : {}) }
   })
 }
 
@@ -116,9 +121,22 @@ export function writeRoom(db: Sql, change: RoomWrite) {
       room, meta.room.name, header, revision, archived)
   }
   saveMembers(db, room, members, !!archived)
+  const origins = new Map(change.changes?.messages.map(m => [m.id,m.origin]))
   for (const m of messages) {
     requireStorage(m.seq >= change.previousSeq && m.seq < meta.room.nextSeq, 'invalid-record')
-    insertMessage(db, room, m, 'legacy')
+    const origin = origins.get(m.id)
+    const root = insertMessage(db, room, m, origin ?? 'legacy')
+    if (!origin) event(db, room, 'message.legacy', {
+      msg: m.id, root: root ?? undefined, member: m.from.kind === 'member' ? m.from.id : undefined,
+    })
+  }
+  if (change.changes) writeChanges(db,room,change.changes)
+  if (archived) {
+    const pending = db.all<{ execution:string; member:string; task:string }>(
+      "SELECT execution,member,task FROM executions WHERE room=? AND ack='pending'",room)
+    for (const item of pending) event(db,room,'ack.detached',item)
+    db.run("UPDATE executions SET ack='detached' WHERE room=? AND ack='pending'",room)
+    event(db,room,'room.archived')
   }
   return revision
 }

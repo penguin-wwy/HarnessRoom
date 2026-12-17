@@ -18,6 +18,7 @@ export class RoomManager {
   private readonly records = new Map<string, RoomRecord>()
   private readonly active = new Map<string, RoomService>()
   private readonly retiring = new Map<string, Promise<void>>()
+  private readonly archiving = new Set<string>()
   private readonly listeners = new Set<(event: DirectoryEvent) => void>()
   private closing?: Promise<void>
   private initialized = false
@@ -124,8 +125,9 @@ export class RoomManager {
   private mount(options: RoomOptions, restored?: RoomRecord): RoomService {
     const service = new RoomService(options, this.adapters, {
       restored, scheduler: this.scheduler, identityRef: this.identityRef,
-      save: record => {
-        const saving = this.store?.save(this.store.initialize ? record : structuredClone(record))
+      journal: this.store?.journal?.(restored?.room.id ?? options.id ?? ''),
+      save: (record, changes) => {
+        const saving = this.store?.save(this.store.initialize ? record : structuredClone(record), changes)
         if (saving) return saving.then(() => { this.records.set(record.room.id, record) })
         this.records.set(record.room.id, record)
       },
@@ -154,7 +156,7 @@ export class RoomManager {
 
   open(id: string): RoomService {
     this.check()
-    if (this.retiring.has(id)) invalid('room-closing')
+    if (this.retiring.has(id) || this.archiving.has(id)) invalid('room-closing')
     const record = this.records.get(id)
     const active = this.active.get(id)
     if (active && !record?.archivedAt) return active
@@ -178,9 +180,12 @@ export class RoomManager {
     this.check()
     const prior = this.records.get(id)
     if (!prior || prior.archivedAt) return false
+    if (this.archiving.has(id) || this.retiring.has(id)) invalid('room-closing')
+    this.archiving.add(id)
     const service = this.active.get(id)
-    const rollback = service && await service.prepareArchive()
+    let rollback: (() => void) | undefined
     try {
+      rollback = service && await service.prepareArchive()
       this.check()
       if (service !== this.active.get(id)) invalid('room-closing')
       const record = this.records.get(id)!
@@ -192,7 +197,7 @@ export class RoomManager {
     } catch (error) {
       rollback?.()
       throw error
-    }
+    } finally { this.archiving.delete(id) }
     await this.close(id)
     this.notify('archived', id)
     return true

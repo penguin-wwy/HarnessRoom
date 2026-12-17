@@ -32,7 +32,9 @@ export interface V2Room {
   readonly id: string
   getState(): Promise<unknown>
   getHistory(since: number): Promise<unknown>
-  say(segments: SegmentInput[]): Promise<unknown>
+  readonly supportsReceipts?: boolean
+  say(segments: SegmentInput[], requestId?: string): Promise<unknown>
+  sendReceipt?(requestId: string): Promise<{known:boolean;messageId?:string;seq?:number}>
   subscribe(listener: (event: unknown) => void): () => void
 }
 
@@ -339,14 +341,16 @@ function refuseFromRoom(res: ResponseLike, cause: unknown, logger?: HttpOptions[
 }
 
 type Parsed =
-  | { ok: true; room: string; segments: SegmentInput[] }
+  | { ok: true; room: string; segments: SegmentInput[]; requestId?: string }
   | { ok: false; code: string; message: string }
 
-/** Only `room` and `segments` are accepted; identity, task source, groups and visibility are host-owned. */
+/** Only the send ID is client-generated. Identity, grouping and visibility are host-owned. */
 function parseSay(body: unknown): Parsed {
   const input = fields(body)
   const keys = Object.keys(input)
-  if (keys.some(key => key !== 'room' && key !== 'segments') || typeof input.room !== 'string' || input.room === '') {
+  const id = input.requestId
+  if ((id !== undefined && (typeof id !== 'string' || !id.trim() || id.length > 256)) ||
+      keys.some(key => !['room','segments','requestId'].includes(key)) || typeof input.room !== 'string' || input.room === '') {
     return { ok: false, code: 'invalid-request', message: 'send only room and segments' }
   }
   if (!Array.isArray(input.segments) || input.segments.length === 0) {
@@ -366,7 +370,7 @@ function parseSay(body: unknown): Parsed {
     }
     segments.push({ to: segment.to as string[], text: segment.text })
   }
-  return { ok: true, room: input.room, segments }
+  return { ok: true, room: input.room, segments, ...(typeof id === 'string' && {requestId:id}) }
 }
 
 /** Identity comes only from DSH's authenticated WebRoute third argument. */
@@ -461,6 +465,21 @@ export function createRoomHttp(options: HttpOptions): {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
           return write(res, 200, { ok: true, rooms })
         }
+        if (path === '/v2/send-receipt') {
+          const params = url.searchParams
+          const id = params.get('requestId')
+          if (!id?.trim() || id.length > 256 || params.getAll('requestId').length !== 1 ||
+              params.getAll('room').length !== 1 || [...params.keys()].some(k => !['room','requestId'].includes(k))) {
+            return refuse(res, 400, 'invalid-request', 'supply a room and request ID')
+          }
+          const room = resolveRoom(res, params.get('room'))
+          if (!room) return
+          if (!room.supportsReceipts || !room.sendReceipt) return unknown()
+          const receipt = await room.sendReceipt(id)
+          if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+          return write(res, 200, { ok:true, requestId:id, known:receipt.known,
+            ...(receipt.known && {messageId:receipt.messageId,seq:receipt.seq}) })
+        }
         if (path === '/v2/task' && admin) {
           const params = url.searchParams
           const keys = ['room', 'streamId', 'taskId', 'executionId']
@@ -501,8 +520,10 @@ export function createRoomHttp(options: HttpOptions): {
         if (!parsed.ok) return refuse(res, 400, parsed.code, parsed.message)
         const room = resolveRoom(res, parsed.room)
         if (!room) return
-        const result = fields(await room.say(parsed.segments))
-        return write(res, 200, { ok: true, message: messageView(result.message) })
+        if (parsed.requestId && !room.supportsReceipts) return refuse(res,400,'invalid-request','send receipts unavailable')
+        const result = fields(await room.say(parsed.segments, parsed.requestId))
+        return write(res, 200, { ok: true, message: messageView(result.message),
+          ...(parsed.requestId && {requestId:parsed.requestId}) })
       }
       if (!admin) return unknown()
       if (path === '/v2/interaction/respond') return write(res, 200, { ok: true, ...await admin.respond(body) })

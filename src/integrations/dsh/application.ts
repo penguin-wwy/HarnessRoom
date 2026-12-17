@@ -165,7 +165,8 @@ export class RoomApplication {
   async say(exec: ToolExec | undefined, input: Input) {
     const caller = resolveCaller(exec, this.runtime)
     if (typeof input.text !== 'string' || !input.text.trim()) reject('invalid-message')
-    return this.runtime.application.say(caller, { room: roomId(input), text: input.text })
+    return this.runtime.application.say(caller, { room: roomId(input), text: input.text,
+      ...(exec?.callId && { requestId:exec.callId }) })
   }
 
   async history(exec: ToolExec | undefined, input: Input) {

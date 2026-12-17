@@ -453,9 +453,9 @@ Removing and re-adding a handle allocates a new ID. Directory subscribers
 can refresh their roster on a `roster` event.
 
 ```ts
-import { createRuntime } from 'agent-room-runtime'
+import { openRuntime } from 'agent-room-runtime'
 
-const runtime = createRuntime({ dataDir, identityRef: 'work-profile' })
+const runtime = await openRuntime({ dataDir, identityRef: 'work-profile' })
 const room = runtime.rooms.create({ name: 'Review', cwd, mode: 'group' })
 const member = room.addMember({ kind: 'kimi', handle: 'reviewer' })
 await room.say({ room: room.id, segments: [{ to: [member.id], text: 'Review the plan' }] })
@@ -475,14 +475,23 @@ account changes. The host must verify the actual identity before reuse.
 A binding mismatch prevents reopening. `archive(id)` revokes active
 bindings. `history(id, since)` reads the log without opening the room.
 
-The Runtime reads only `runtime-v2.json`. Opening a data directory never
+The JSON reader uses only `runtime-v2.json`. Opening a directory never
 imports other files or adopts sessions from a different store.
+
+In SQLite rooms, `snapshot.capabilities.sendReceipts` enables an optional
+`requestId` in `room.say`. Generate one ID per user action, keep it across
+a lost response, and check `room.sendReceipt(actor, requestId)`. A repeat
+with a different payload is a conflict. In-turn tool transfers use their
+own stable call ID when available. One execution may have several transfers
+and at most one final reply. SQLite commits related messages, deliveries,
+attempts and remaining transfer budget together before releasing events
+or result acknowledgements.
 
 An in-flight marker is written before dispatch. On restart this becomes
 an interrupted receipt that must be reconciled or reset. No historical
-prompt is replayed. Waiting queues, full attempt journals and ACK state
-remain process-local. The synchronous store suits small local rooms and
-does not provide transactional recovery across a host crash.
+prompt is replayed. In JSON rooms, waiting queues, full attempt journals
+and ACK state remain process-local. The synchronous JSON store suits
+small local rooms without transactional recovery.
 
 ## Native host integration
 

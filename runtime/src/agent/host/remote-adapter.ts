@@ -3,7 +3,7 @@ import type { InteractionRef, Decision } from '../../contracts/interactions.js'
 import type { ConnectionState } from '../../contracts/observation.js'
 import { randomUUID } from 'node:crypto'
 import type {
-  Mode, AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, RemoteAgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo,
+  Mode, AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, RemoteAgentSpec, ExecutionRequest, DispatchResult, ExecutionSnapshot, ModelInfo, ExecutionEvidence,
 } from '../../contracts/agent.js'
 import { request as requestSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
@@ -45,6 +45,7 @@ export class RemoteAdapter implements AgentAdapter {
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
   private readonly modelListeners = new Set<(model: ModelInfo | undefined) => void>()
+  private readonly evidence = new Set<(event: ExecutionEvidence) => void>()
   private readonly bindingListeners = new Set<() => void>()
   private selected?: ModelInfo
   private readonly unacked = new Map<string, PendingResult>()
@@ -99,6 +100,15 @@ export class RemoteAdapter implements AgentAdapter {
   }
   get sessionId(): string | undefined { return this.resumeId }
   get firstPromptPending(): boolean { return this.firstTurnPending }
+
+  subscribeEvidence(listener: (event: ExecutionEvidence) => void) {
+    this.evidence.add(listener)
+    return () => this.evidence.delete(listener)
+  }
+
+  private report(event: ExecutionEvidence) {
+    for (const listener of this.evidence) listener(event)
+  }
 
   subscribeBinding(listener: () => void): () => void {
     this.bindingListeners.add(listener)
@@ -422,12 +432,16 @@ export class RemoteAdapter implements AgentAdapter {
     try {
       const connection = await this.acquire()
       if (this.active !== active) return
+      const { taskId, executionId } = active.request
+      this.report({ kind:'route', taskId, executionId, serverGeneration: connection.generation, sessionGeneration: this.generation })
       active.submitted = true
       this.phase = 'running'
       const response = await connection.call({ method: 'task.execute', ...this.binding, request: active.request })
-      if (response.status === 'busy') this.finish(active, { status: 'busy' })
+      if (this.active !== active) return
+      if (response.status === 'accepted') this.report({ kind:'accepted', taskId, executionId })
+      else if (response.status === 'busy') this.finish(active, { status: 'busy' })
       else if (response.status === 'rejected') this.finish(active, { status: 'failed', code: response.code })
-      else if (response.status !== 'accepted') this.finish(active, { status: 'interrupted' })
+      else this.finish(active, { status: 'interrupted' })
     } catch {
       if (this.active !== active) return
       if (active.submitted && this.connection?.connected) {
@@ -507,6 +521,9 @@ export class RemoteAdapter implements AgentAdapter {
   }
 
   private resetAcks(): void {
+    for (const [executionId, pending] of this.unacked) {
+      this.report({ kind: 'ack', taskId: pending.taskId, executionId, status: 'detached' })
+    }
     this.unacked.clear()
     for (const listener of this.ackResets) {
       try { listener() } catch { /* Keep invalidating the remaining observers. */ }
@@ -524,6 +541,7 @@ export class RemoteAdapter implements AgentAdapter {
       if (state.status !== 'snapshot') throw new Error('ACK not confirmed')
       if (!state.snapshot) {
         this.unacked.delete(executionId)
+        this.report({kind:'ack',taskId:pending.taskId,executionId,status:'detached'})
         return
       }
       if (state.snapshot.memberId !== this.memberId || state.snapshot.taskId !== pending.taskId ||
@@ -534,7 +552,10 @@ export class RemoteAdapter implements AgentAdapter {
     }
     const response = await connection.call({ method: 'task.ack', ...target, executionId })
     if (response.status !== 'ok') throw new Error('ACK not confirmed')
-    if (this.unacked.get(executionId) === pending) this.unacked.delete(executionId)
+    if (this.unacked.get(executionId) === pending) {
+      this.unacked.delete(executionId)
+      this.report({kind:'ack',taskId:pending.taskId,executionId,status:'confirmed'})
+    }
   }
 
   async dispose(): Promise<void> {
@@ -548,6 +569,7 @@ export class RemoteAdapter implements AgentAdapter {
     this.selected = undefined
     this.resetAcks()
     this.ackResets.clear()
+    this.evidence.clear()
     if (this.active) this.finish(this.active, { status: 'cancelled' })
     if (this.connection?.connected) {
       const response = await this.connection.call({ method: 'session.dispose', ...this.target })

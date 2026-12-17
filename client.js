@@ -649,6 +649,7 @@
       getState: (room) => call(`/state?room=${encodeURIComponent(room)}`),
       getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),
       say: (input) => call("/say", input),
+      getSendReceipt: (input) => call("/send-receipt?" + new URLSearchParams(input).toString()),
       subscribe(room, onEvent, onConnection) {
         const Source = options.eventSource ?? globalThis.EventSource;
         if (typeof Source === "undefined") return () => {
@@ -728,6 +729,7 @@
       ...snapshot.serverTime !== void 0 && { serverTime: snapshot.serverTime },
       ...snapshot.streamId && { streamId: snapshot.streamId },
       ...snapshot.capabilities && { allowed: snapshot.capabilities.actions },
+      ...snapshot.capabilities?.sendReceipts && { sendReceipts: true },
       room: snapshot.room,
       members: [...snapshot.members],
       messages: [...snapshot.messages].sort(bySeq),
@@ -2641,6 +2643,7 @@
     const editor = useRef(null);
     const stick = useRef(true);
     const sending = useRef(false);
+    const sendIds = useRef(/* @__PURE__ */ new Map());
     const directoryRequest = useRef(0);
     const capabilityRequest = useRef(0);
     const inFlight = useRef(/* @__PURE__ */ new Map());
@@ -2804,11 +2807,28 @@
       if (selected === null || sending.current) return;
       sending.current = true;
       setBusy(true);
+      const room2 = selected.id;
+      const value = JSON.stringify(segments);
+      const previous = sendIds.current.get(room2);
+      const key = state.sendReceipts && resolved.stream.getSendReceipt ? previous?.value === value ? previous : { value, requestId: window.crypto.randomUUID() } : void 0;
+      if (key) sendIds.current.set(room2, key);
+      const clear = () => {
+        sendIds.current.delete(room2);
+        setDrafts((current2) => ({ ...current2, [room2]: [] }));
+        setClearSignals((current2) => ({ ...current2, [room2]: (current2[room2] ?? 0) + 1 }));
+      };
       try {
-        await resolved.stream.say({ room: selected.id, segments });
-        setDraft([]);
-        setClearSignals((current2) => ({ ...current2, [selected.id]: (current2[selected.id] ?? 0) + 1 }));
+        const reply = await resolved.stream.say({ room: room2, segments, ...key && { requestId: key.requestId } });
+        if (key && reply.requestId !== key.requestId) throw new Error("Missing message receipt");
+        clear();
       } catch (cause) {
+        if (key && resolved.stream.getSendReceipt && !errorCode(cause)) {
+          const receipt = await resolved.stream.getSendReceipt({ room: room2, requestId: key.requestId }).catch(() => void 0);
+          if (receipt?.known && receipt.requestId === key.requestId) {
+            clear();
+            return;
+          }
+        }
         setError(errorText(cause));
       } finally {
         sending.current = false;

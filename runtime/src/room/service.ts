@@ -7,6 +7,8 @@ import type {
   Delivery, Member, MemberControl, MemberOptions, MemberSession, Message, Room, RoomEvent, RoomOptions,
   SegmentInput, Snapshot, Source, TaskDetails, TaskSummary,
 } from '../contracts/room.js'
+import type { JournalBatch, Receipt, RoomJournalState } from '../contracts/journal.js'
+import { RoomJournal, operationKey } from './journal.js'
 import type { RoomRecord, StoredMember } from '../contracts/storage.js'
 import type { ActiveExecution, ExecutionRef, ReadableMessage } from '../contracts/application.js'
 import { observe, progressOf } from '../agent/observation.js'
@@ -28,7 +30,8 @@ interface RoomLifecycle {
   scheduler?: Scheduler
   restored?: RoomRecord
   identityRef?: string
-  save?(record: RoomRecord): void | Promise<void>
+  journal?: RoomJournalState
+  save?(record: RoomRecord, changes?: JournalBatch): void | Promise<void>
   rosterChanged?(): void
   closing?(room: RoomService, done: Promise<void>): void
 }
@@ -50,6 +53,7 @@ export class RoomService {
   private readonly messages: Message[]
   private readonly scheduler: Scheduler
   private readonly commands = new CommandReceipts()
+  private readonly journal?: RoomJournal
   private readonly jobs = new Map<string, Job>()
   private readonly waiters = new RoomWaiters()
   private readonly lanes = new Map<string, Lane>()
@@ -63,11 +67,13 @@ export class RoomService {
   private readonly deferred = new Set<() => void>()
   private readonly postponed = new Set<Lane>()
   private archiving = false
+  private sealed = false
   private closing?: Promise<void>
   private stopped = false
 
   constructor(options: RoomOptions, adapters: RoomAdapters, lifecycle: RoomLifecycle = {}) {
     this.lifecycle = lifecycle
+    if (lifecycle.journal) this.journal = new RoomJournal(lifecycle.journal)
     this.scheduler = lifecycle.scheduler ?? new Scheduler()
     const { restored } = lifecycle
     this.id = restored?.room.id ?? options.id ?? randomUUID()
@@ -121,6 +127,27 @@ export class RoomService {
       room: this.room, roster: this.roster, member, config, prior, identityRef: this.lifecycle.identityRef,
       adapters: this.adapters, current: target => !this.stopped && this.lanes.get(member.id) === target,
       preview: event => this.preview(event), model: target => this.displayModel(target),
+      evidence: event => {
+        if (!this.journal || this.storageFailed || this.stopped || this.sealed) return
+        const job = this.jobs.get(event.taskId)
+        if (!job || job.delivery.memberId !== member.id) return
+        if (event.kind === 'ack') {
+          this.journal.ack(event.executionId, event.status)
+          this.checkpoint()
+          return
+        }
+        if (job.delivery.executionId !== event.executionId || job.delivery.state !== 'running' || job.cancelling) return
+        if (event.kind === 'route') {
+          job.route = { serverGeneration:event.serverGeneration, sessionGeneration:event.sessionGeneration }
+        } else if (event.kind === 'accepted' && job.phase === 'intent') {
+          this.journal.phase(job,'accepted')
+          this.checkpoint()
+        } else if (event.kind === 'located') {
+          job.route = { ...job.route, nativeTurn:event.turn }
+          this.journal.locate(job)
+          this.checkpoint()
+        }
+      },
       policy: target => this.publishMember(target),
       health: target => {
         const job = target.running
@@ -182,12 +209,12 @@ export class RoomService {
   }
 
   private checkpoint(): void {
-    if (!this.lifecycle.save || this.stopped) return
+    if (!this.lifecycle.save || this.stopped || this.sealed) return
     if (this.storageFailed) invalid('storage-failed')
     const members = [...this.lanes.values()].map(lane => lane.record())
     try {
       const saving = this.lifecycle.save({ room: { ...this.room }, members, messages: this.messages.slice(),
-        cursor: this.events.cursor, queueLimit: this.limit })
+        cursor: this.events.cursor, queueLimit: this.limit }, this.journal?.take())
       if (saving) this.trackWrite(saving)
     } catch {
       this.failedWrite()
@@ -294,10 +321,14 @@ export class RoomService {
     const lanes = [...this.lanes.values()]
     try {
       await this.stopBeforeRemoval(lanes)
-      if (this.writing) await this.flush()
+      while (this.writing) await this.writing
+      this.check(this.id)
+      // The archive transaction is now the only writer. Late ACKs must not re-save an active room.
+      this.sealed = true
     }
     catch (error) { this.archiving = false; throw error }
     return () => {
+      this.sealed = false
       this.archiving = false
       this.resumeLanes(lanes)
     }
@@ -324,7 +355,8 @@ export class RoomService {
     while (this.writing) await this.writing
     this.check(room)
     return structuredClone({ version: 2, ok: true, streamId: this.events.streamId, serverTime: Date.now(),
-      capabilities: { actions: ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'] },
+      capabilities: { actions: ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'],
+        ...(this.journal && { sendReceipts: true as const }) },
       cursor: this.events.cursor, room: this.room, members: this.roster.map(member => this.memberView(member)),
       messages: this.messages, deliveries: [...this.jobs.values()].map(j => this.deliveryView(j)) })
   }
@@ -561,7 +593,10 @@ export class RoomService {
         if (!job) invalid('unknown-task')
         if (job.delivery.executionId !== input.executionId) invalid('stale-execution')
         if (job.revision !== input.expectedRevision) invalid('stale-control')
-        if (action === 'retry') this.retry(input.taskId)
+        if (action === 'retry') {
+          this.retry(input.taskId)
+          if (this.writing) await this.flush()
+        }
         else if (action !== 'cancel' || !await this.cancel(input.taskId)) invalid('not-cancellable')
       } else {
         const lane = this.memberLane(input.memberId)
@@ -709,36 +744,78 @@ export class RoomService {
     return this.say({ room: this.id, segments: parseMentions(text, this.roster) })
   }
 
-  async say(input: { room: string; segments: SegmentInput[] }) {
-    this.check(input?.room)
-    if (this.archiving) invalid('room-closing')
-    if (Object.keys(input).some(key => key !== 'room' && key !== 'segments')) invalid('invalid-message')
-    const message = this.append(input.segments, null, { remaining: 24 })
-    if (this.writing) await this.flush()
-    return { version: 2, ok: true, message: structuredClone(message) } as const
+  /** Idempotent sends are negotiated only for a persistent journal. */
+  get supportsReceipts() { return !!this.journal }
+
+  async sendReceipt(actor: string, requestId: string) {
+    while (this.writing) await this.writing
+    this.check(this.id)
+    if (!this.journal) invalid('unsupported-action')
+    if (!requestId?.trim() || requestId.length > 256) invalid('invalid-request')
+    const id = this.journal.receipt(actor, requestId)
+    const message = id && this.messages.find(m => m.id === id)
+    return message ? { known: true as const, requestId, messageId: message.id, seq: message.seq }
+      : { known: false as const, requestId }
   }
 
-  async sayAs(memberId: string, segments: SegmentInput[], binding: ExecutionRef) {
+  async say(input: { room: string; segments: SegmentInput[]; requestId?: string }, actor = 'owner') {
+    this.check(input?.room)
+    if (this.archiving) invalid('room-closing')
+    if (Object.keys(input).some(key => !['room','segments','requestId'].includes(key))) invalid('invalid-message')
+    if (input.requestId !== undefined && !this.journal) invalid('unsupported-action')
+    const key = input.requestId === undefined ? undefined : operationKey(actor, input.requestId, input.segments)
+    const message = this.append(input.segments, null, { remaining: 24 }, key)
+    if (this.writing) await this.flush()
+    return { version: 2, ok: true, message: structuredClone(message), ...(key && { requestId: key.request }) } as const
+  }
+
+  async sayAs(memberId: string, segments: SegmentInput[], binding: ExecutionRef, callId?: string) {
     const lane = this.memberLane(memberId)
     const active = this.active(memberId)
     const job = lane.running
     if (!active || !job || active.taskId !== binding?.taskId || active.executionId !== binding.executionId) {
       invalid('stale-execution')
     }
-    if (!active.remaining) invalid('budget-exhausted')
     const d = job.delivery
     const source: Source = { taskId: d.id, executionId: active.executionId, messageId: d.messageId,
       groupId: d.groupId, segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
-    const message = this.append(segments, { member: lane.member, source, hop: job.trigger.hop + 1 }, job.budget)
+    const key = this.journal && callId ? operationKey('member:' + active.executionId, callId, segments) : undefined
+    const message = this.append(segments, { member: lane.member, source, hop: job.trigger.hop + 1 }, job.budget, key)
     if (this.writing) await this.flush()
     return { message: { id: message.id, seq: message.seq } }
   }
 
-  private append(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget']): Message {
-    return this.events.batch(() => this.recordMessage(inputs, reply, budget))
+  private append(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'], key?: Omit<Receipt,'msg'>): Message {
+    if (key) {
+      const id = this.journal?.receipt(key.actor,key.request,key.digest)
+      if (id) {
+        const saved = this.messages.find(m => m.id === id)
+        if (!saved) invalid('storage-failed')
+        return saved
+      }
+    }
+    if (reply && (!budget.remaining || reply.hop > 6)) invalid('budget-exhausted')
+    return this.events.batch(() => {
+      const work = new Set<Lane>()
+      const message = this.recordMessage(inputs, reply, budget, work, key)
+      this.checkpoint()
+      this.releaseMessage(message, work)
+      return message
+    })
   }
 
-  private recordMessage(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget']): Message {
+  private releaseMessage(message: Message, work: Set<Lane>) {
+    this.afterCommit(() => {
+      this.waiters.send(message)
+      for (const lane of work) {
+        this.drain(lane)
+        this.refresh(lane)
+      }
+    })
+  }
+
+  private recordMessage(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'],
+    work: Set<Lane>, key?: Omit<Receipt,'msg'>): Message {
     const source = reply?.source ?? null
     const { segments, groups } = planSegments(inputs, this.roster, this.room.contextMode, source, reply?.member.id)
     if (reply && reply.text === undefined) {
@@ -755,8 +832,8 @@ export class RoomService {
     }
     this.messages.push(message)
     budget.rootMessageId ??= message.id
-    this.checkpoint()
-    this.afterCommit(() => this.waiters.send(message))
+    this.journal?.message(message, reply ? reply.text === undefined ? 'transfer' : 'final' : 'user',
+      budget.rootMessageId, key)
     this.events.publish({ type: 'message', message })
     if (message.hop > 6) return message
     for (const group of groups) {
@@ -789,8 +866,9 @@ export class RoomService {
           lane.queue.push(job)
         }
         this.transition(job)
-        this.drain(lane)
-        this.refresh(lane)
+        this.journal?.task(job, delivery.state === 'failed' ? 'task.full'
+          : delivery.state === 'cancelled' ? 'task.cancelled' : 'task.queued', true)
+        work.add(lane)
       }
     }
     return message
@@ -812,6 +890,10 @@ export class RoomService {
     if (event.taskId !== d.id || event.executionId !== d.executionId || d.state !== 'running') return
     if (!Number.isSafeInteger(event.sequence) || event.sequence <= (job.sequence ?? 0)) return
     const first = !job.sequence
+    if (first && this.journal && job.phase === 'intent') {
+      this.journal.phase(job, 'accepted')
+      this.checkpoint()
+    }
     job.sequence = event.sequence
     const now = event.observedAt ?? Date.now()
     if (event.restoredSnapshot) {
@@ -908,6 +990,11 @@ export class RoomService {
         d.outcome = 'failed'
         d.error = 'workspace_unavailable'
         d.completedAt = Date.now()
+        if (this.journal) {
+          if (d.executionId) this.journal.phase(job, 'settled', { status:'failed', code:'unavailable' })
+          this.journal.task(job,'execution.failed')
+          this.checkpoint()
+        }
         this.transition(job)
         this.drain(lane)
         this.refresh(lane)
@@ -931,6 +1018,8 @@ export class RoomService {
     lane.running = job
     lane.grant = grant
     job.capacity = undefined
+    job.admission = grant.grantId
+    job.route = undefined
     job.workload = undefined
     lane.settling = this.perform(lane, job, grant.executionId).catch(() => {
       // A failed checkpoint must stop further dispatch and withhold ACK.
@@ -962,19 +1051,28 @@ export class RoomService {
       activity: 'initializing', startedAt: d.startedAt, lastActivityAt: 0, preview: '' }
     member.status = 'running'
     member.lastError = null
-    this.checkpoint()
-    this.publishMember(lane)
-    this.transition(job)
-    if (this.writing) await this.flush()
     if (job.input === undefined) {
       const current = this.roster.filter(m => m !== member).map(m => m.id)
       const changed = current.length !== lane.peerIds.length || current.some((id, i) => lane.peerIds[i] !== id)
       job.peerIds = current
+      job.after = lane.after
       const update = changed ? 'Updated peers: ' + (peers(member, this.roster) || '(none)') + '\n\n' : ''
       job.input = update + buildInput(this.room.contextMode, member.id, lane.after, this.messages, trigger, d.groupId)
     }
+    this.journal?.phase(job,'prepared')
+    this.checkpoint()
+    this.publishMember(lane)
+    this.transition(job)
+    if (this.writing) await this.flush()
+    if (this.journal && !job.cancelling && !this.stopped && !lane.retired) {
+      this.journal.phase(job,'intent')
+      this.checkpoint()
+      await this.flush()
+    }
+    if (this.stopped || lane.retired || this.storageFailed) return
     let outcome: DispatchResult
     let confirm: PostCommitAck | undefined
+    let requiresAck = false
     try {
       const prefix = member.adapter.kind === 'dsh' && !adapter.usesSessionInstructions && lane.firstTurnPending
         ? instructions(this.room.name, member, this.roster) + '\n\n' : ''
@@ -984,6 +1082,7 @@ export class RoomService {
       else if (!verified) outcome = { status: 'failed', code: 'resume_failed' }
       else {
         outcome = await adapter.execute({ taskId: d.id, executionId, input: prefix + job.input })
+        requiresAck = adapter.requiresAck?.(executionId, outcome) === true
         confirm = lane.acks.afterCommit(executionId, outcome)
       }
     } catch {
@@ -1008,6 +1107,7 @@ export class RoomService {
       d.partial = ''
       member.status = 'idle'
       lane.queue.unshift(job)
+      this.journal?.phase(job,'busy')
       this.checkpoint()
       job.busyDelay = Math.min((job.busyDelay ?? 25) * 2, 2000)
       lane.wake = setTimeout(() => {
@@ -1016,22 +1116,25 @@ export class RoomService {
       }, job.busyDelay)
       this.publishMember(lane)
       this.transition(job)
+      if (this.writing) await this.flush()
       return
     }
     const committed = this.events.batch(() => {
-      if (!this.settle(lane, job, executionId, outcome)) return false
+      const work = new Set<Lane>()
+      if (!this.settle(lane, job, executionId, outcome, work, requiresAck)) return false
       this.checkpoint()
+      this.afterCommit(() => this.waiters.close(member.id, executionId))
+      if (d.replyMessageId) this.releaseMessage(this.messages.at(-1)!, work)
       return true
     })
     if (this.writing) await this.flush()
     if (committed) confirm?.()
   }
 
-  private settle(lane: Lane, job: Job, executionId: string, result: ExecutionResult): boolean {
+  private settle(lane: Lane, job: Job, executionId: string, result: ExecutionResult, work: Set<Lane>, needsAck: boolean): boolean {
     const { member } = lane
     const d = job.delivery
     if (d.executionId !== executionId || d.state !== 'running') return false
-    this.waiters.close(member.id, executionId)
     if ('text' in result && result.modelInfo) member.modelInfo = projectModel(result.modelInfo) ?? member.modelInfo
     // Never route a locally clipped response or a backend's unfinished output.
     if (result.status === 'completed' && result.text.trim().length > 16_000) {
@@ -1049,6 +1152,7 @@ export class RoomService {
     }
     d.partial = ''
     d.completedAt = Date.now()
+    this.journal?.phase(job,result.status === 'interrupted' ? 'interrupted' : 'settled',result,needsAck)
     member.status = 'idle'
     if (result.status === 'failed' || result.status === 'interrupted') {
       d.state = 'failed'
@@ -1069,7 +1173,7 @@ export class RoomService {
         const source: Source = { taskId: d.id, executionId, messageId: d.messageId, groupId: d.groupId,
           segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
         const inputs = routable ? parseMentions(text, this.roster, false) : []
-        d.replyMessageId = this.append(inputs, { member, source, text, hop: job.trigger.hop + 1 }, job.budget).id
+        d.replyMessageId = this.recordMessage(inputs, { member, source, text, hop: job.trigger.hop + 1 }, job.budget, work).id
       }
     }
     member.modelInfo = lane.selected ?? lane.configured ?? null
@@ -1078,12 +1182,13 @@ export class RoomService {
       outcome: result.status, error: d.error })
     this.publishMember(lane)
     this.transition(job)
+    this.journal?.task(job)
     return true
   }
 
   async cancel(taskId: string): Promise<boolean> {
     const job = this.jobs.get(taskId)
-    if (!job || this.stopped || job.cancelling) return false
+    if (!job || this.sealed || this.stopped || this.storageFailed || job.cancelling) return false
     const d = job.delivery
     const lane = this.lanes.get(d.memberId)!
     if (d.state === 'accepted') {
@@ -1099,7 +1204,13 @@ export class RoomService {
       d.state = 'cancelled'
       d.outcome = 'cancelled'
       d.completedAt = Date.now()
+      if (this.journal) {
+        if (d.executionId) this.journal.phase(job,'settled',{status:'cancelled'})
+        this.journal.task(job,'task.cancelled')
+        this.checkpoint()
+      }
       this.transition(job)
+      if (this.writing) await this.flush()
       this.drain(lane)
       this.refresh(lane)
       this.notifyIdle()
@@ -1109,15 +1220,20 @@ export class RoomService {
     job.cancelling = true
     d.partial = ''
     if (job.observation) delete job.observation.interactions
+    if (this.journal) {
+      this.journal.phase(job,'cancelling')
+      this.checkpoint()
+    }
     this.transition(job)
+    if (this.writing) await this.flush()
     if (d.executionId) this.waiters.close(d.memberId, d.executionId)
-    await lane.adapter.cancel(taskId).catch(() => false)
+    if (lane.running === job && d.state === 'running') await lane.adapter.cancel(taskId).catch(() => false)
     return true
   }
 
   retry(taskId: string): void {
     const job = this.jobs.get(taskId)
-    if (!job || this.stopped) invalid('unknown-task')
+    if (!job || this.stopped || this.storageFailed) invalid('unknown-task')
     const d = job.delivery
     const lane = this.lanes.get(d.memberId)!
     if (!canRetry(job, lane, this.limit)) invalid('not-retryable')
@@ -1126,7 +1242,9 @@ export class RoomService {
       if (!job.budget.remaining) invalid('budget-exhausted')
       job.budget.remaining--
     }
+    this.journal?.event('task.retry', this.journal.ref(job))
     job.cancelling = false
+    job.phase = undefined
     job.busyDelay = undefined
     job.observation = undefined
     d.state = 'accepted'
@@ -1134,6 +1252,10 @@ export class RoomService {
     d.executionId = d.error = null
     delete d.outcome
     lane.queue.push(job)
+    if (this.journal) {
+      this.journal.task(job, undefined, true)
+      this.checkpoint()
+    }
     this.transition(job)
     this.drain(lane)
     this.refresh(lane)

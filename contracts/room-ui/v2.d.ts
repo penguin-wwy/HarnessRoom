@@ -312,7 +312,7 @@ export interface ReplySource {
 export interface Snapshot {
   streamId?: string
   serverTime?: number
-  capabilities?: { actions: readonly RoomAction[] }
+  capabilities?: { actions: readonly RoomAction[]; sendReceipts?: true }
   room: Room
   members: Member[]
   messages: Message[]
@@ -339,7 +339,9 @@ export type ListBackends = Success<{ backends: readonly Backend[] }>
 export interface RoomHost {
   getState(room: string): Promise<Success<Snapshot>>
   getHistory(room: string, since?: number): Promise<Success<{ messages: Message[] }>>
-  say(input: { room: string, segments: SegmentInput[] }): Promise<Success<{ message: Message }>>
+  say(input: { room: string, segments: SegmentInput[], requestId?: string }): Promise<Success<{ message: Message; requestId?: string }>>
+  getSendReceipt?(input: { room: string; requestId: string }): Promise<Success<{ requestId: string } &
+    ({ known: false } | { known: true; messageId: string; seq: number })>>
   subscribe(room: string, onEvent: (event: RoomEvent) => void,
     onConnection: (connected: boolean) => void): () => void
 }

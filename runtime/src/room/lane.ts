@@ -1,10 +1,11 @@
-import type { AdapterBinding, AgentAdapter, AgentEvent, AgentSpec, ExecutionSnapshot, ModelInfo } from '../contracts/agent.js'
+import type { AdapterBinding, AgentAdapter, AgentEvent, ExecutionEvidence, AgentSpec, ExecutionSnapshot, ModelInfo } from '../contracts/agent.js'
 import type { Delivery, Member, MemberControl, MemberOptions, MemberSession, Message, Room, TaskAttempt } from '../contracts/room.js'
 import type { StoredMember } from '../contracts/storage.js'
 import { configuredModel, projectModel } from '../contracts/model.js'
 import { bindingOwner } from '../storage/records.js'
 import { MemberPolicy } from './permissions.js'
 import { Acknowledgements } from './acknowledgements.js'
+import type { Phase } from '../contracts/journal.js'
 import type { Grant, Capacity, Workload } from './scheduler.js'
 import { instructions } from './context.js'
 import { invalid } from './segments.js'
@@ -17,6 +18,11 @@ export interface RoomAdapters {
 
 export interface Job {
   revision: number
+  ticket?: number
+  admission?: string
+  phase?: Phase
+  after?: number
+  route?: { serverGeneration?: string; sessionGeneration?: string; nativeTurn?: string }
   capacity?: Capacity
   workload?: Workload
   retiredInput?: boolean
@@ -48,6 +54,7 @@ interface LaneOptions {
   adapters: RoomAdapters
   current: (lane: MemberLane) => boolean
   preview: (event: AgentEvent) => void
+  evidence: (event: ExecutionEvidence) => void
   model: (lane: MemberLane) => void
   policy: (lane: MemberLane) => void
   health: (lane: MemberLane) => void
@@ -131,6 +138,9 @@ export class MemberLane {
       this.selected = projectModel(adapter.modelInfo)
       member.modelInfo = this.selected ?? this.configured ?? null
       if (this.configured) member.adapter.model = this.configured.model
+      if (adapter.subscribeEvidence) this.stops.push(adapter.subscribeEvidence(event => {
+        if (hooks.current(this)) hooks.evidence(event)
+      }))
       this.stops.push(adapter.subscribe(event => {
         if (event.memberId === member.id && hooks.current(this)) hooks.preview(event)
       }))
@@ -157,7 +167,8 @@ export class MemberLane {
   }
 
   record(): StoredMember {
-    const pending = this.blocked?.delivery ?? (this.running?.delivery.state === 'running' ? this.running.delivery : undefined)
+    const pending = this.blocked?.delivery ?? (this.running?.delivery.state === 'running' &&
+      this.running.phase !== 'prepared' ? this.running.delivery : undefined)
     const binding: StoredMember['binding'] = {
       roomId: this.member.roomId, owner: this.owner, memberId: this.member.id, kind: this.options.kind, cwd: this.cwd,
       bindingKey: this.policy.bindingKey,

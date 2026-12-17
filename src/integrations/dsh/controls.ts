@@ -19,7 +19,7 @@ export const taskControl = z.object({ revision, phase, allowedActions: z.array(t
   waitReason: waitReason.optional(), retryWarning: z.literal('check-side-effects').optional(),
 }) satisfies z.ZodType<TaskControl>
 export const interactions = z.array(interaction).max(8)
-export const capabilities = z.object({ actions: z.array(z.union([memberAction, taskAction, z.literal('inspect'), z.literal('respond')])) }) satisfies z.ZodType<{actions: RoomAction[]}>
+export const capabilities = z.object({ actions: z.array(z.union([memberAction, taskAction, z.literal('inspect'), z.literal('respond')])), sendReceipts: z.literal(true).optional() }) satisfies z.ZodType<{actions: RoomAction[]; sendReceipts?: true}>
 
 /** Strip unknown fields. Older or malformed feeds must not enable buttons. */
 export function optionalView<T>(schema: z.ZodType<T>, value: unknown): T | undefined {
