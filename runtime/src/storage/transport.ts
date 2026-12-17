@@ -1,0 +1,57 @@
+import { Worker } from 'node:worker_threads'
+import { StorageError, type StorageCode } from './files.js'
+import type { RoomWrite, LoadedRoom } from './commit.js'
+
+export interface StorageCalls {
+  open: { input: { directory: string }; output: LoadedRoom[] }
+  commit: { input: RoomWrite; output: number }
+  close: { input: null; output: null }
+}
+export type StorageRequest = { [K in keyof StorageCalls]: { id: number; method: K; input: StorageCalls[K]['input'] } }[keyof StorageCalls]
+export type StorageReply = { id: number } & ({ ok: true; value: unknown } | { ok: false; code: StorageCode })
+type Waiting = { resolve(value: unknown): void; reject(error: Error): void }
+
+/** Only trusted, typed operations cross this channel. No SQL is supplied by callers. */
+export class StorageConnection {
+  private readonly worker: Worker
+  private readonly pending = new Map<number, Waiting>()
+  private next = 0
+  private failed = false
+  private closing?: Promise<void>
+
+  constructor() {
+    this.worker = new Worker(new URL('./worker.js', import.meta.url), { execArgv: [], name: 'room-storage' })
+    const fail = () => {
+      this.failed = true
+      for (const row of this.pending.values()) row.reject(new StorageError('storage-failed'))
+      this.pending.clear()
+    }
+    this.worker.on('error', fail)
+    this.worker.on('exit', fail)
+    this.worker.on('message', (reply: StorageReply) => {
+      const row = this.pending.get(reply.id)
+      if (!row) return
+      this.pending.delete(reply.id)
+      if (reply.ok) row.resolve(reply.value)
+      else row.reject(new StorageError(reply.code))
+    })
+  }
+
+  request<K extends keyof StorageCalls>(method: K, input: StorageCalls[K]['input']): Promise<StorageCalls[K]['output']> {
+    if (this.closing || this.failed) return Promise.reject(new StorageError(this.failed ? 'storage-failed' : 'storage-closed'))
+    const id = ++this.next
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve: value => resolve(value as StorageCalls[K]['output']), reject })
+      try { this.worker.postMessage({ id, method, input }) } catch {
+        this.pending.delete(id)
+        reject(new StorageError('storage-failed'))
+      }
+    })
+  }
+
+  close() {
+    this.closing ??= (this.failed ? Promise.resolve() : this.request('close', null).then(() => {}))
+      .finally(async () => { await this.worker.terminate() })
+    return this.closing
+  }
+}

@@ -1,0 +1,124 @@
+import { randomUUID } from 'node:crypto'
+import type { Message } from '../contracts/room.js'
+import type { RoomRecord, StoredMember } from '../contracts/storage.js'
+import { validateRecord } from './records.js'
+import { requireStorage } from './files.js'
+import type { Sql } from './sql.js'
+
+export interface LoadedRoom {
+  record: RoomRecord
+  revision: number
+}
+
+export interface RoomWrite {
+  /** The unchanged prefix stays in the database. Only newly appended messages cross the worker boundary. */
+  record: RoomRecord
+  revision: number
+  previousSeq: number
+}
+
+interface RoomRow {
+  room: string
+  revision: number
+  header: string
+  archived_at: string | null
+}
+
+export function loadRooms(db: Sql): LoadedRoom[] {
+  return db.all<RoomRow>('SELECT room,revision,header,archived_at FROM rooms ORDER BY rowid').map(row => {
+    const members = db.all<{ settings: string }>(
+      'SELECT settings FROM members WHERE room=? AND removed_at IS NULL ORDER BY ordinal', row.room)
+    const messages = db.all<{ body: string }>('SELECT body FROM messages WHERE room=? ORDER BY seq', row.room)
+    const record = validateRecord({ ...JSON.parse(row.header),
+      members: members.map(m => JSON.parse(m.settings)), messages: messages.map(m => JSON.parse(m.body)) })
+    requireStorage(record.room.id === row.room && (record.archivedAt ?? null) === row.archived_at, 'invalid-record')
+    return { record, revision: row.revision }
+  })
+}
+
+interface BindingRow { binding: string; ref: string | null; generation: number }
+
+function saveBinding(db: Sql, room: string, member: StoredMember, archived: boolean, now: string) {
+  const old = db.get<BindingRow>('SELECT binding,ref,generation FROM bindings WHERE member=? AND ended_at IS NULL', member.id)
+  const before = old?.ref ? JSON.parse(old.ref) as StoredMember['binding'] : undefined
+  const next = member.binding
+  const ref = next ? JSON.stringify(next) : null
+  if (old) {
+    if (!archived && before?.owner === next?.owner && before?.bindingKey === next?.bindingKey &&
+        (!before?.sessionId || before.sessionId === next?.sessionId)) {
+      if (old.ref !== ref) db.run('UPDATE bindings SET ref=? WHERE binding=?', ref, old.binding)
+      return
+    }
+    db.run('UPDATE bindings SET ended_at=? WHERE binding=?', now, old.binding)
+  }
+  if (!archived) {
+    db.run('INSERT INTO bindings(room,member,binding,generation,backend,ref) VALUES(?,?,?,?,?,?)',
+      room, member.id, randomUUID(), (old?.generation ?? 0) + 1, member.options.kind, ref)
+  }
+}
+
+function saveMembers(db: Sql, room: string, members: StoredMember[], archived: boolean) {
+  const now = new Date().toISOString()
+  const remaining = new Set(members.map(m => m.id))
+  for (const { member } of db.all<{ member: string }>(
+    'SELECT member FROM members WHERE room=? AND removed_at IS NULL', room)) {
+    if (remaining.has(member)) continue
+    db.run('UPDATE members SET removed_at=? WHERE member=?', now, member)
+    db.run('UPDATE bindings SET ended_at=? WHERE member=? AND ended_at IS NULL', now, member)
+  }
+  for (const [ordinal, m] of members.entries()) {
+    const old = db.get<{ room: string; settings: string; ordinal: number; removed_at: string | null }>(
+      'SELECT room,settings,ordinal,removed_at FROM members WHERE member=?', m.id)
+    const settings = JSON.stringify(m)
+    if (old) {
+      requireStorage(old.room === room && !old.removed_at, 'invalid-record')
+      if (old.settings === settings && old.ordinal === ordinal && !archived) continue
+      db.run('UPDATE members SET settings=?,ordinal=?,handle=? WHERE member=?', settings, ordinal, m.options.handle, m.id)
+    } else {
+      db.run('INSERT INTO members(room,member,handle,ordinal,settings) VALUES(?,?,?,?,?)',
+        room, m.id, m.options.handle, ordinal, settings)
+    }
+    saveBinding(db, room, m, archived, now)
+  }
+}
+
+export function insertMessage(db: Sql, room: string, m: Message, origin: 'user' | 'transfer' | 'final' | 'legacy') {
+  const parent = m.source && db.get<{ root: string | null }>(
+    'SELECT root FROM messages WHERE room=? AND msg=?', room, m.source.messageId)
+  const root = m.source ? parent?.root ?? null : m.id
+  if (origin !== 'legacy') requireStorage(root && (origin === 'user') === !m.source, 'invalid-record')
+  db.run('INSERT INTO messages(room,msg,seq,origin,root,parent,execution,body) VALUES(?,?,?,?,?,?,?,?)',
+    room, m.id, m.seq, origin, root, parent ? m.source!.messageId : null,
+    origin === 'legacy' ? null : m.source?.executionId ?? null, JSON.stringify(m))
+  for (const [index, segment] of m.segments.entries()) {
+    db.run('INSERT INTO segments VALUES(?,?,?,?,?,?)', room, m.id, segment.id, segment.groupId,
+      index, JSON.stringify(segment.recipients))
+  }
+  return root
+}
+
+/** A revision and sequence fence prevents stale writer state from replacing committed data. */
+export function writeRoom(db: Sql, change: RoomWrite) {
+  const { messages, members, ...meta } = change.record
+  const room = meta.room.id
+  const old = db.get<RoomRow>('SELECT revision,header,archived_at FROM rooms WHERE room=?', room)
+  const header = JSON.stringify(meta)
+  const archived = meta.archivedAt ?? null
+  const revision = change.revision + 1
+  requireStorage((old?.revision ?? 0) === change.revision && !old?.archived_at, 'revision-conflict')
+  if (old) {
+    requireStorage((JSON.parse(old.header) as RoomRecord).room.nextSeq === change.previousSeq, 'revision-conflict')
+    db.run('UPDATE rooms SET name=?,header=?,revision=?,archived_at=? WHERE room=?',
+      meta.room.name, header, revision, archived, room)
+  } else {
+    requireStorage(change.previousSeq === 1, 'revision-conflict')
+    db.run('INSERT INTO rooms(room,name,header,revision,archived_at) VALUES(?,?,?,?,?)',
+      room, meta.room.name, header, revision, archived)
+  }
+  saveMembers(db, room, members, !!archived)
+  for (const m of messages) {
+    requireStorage(m.seq >= change.previousSeq && m.seq < meta.room.nextSeq, 'invalid-record')
+    insertMessage(db, room, m, 'legacy')
+  }
+  return revision
+}
