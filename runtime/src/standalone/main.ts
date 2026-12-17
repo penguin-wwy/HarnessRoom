@@ -3,13 +3,14 @@ import { createInterface, clearLine, cursorTo } from 'node:readline'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createRuntime, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
+import { createRuntime, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
 import { controlCommand, formatMessage } from './controls.js'
 
 const help = `Agent Room · standalone
 Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --data-dir DIR [--list | --room ROOM-ID]
        agent-room --data-dir DIR --preflight    check existing V2 data without writing
+       agent-room --data-dir DIR --migrate      import offline V2 data into SQLite
        agent-room --backends
        agent-room --member dev=codex:app-server --member qa=mcode:acp
 Optional limits: --max-running N and --max-running-per-room N.
@@ -59,9 +60,17 @@ async function main() {
     questions: { type: 'string', multiple: true },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
-    preflight: { type: 'boolean' }, 'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
+    preflight: { type: 'boolean' }, migrate: { type: 'boolean' }, 'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
+  if (values.migrate) {
+    const dir = values['data-dir']
+    if (!dir?.trim() || Object.keys(values).some(key => !['migrate', 'data-dir'].includes(key))) {
+      throw new Error('Use --migrate with --data-dir only')
+    }
+    console.log(JSON.stringify(await migrateStorage(resolve(process.env.INIT_CWD || process.cwd(), dir))))
+    return
+  }
   if (values.preflight) {
     if (Object.keys(values).some(key => !['preflight', 'data-dir'].includes(key))) {
       throw new Error('Use --preflight with --data-dir only')

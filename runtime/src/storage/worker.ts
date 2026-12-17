@@ -1,8 +1,7 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { parentPort } from 'node:worker_threads'
 import { loadRooms, writeRoom } from './commit.js'
-import { checkFile, databaseName, databasePath, directory, requireStorage, StorageError } from './files.js'
+import { directory, requireStorage, StorageError } from './files.js'
+import { ImportError } from './preflight.js'
 import type { Sql } from './sql.js'
 import type { StorageRequest, StorageReply } from './transport.js'
 
@@ -20,14 +19,20 @@ function close() {
 
 async function run(request: StorageRequest): Promise<unknown> {
   switch (request.method) {
+    case 'migrate':
     case 'open': {
       requireStorage(!db && !lease)
       const { Sql, claim } = await import('./sql.js').catch(() => { throw new StorageError('unsupported-sqlite') })
-      const root = directory(request.input.directory, true)
+      const { activate, selectedPath, verifyIdentity } = await import('./migration.js')
+      const root = directory(request.input.directory, request.method === 'open')
       lease = claim(root)
-      const fresh = !checkFile(join(root, databaseName))
-      requireStorage(!fresh || !existsSync(join(root, 'runtime-v2.json')), 'migration-required')
-      db = new Sql(databasePath(root, databaseName, fresh), fresh ? 'new' : 'open')
+      if (request.method === 'migrate') {
+        try { return activate(root, true) } finally { close() }
+      }
+      activate(root, false)
+      const { path, current } = selectedPath(root)
+      db = new Sql(path, 'open')
+      verifyIdentity(db, current)
       db.integrity()
       return loadRooms(db)
     }
@@ -51,7 +56,7 @@ port.on('message', (request: StorageRequest) => {
       reply = { id: request.id, ok: true, value: await run(request) }
     } catch (error) {
       if (request.method === 'open') close()
-      reply = { id: request.id, ok: false, code: error instanceof StorageError ? error.code : 'storage-failed' }
+      reply = { id: request.id, ok: false, code: error instanceof StorageError ? error.code : error instanceof ImportError ? 'invalid-record' : 'storage-failed' }
     }
     port.postMessage(reply)
     if (request.method === 'close') port.close()

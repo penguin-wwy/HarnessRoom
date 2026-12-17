@@ -25,6 +25,21 @@ only `runtime-v2.json`. It does not start an agent or print any messages,
 paths, credentials or native IDs. A queued message without a delivery record
 cannot establish what work was pending.
 
+### Importing a V2 directory
+
+Stop every writer to the directory, including any older DSH instance.
+Keep a separate backup. Run `agent-room --preflight --data-dir DIR`
+first, then `agent-room --migrate --data-dir DIR` to switch explicitly.
+The import keeps the original file and a private digest-named copy. It
+validates the staged database after reopening it, then selects it with
+`runtime-storage.json`. Repeating an identical import is safe. A changed
+source, an inconsistent marker or an active writer stops the operation.
+
+Keep the whole directory private and on a local filesystem. After new
+work is committed, the original JSON is historical. Never downgrade to
+a JSON-only host on the same live directory. Close all writers before
+backing up SQLite and retain its sidecar files.
+
 ## Backend selection
 
 `runtime.listRemoteBackends()` returns a detached catalog of external

@@ -1,8 +1,12 @@
+import type { ImportCounts } from './preflight.js'
 import { Worker } from 'node:worker_threads'
 import { StorageError, type StorageCode } from './files.js'
 import type { RoomWrite, LoadedRoom } from './commit.js'
 
+export type MigrationResult = ImportCounts & { ok: true; status: 'imported' | 'unchanged' }
+
 export interface StorageCalls {
+  migrate: { input: { directory: string }; output: MigrationResult }
   open: { input: { directory: string }; output: LoadedRoom[] }
   commit: { input: RoomWrite; output: number }
   close: { input: null; output: null }
@@ -10,6 +14,12 @@ export interface StorageCalls {
 export type StorageRequest = { [K in keyof StorageCalls]: { id: number; method: K; input: StorageCalls[K]['input'] } }[keyof StorageCalls]
 export type StorageReply = { id: number } & ({ ok: true; value: unknown } | { ok: false; code: StorageCode })
 type Waiting = { resolve(value: unknown): void; reject(error: Error): void }
+
+/** Explicit offline migration. Never opens a room, mounts an adapter or invokes a model. */
+export async function migrateStorage(directory: string): Promise<MigrationResult> {
+  const client = new StorageConnection()
+  try { return await client.request('migrate', { directory }) } finally { await client.close() }
+}
 
 /** Only trusted, typed operations cross this channel. No SQL is supplied by callers. */
 export class StorageConnection {

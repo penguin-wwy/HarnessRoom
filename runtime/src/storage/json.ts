@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { RoomRecord, RoomStore } from '../contracts/storage.js'
 import { validateRecord } from './records.js'
+import { guard } from './guard.js'
 
 const envelope = z.strictObject({ version: z.literal(2), rooms: z.array(z.unknown()) })
 
@@ -12,10 +13,19 @@ export class JsonRoomStore implements RoomStore {
   readonly file: string
   private readonly records = new Map<string, RoomRecord>()
   private closed = false
+  private readonly release: () => void
 
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     this.file = join(directory, 'runtime-v2.json')
+    this.release = guard(directory, 'json')
+    try { this.read() } catch (error) {
+      this.release()
+      throw error
+    }
+  }
+
+  private read() {
     let bytes: string
     try {
       bytes = readFileSync(this.file, 'utf8')
@@ -56,6 +66,7 @@ export class JsonRoomStore implements RoomStore {
   }
 
   close(): void {
+    if (!this.closed) this.release()
     this.closed = true
     this.records.clear()
   }
