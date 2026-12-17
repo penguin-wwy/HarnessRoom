@@ -25,6 +25,7 @@ export interface StoredTask {
   phase?: Phase
   /** Frozen context references for a prepared, never-admitted job. */
   after?: number
+  needsPeers?: boolean
   peerIds?: string[]
   retiredInput?: boolean
 }

@@ -15,9 +15,13 @@ export function sessionControl(lane: MemberLane): SessionControl {
     if (lane.blocked && lane.options.transport !== 'cli' && (lane.priorSession || lane.adapter.sessionId)) {
       allowedActions.push('recover')
     }
-    if (!lane.queue.some(job => job.attempts.length && job.input !== undefined)) allowedActions.push('reset')
+    if (!lane.queue.some(job => job.attempts.length && (job.input !== undefined || job.after !== undefined))) allowedActions.push('reset')
   }
+  const held = lane.queue.filter(job => job.awaitingReview)
+  const canContinue = !lane.blocked && !lane.running && !lane.applying && !lane.control && !lane.stopping &&
+    !lane.retired && !lane.policy.blocked && !lane.adapter.unavailable && lane.queue[0]?.awaitingReview === true
   return { revision: lane.revision, allowedActions, queued: lane.queue.length,
+    ...(held.length && { recovery: { taskIds:held.slice(0,1000).map(job=>job.delivery.id), canContinue } }),
     interruptedTaskId: lane.blocked?.delivery.id ?? null,
     inProgress: lane.control === 'recover' || lane.control === 'reset' ? lane.control : null }
 }
@@ -25,6 +29,7 @@ export function sessionControl(lane: MemberLane): SessionControl {
 function waitReason(job: Job, lane: MemberLane): WaitReason {
   if (lane.blocked) return 'recovery-required'
   if (lane.control) return 'member-control'
+  if (job.awaitingReview) return 'review-queue'
   if (lane.paused) return 'paused'
   if (lane.policy.blocked) return 'permission-blocked'
   if (lane.applying || lane.policy.pending) return 'permission-pending'

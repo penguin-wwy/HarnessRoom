@@ -1,4 +1,5 @@
 import { parentPort } from 'node:worker_threads'
+import { reconcile } from './recovery.js'
 import { loadRooms, writeRoom } from './commit.js'
 import { directory, requireStorage, StorageError } from './files.js'
 import { ImportError } from './preflight.js'
@@ -34,7 +35,13 @@ async function run(request: StorageRequest): Promise<unknown> {
       db = new Sql(path, 'open')
       verifyIdentity(db, current)
       db.integrity()
+      reconcile(db)
       return loadRooms(db)
+    }
+    case 'reconcile': {
+      requireStorage(db,'storage-closed')
+      reconcile(db, request.input)
+      return loadRooms(db,request.input)[0]
     }
     case 'commit': {
       const writer = db

@@ -56,6 +56,7 @@ export interface PanelSources {
   stream: RoomHostV2
   inspect?: PanelHost['inspect']
   respond?: PanelHost['respond']
+  continueQueue?: PanelHost['continueQueue']
   controls?: TaskControls
 }
 
@@ -68,6 +69,7 @@ export interface FeedState {
   serverTime?: number
   allowed?: readonly RoomAction[]
   sendReceipts?: true
+  continueQueue?: true
   roomId: string | null
   room: RoomV2 | null
   members: Member[]

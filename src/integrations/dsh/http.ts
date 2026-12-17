@@ -43,7 +43,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication,'continueQueue'>>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -383,7 +383,7 @@ const commands = new Map<string, 'cancel' | 'retry' | 'recover' | 'reset'>([
   ['/v2/task/cancel', 'cancel'], ['/v2/task/retry', 'retry'],
   ['/v2/member/recover', 'recover'], ['/v2/member/reset', 'reset'],
 ])
-const POST = new Set([...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
+const POST = new Set(['/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'required'; handler(req: unknown, res: unknown, peer?: WebPeer): Promise<void> }
@@ -526,6 +526,8 @@ export function createRoomHttp(options: HttpOptions): {
           ...(parsed.requestId && {requestId:parsed.requestId}) })
       }
       if (!admin) return unknown()
+      if (path === '/v2/member/continue') return admin.continueQueue
+        ? write(res,200,{ok:true,...await admin.continueQueue(body)}) : unknown()
       if (path === '/v2/interaction/respond') return write(res, 200, { ok: true, ...await admin.respond(body) })
       const command = commands.get(path)
       if (command) return write(res, 200, { ok: true, ...await admin.command(command, body) })

@@ -71,7 +71,7 @@ test('worker handshake includes mode and rejects missing or conflicting mode', a
   assert.equal((await server.handle({ ...old, mode: 'oneshot' })).status, 'rejected')
   assert.equal((await server.handle({ method: 'server.ping' })).status, 'rejected')
   assert.deepEqual(await server.handle({ ...old, mode: 'persistent' }),
-    { status: 'ready', kind: 'codex', mode: 'persistent', pid: process.pid, capabilities: ['observation','interaction'] })
+    { status: 'ready', kind: 'codex', mode: 'persistent', pid: process.pid, capabilities: ['observation','interaction','turn-reference'] })
   assert.equal((await server.handle({ method: 'session.ensure', sessionGeneration: 's',
     spec: { memberId: 'b', kind: 'codex', transport: 'cli', cwd: process.cwd() } })).status, 'rejected')
 })

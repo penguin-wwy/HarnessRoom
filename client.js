@@ -195,6 +195,13 @@
     "wait.permission-pending": "等待应用权限",
     "wait.permission-blocked": "请先核对权限",
     "wait.paused": "已暂停",
+    "wait.review-queue": "等待确认继续",
+    "queue.title": "任务已暂停",
+    "queue.review": "核对队列",
+    "queue.hint": "以下任务尚未启动。请先检查内容、工作目录和权限。可以在消息回执中取消个别任务。",
+    "queue.all": "继续所列任务",
+    "queue.first": "只继续第一项",
+    "queue.blocked": "成员仍受阻，请先核对会话、执行状态和权限。",
     "wait.recovery-required": "请先核对中断的会话",
     "wait.member-control": "等待会话操作",
     "tool.command": "执行命令",
@@ -434,6 +441,13 @@
     "wait.permission-pending": "Applying permissions",
     "wait.permission-blocked": "Review permissions",
     "wait.paused": "Paused",
+    "wait.review-queue": "Awaiting queue review",
+    "queue.title": "Paused tasks",
+    "queue.review": "Review queue",
+    "queue.hint": "Review pending inputs, workspaces and permissions before continuing. Cancel individual tasks on their receipts.",
+    "queue.all": "Continue listed tasks",
+    "queue.first": "Continue first only",
+    "queue.blocked": "Check this member’s session, activity and permissions before continuing.",
     "wait.recovery-required": "Check interrupted session",
     "wait.member-control": "Waiting for session control",
     "tool.command": "Command",
@@ -643,6 +657,7 @@
       },
       cancel: (input) => call("/task/cancel", input),
       retry: (input) => call("/task/retry", input),
+      continueQueue: (input) => call("/member/continue", input),
       recover: (input) => call("/member/recover", input),
       reset: (input) => call("/member/reset", input),
       removeMember: (input) => call("/member/remove", input),
@@ -679,6 +694,7 @@
       stream: host,
       inspect: host.inspect?.bind(host),
       respond: host.respond?.bind(host),
+      continueQueue: host.continueQueue?.bind(host),
       controls: {
         allowed: ["cancel", "retry", "recover", "reset"],
         cancel: host.cancel?.bind(host),
@@ -729,6 +745,7 @@
       ...snapshot.serverTime !== void 0 && { serverTime: snapshot.serverTime },
       ...snapshot.streamId && { streamId: snapshot.streamId },
       ...snapshot.capabilities && { allowed: snapshot.capabilities.actions },
+      ...snapshot.capabilities?.continueQueue && { continueQueue: true },
       ...snapshot.capabilities?.sendReceipts && { sendReceipts: true },
       room: snapshot.room,
       members: [...snapshot.members],
@@ -965,6 +982,99 @@
           onClick: () => onSelect(entry.id)
         }, entry.name))
       )
+    );
+  }
+
+  // browser/src/components/QueueReview.ts
+  function QueueReview({ state, member, submit, reload, fail }) {
+    const [open, setOpen] = hooks.useState(false);
+    const [busy, setBusy] = hooks.useState(false);
+    const sent = hooks.useRef(false);
+    const alive = hooks.useRef(true);
+    hooks.useEffect(() => {
+      alive.current = true;
+      return () => {
+        alive.current = false;
+      };
+    }, []);
+    const control = member.control;
+    const recovery = control?.recovery;
+    const streamId = state.streamId;
+    if (!streamId || !control || !recovery?.taskIds.length) return null;
+    const ids = recovery.taskIds;
+    const tasks = ids.map((id) => state.deliveries.find((row) => row.id === id && row.memberId === member.id && row.state === "accepted"));
+    const canContinue = recovery.canContinue && tasks.every(Boolean);
+    async function confirm(count) {
+      if (!alive.current || sent.current || !canContinue || !open || !streamId || !control) return;
+      sent.current = true;
+      setBusy(true);
+      try {
+        await submit({
+          room: member.roomId,
+          memberId: member.id,
+          streamId,
+          expectedRevision: control.revision,
+          requestId: window.crypto.randomUUID(),
+          taskIds: ids.slice(0, count)
+        });
+      } catch (error) {
+        if (alive.current) fail(error);
+      } finally {
+        if (alive.current) {
+          sent.current = false;
+          setBusy(false);
+          setOpen(false);
+          reload();
+        }
+      }
+    }
+    return el(
+      "div",
+      { className: "sqr-queue-review", "data-queue": member.id },
+      el(
+        "div",
+        { className: "sqr-between" },
+        el("strong", null, "@" + member.handle + " · " + t("queue.title") + " (" + ids.length + ")"),
+        el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "review-queue",
+          "aria-expanded": open,
+          onClick: () => setOpen(!open)
+        }, t(open ? "permission.close" : "queue.review"))
+      ),
+      open ? el(
+        "div",
+        null,
+        el("p", null, t("queue.hint")),
+        el("ol", null, tasks.map((row, i) => {
+          const msg = row && state.messages.find((m) => m.id === row.messageId);
+          const body = msg && row ? msg.segments.filter((s) => row.segmentIds.includes(s.id)).map((s) => s.text).join(" ") : "";
+          return el("li", { key: ids[i] }, msg ? "#" + msg.seq + " · " + new Date(msg.createdAt).toLocaleString() + " · " + body.slice(0, 160) : t("loading"));
+        })),
+        canContinue ? el(
+          "div",
+          { className: "sqr-actions" },
+          el("button", {
+            type: "button",
+            className: "sqr-button",
+            "data-action": "continue-all",
+            disabled: busy,
+            onClick: () => {
+              void confirm(ids.length);
+            }
+          }, t("queue.all") + " (" + ids.length + ")"),
+          ids.length > 1 ? el("button", {
+            type: "button",
+            className: "sqr-ghost-button",
+            "data-action": "continue-first",
+            disabled: busy,
+            onClick: () => {
+              void confirm(1);
+            }
+          }, t("queue.first")) : null
+        ) : el("span", { className: "sqr-muted" }, t("queue.blocked"))
+      ) : null
     );
   }
 
@@ -2593,6 +2703,9 @@
 .sqr-empty { padding: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.6; }
 .sqr-muted { color: var(--dsw-alias-label-secondary); }
 .sqr-center { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-secondary); padding: 24px; text-align: center; }
+.sqr-queue-review { flex: none; margin: 6px 16px; padding: 10px 12px; line-height: 1.6; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); overflow-wrap: anywhere; }
+.sqr-queue-review ol { padding-left: 20px; max-height: 165px; overflow-y: auto; }
+.sqr-queue-review p { margin: 6px 0; }
 @container sqr-panel (max-width: 800px) {
   .sqr-sidebar { width: 168px; }
   .sqr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -3004,6 +3117,14 @@
             onRecover: (member) => memberAction(member, "recover"),
             onReset: (member) => memberAction(member, "reset")
           }),
+          feed.synchronized && state.continueQueue && resolved.continueQueue && streamId ? state.members.filter((m) => m.control?.recovery).map((member) => h(QueueReview, {
+            key: [streamId, member.id, member.control.revision].join("/"),
+            member,
+            state,
+            submit: resolved.continueQueue,
+            reload: feed.reload,
+            fail: controlError
+          })) : null,
           editingMember?.permissions && updatePermissions ? h(PermissionPanel, {
             key: editingMember.id,
             member: editingMember,

@@ -46,6 +46,16 @@ export class SqliteRoomStore implements RoomStore {
     return rows
   }
 
+  async reconcile(room: string) {
+    const last = this.positions.get(room)
+    requireStorage(last, 'invalid-record')
+    await last.pending
+    const {record,journal} = await this.connection.request('reconcile',room)
+    this.journalByRoom.delete(room)
+    if (journal) this.update(room,journal)
+    return record
+  }
+
   private update(id: string, changes: RoomJournalState) {
     const state = this.journalByRoom.get(id) ?? { tasks: new Map(), budgets: new Map(), receipts: [] as Receipt[] }
     for (const task of changes.tasks) state.tasks.set(task.delivery.id, task)

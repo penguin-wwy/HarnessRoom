@@ -6,7 +6,7 @@ import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, E
 
 import { activity, detailFields, file, observationFields, retry, tool, usage } from './observation.js'
 
-export const version = 3
+export const version = 4
 const id = z.string().min(1).max(256)
 const modelInfo = z.strictObject({
   model: id, reasoningEffort: id.nullable(), source: z.enum(['configured', 'reported']),
@@ -77,7 +77,7 @@ const stats = z.strictObject({
 }) satisfies z.ZodType<WorkerStats>
 const response = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('stats'), stats }),
-  z.strictObject({ status: z.literal('ready'), kind, mode, pid: z.int().positive(), capabilities: z.array(z.enum(['observation','interaction'])) }),
+  z.strictObject({ status: z.literal('ready'), kind, mode, pid: z.int().positive(), capabilities: z.array(z.enum(['observation','interaction','turn-reference'])) }),
   z.strictObject({ status: z.literal('ok') }),
   z.strictObject({ status: z.literal('configured'), ...target, configRevision: z.int().positive(),
     effective: permissionValues.nullable(), sessionId: id.optional() }),
@@ -97,6 +97,7 @@ export const outgoing = z.discriminatedUnion('type', [
   z.strictObject({ ...header, type: z.literal('response'), requestId: id, response }),
   z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id, permission: id.optional(), approvalPolicy: id.optional() }),
   z.strictObject({ ...header, type: z.literal('session.model'), ...target, sessionId: id, modelInfo: modelInfo.nullable() }),
+  z.strictObject({ ...header, type: z.literal('turn.reference'), ...run, taskId: id, turn: id }),
   z.strictObject({ ...header, type: z.literal('session.prompted'), ...target, sessionId: id }),
   z.strictObject({ ...header, type: z.literal('event'), ...run, taskId: id, sequence: z.int().positive(), observedAt: z.int().nonnegative().optional(), update }),
   z.strictObject({ ...header, type: z.literal('interaction'), ...run, taskId: id, sequence: z.int().positive(),

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { databaseName } from '../src/storage/files.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,7 +29,8 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   const cwd = mkdtempSync(join(tmpdir(), 'room-ws-'))
   const http = createServer()
   const daemon = new WebSocketServer({ server: http, path: '/rpc' })
-  const rt = createRuntime({ entry })
+  const rt = createRuntime({ entry, ...(interactive && { dataDir:cwd, storage:'sqlite' as const }) })
+  await rt.ready
   const conversations = new Map<string, WebSocket>()
   const trace: Array<{ method: string; threadId?: string; turnId?: string }> = []
   const prompts: string[] = []
@@ -497,6 +500,22 @@ test('Codex binds early multi-question requests and one-shot decisions to the ri
   socket.send(JSON.stringify({method:'serverRequest/resolved', params:{threadId:thread,requestId:'q'}}))
   await until(()=>cards.get(q.interactionId)?.state==='resolved')
   assert.equal(cards.get(a.interactionId)?.state,'submitted')
+  await room.flush()
+  const db = new DatabaseSync(join(cwd,databaseName),{ readOnly:true })
+  try {
+    const query=db.prepare('SELECT kind,state,decision FROM interactions ORDER BY kind').all()
+    assert.deepEqual(query.map(row=>({...row})),[
+      {kind:'approval',state:'submitted',decision:'allow_once'},
+      {kind:'input',state:'resolved',decision:'answered'},
+    ])
+    const ref = db.prepare('SELECT native_turn FROM executions WHERE execution=?').get(q.executionId)
+    assert.ok(ref?.native_turn)
+    for(const table of ['events','interactions','executions','members','deliveries','messages','bindings']) {
+      assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM '+table).all()),
+        /@all literal|Which test|First|Second|PRIVATE_TITLE|additional instructions/)
+    }
+    assert(!JSON.stringify(await room.getState(room.id)).includes(String(ref.native_turn)))
+  } finally { db.close() }
   assert.doesNotMatch(JSON.stringify(await room.getState(room.id)), /@all literal|internal|PRIVATE/)
   completeHeld()
   await room.waitForIdle()

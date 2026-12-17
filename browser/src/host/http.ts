@@ -47,6 +47,7 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
     },
     cancel: input => call('/task/cancel', input),
     retry: input => call('/task/retry', input),
+    continueQueue: input => call('/member/continue', input),
     recover: input => call('/member/recover', input),
     reset: input => call('/member/reset', input),
     removeMember: input => call('/member/remove', input),

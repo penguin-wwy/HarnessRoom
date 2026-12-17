@@ -1,5 +1,6 @@
 import type { EventRef, ExecutionWrite, JournalBatch, RoomJournalState, StoredTask } from '../contracts/journal.js'
 import type { HistoryKind } from '../contracts/history.js'
+import { validateTask } from './records.js'
 import { requireStorage } from './files.js'
 import type { Sql } from './sql.js'
 
@@ -45,8 +46,11 @@ export function storeExecution(db: Sql, room: string, owner: string, e: Executio
     requireStorage(prior.member === e.member && prior.task === e.task, 'revision-conflict')
     if (e.phase === 'prepared') {
       requireStorage(prior.phase === 'busy' || prior.phase === 'prepared', 'revision-conflict')
+    } else if (e.phase === 'settled' && e.outcome === 'cancelled' &&
+        (prior.phase === 'busy' || prior.phase === 'prepared')) {
+      // An explicitly unadmitted queue head can be cancelled after a host restart.
     } else if (e.phase === 'released') {
-      requireStorage(prior.phase === 'interrupted', 'revision-conflict')
+      requireStorage(['interrupted','prepared','busy'].includes(prior.phase), 'revision-conflict')
     } else {
       requireStorage(prior.owner === owner && prior.admission === (e.admission ?? null) &&
         !['settled','released','interrupted'].includes(prior.phase), 'revision-conflict')
@@ -61,7 +65,9 @@ export function storeExecution(db: Sql, room: string, owner: string, e: Executio
       ack=CASE WHEN excluded.ack='pending' THEN 'pending' ELSE executions.ack END,
       started=COALESCE(excluded.started,executions.started),ended=excluded.ended,
       signature=COALESCE(excluded.signature,executions.signature)`,
-    room,e.task,e.member,e.execution,e.attempt,prior?.binding ?? binding,owner,e.admission ?? null,
+    room,e.task,e.member,e.execution,
+    prior ? e.attempt : db.number('SELECT coalesce(max(attempt),0)+1 FROM executions WHERE task=?',e.task),
+    prior?.binding ?? binding,owner,e.admission ?? null,
     e.serverGeneration ?? null,e.sessionGeneration ?? null,e.nativeTurn ?? null,e.phase,e.outcome ?? null,
     e.needsAck ? 'pending' : 'none',e.started,e.ended,e.signature ?? null)
 }
@@ -74,6 +80,16 @@ export function writeChanges(db: Sql, room: string, batch: JournalBatch) {
   }
   for (const job of batch.tasks) storeTask(db, room, job)
   for (const e of batch.executions) storeExecution(db, room, batch.owner, e)
+  for (const c of batch.cards) {
+    const count = db.run(`INSERT INTO interactions(room,execution,interaction,kind,state,revision,decision)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(room,interaction) DO UPDATE SET state=excluded.state,
+      revision=excluded.revision,decision=COALESCE(interactions.decision,excluded.decision)
+      WHERE interactions.execution=excluded.execution AND interactions.kind=excluded.kind
+        AND interactions.revision<excluded.revision AND interactions.state NOT IN ('expired','resolved')
+        AND (excluded.decision IS NULL OR interactions.decision IS NULL)`,
+      room,c.executionId,c.interactionId,c.kind,c.state,c.revision,c.decision??null)
+    requireStorage(count === 1,'revision-conflict')
+  }
   for (const receipt of batch.receipts) {
     db.run('INSERT INTO commands VALUES(?,?,?,?,?)',room,receipt.actor,receipt.request,receipt.digest,receipt.msg)
   }
@@ -89,8 +105,17 @@ export function writeChanges(db: Sql, room: string, batch: JournalBatch) {
 }
 
 export function loadJournal(db: Sql, room: string): RoomJournalState {
-  const tasks = db.all<{payload: string}>('SELECT payload FROM deliveries WHERE room=? ORDER BY ticket',room)
-    .map(({ payload }) => JSON.parse(payload) as StoredTask)
+  const tasks = db.all<{payload:string;task:string;member:string;state:string;ticket:number;root:string|null;
+      execution:string|null;phase:string|null;msg:string;group_id:string}>(`SELECT d.*,e.phase FROM deliveries d
+      LEFT JOIN executions e ON d.execution=e.execution WHERE d.room=? ORDER BY d.ticket`,room)
+    .map(row => {
+      const job = validateTask(row.payload)
+      const d = job.delivery
+      requireStorage(d.id===row.task && d.memberId===row.member && d.roomId===room && d.messageId===row.msg &&
+        d.groupId===row.group_id && d.state===row.state && d.executionId===row.execution && job.ticket===row.ticket &&
+        (job.root??null)===row.root && (job.phase??null)===row.phase, 'invalid-record')
+      return job
+    })
   return {
     tasks,
     budget: db.all('SELECT root,remaining FROM budgets WHERE room=?',room),

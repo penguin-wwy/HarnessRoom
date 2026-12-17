@@ -63,3 +63,38 @@ test('unloading during SQLite startup does not leak the writer',async t=>{
   const next=await mountRoomPlugin({ctx:fakeContext().ctx,config})
   await next.dispose()
 })
+
+test('only a verified owner can release the restored prefix and the same command remains idempotent',async t=>{
+  const dataDir=mkdtempSync(join(tmpdir(),'dsh-queue-'))
+  t.after(()=>rmSync(dataDir,{recursive:true,force:true}))
+  const first=await mountRoomPlugin({ctx:fakeContext().ctx,config:{dataDir,storage:'sqlite'},entry:workerEntry})
+  const room=first.runtime.rooms.create({name:'Review',cwd:dataDir,members:[{kind:'kimi',handle:'a',model:'stress'}]})
+  const memberId=room.getSessions()[0]!.memberId
+  await room.control(memberId,'disconnect')
+  await room.send('@a one')
+  await room.send('@a two')
+  await first.dispose()
+  const fake=fakeContext()
+  const host=await mountRoomPlugin({ctx:fake.ctx,config:{dataDir},entry:workerEntry})
+  const call=clientFor(fake)
+  try {
+    const get=async()=>(await call('GET','/v2/state?room='+room.id)).payload as unknown as Snapshot
+    const state=await get()
+    const control=state.members[0]!.control!
+    assert(state.capabilities?.continueQueue)
+    assert(control.recovery?.canContinue)
+    assert.equal(state.deliveries[0]?.control?.waitReason,'review-queue')
+    assert.equal(host.runtime.servers().length,0)
+    const input={memberId,room:room.id,streamId:state.streamId,requestId:'continue',expectedRevision:control.revision,
+      taskIds:control.recovery.taskIds.slice(0,1)}
+    const path='/v2/member/continue'
+    assert.equal((await call('POST',path,input,undefined,null)).status,401)
+    assert.equal((await call('POST',path,{...input,streamId:'old'})).status,409)
+    assert.equal((await call('POST',path,input)).status,200)
+    assert.equal((await call('POST',path,input)).status,200)
+    await host.runtime.rooms.open(room.id).waitForIdle()
+    const final=await get()
+    assert.deepEqual(final.deliveries.map(d=>d.state),['replied','accepted'])
+    assert.equal(final.messages.length,3)
+  }finally{await host.dispose()}
+})

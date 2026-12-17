@@ -19,6 +19,8 @@ export interface RoomAdapters {
 export interface Job {
   revision: number
   ticket?: number
+  awaitingReview?: boolean
+  needsPeers?: boolean
   admission?: string
   phase?: Phase
   after?: number
@@ -30,6 +32,7 @@ export interface Job {
   sequence?: number
   observation?: ExecutionSnapshot
   decisions?: Map<string, string>
+  cardRevisions?: Map<string, number>
   lastReportedAt?: number
   historical?: boolean
   peerIds?: string[]
@@ -177,7 +180,7 @@ export class MemberLane {
       interruptedExecutionId: pending?.executionId ?? undefined,
     }
     return { id: this.member.id, createdAt: this.member.createdAt, options: { ...this.options }, lastSeq: this.after,
-      permissions: this.member.permissions, peerIds: this.peerIds, paused: this.paused, binding, pending: pending && { ...pending, partial: '' } }
+      permissions: this.member.permissions, peerIds: this.peerIds, paused: this.paused || this.stopping, binding, pending: pending && { ...pending, partial: '' } }
   }
 
   session(): MemberSession {

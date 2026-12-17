@@ -43,7 +43,8 @@ for (const action of ['approve','disable','cancel'] as const) {
   test('Kimi ask isolates duplicate requests and handles '+action,{timeout:12000},async t=>{
     const cwd=mkdtempSync(join(tmpdir(),'room-ask-'))
     writeFileSync(join(cwd,'guide.md'),'example')
-    const rt=createRuntime({entry:new URL('./fixtures/protocol-worker.js',import.meta.url)})
+    const rt=createRuntime({entry:new URL('./fixtures/protocol-worker.js',import.meta.url), dataDir:cwd, storage:'sqlite'})
+    await rt.ready
     t.after(async()=>{try {await rt.dispose()}finally{rmSync(cwd,{recursive:true,force:true})}})
     const room=rt.rooms.create({name:'Ask',cwd,members:[{kind:'kimi',handle:'a',permission:'ask'}]})
     const cards=new Map<string,Interaction>()

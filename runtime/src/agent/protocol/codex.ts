@@ -71,9 +71,9 @@ export function codexProvider(path = defaultSocket()): OpenSession {
         approvalPolicy: opened.approvalPolicy === settings.approvalPolicy ? settings.approvalPolicy : undefined,
         permission: fields(opened.sandbox).type === expected ? sandbox : undefined,
         get closed() { return lease.closed },
-        async execute(request, abort, emit, interactions) {
+        async execute(request, abort, emit, interactions, located) {
           const outcome = await turn(rpc, id, request.input, abort, emit, spec.cwd, interactions,
-            spec.approvalPolicy === 'on-request', spec.interactions?.input === true)
+            spec.approvalPolicy === 'on-request', spec.interactions?.input === true, located)
           if (outcome.status === 'interrupted') await lease.invalidate()
           return outcome
         },
@@ -90,7 +90,7 @@ export function codexProvider(path = defaultSocket()): OpenSession {
 /** Bind notifications to both thread and turn, including responses received in one socket read. */
 async function turn(
   rpc: RpcPeer, threadId: string, input: string, signal: AbortSignal, emit: (update: AgentUpdate) => void, cwd: string,
-  port: Interactions | undefined, approvals: boolean, questions: boolean,
+  port: Interactions | undefined, approvals: boolean, questions: boolean, located?: (turn: string) => void,
 ): Promise<ExecutionResult> {
   if (signal.aborted) return { status: 'cancelled' }
   let turnId: string | undefined
@@ -240,6 +240,7 @@ async function turn(
       const id = fields(started.turn).id
       if (typeof id !== 'string' || !id) return interrupted()
       turnId = id
+      located?.(id)
       for (const [method, params] of buffered) consume(method, params)
       buffered.length = 0
       for (const {method,params,native} of early.values()) {

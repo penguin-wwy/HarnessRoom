@@ -150,6 +150,10 @@ export class RoomApplication {
     return this.runtime.application.command(HOST_CALLER, action, input)
   }
 
+  async continueQueue(input: unknown) {
+    return this.runtime.application.continueQueue(HOST_CALLER,input)
+  }
+
   async removeMember(exec: ToolExec | undefined, input: Input) {
     const caller = this.admin(exec)
     const parsed = removeInput.safeParse(input)

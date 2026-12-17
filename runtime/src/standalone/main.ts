@@ -26,6 +26,7 @@ Use a trusted workspace. Server processes start lazily.
   @all introduce yourselves         address this room's roster
   /status   /servers   /sessions    inspect queues, worker health and member sessions
   /permissions @HANDLE [JSON|reset] inspect or change native permission settings
+  /continue @HANDLE [N]             resume the first N reviewed tasks (default all held)
   /requests                         list open approvals and questions
   /respond ID allow_once|deny|JSON  answer one request with a decision or answer list
   /tasks [TASK-ID]                  list tasks or check live progress and past attempts
@@ -186,7 +187,7 @@ async function main() {
       return
     }
     const [verb = '', arg = '', extra] = line.split(/\s+/)
-    if (verb === '/permissions' || verb === '/respond') {
+    if (verb === '/permissions' || verb === '/respond' || verb === '/continue') {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return
     }

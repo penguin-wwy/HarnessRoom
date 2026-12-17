@@ -18,7 +18,8 @@ export interface AgentSession {
   readonly approvalPolicy?: string
   setLocalPermission?(value: string | undefined): void
   readonly closed: boolean
-  execute(request: ExecutionRequest, signal: AbortSignal, emit: (event: AgentUpdate) => void, interactions?: Interactions): Promise<ExecutionResult>
+  execute(request: ExecutionRequest, signal: AbortSignal, emit: (event: AgentUpdate) => void, interactions?: Interactions,
+    located?: (turn: string) => void): Promise<ExecutionResult>
   dispose(): Promise<void>
 }
 

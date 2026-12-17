@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { unavailableAdapter } from '../../../vendor/agent-room-runtime/index.js'
 import type {
   AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, AgentUpdate, DispatchResult, ExecutionRequest,
-  ExecutionSnapshot, ModelInfo, NativeAgentSpec,
+  ExecutionEvidence, ExecutionSnapshot, ModelInfo, NativeAgentSpec,
 } from '../../../vendor/agent-room-runtime/index.js'
 
 export interface NativeClock {
@@ -131,6 +131,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
   const listeners = new Set<(event: AgentEvent) => void>()
   const modelListeners = new Set<(model: ModelInfo | undefined) => void>()
   const bindingListeners = new Set<() => void>()
+  const evidence = new Set<(entry:ExecutionEvidence)=>void>()
   const settled = new Set<string>()
   let generation = 0
   let handle: Handle | undefined
@@ -308,6 +309,9 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
         // A tool step never clears the last valid text.
         emit({ name: 'text.replace', text: task.committed }, task.taskId, task.executionId)
       }
+      if (task.turn === undefined) for (const listener of evidence) {
+        listener({ kind:'located', turn:String(turn), taskId:task.taskId, executionId:task.executionId })
+      }
       task.turn = turn
       task.step = step
       task.attemptId = data.attemptId
@@ -363,6 +367,9 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
     if (Number.isFinite(turn)) {
       if (turn <= task.afterTurn) return
       if (task.turn !== undefined && turn !== task.turn) return
+      if (task.turn === undefined) for (const listener of evidence) {
+        listener({ kind:'located', turn:String(turn), taskId:task.taskId, executionId:task.executionId })
+      }
       task.turn = turn
     }
     finish(task, fields(fields(data.data).reason))
@@ -398,6 +405,11 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
     get sessionId() { return sessionId },
     get firstPromptPending() { return firstPrompt },
     get modelInfo() { return reported },
+
+    subscribeEvidence(listener) {
+      evidence.add(listener)
+      return () => { evidence.delete(listener) }
+    },
 
     subscribeBinding(listener) {
       bindingListeners.add(listener)
@@ -566,6 +578,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
       listeners.clear()
       modelListeners.clear()
       bindingListeners.clear()
+      evidence.clear()
       await releaseHandle()
       status = 'disposed'
     },

@@ -2,7 +2,7 @@ import { responseInput } from '../contracts/interactions.js'
 import { taskQuery } from '../contracts/observation.js'
 import type { PermissionUpdate } from '../contracts/permissions.js'
 import type { ExecutionRef, HistoryQuery, RoomCaller, SayCommand, WaitQuery } from '../contracts/application.js'
-import { taskMutation, memberMutation, type TaskMutation, type MemberMutation, type SessionAction } from '../contracts/controls.js'
+import { taskMutation, memberMutation, continueQueue, type TaskMutation, type MemberMutation, type SessionAction } from '../contracts/controls.js'
 import type { ContextMode, MemberOptions, RoomEvent, SegmentInput } from '../contracts/room.js'
 import type { RoomManager } from './manager.js'
 import type { RoomService } from './service.js'
@@ -151,6 +151,7 @@ export class RoomApplication {
     return this.rooms.open(room).getState(room).then(state => {
       if (caller.permissions && !caller.permissions.includes('control')) {
         state.capabilities.actions = state.capabilities.actions.filter(a => a === 'inspect' || a === 'respond')
+        delete state.capabilities.continueQueue
         for (const m of state.members) delete m.control
         for (const d of state.deliveries) delete d.control
       }
@@ -187,6 +188,14 @@ export class RoomApplication {
     if (!parsed.success) invalid('invalid-request')
     human(caller, 'read', parsed.data.room)
     return this.rooms.open(parsed.data.room).inspectTask(parsed.data)
+  }
+
+  async continueQueue(caller: RoomCaller, input: unknown) {
+    const parsed = continueQueue.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    human(caller, 'control', parsed.data.room)
+    human(caller, 'read', parsed.data.room)
+    return this.rooms.open(parsed.data.room).continueQueue(caller.principalId ?? 'local',parsed.data)
   }
 
   async cancel(caller: RoomCaller, input: TaskMutation) {

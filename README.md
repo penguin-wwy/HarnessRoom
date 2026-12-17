@@ -159,9 +159,15 @@ Keep using a SQLite-aware Host with this directory.
 Archiving a room preserves its history and retires its active bindings.
 Only the current room store is opened. Older `state.json` files are left
 untouched. On restart, saved members and formal messages are restored.
-An unresolved execution stays interrupted until reconciled. Waiting queues
-and completed receipts live in memory. A disconnected panel reloads a
-snapshot when its event stream reconnects.
+An unresolved execution stays interrupted until reconciled. In JSON mode
+waiting queues and completed receipts live in memory. A disconnected panel
+reloads a snapshot when its event stream reconnects.
+
+With SQLite, choose **Review queue** to check pending inputs and current
+permissions after a restart. Continue only the first item or the listed
+batch. Cancel unwanted work on its receipt. An uncertain execution keeps
+its slot until verified or explicitly reset. Previously submitted answers
+and approvals are never replayed.
 
 ## Tools and panel API
 

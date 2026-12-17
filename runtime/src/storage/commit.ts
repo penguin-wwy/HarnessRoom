@@ -3,6 +3,7 @@ import type { Message } from '../contracts/room.js'
 import type { RoomRecord, StoredMember } from '../contracts/storage.js'
 import { validateRecord } from './records.js'
 import { requireStorage } from './files.js'
+import { cancelWaiting, importFence } from './recovery.js'
 import { loadJournal, writeChanges, event } from './journal.js'
 import type { JournalBatch, RoomJournalState } from '../contracts/journal.js'
 import type { Sql } from './sql.js'
@@ -28,8 +29,9 @@ interface RoomRow {
   archived_at: string | null
 }
 
-export function loadRooms(db: Sql): LoadedRoom[] {
-  return db.all<RoomRow>('SELECT room,revision,header,archived_at FROM rooms ORDER BY rowid').map(row => {
+export function loadRooms(db: Sql, only?: string): LoadedRoom[] {
+  return db.all<RoomRow>('SELECT room,revision,header,archived_at FROM rooms WHERE (? IS NULL OR room=?) ORDER BY rowid',
+    only??null,only??null).map(row => {
     const members = db.all<{ settings: string }>(
       'SELECT settings FROM members WHERE room=? AND removed_at IS NULL ORDER BY ordinal', row.room)
     const messages = db.all<{ body: string }>('SELECT body FROM messages WHERE room=? ORDER BY seq', row.room)
@@ -43,13 +45,13 @@ export function loadRooms(db: Sql): LoadedRoom[] {
 
 interface BindingRow { binding: string; ref: string | null; generation: number }
 
-function saveBinding(db: Sql, room: string, member: StoredMember, archived: boolean, now: string) {
+function saveBinding(db: Sql, room: string, member: StoredMember, archived: boolean, now: string, reset: boolean) {
   const old = db.get<BindingRow>('SELECT binding,ref,generation FROM bindings WHERE member=? AND ended_at IS NULL', member.id)
   const before = old?.ref ? JSON.parse(old.ref) as StoredMember['binding'] : undefined
   const next = member.binding
   const ref = next ? JSON.stringify(next) : null
   if (old) {
-    if (!archived && before?.owner === next?.owner && before?.bindingKey === next?.bindingKey &&
+    if (!reset && !archived && before?.owner === next?.owner && before?.bindingKey === next?.bindingKey &&
         (!before?.sessionId || before.sessionId === next?.sessionId)) {
       if (old.ref !== ref) db.run('UPDATE bindings SET ref=? WHERE binding=?', ref, old.binding)
       return
@@ -62,12 +64,14 @@ function saveBinding(db: Sql, room: string, member: StoredMember, archived: bool
   }
 }
 
-function saveMembers(db: Sql, room: string, members: StoredMember[], archived: boolean) {
+function saveMembers(db: Sql, room: string, members: StoredMember[], archived: boolean, resets: Set<string | undefined>) {
   const now = new Date().toISOString()
   const remaining = new Set(members.map(m => m.id))
   for (const { member } of db.all<{ member: string }>(
     'SELECT member FROM members WHERE room=? AND removed_at IS NULL', room)) {
     if (remaining.has(member)) continue
+    cancelWaiting(db,room,member)
+    event(db,room,'member.removed',{member})
     db.run('UPDATE members SET removed_at=? WHERE member=?', now, member)
     db.run('UPDATE bindings SET ended_at=? WHERE member=? AND ended_at IS NULL', now, member)
   }
@@ -77,13 +81,14 @@ function saveMembers(db: Sql, room: string, members: StoredMember[], archived: b
     const settings = JSON.stringify(m)
     if (old) {
       requireStorage(old.room === room && !old.removed_at, 'invalid-record')
-      if (old.settings === settings && old.ordinal === ordinal && !archived) continue
+      if (old.settings === settings && old.ordinal === ordinal && !archived && !resets.has(m.id)) continue
       db.run('UPDATE members SET settings=?,ordinal=?,handle=? WHERE member=?', settings, ordinal, m.options.handle, m.id)
     } else {
       db.run('INSERT INTO members(room,member,handle,ordinal,settings) VALUES(?,?,?,?,?)',
         room, m.id, m.options.handle, ordinal, settings)
+      if (!archived) event(db,room,'member.added',{member:m.id})
     }
-    saveBinding(db, room, m, archived, now)
+    saveBinding(db, room, m, archived, now, resets.has(m.id))
   }
 }
 
@@ -120,7 +125,8 @@ export function writeRoom(db: Sql, change: RoomWrite) {
     db.run('INSERT INTO rooms(room,name,header,revision,archived_at) VALUES(?,?,?,?,?)',
       room, meta.room.name, header, revision, archived)
   }
-  saveMembers(db, room, members, !!archived)
+  const resets = new Set(change.changes?.events.filter(e => e.kind === 'member.reset').map(e => e.member))
+  saveMembers(db, room, members, !!archived, resets)
   const origins = new Map(change.changes?.messages.map(m => [m.id,m.origin]))
   for (const m of messages) {
     requireStorage(m.seq >= change.previousSeq && m.seq < meta.room.nextSeq, 'invalid-record')
@@ -131,7 +137,12 @@ export function writeRoom(db: Sql, change: RoomWrite) {
     })
   }
   if (change.changes) writeChanges(db,room,change.changes)
+  else if (!old) {
+    for (const member of members) importFence(db,room,member)
+    event(db,room,'history.imported')
+  }
   if (archived) {
+    cancelWaiting(db, room)
     const pending = db.all<{ execution:string; member:string; task:string }>(
       "SELECT execution,member,task FROM executions WHERE room=? AND ack='pending'",room)
     for (const item of pending) event(db,room,'ack.detached',item)

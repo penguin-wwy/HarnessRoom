@@ -47,9 +47,17 @@ export class RoomManager {
     for (const raw of this.store?.load() ?? []) {
       const record = validateRecord(raw)
       this.checkIds(record)
-      this.records.set(record.room.id, record)
+      this.registerRestored(record)
     }
     this.initialized = true
+  }
+
+  private registerRestored(record: RoomRecord) {
+    this.records.set(record.room.id, record)
+    if (this.store?.journal && !record.archivedAt) for (const member of record.members) {
+      const d = member.pending
+      if (d?.executionId) this.scheduler.reserve(record.room.id,member.id,d.id,d.executionId,member.options.cwd ?? record.room.cwd)
+    }
   }
 
   private checkIds(record: RoomRecord): void {
@@ -131,6 +139,10 @@ export class RoomManager {
         if (saving) return saving.then(() => { this.records.set(record.room.id, record) })
         this.records.set(record.room.id, record)
       },
+      closed: async id => {
+        if (this.closing || !this.store?.reconcile || this.records.get(id)?.archivedAt) return
+        this.registerRestored(await this.store.reconcile(id))
+      },
       rosterChanged: () => this.notify('roster', service.id),
       closing: (room, done) => {
         const id = room.id
@@ -178,6 +190,7 @@ export class RoomManager {
 
   async archive(id: string): Promise<boolean> {
     this.check()
+    if (!this.records.has(id)) await this.active.get(id)?.flush()
     const prior = this.records.get(id)
     if (!prior || prior.archivedAt) return false
     if (this.archiving.has(id) || this.retiring.has(id)) invalid('room-closing')
@@ -189,6 +202,7 @@ export class RoomManager {
       this.check()
       if (service !== this.active.get(id)) invalid('room-closing')
       const record = this.records.get(id)!
+      if (this.store?.journal && record.members.some(m => m.pending)) invalid('recovery-required')
       const archived: RoomRecord = { ...record, archivedAt: new Date().toISOString(),
         members: record.members.map(({ id, options, lastSeq, createdAt }) =>
           ({ id, options, lastSeq, createdAt, paused: true })) }

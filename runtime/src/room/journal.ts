@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { ExecutionResult } from '../contracts/agent.js'
-import type { EventRef, JournalBatch, Phase, Receipt, RoomJournalState, StoredTask } from '../contracts/journal.js'
+import type { Interaction } from '../contracts/interactions.js'
+import type { CardWrite, EventRef, JournalBatch, Phase, Receipt, RoomJournalState, StoredTask } from '../contracts/journal.js'
 import type { HistoryKind } from '../contracts/history.js'
 import type { Message, SegmentInput } from '../contracts/room.js'
 import type { Job } from './lane.js'
@@ -68,7 +69,7 @@ export class RoomJournal {
     this.queued.set(job.delivery.id, {
       delivery: { ...job.delivery, partial: '' }, root, revision: job.revision, ticket: job.ticket,
       attempts: job.attempts.slice(), phase: job.phase, retiredInput: job.retiredInput,
-      after: job.after, peerIds: job.peerIds,
+      after: job.after, peerIds: job.peerIds, needsPeers: job.needsPeers,
     })
   }
 
@@ -93,6 +94,27 @@ export class RoomJournal {
     this.task(job)
     const action = location ? 'located' : phase === 'settled' ? result!.status : phase
     this.event(`execution.${action}`, this.ref(job))
+  }
+
+  card(job: Job, card: Interaction, decision?: CardWrite['decision']) {
+    const { kind, state, interactionId, executionId, revision } = card
+    if (card.taskId !== job.delivery.id || executionId !== job.delivery.executionId ||
+        card.memberId !== job.delivery.memberId) return
+    const known = job.cardRevisions ??= new Map()
+    if (revision <= (known.get(interactionId) ?? -1)) return
+    known.set(interactionId,revision)
+    const event = state === 'pending' ? kind : state === 'submitting' ? decision : state
+    if (!event) return
+    this.batch.cards.push({kind, state, interactionId, executionId, revision, decision})
+    this.event(`interaction.${event}`, { ...this.ref(job), interaction:interactionId })
+  }
+
+  expireCards(job: Job) {
+    for (const card of job.observation?.interactions ?? []) {
+      if (card.state === 'expired' || card.state === 'resolved' || card.state === 'unknown') continue
+      this.card(job,{ ...card, state:card.state === 'pending' ? 'expired' : 'unknown', revision:card.revision+1 })
+    }
+    job.cardRevisions = undefined
   }
 
   ack(execution: string, status: 'confirmed' | 'detached') {

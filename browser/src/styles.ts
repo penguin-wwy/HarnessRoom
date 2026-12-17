@@ -132,6 +132,9 @@ export const CSS = `
 .sqr-empty { padding: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.6; }
 .sqr-muted { color: var(--dsw-alias-label-secondary); }
 .sqr-center { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-secondary); padding: 24px; text-align: center; }
+.sqr-queue-review { flex: none; margin: 6px 16px; padding: 10px 12px; line-height: 1.6; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); overflow-wrap: anywhere; }
+.sqr-queue-review ol { padding-left: 20px; max-height: 165px; overflow-y: auto; }
+.sqr-queue-review p { margin: 6px 0; }
 @container sqr-panel (max-width: 800px) {
   .sqr-sidebar { width: 168px; }
   .sqr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

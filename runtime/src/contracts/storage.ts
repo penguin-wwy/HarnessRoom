@@ -31,6 +31,7 @@ export interface RoomStore {
   initialize?(): Promise<void>
   load(): RoomRecord[]
   journal?(room: string): RoomJournalState
+  reconcile?(room: string): Promise<RoomRecord>
   save(record: RoomRecord, changes?: JournalBatch): void | Promise<void>
   close(): void | Promise<void>
 }

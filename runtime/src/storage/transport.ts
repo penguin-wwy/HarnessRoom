@@ -9,6 +9,7 @@ export interface StorageCalls {
   migrate: { input: { directory: string }; output: MigrationResult }
   open: { input: { directory: string }; output: LoadedRoom[] }
   commit: { input: RoomWrite; output: number }
+  reconcile: { input: string; output: LoadedRoom }
   close: { input: null; output: null }
 }
 export type StorageRequest = { [K in keyof StorageCalls]: { id: number; method: K; input: StorageCalls[K]['input'] } }[keyof StorageCalls]

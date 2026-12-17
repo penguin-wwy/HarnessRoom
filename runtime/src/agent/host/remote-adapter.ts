@@ -189,6 +189,13 @@ export class RemoteAdapter implements AgentAdapter {
       return
     }
     if (frame.memberId !== this.memberId || frame.sessionGeneration !== this.generation) return
+    if (frame.type === 'turn.reference') {
+      const active = this.active
+      if (active?.submitted && active.request.executionId === frame.executionId && active.request.taskId === frame.taskId) {
+        this.report({ kind:'located',taskId:frame.taskId,executionId:frame.executionId,turn:frame.turn })
+      }
+      return
+    }
     if (frame.type === 'session.bound') {
       if (this.resumeId && this.resumeId !== frame.sessionId) return
       this.resumeId ??= frame.sessionId

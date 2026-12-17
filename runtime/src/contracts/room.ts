@@ -182,7 +182,7 @@ export type RoomEvent = FeedUpdate & { version: 2; roomId: string; cursor: numbe
 export interface Snapshot {
   serverTime: number
   streamId: string
-  capabilities: { actions: readonly RoomAction[]; sendReceipts?: true }
+  capabilities: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true }
   version: 2
   ok: true
   room: Room

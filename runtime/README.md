@@ -120,7 +120,7 @@ calls `ack(executionId)` after commit. A pending execution has no total
 time limit. Controls, session setup and cleanup have independent bounds.
 
 Only the host may select the worker entry point. IPC validates data against
-strict schemas. The private IPC v3 handshake checks the product, mode,
+strict schemas. The private IPC v4 handshake checks the product, mode,
 process ID, worker generation and required features. Observers receive ordered preview events and cannot commit
 a result. If a worker dies mid-turn, its active member becomes interrupted.
 Never resubmit an uncertain operation automatically. Idle members can resume
@@ -492,6 +492,29 @@ an interrupted receipt that must be reconciled or reset. No historical
 prompt is replayed. In JSON rooms, waiting queues, full attempt journals
 and ACK state remain process-local. The synchronous JSON store suits
 small local rooms without transactional recovery.
+
+### Recovering SQLite work
+
+Opening the directory reconciles interrupted executions before any
+member is mounted. Jobs that might have reached a backend stay fenced.
+A lost turn counts against scheduling limits even if its room has not
+been opened. Recover the original conversation when possible. Reset
+only after checking possible external side effects. Neither action
+replays old prompts or approvals.
+
+Queued and explicitly unadmitted work retains its order and budget.
+Review `/tasks`, then use `/continue @dev 1` for the first item or
+`/continue @dev` for the displayed batch. Use `/cancel TASK-ID` to
+remove an item instead. Embedded hosts call
+`runtime.application.continueQueue(caller, input)` with the latest
+stream, member ID, request ID, member control revision and ordered
+prefix of `control.recovery.taskIds`. The host verifies read and
+control authority. A changed queue needs fresh confirmation.
+
+Interactive choices are linked to the current execution. Store records
+carry categories, times and delivery status. Question text, answers,
+native RPC payloads and streamed drafts are excluded. Stored native
+session and turn references remain private.
 
 ## Native host integration
 

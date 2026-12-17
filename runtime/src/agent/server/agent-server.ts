@@ -32,6 +32,7 @@ type Run = {
   snapshot: ExecutionSnapshot
   result?: ExecutionResult
   rerouted?: boolean
+  nativeTurn?: string
   interactions?: Interactions
   resend?: NodeJS.Timeout
   done?: Promise<void>
@@ -224,7 +225,13 @@ export class AgentServer {
     const close = () => interactions.expire()
     signal.addEventListener('abort', close, { once: true })
     try {
-      return await session.execute(run.command.request, signal, event => this.update(run, event), interactions)
+      return await session.execute(run.command.request, signal, event => this.update(run, event), interactions, turn => {
+        if (this.kind !== 'codex' || run.nativeTurn || signal.aborted || run.result || !turn || turn.length > 256) return
+        run.nativeTurn = turn
+        const { memberId, taskId, executionId } = run.snapshot
+        this.publish({ version, type:'turn.reference', serverGeneration:this.generation,
+          sessionGeneration:run.command.sessionGeneration, memberId, taskId, executionId, turn })
+      })
     } finally {
       signal.removeEventListener('abort', close)
       close()
@@ -360,7 +367,9 @@ export class AgentServer {
     try {
       if (command.method === 'server.initialize' && command.kind === this.kind && command.mode === this.mode) {
         this.ready = true
-        return { status: 'ready', kind: this.kind, mode: this.mode, pid: process.pid, capabilities: this.mode === 'persistent' && this.kind !== 'mcode' ? ['observation','interaction'] : ['observation'] }
+        return { status: 'ready', kind: this.kind, mode: this.mode, pid: process.pid, capabilities:
+          this.mode === 'persistent' && this.kind === 'codex' ? ['observation','interaction','turn-reference'] :
+          this.mode === 'persistent' && this.kind === 'kimi' ? ['observation','interaction'] : ['observation'] }
       }
       if (!this.ready) return { status: 'rejected', code: 'invalid_request' }
       switch (command.method) {

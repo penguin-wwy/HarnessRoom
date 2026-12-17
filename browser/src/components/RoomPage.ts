@@ -11,6 +11,7 @@ import {
 } from '../types.js'
 import { Banner } from './primitives.js'
 import { RoomSidebar } from './RoomSidebar.js'
+import { QueueReview } from './QueueReview.js'
 import { MemberBar } from './MemberBar.js'
 import { PermissionPanel } from './PermissionPanel.js'
 import {
@@ -422,6 +423,11 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               onRecover: member => memberAction(member, 'recover'),
               onReset: member => memberAction(member, 'reset'),
             }),
+            feed.synchronized && state.continueQueue && resolved.continueQueue && streamId
+              ? state.members.filter(m=>m.control?.recovery).map(member=>h(QueueReview,{
+                key:[streamId,member.id,member.control!.revision].join('/'),member,state,
+                submit:resolved.continueQueue!,reload:feed.reload,fail:controlError,
+              })) : null,
             editingMember?.permissions && updatePermissions
               ? h(PermissionPanel, {
                 key: editingMember.id, member: editingMember, state: editingMember.permissions,

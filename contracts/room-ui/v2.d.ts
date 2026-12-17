@@ -29,7 +29,7 @@ export type RoomAction = TaskAction | SessionAction | 'inspect' | 'respond'
 export type TaskPhase = 'queued' | 'deferred' | 'dispatching' | 'running' | 'cancelling'
   | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'truncated' | 'refused'
 export type WaitReason = 'global-limit' | 'room-limit' | 'unresolved-limit' | 'member' | 'server-busy' | 'ack-limit'
-  | 'permission-pending' | 'permission-blocked' | 'paused' | 'recovery-required' | 'member-control'
+  | 'review-queue' | 'permission-pending' | 'permission-blocked' | 'paused' | 'recovery-required' | 'member-control'
 export type Outcome = Extract<TaskPhase, 'completed' | 'cancelled' | 'interrupted' | 'failed' | 'truncated' | 'refused'>
 
 /** Scope idempotency to the authenticated principal, the room and its current stream. */
@@ -63,6 +63,7 @@ export interface SessionControl {
   interruptedTaskId: string | null
   inProgress: SessionAction | null
   queued: number
+  recovery?: { taskIds: string[]; canContinue: boolean }
 }
 
 export type Receipt = Success<{ requestId: string; accepted: true }>
@@ -150,7 +151,9 @@ export type Interaction = InteractionRef & Prompt & {
 }
 export type ResponseInput = Mutation & InteractionRef & Decision
 
+export type ContinueQueue = Mutation & {memberId: string; taskIds: string[]}
 export interface RoomControls {
+  continueQueue?(input: ContinueQueue): Promise<Receipt>
   respond(input: ResponseInput): Promise<Receipt>
   inspect(input: TaskQuery): Promise<Success<{ detail: TaskDetail }>>
   cancel(input: TaskMutation): Promise<Receipt>
@@ -312,7 +315,7 @@ export interface ReplySource {
 export interface Snapshot {
   streamId?: string
   serverTime?: number
-  capabilities?: { actions: readonly RoomAction[]; sendReceipts?: true }
+  capabilities?: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true }
   room: Room
   members: Member[]
   messages: Message[]

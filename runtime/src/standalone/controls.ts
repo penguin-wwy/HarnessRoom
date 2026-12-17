@@ -24,6 +24,19 @@ export async function controlCommand(
     return session
   }
   switch (verb) {
+    case '/continue': {
+      const [handle,count,extra] = arg.split(/\s+/)
+      if (!handle || extra || count && !/^[1-9]\d*$/.test(count)) throw new Error('Use /continue @member [N]')
+      const {memberId} = member(handle)
+      const state = await room.getState(room.id)
+      const control = state.members.find(m=>m.id===memberId)?.control
+      if (!control?.recovery?.canContinue) throw new Error('No verified queue to continue')
+      const taskIds = control.recovery.taskIds.slice(0,count ? Number(count) : undefined)
+      if (count && Number(count)!==taskIds.length) throw new Error('Queue changed')
+      await room.continueQueue('terminal',{room:room.id,streamId:state.streamId,memberId,taskIds,
+        expectedRevision:control.revision,requestId:randomUUID()})
+      return 'Released ' + taskIds.length + ' queued tasks'
+    }
     case '/requests':
     case '/respond': {
       const state = await room.getState(room.id)

@@ -29,7 +29,7 @@ interface Ready {
   waiting(reason: Capacity): void
   overlap(workload: Workload): void
 }
-interface Active { grant: Grant; key: string; target: Ready; uncertain: boolean; sharing: string }
+interface Active { grant: Grant; key: string; target?: Ready; uncertain: boolean; sharing: string }
 
 /** One admission authority per Runtime. Queues and inputs stay exclusively on the room lanes. */
 export class Scheduler {
@@ -106,6 +106,33 @@ export class Scheduler {
     }
   }
 
+  /** Reserve a lost turn before any room is mounted. No process or adapter is created here. */
+  reserve(room: string, memberId: string, taskId: string, executionId: string, cwd: string): Grant | undefined {
+    if (this.closed) return
+    const old = this.active.get(memberId)
+    if (old) {
+      if (old.grant.room !== room || old.grant.taskId !== taskId || old.grant.executionId !== executionId) {
+        throw new Error('invalid-execution-fence')
+      }
+      old.uncertain = true
+      old.target = undefined
+      this.scheduleNotifications()
+      return old.grant
+    }
+    let key: string
+    try { key = workspaceKey(cwd) } catch { key = 'unavailable:' + memberId }
+    const grant = Object.freeze({ grantId: randomUUID(), room, memberId, taskId, executionId })
+    const entry: Active = { grant, key, uncertain: true, sharing:'0' }
+    this.active.set(memberId,entry)
+    this.counts.set(room,(this.counts.get(room) ?? 0)+1)
+    const occupants = this.occupants.get(key) ?? new Set<Active>()
+    occupants.add(entry)
+    this.occupants.set(key,occupants)
+    this.dirty.add(key)
+    this.scheduleNotifications()
+    return grant
+  }
+
   /** Reconciliation holds the same seat. A busy retry may reuse an execution ID but never this grant. */
   hold(grant: Grant): void {
     const active = this.active.get(grant.memberId)
@@ -149,7 +176,7 @@ export class Scheduler {
           const signature = shared ? '1:' + otherVisible : '0'
           if (signature !== entry.sharing) {
             entry.sharing = signature
-            entry.target.overlap({ shared, ...(otherVisible > 0 && { otherVisible }) })
+            entry.target?.overlap({ shared, ...(otherVisible > 0 && { otherVisible }) })
           }
         }
       }
@@ -173,5 +200,8 @@ export class Scheduler {
     this.closed = true
     this.ready.clear()
     this.dirty.clear()
+    this.active.clear()
+    this.counts.clear()
+    this.occupants.clear()
   }
 }

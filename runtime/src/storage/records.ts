@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { z } from 'zod'
+import type { StoredTask } from '../contracts/journal.js'
 import type { MemberOptions, Message } from '../contracts/room.js'
 import type { RoomRecord } from '../contracts/storage.js'
 import { acceptsValues, permissionState } from '../contracts/permissions.js'
@@ -49,6 +50,29 @@ const pending = z.object({
   state: z.enum(['running', 'failed']), outcome: z.literal('interrupted').optional(), partial: z.literal(''),
   error: z.literal('interrupted').nullable(), startedAt: seq.nullable(), completedAt: seq.nullable(), replyMessageId: z.null(),
 })
+const outcome = z.enum(['completed','cancelled','failed','interrupted','truncated','refused'])
+const failure = z.enum(['unavailable','invalid_request','authentication_required','resume_failed','rejected',
+  'backend_failure','unsupported','busy','disposed','interrupted','workspace_unavailable','member_removing','queue_full'])
+const storedTask = z.strictObject({
+  delivery: pending.extend({
+    executionId: id.nullable(), state: z.enum(['accepted','running','replied','cancelled','failed']),
+    outcome: outcome.optional(), error: failure.nullable(), replyMessageId: id.nullable(),
+  }).strict(),
+  root: id.optional(), ticket: seq, revision: seq,
+  attempts: z.array(z.strictObject({
+    executionId: id, startedAt: seq, completedAt: seq, outcome, error: failure.nullable(),
+  })),
+  phase: z.enum(['prepared','intent','accepted','busy','cancelling','settled','interrupted','released']).optional(),
+  after: seq.optional(), peerIds: z.array(id).optional(), needsPeers: z.boolean().optional(),
+  retiredInput: z.boolean().optional(),
+}) satisfies z.ZodType<StoredTask>
+
+export function validateTask(payload: string): StoredTask {
+  const checked = storedTask.safeParse(JSON.parse(payload))
+  if (!checked.success) throw new Error('Invalid task record')
+  return checked.data
+}
+
 const binding = z.strictObject({
   roomId: id, owner: id,
   bindingKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
