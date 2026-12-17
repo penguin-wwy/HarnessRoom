@@ -16,6 +16,15 @@ through the registry. Keep DSH registration, native-agent APIs and UI globals
 outside this package. Member IDs must be unique across rooms. A logical task
 retains its ID on explicit retry, while every execution has a fresh ID.
 
+## Checking existing room data
+
+Run `agent-room --preflight --data-dir DIR` or call `preflightStorage(directory)`
+to check a V2 directory without creating or editing any files. The CLI
+reports counts as JSON and exits with a nonzero status on error. It reads
+only `runtime-v2.json`. It does not start an agent or print any messages,
+paths, credentials or native IDs. A queued message without a delivery record
+cannot establish what work was pending.
+
 ## Backend selection
 
 `runtime.listRemoteBackends()` returns a detached catalog of external
