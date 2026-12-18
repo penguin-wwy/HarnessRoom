@@ -9,13 +9,14 @@ export interface RoomSidebarProps {
   canCreate: boolean
   onArchives?(): void
   readingArchives?: boolean
+  environment?: ReactElement
   onSelect(id: string): void
   onCreate(input: CreateRoomInput): void
 }
 
 const MODES = ['full', 'group', 'direct'] as const
 
-export function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, onArchives, readingArchives }: RoomSidebarProps): ReactElement {
+export function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, onArchives, readingArchives, environment }: RoomSidebarProps): ReactElement {
   const { useState } = hooks
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
@@ -77,5 +78,6 @@ export function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, on
           onClick: () => onSelect(entry.id),
         }, entry.name)),
     ),
+    environment,
   )
 }

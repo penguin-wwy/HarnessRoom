@@ -3,7 +3,7 @@ import { createInterface, clearLine, cursorTo } from 'node:readline'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { openRuntime, openHistory, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
+import { inspectEnvironment, openRuntime, openHistory, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
 import { controlCommand, formatMessage } from './controls.js'
 
 const help = `Agent Room · standalone
@@ -14,6 +14,7 @@ Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --data-dir DIR --archives
        agent-room --data-dir DIR --timeline ROOM [--root MESSAGE | --task TASK] [--messages]
        agent-room --data-dir DIR --migrate      import offline V2 data into SQLite
+       agent-room --doctor                   check tools and the existing Codex daemon without starting a session
        agent-room --backends
        agent-room --member dev=codex:app-server --member qa=mcode:acp
 Optional limits: --max-running N and --max-running-per-room N.
@@ -60,7 +61,7 @@ function member(input: string): MemberOptions {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    help: { type: 'boolean', short: 'h' }, cwd: { type: 'string' }, context: { type: 'string' },
+    doctor: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, cwd: { type: 'string' }, context: { type: 'string' },
     questions: { type: 'string', multiple: true },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
@@ -68,6 +69,11 @@ async function main() {
     storage: { type: 'string' }, preflight: { type: 'boolean' }, migrate: { type: 'boolean' }, 'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
+  if (values.doctor) {
+    if (Object.keys(values).length !== 1) throw new Error('Use --doctor alone')
+    console.log(JSON.stringify(await inspectEnvironment()))
+    return
+  }
   if (values.archives || values.timeline !== undefined || values.root !== undefined || values.task !== undefined || values.messages) {
     const dir = values['data-dir']
     const allowed = values.archives ? ['data-dir', 'archives'] : ['data-dir', 'timeline', 'root', 'task', 'messages']

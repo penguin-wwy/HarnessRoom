@@ -1,6 +1,6 @@
 /** The panel speaks only the public room protocol. */
 import type {
-  ArchivePage, ArchiveQuery, HistoryHost, HistoryPage, HistoryEntry, HistoryKind, HistoryRoom, TimelineQuery, DirectoryCapabilities,
+  EnvironmentReport, ArchivePage, ArchiveQuery, HistoryHost, HistoryPage, HistoryEntry, HistoryKind, HistoryRoom, TimelineQuery, DirectoryCapabilities,
   Interaction, ResponseInput, Answer, TaskDetail, TaskQuery, Progress, RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, Message as MessageV2, Mode, ModelInfo,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, Room as RoomV2, RoomAdmin, RoomAdminM44,
@@ -8,7 +8,7 @@ import type {
 } from '../../contracts/room-ui/v2.js'
 
 export type {
-  ArchivePage, ArchiveQuery, HistoryHost, HistoryPage, HistoryEntry, HistoryKind, HistoryRoom, TimelineQuery, DirectoryCapabilities,
+  EnvironmentReport, ArchivePage, ArchiveQuery, HistoryHost, HistoryPage, HistoryEntry, HistoryKind, HistoryRoom, TimelineQuery, DirectoryCapabilities,
   Interaction, ResponseInput, Answer, TaskDetail, TaskQuery, Progress, RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, MessageV2, Mode, ModelInfo,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, RoomAdmin, RoomAdminM44,
@@ -57,6 +57,7 @@ export interface PanelSources {
     setContextMode?(input: { room: string; contextMode: ContextMode }): Promise<void>
   }
   history?: HistoryHost
+  checkEnvironment?: PanelHost['checkEnvironment']
   stream: RoomHostV2
   inspect?: PanelHost['inspect']
   respond?: PanelHost['respond']

@@ -2,6 +2,7 @@
 import type { KimiProfiles, Scheduling } from '../../../vendor/agent-room-runtime/index.js'
 import { RoomApplication, type ToolExec } from './application.js'
 import { listPublicBackends } from './backends.js'
+import { environmentChecks } from './environment.js'
 import { resolveDataDirectory } from './directory.js'
 import { createRoomHttp, type WebPeer } from './http.js'
 import { Disposers } from './lifecycle.js'
@@ -91,7 +92,9 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
       return false
     })
     const app = new RoomApplication(runtime)
-    const http = createRoomHttp({ rooms: runtime.rooms, admin: app, logger: ctx.logger })
+    const checks = environmentChecks(ctx, runtime)
+    disposers.add('environment', checks.close)
+    const http = createRoomHttp({ rooms: runtime.rooms, admin: app, logger: ctx.logger, checkEnvironment: checks.check })
     disposers.add('route', ctx.webServer.register({
       ...http.route,
       handler: async (req: unknown, res: Parameters<typeof refuse>[0], peer?: WebPeer) => {

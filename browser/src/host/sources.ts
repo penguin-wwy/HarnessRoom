@@ -14,6 +14,7 @@ export function defaultSources(host: PanelHost): PanelSources {
     ...(host.listArchives && host.getTimeline && { history: {
       listArchives: host.listArchives.bind(host), getTimeline: host.getTimeline.bind(host),
     } }),
+    checkEnvironment: host.checkEnvironment?.bind(host),
     admin: host, stream: host, inspect: host.inspect?.bind(host),
     respond: host.respond?.bind(host), continueQueue:host.continueQueue?.bind(host),
     controls: {

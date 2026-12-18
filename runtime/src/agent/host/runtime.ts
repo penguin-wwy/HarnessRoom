@@ -76,6 +76,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   }
   return {
     adapters, rooms, ready: rooms.ready, application: new RoomApplication(rooms),
+    storage: !store ? 'memory' as const : options.store ? 'custom' as const : useSqlite ? 'sqlite' as const : 'json' as const,
     prepareRemoteMember, listRemoteBackends, resolveRemoteBackend,
     ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },
     useNative(factory: NativeFactory) {

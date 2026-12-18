@@ -1,4 +1,5 @@
 /* One room protocol for the directory, administration, snapshots and events. */
+import type { EnvironmentReport } from '../../../contracts/room-ui/v2.js'
 import type { RoomApplication } from './application.js'
 import { historyRequest, historyResponse } from './history.js'
 import { refusal, statusOf } from './errors.js'
@@ -55,6 +56,7 @@ export interface HttpOptions {
   rooms: V2Rooms
   /** A feed-only host can omit administration. */
   admin?: RoomAdmin
+  checkEnvironment?: () => Promise<EnvironmentReport>
   heartbeatMs?: number
   /** Events a slow connection may fall behind before it is disconnected. */
   backlogLimit?: number
@@ -384,7 +386,7 @@ const commands = new Map<string, 'cancel' | 'retry' | 'recover' | 'reset'>([
   ['/v2/task/cancel', 'cancel'], ['/v2/task/retry', 'retry'],
   ['/v2/member/recover', 'recover'], ['/v2/member/reset', 'reset'],
 ])
-const POST = new Set(['/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
+const POST = new Set(['/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'required'; handler(req: unknown, res: unknown, peer?: WebPeer): Promise<void> }
@@ -464,8 +466,11 @@ export function createRoomHttp(options: HttpOptions): {
       if (req.method === 'GET') {
         if (path === '/v2/rooms' && admin) {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
-          return write(res, 200, { ok: true, rooms, ...(admin.hasHistory &&
-            { capabilities: { history: { archives: !!admin.listArchives, timeline: !!admin.getTimeline } } }) })
+          const features = {
+            ...(admin.hasHistory && { history: { archives: !!admin.listArchives, timeline: !!admin.getTimeline } }),
+            ...(options.checkEnvironment && { diagnostics: true }),
+          }
+          return write(res, 200, { ok: true, rooms, ...(Object.keys(features).length && { capabilities: features }) })
         }
         if (path === '/v2/archives' || path === '/v2/timeline') {
           // Archive reads never call resolveRoom(), even for an active but dormant room.
@@ -519,13 +524,24 @@ export function createRoomHttp(options: HttpOptions): {
       if (req.method !== 'POST' || !POST.has(path)) return unknown()
       let body: Record<string, unknown>
       try {
-        body = fields(parseBody(await readBody(req)))
+        const parsed = parseBody(await readBody(req))
+        if (path === '/v2/environment' && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+            Object.keys(parsed).length || url.search)) {
+          return refuse(res, 400, 'invalid-request', 'the environment check takes no parameters')
+        }
+        body = fields(parsed)
       } catch (cause) {
         return fields(cause).code === 'too-large'
           ? refuse(res, 413, 'too-large', 'the request body is too large')
           : refuse(res, 400, 'invalid-json', 'the request body is not valid JSON')
       }
       if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+      if (path === '/v2/environment') {
+        if (!options.checkEnvironment) return unknown()
+        const report = await options.checkEnvironment()
+        if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+        return write(res, 200, { ok: true, report })
+      }
       if (path === '/v2/say') {
         const parsed = parseSay(body)
         if (!parsed.ok) return refuse(res, 400, parsed.code, parsed.message)

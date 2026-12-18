@@ -55,6 +55,15 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
       cwd: consumer, env, input, encoding: 'utf8', timeout: 10_000, stdio: ['pipe','pipe','pipe'],
     })
     assert.match(cli('', '--help'), /--data-dir/)
+    const check = JSON.parse(execFileSync(executable, ['--doctor'], {
+      cwd: consumer, env: { ...env, PATH: dirname(process.execPath) }, encoding: 'utf8', timeout: 10_000,
+    }))
+    assert.equal(check.node, process.versions.node)
+    assert.equal(check.sqlite.supported, true)
+    assert.equal(check.commands.kimi.status, 'missing')
+    assert.equal(check.daemon.status, 'missing')
+    assert.throws(() => cli('', '--doctor', '--data-dir', 'diagnostic'), /Use --doctor alone/)
+    assert(!existsSync(join(consumer, 'diagnostic')))
     const catalog = JSON.parse(cli('', '--backends'))
     assert.equal(catalog.length, 6)
     const config = ['--member', 'dev=codex:app-server', '--questions', 'dev']

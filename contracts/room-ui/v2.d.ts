@@ -417,11 +417,29 @@ export interface HistoryHost {
   getTimeline(query: TimelineQuery): Promise<HistoryPage>
 }
 
+/** Facts about the host's default environment. Never contains paths, raw errors, credentials or account names. */
+export type LoginStatus = 'authenticated' | 'not-logged-in' | 'not-required' | 'unknown'
+export interface EnvironmentReport {
+  node: string
+  sqlite: { supported: boolean; version?: string }
+  storage: 'memory' | 'custom' | 'sqlite' | 'json'
+  dsh: { version?: string; nodeCompatible: boolean | null; native: boolean }
+  commands: Record<Product, {
+    status: 'available' | 'missing' | 'failed' | 'timeout'
+    version?: string
+    login: LoginStatus
+  }>
+  daemon: { status: 'available' | 'missing' | 'unavailable' | 'timeout'; login: LoginStatus }
+}
+
 export interface DirectoryCapabilities {
+  diagnostics?: true
   history?: { archives: boolean; timeline: boolean }
 }
 
 export interface RoomAdmin {
+  /** Explicit owner action. No arguments, room, custom paths or command parameters. */
+  checkEnvironment?(): Promise<Success<{ report: EnvironmentReport }>>
   listRooms(): Promise<Success<{ rooms: RoomRef[]; capabilities?: DirectoryCapabilities }>>
   /** Read-only capability catalog for one active room. Never starts a backend or session. */
   listBackends(input: { room: string }): Promise<ListBackends>

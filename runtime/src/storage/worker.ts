@@ -23,6 +23,10 @@ function close() {
 
 async function run(request: StorageRequest): Promise<unknown> {
   switch (request.method) {
+    case 'support': {
+      const { sqliteSupport } = await import('./sql.js')
+      return sqliteSupport()
+    }
     case 'readOnly': {
       requireStorage(!db && !lease)
       const { Sql } = await import('./sql.js').catch(() => { throw new StorageError('unsupported-sqlite') })

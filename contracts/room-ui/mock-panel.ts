@@ -145,7 +145,19 @@ export function createMockPanelHost(options: {
   }
   return {
     async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })),
-      capabilities: {history:{archives:true,timeline:true}} }) },
+      capabilities: { diagnostics: true as const, history: { archives: true, timeline: true } } }) },
+    async checkEnvironment() {
+      return ok({ report: {
+        node: '24.24.0', dsh: { version: '0.3.0-rc.3', nodeCompatible: true, native: true },
+        storage: 'sqlite', sqlite: { supported: true, version: '3.54.1' },
+        commands: {
+          codex: { status: 'available', version: '0.178.0', login: 'authenticated' },
+          kimi: { status: 'available', version: '2.9.0', login: 'unknown' },
+          mcode: { status: 'missing', login: 'unknown' },
+        },
+        daemon: { status: 'available', login: 'authenticated' },
+      } as const })
+    },
     listArchives: query=>history.listArchives(query),
     getTimeline: query=>history.getTimeline(query),
     async listBackends({ room }) {

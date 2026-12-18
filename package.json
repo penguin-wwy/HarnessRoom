@@ -4,6 +4,7 @@
   "description": "Group chat for DSH Native, Codex, Kimi and MiniMax with persistent sessions, one-shot CLI tasks and per-member permissions.",
   "type": "module",
   "license": "MIT",
+  "bin": { "dsh-harness-room-doctor": "dist/src/integrations/dsh/doctor.js" },
   "icon": "icon.svg",
   "keywords": [
     "dsh",
@@ -42,6 +43,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "doctor": "node dist/src/integrations/dsh/doctor.js",
     "build": "npm run build:host && npm run build:browser",
     "vendor:runtime": "node scripts/vendor-runtime.js",
     "build:host": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && npm run vendor:runtime && tsc -p tsconfig.json && node scripts/vendor-runtime.js --dist",

@@ -10,6 +10,7 @@ import {
   type RoomRef, type SegmentInput,
 } from '../types.js'
 import { Banner } from './primitives.js'
+import { Environment } from './Environment.js'
 import { RoomSidebar } from './RoomSidebar.js'
 import { HistoryPanel, type HistorySelection } from './HistoryPanel.js'
 import { QueueReview } from './QueueReview.js'
@@ -33,6 +34,7 @@ export interface RoomPageProps {
 export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}): ReactElement {
   const { useCallback, useEffect, useMemo, useRef, useState } = hooks
   const [reading, setReading] = useState<HistorySelection|null>(null)
+  const [canCheck, setCanCheck] = useState(false)
   const [canRead, setCanRead] = useState(false)
   const [rooms, setRooms] = useState<RoomRef[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -84,7 +86,9 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     const list = await resolved.directory.list()
     if (request !== directoryRequest.current) return
     setRooms(list)
-    const history = resolved.directory.capabilities?.()?.history
+    const features = resolved.directory.capabilities?.()
+    setCanCheck(features?.diagnostics === true)
+    const history = features?.history
     const available = !!(resolved.history && history?.archives && history.timeline)
     setCanRead(available)
     if (!available || prefer) setReading(null)
@@ -366,26 +370,33 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setSelectedId(id)
   }
 
+  const denied = (message: string) => {
+    directoryRequest.current++
+    setRooms([])
+    setSelectedId(null)
+    setReading(null)
+    setCanRead(false)
+    setCanCheck(false)
+    setError(message)
+  }
+
   const room = state.roomId === selectedId ? state.room : null
   const pending = loading || feed.loading || (selectedId !== null && state.roomId !== selectedId)
 
   return el('div', { className: 'sqr-root' },
     el('style', null, CSS),
     h(RoomSidebar, { rooms, selected:reading?null:selectedId, canCreate:canManage, onSelect:select, onCreate:createRoom,
+      environment: canCheck && resolved.checkEnvironment ? h(Environment, {
+        check: resolved.checkEnvironment,
+        denied: () => denied(t('action.denied')),
+      }) : undefined,
       readingArchives:reading?.kind==='archives'||reading?.kind==='room'&&reading.archived,
       onArchives:canRead?()=>navigate({kind:'archives'}):undefined }),
     el('main', { className: 'sqr-main' },
       error !== null ? h(Banner, { message: error, onDismiss: () => setError(null) }) : null,
       reading && resolved.history && canRead
         ? h(HistoryPanel,{key:reading.kind==='archives'?'archives':reading.room,host:resolved.history,selection:reading,navigate,
-          denied:()=>{
-            directoryRequest.current++
-            setRooms([])
-            setSelectedId(null)
-            setReading(null)
-            setCanRead(false)
-            setError(t('history.denied'))
-          }})
+          denied: () => denied(t('history.denied')) })
         : pending
         ? el('div', { className: 'sqr-center' }, t('loading'))
         : room === null

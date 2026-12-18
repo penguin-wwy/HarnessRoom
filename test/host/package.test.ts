@@ -66,6 +66,23 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   }
   assert.equal(readFileSync(join(installed, 'client.js'), 'utf8'), readFileSync(join(root, 'client.js'), 'utf8'))
 
+  const doctor = join(consumer, 'node_modules/.bin/dsh-harness-room-doctor')
+  assert.ok(existsSync(doctor))
+  if (process.platform !== 'win32') {
+    const executables = join(dir, 'diagnostic-bin')
+    mkdirSync(executables)
+    writeFileSync(join(executables, 'dsh'), '#!/bin/sh\n[ "$*" = --version ] || exit 1\necho 0.3.0-rc.3\n', { mode: 0o700 })
+    const result = spawnSync(doctor, [], { cwd: consumer, encoding: 'utf8', timeout: 10_000, env: {
+      PATH: executables + ':' + dirname(process.execPath), HOME: dir, CODEX_HOME: dir,
+    } })
+    const report = JSON.parse(result.stdout)
+    assert.equal(report.dsh.version, '0.3.0-rc.3')
+    assert.equal(report.node, process.versions.node)
+    assert.equal(result.status, report.dsh.nodeCompatible ? 0 : 1)
+    assert.equal(report.daemon.status, 'missing')
+    assert(!existsSync(join(dir, '.dsh')))
+  }
+
   // From outside the repository the entry loads and exposes the plugin contract.
   const entry = await import(pathToFileURL(join(installed, 'index.js')).href) as {
     name: string; inject: string[]; apply(ctx: unknown, config?: unknown): () => Promise<void>

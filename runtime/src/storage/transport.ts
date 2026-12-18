@@ -9,6 +9,7 @@ import type { RoomWrite, LoadedRoom, PackedRoom } from './commit.js'
 export type MigrationResult = ImportCounts & { ok: true; status: 'imported' | 'unchanged' }
 
 export interface StorageCalls {
+  support: { input: null; output: { supported: boolean; version: string } }
   readOnly: { input: { directory: string }; output: void }
   archives: { input: { access: Viewer; input: ArchiveQuery }; output: ArchivePage }
   timeline: { input: { access: Viewer; input: TimelineQuery }; output: HistoryPage }

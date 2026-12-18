@@ -91,6 +91,34 @@
   var NAMESPACE = "dsh-harness-room";
   var ZH = {
     ...historyLabels("zh"),
+    "env.title": "环境检查",
+    "env.host": "宿主与存储",
+    "env.storage": "房间数据",
+    "env.memory": "临时模式",
+    "env.custom": "自定义存储",
+    "env.sqlite": "SQLite",
+    "env.json": "JSON 兼容模式",
+    "env.tools": "外部连接",
+    "env.registered": "服务已注册",
+    "env.available": "可用",
+    "env.missing": "未找到",
+    "env.unavailable": "无法连接",
+    "env.failed": "无法确认版本",
+    "env.timeout": "检查超时",
+    "env.unsupported": "缺少所需功能",
+    "env.ok": "版本兼容",
+    "env.attention": "不在支持范围",
+    "env.unknown": "未确认",
+    "env.authenticated": "已登录",
+    "env.not-logged-in": "未登录",
+    "env.not-required": "无需默认账号",
+    "env.connected": "已连接",
+    "env.refresh": "重新检查",
+    "env.checking": "正在检查本机命令和服务…",
+    "env.error": "检查未完成，请稍后重试。",
+    "env.nodeHint": "当前 DSH 需要 Node 24.22.3 以上的 24.x 或 26.13.1 及以上版本。",
+    "env.daemonHint": "请确认共享 Codex App Server 已启动，且 DSH 使用相同的 CODEX_HOME。",
+    "env.scope": "仅检查宿主默认环境。检查不会创建会话或调用模型。登录状态未确认时，请以实际连接结果为准。",
     "history.archives": "已归档",
     "history.title": "历史记录",
     "history.readOnly": "只读",
@@ -374,6 +402,34 @@
   };
   var EN = {
     ...historyLabels("en"),
+    "env.title": "Environment",
+    "env.host": "Host and storage",
+    "env.storage": "Room data",
+    "env.memory": "Temporary",
+    "env.custom": "Custom store",
+    "env.sqlite": "SQLite",
+    "env.json": "JSON compatibility",
+    "env.tools": "External connections",
+    "env.registered": "Registered",
+    "env.available": "Available",
+    "env.missing": "Not found",
+    "env.unavailable": "Unavailable",
+    "env.failed": "Version unavailable",
+    "env.timeout": "Check timed out",
+    "env.unsupported": "Missing required features",
+    "env.ok": "Compatible",
+    "env.attention": "Outside supported range",
+    "env.unknown": "Unverified",
+    "env.authenticated": "Signed in",
+    "env.not-logged-in": "Signed out",
+    "env.not-required": "No default account required",
+    "env.connected": "Connected",
+    "env.refresh": "Check again",
+    "env.checking": "Checking local commands and services…",
+    "env.error": "Check failed. Please try again.",
+    "env.nodeHint": "This DSH requires Node 24.x from 24.22.3, or Node 26.13.1 or newer.",
+    "env.daemonHint": "Check that the shared Codex App Server is running and DSH uses the same CODEX_HOME.",
+    "env.scope": "Checks the default host environment without creating sessions or calling models. Unverified logins are checked by the backend during normal use.",
     "history.archives": "Archived",
     "history.title": "History",
     "history.readOnly": "Read only",
@@ -777,6 +833,7 @@
     };
     return {
       listRooms: () => call("/rooms"),
+      checkEnvironment: () => call("/environment", {}),
       listArchives: (input) => call("/archives?" + search(input)),
       getTimeline: (input) => call("/timeline?" + search(input)),
       listBackends: (input) => call(`/backends?room=${encodeURIComponent(input.room)}`),
@@ -837,6 +894,7 @@
         listArchives: host.listArchives.bind(host),
         getTimeline: host.getTimeline.bind(host)
       } },
+      checkEnvironment: host.checkEnvironment?.bind(host),
       admin: host,
       stream: host,
       inspect: host.inspect?.bind(host),
@@ -1054,9 +1112,154 @@
     return { state: stream.feed, synchronized: stream.ready && stream.feed.connected && !stream.pending.length, loading: status.loading, error: status.error, reload };
   }
 
+  // browser/src/components/Environment.ts
+  function line(label, value, state) {
+    return el(
+      "div",
+      { className: "sqr-probe-line", key: label, "data-health": state },
+      el("dt", null, label),
+      el("dd", null, value)
+    );
+  }
+  function Report({ report }) {
+    const { dsh, sqlite, commands, daemon } = report;
+    const label = (key) => t("env." + key);
+    const compatible = dsh.nodeCompatible === null ? "unknown" : dsh.nodeCompatible ? "ok" : "attention";
+    const account = (login) => label(login);
+    return el(
+      "div",
+      { className: "sqr-probe-body" },
+      el("h3", null, label("host")),
+      el(
+        "dl",
+        null,
+        line("DSH", dsh.version ?? label("unknown"), dsh.version ? "ok" : "unknown"),
+        line("Node.js", report.node + " · " + label(compatible), compatible),
+        line("DSH Native", label(dsh.native ? "registered" : "unavailable"), dsh.native ? "ok" : "attention"),
+        line(label("storage"), label(report.storage), "ok"),
+        line(
+          "SQLite",
+          sqlite.supported ? sqlite.version ?? label("available") : label("unsupported"),
+          sqlite.supported ? "ok" : "attention"
+        )
+      ),
+      dsh.nodeCompatible === false ? el("p", { className: "sqr-probe-warning" }, label("nodeHint")) : null,
+      el("h3", null, label("tools")),
+      el(
+        "dl",
+        null,
+        line("Codex App Server", daemon.status === "available" ? label("connected") + " · " + account(daemon.login) : label(daemon.status), daemon.status === "available" && daemon.login !== "not-logged-in" ? "ok" : "attention"),
+        ...["codex", "kimi", "mcode"].map((product) => {
+          const check = commands[product];
+          const name = { codex: "Codex CLI", kimi: "Kimi Code", mcode: "MiniMax Code" }[product];
+          const value = check.status === "available" ? [check.version, account(check.login)].filter(Boolean).join(" · ") : label(check.status);
+          return line(name, value, check.status !== "available" || check.login === "not-logged-in" ? "attention" : check.login === "unknown" ? "unknown" : "ok");
+        })
+      ),
+      daemon.status !== "available" ? el("p", { className: "sqr-probe-warning" }, label("daemonHint")) : null,
+      el("p", { className: "sqr-muted" }, label("scope"))
+    );
+  }
+  function Environment({ check, denied }) {
+    const ref = hooks.useRef(null);
+    const attempt = hooks.useRef(0);
+    const [open, setOpen] = hooks.useState(false);
+    const [loading, setLoading] = hooks.useState(false);
+    const [error, setError] = hooks.useState(false);
+    const [report, setReport] = hooks.useState(null);
+    hooks.useEffect(() => () => {
+      attempt.current++;
+    }, []);
+    hooks.useEffect(() => {
+      const dialog = ref.current;
+      if (!dialog || !open || dialog.open) return;
+      if (dialog.showModal) dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }, [open]);
+    function close() {
+      attempt.current++;
+      const dialog = ref.current;
+      if (dialog?.open) {
+        if (dialog.close) dialog.close();
+        else dialog.removeAttribute("open");
+      }
+      setOpen(false);
+      setReport(null);
+      setLoading(false);
+    }
+    async function run() {
+      if (loading) return;
+      setOpen(true);
+      const id = ++attempt.current;
+      setLoading(true);
+      setError(false);
+      setReport(null);
+      try {
+        const result = await check();
+        if (id === attempt.current) setReport(result.report);
+      } catch (cause) {
+        if (id !== attempt.current) return;
+        if (["unauthenticated", "forbidden"].includes(errorCode(cause) ?? "")) {
+          close();
+          denied();
+        } else setError(true);
+      } finally {
+        if (id === attempt.current) setLoading(false);
+      }
+    }
+    return h(
+      Fragment,
+      null,
+      el("button", {
+        type: "button",
+        className: "sqr-ghost-button sqr-probe-open",
+        "data-action": "environment",
+        "aria-haspopup": "dialog",
+        onClick: () => {
+          void run();
+        }
+      }, t("env.title")),
+      open ? el(
+        "dialog",
+        {
+          className: "sqr-probe",
+          ref,
+          "aria-label": t("env.title"),
+          onCancel: (event) => {
+            event.preventDefault();
+            close();
+          }
+        },
+        el(
+          "div",
+          { className: "sqr-between" },
+          el("h2", { className: "sqr-probe-title" }, t("env.title")),
+          el("button", {
+            type: "button",
+            className: "sqr-ghost-button",
+            "data-action": "environment-close",
+            onClick: close
+          }, t("permission.close"))
+        ),
+        loading ? el("p", { role: "status" }, t("env.checking")) : null,
+        error ? el("p", { role: "alert" }, t("env.error")) : null,
+        report ? h(Report, { report }) : null,
+        el("button", {
+          type: "button",
+          className: "sqr-ghost-button",
+          "data-action": "environment-refresh",
+          disabled: loading,
+          onClick: () => {
+            void run();
+          }
+        }, t("env.refresh"))
+      ) : null
+    );
+  }
+
   // browser/src/components/RoomSidebar.ts
   var MODES = ["full", "group", "direct"];
-  function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, onArchives, readingArchives }) {
+  function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, onArchives, readingArchives, environment }) {
     const { useState } = hooks;
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState("");
@@ -1135,7 +1338,8 @@
           "aria-current": entry.id === selected ? "true" : void 0,
           onClick: () => onSelect(entry.id)
         }, entry.name))
-      )
+      ),
+      environment
     );
   }
 
@@ -3098,6 +3302,20 @@
 .sqr-empty { padding: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.6; }
 .sqr-muted { color: var(--dsw-alias-label-secondary); }
 .sqr-center { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-secondary); padding: 24px; text-align: center; }
+.sqr-probe-open { flex: none; margin: 8px; white-space: nowrap; }
+.sqr-probe { box-sizing: border-box; width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); margin: auto; padding: 18px 20px; overflow: auto; background: var(--dsw-alias-bg-base, Canvas); color: inherit; border: 1px solid var(--dsw-alias-border-l1); border-radius: 14px; box-shadow: 0 16px 60px #0002; }
+.sqr-probe::backdrop { background: #12151c52; }
+.sqr-probe-title { margin: 0; font-size: 16px; font-weight: 600; }
+.sqr-probe h3 { font-size: 12px; font-weight: 500; letter-spacing: .04em; margin: 18px 0 5px; color: var(--dsw-alias-label-secondary); }
+.sqr-probe dl { padding: 0; margin: 0; }
+.sqr-probe p { font-size: 12px; line-height: 1.6; margin: 12px 0; }
+.sqr-probe-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.sqr-probe-line dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.sqr-probe-line[data-health=unknown] dd { color: var(--dsw-alias-label-secondary); }
+.sqr-probe-line dd::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; vertical-align: 2px; margin-right: 6px; }
+.sqr-probe-line[data-health=ok] dd::before { background: #219663; }
+.sqr-probe-line[data-health=attention] dd::before { background: #da8412; }
+.sqr-probe-warning { padding: 8px 12px; border-inline-start: 2px solid #da8412; background: var(--dsw-alias-bg-layer-2); }
 .sqr-archives-button { text-align: left; flex: none; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); background: transparent; border-radius: 8px; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; margin-bottom: 6px; }
 .sqr-history { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .sqr-history-toolbar,.sqr-history-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -3133,6 +3351,9 @@
 @container sqr-panel (max-width: 640px) {
   .sqr-sidebar { grid-area: 1 / 1 / 2 / -1; width: auto; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); }
   .sqr-sidebar-head { padding: 8px; }
+  .sqr-sidebar:has(.sqr-probe-open) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .sqr-probe-open { grid-row: 1; grid-column: 3; }
+  .sqr-probe-line { flex-wrap: wrap; gap: 4px; }
   .sqr-room-list { flex-direction: row; padding: 6px; overflow-x: auto; }
   .sqr-room { white-space: nowrap; }
   .sqr-sidebar .sqr-empty { padding: 0; }
@@ -3155,6 +3376,7 @@
   function RoomPage({ sources: resolved = httpSources } = {}) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
     const [reading, setReading] = useState(null);
+    const [canCheck, setCanCheck] = useState(false);
     const [canRead, setCanRead] = useState(false);
     const [rooms, setRooms] = useState([]);
     const [selectedId, setSelectedId] = useState(null);
@@ -3202,7 +3424,9 @@
       const list = await resolved.directory.list();
       if (request !== directoryRequest.current) return;
       setRooms(list);
-      const history = resolved.directory.capabilities?.()?.history;
+      const features = resolved.directory.capabilities?.();
+      setCanCheck(features?.diagnostics === true);
+      const history = features?.history;
       const available = !!(resolved.history && history?.archives && history.timeline);
       setCanRead(available);
       if (!available || prefer) setReading(null);
@@ -3468,6 +3692,15 @@
       setConfirmRemove(false);
       setSelectedId(id);
     };
+    const denied = (message) => {
+      directoryRequest.current++;
+      setRooms([]);
+      setSelectedId(null);
+      setReading(null);
+      setCanRead(false);
+      setCanCheck(false);
+      setError(message);
+    };
     const room = state.roomId === selectedId ? state.room : null;
     const pending = loading || feed.loading || selectedId !== null && state.roomId !== selectedId;
     return el(
@@ -3480,6 +3713,10 @@
         canCreate: canManage,
         onSelect: select,
         onCreate: createRoom,
+        environment: canCheck && resolved.checkEnvironment ? h(Environment, {
+          check: resolved.checkEnvironment,
+          denied: () => denied(t("action.denied"))
+        }) : void 0,
         readingArchives: reading?.kind === "archives" || reading?.kind === "room" && reading.archived,
         onArchives: canRead ? () => navigate({ kind: "archives" }) : void 0
       }),
@@ -3492,14 +3729,7 @@
           host: resolved.history,
           selection: reading,
           navigate,
-          denied: () => {
-            directoryRequest.current++;
-            setRooms([]);
-            setSelectedId(null);
-            setReading(null);
-            setCanRead(false);
-            setError(t("history.denied"));
-          }
+          denied: () => denied(t("history.denied"))
         }) : pending ? el("div", { className: "sqr-center" }, t("loading")) : room === null ? el("div", { className: "sqr-center" }, t("noRoom")) : h(
           Fragment,
           null,

@@ -41,6 +41,7 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
   }
   return {
     listRooms: () => call('/rooms'),
+    checkEnvironment: () => call('/environment', {}),
     listArchives: input => call('/archives?' + search(input)),
     getTimeline: input => call('/timeline?' + search(input)),
     listBackends: input => call(`/backends?room=${encodeURIComponent(input.room)}`),

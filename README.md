@@ -39,6 +39,24 @@ within one message form a single task per recipient. A completed answer can
 hand work to another member by mentioning it. Drafts and failed, cancelled,
 interrupted or truncated results never trigger handoffs.
 
+### Environment checks
+
+Run `npm run doctor` in a built checkout or `dsh-harness-room-doctor`
+from an installed package to check DSH, Node.js, SQLite, the three local
+commands and the shared Codex server. A missing DSH CLI or incompatible
+Node version for a known DSH release gives a nonzero exit status. An
+unavailable optional backend does not block the others.
+
+Choose **Environment** in the room sidebar to check the actual Web host.
+Its PATH can differ from the terminal's. The check also displays the
+active store and Native service registration. Only a signed-in local
+owner can request it. No session, thread or model turn is created.
+
+Codex CLI and App Server report their default account status separately.
+Custom providers may not need that account. Kimi and MiniMax logins stay
+unverified until normal use when no read-only status command is available.
+Neither check copies credentials or starts a sign-in flow.
+
 ## Backends
 
 | Member | Connection | Requirements and permissions |

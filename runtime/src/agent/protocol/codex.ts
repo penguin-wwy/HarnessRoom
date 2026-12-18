@@ -10,8 +10,17 @@ import { fields, RpcPeer, DEFERRED, type IncomingRequest, type Fields } from '..
 import { backendRetry, fileInfo, tokenUsage, toolInfo } from './telemetry.js'
 import { ExternalProvider } from '../server/backend.js'
 
-function defaultSocket(): string {
+export function defaultCodexSocket(): string {
   return join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'app-server-control', 'app-server-control.sock')
+}
+
+/** Transport handshake only. Opening the member's thread is a separate operation. */
+export async function initializeCodex(rpc: RpcPeer, signal: AbortSignal) {
+  await rpc.request('initialize', {
+    clientInfo: { name: 'agent-room', title: 'Agent Room', version: '0.1.0' },
+    capabilities: { experimentalApi: false, requestAttestation: false },
+  }, { signal, timeoutMs: 30_000 })
+  rpc.notify('initialized')
 }
 
 function decline(method: string): unknown {
@@ -26,7 +35,7 @@ function decline(method: string): unknown {
 }
 
 /** There is no public thread selector. Only a binding returned to this adapter is resumed. */
-export function codexProvider(path = defaultSocket()): OpenSession {
+export function codexProvider(path = defaultCodexSocket()): OpenSession {
   const provider = new ExternalProvider(path)
   return async (spec, resumeId, signal) => {
     if (spec.kind !== 'codex' || spec.transport === 'cli' || !supportedSelection(spec)) throw new SessionError('unsupported')
@@ -35,11 +44,7 @@ export function codexProvider(path = defaultSocket()): OpenSession {
     const setup = { signal, timeoutMs: 30_000 }
     rpc.onRequest = decline
     try {
-      await rpc.request('initialize', {
-        clientInfo: { name: 'agent-room', title: 'Agent Room', version: '0.1.0' },
-        capabilities: { experimentalApi: false, requestAttestation: false },
-      }, setup)
-      rpc.notify('initialized')
+      await initializeCodex(rpc, signal)
       const sandbox = spec.permission ?? 'read-only'
       // Enable questions only on this opted-in thread. Never alter the shared daemon's config.
       const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: spec.approvalPolicy ?? 'never', sandbox,

@@ -15,6 +15,17 @@ export function claim(root: string): DatabaseSync {
   }
 }
 
+/** Verify the linked library and Node API without opening the user's store. */
+export function sqliteSupport() {
+  const db = new DatabaseSync(':memory:')
+  try {
+    const version = String(db.prepare('SELECT sqlite_version() v').get()?.v)
+    db.exec('PRAGMA foreign_keys=ON; CREATE TABLE sample(data TEXT CHECK(json_valid(data))) STRICT')
+    return { version, supported: typeof db.isTransaction === 'boolean' &&
+      db.prepare('PRAGMA foreign_keys').get()?.foreign_keys === 1 }
+  } finally { db.close() }
+}
+
 function walSupported(db: DatabaseSync) {
   const version = String(db.prepare('SELECT sqlite_version() v').get()?.v)
   const [major = 0, minor = 0, patch = 0] = version.split('.').map(Number)

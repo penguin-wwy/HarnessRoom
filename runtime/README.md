@@ -25,6 +25,17 @@ only `runtime-v2.json`. It does not start an agent or print any messages,
 paths, credentials or native IDs. A queued message without a delivery record
 cannot establish what work was pending.
 
+### Checking the environment
+
+Run `agent-room --doctor` on its own, or call `await inspectEnvironment()`.
+The report includes Node, SQLite API support, default backend command
+versions and Codex daemon availability. The check invokes only fixed
+version queries and Codex login status, and may connect to the existing
+local App Server for its handshake and a non-refreshing account read.
+It opens no room or agent session and sends no prompt. A missing tool
+does not affect another route. An unknown login is inconclusive.
+Private profiles are checked by their own backend during normal use.
+
 ### Selecting storage
 
 Use `agent-room --data-dir DIR --storage sqlite` for a new, private
