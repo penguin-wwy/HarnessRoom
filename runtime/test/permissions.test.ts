@@ -16,7 +16,7 @@ const a = { kind: 'kimi', handle: 'a' } as const
 const b = { kind: 'mcode', handle: 'b', transport: 'acp' } as const
 function setup(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), 'room-permissions-'))
-  const create = () => createRuntime({ entry, dataDir: cwd, identityRef: 'test' })
+  const create = () => createRuntime({ entry, dataDir: cwd, storage: 'json', identityRef: 'test' })
   const rt = create()
   t.after(async () => {
     try { await rt.dispose() } finally { rmSync(cwd, { recursive: true, force: true }) }

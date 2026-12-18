@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { activeName, checkFile, databaseName, databasePath, requireStorage, StorageError } from './files.js'
+import { activeName, checkFile, databaseName, databasePath, publish, requireStorage, StorageError, syncDirectory } from './files.js'
 import { guard } from './guard.js'
 import { counts, decodeSource, readSource } from './preflight.js'
 import { loadRooms, writeRoom } from './commit.js'
@@ -17,28 +17,6 @@ const format = z.strictObject({
 type Selection = z.infer<typeof format>
 const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 
-function syncDirectory(root: string) {
-  if (process.platform === 'win32') return
-  const fd = openSync(root, 'r')
-  try { fsyncSync(fd) } finally { closeSync(fd) }
-}
-
-function publish(root: string, name: string, data: Buffer | string) {
-  const temp = join(root, '.' + randomUUID() + '.tmp')
-  const fd = openSync(temp, 'wx', 0o600)
-  try {
-    try {
-      writeFileSync(fd, data)
-      fsyncSync(fd)
-    } finally { closeSync(fd) }
-    requireStorage(!checkFile(join(root, name)), 'migration-conflict')
-    renameSync(temp, join(root, name))
-    syncDirectory(root)
-  } finally {
-    try { unlinkSync(temp) } catch { /* Renamed or already absent. */ }
-  }
-}
-
 function marker(root: string): Selection | undefined {
   const path = join(root, activeName)
   if (!checkFile(path)) return
@@ -46,7 +24,7 @@ function marker(root: string): Selection | undefined {
   catch { throw new StorageError('unknown-database') }
 }
 
-function identity(db: Sql): Selection {
+export function identity(db: Sql): Selection {
   const meta = db.get<{ value: string }>("SELECT value FROM metadata WHERE key='identity'")
   requireStorage(meta, 'unknown-database')
   try { return format.parse(JSON.parse(meta.value)) }

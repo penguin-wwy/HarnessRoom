@@ -130,3 +130,46 @@ test('archive HTTP checks identity before reading, accepts only public filters a
   assert.deepEqual(next.runtime.servers(),[])
   assert.equal(fake.dsh.creates,0)
 })
+
+test('a POST sent during default startup is read once and authorizes only after initialization', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'dsh-first-post-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const fake = fakeContext()
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir } })
+  const call = clientFor(fake)
+  try {
+    const controller = new AbortController()
+    const revoked = call('POST', '/v2/room', { name: 'denied' }, undefined, {
+      principal: { kind: 'owner' }, signal: controller.signal,
+    })
+    const created = call('POST', '/v2/room', { name: 'first' })
+    controller.abort()
+    assert.equal((await revoked).status, 401)
+    assert.equal((await created).status, 200)
+    assert.equal(plugin.runtime.storage, 'sqlite')
+    assert.deepEqual(plugin.runtime.rooms.list().map(r => r.name), ['first'])
+    assert.deepEqual(plugin.runtime.servers(), [])
+    assert.equal(fake.dsh.creates, 0)
+  } finally { await plugin.dispose() }
+})
+
+test('a second host reports a safe actionable error without leaking the directory', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'PRIVATE-writer-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const primary = await mountRoomPlugin({ ctx: fakeContext().ctx, config: { dataDir } })
+  const fake = fakeContext()
+  const other = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir } })
+  try {
+    const request = clientFor(fake)
+    const result = await request('GET', '/v2/rooms')
+    assert.equal(result.status, 503)
+    assert.equal(result.payload.code, 'writer-busy')
+    assert.doesNotMatch(JSON.stringify(result.payload), /PRIVATE|sqlite|\/tmp/)
+    assert.equal((await request('GET', '/v2/rooms', undefined, undefined, null)).status, 401)
+    assert.deepEqual(primary.runtime.rooms.list(), [])
+    assert.deepEqual(other.runtime.servers(), [])
+  } finally {
+    await other.dispose()
+    await primary.dispose()
+  }
+})

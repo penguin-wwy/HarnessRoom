@@ -4,6 +4,7 @@ import { reconcile } from './recovery.js'
 import { loadRooms, packRoom, writeRoom } from './commit.js'
 import { directory, requireStorage, StorageError } from './files.js'
 import { ImportError } from './preflight.js'
+import { ensureLiveDirectory } from './guard.js'
 import type { Sql } from './sql.js'
 import type { StorageRequest, StorageReply } from './transport.js'
 
@@ -23,6 +24,11 @@ function close() {
 
 async function run(request: StorageRequest): Promise<unknown> {
   switch (request.method) {
+    case 'snapshot': {
+      requireStorage(!db && !lease)
+      const { transfer } = await import('./backup.js')
+      return transfer(request.input)
+    }
     case 'support': {
       const { sqliteSupport } = await import('./sql.js')
       return sqliteSupport()
@@ -50,6 +56,7 @@ async function run(request: StorageRequest): Promise<unknown> {
       const { Sql, claim } = await import('./sql.js').catch(() => { throw new StorageError('unsupported-sqlite') })
       const { activate, confirmSelection, selectedPath, verifyIdentity } = await import('./migration.js')
       const root = directory(request.input.directory, request.method !== 'migrate')
+      ensureLiveDirectory(root)
       lease = claim(root)
       if (request.method === 'migrate') {
         try { return activate(root, true) } finally { close() }

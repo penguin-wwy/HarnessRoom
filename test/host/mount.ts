@@ -8,12 +8,13 @@ import { API_PREFIX } from '../../src/integrations/dsh/http.js'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
 import { fakeContext, owner, workerEntry } from './fakes.js'
 
-export function mountHost(t: { after(fn: () => void): void }) {
+export async function mountHost(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(join(tmpdir(), 'room-panel-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const fake = fakeContext()
   const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir, identityRef: 'offline' }, entry: workerEntry })
   t.after(() => plugin.dispose())
+  await plugin.runtime.ready
   return { dir, fake, plugin, request: clientFor(fake) }
 }
 

@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compatibleNode, dshVersion } from '../../src/integrations/dsh/environment.js'
+import { compatibleNode, dshVersion, launcherVersion } from '../../src/integrations/dsh/environment.js'
 import { mountRoomPlugin } from '../../src/integrations/dsh/plugin.js'
 import { fakeContext } from './fakes.js'
 import { clientFor } from './mount.js'
@@ -64,4 +64,19 @@ test('environment checks are owner-only, coalesced and independent of rooms', { 
   assert.deepEqual(plugin.runtime.rooms.list(), [])
   assert.deepEqual(plugin.runtime.servers(), [])
   assert.equal(fake.tools.length, 7)
+})
+
+test('an older DSH can report its own CLI version without invoking another launcher from PATH', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'old-launcher-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bin = join(root, 'lib/bin.js')
+  mkdirSync(join(root, 'lib'))
+  writeFileSync(bin, 'throw new Error("the launcher must not run")')
+  const manifest = join(root, 'package.json')
+  writeFileSync(manifest, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.3-alpha.4' }))
+  assert.equal(await launcherVersion(bin), '0.2.3-alpha.4')
+  writeFileSync(manifest, JSON.stringify({ name: 'unrelated', version: '1.2.3' }))
+  assert.equal(await launcherVersion(bin), undefined)
+  writeFileSync(manifest, 'invalid')
+  assert.equal(await launcherVersion(bin), undefined)
 })

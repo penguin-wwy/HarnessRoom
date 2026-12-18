@@ -92,6 +92,10 @@
   var ZH = {
     ...historyLabels("zh"),
     "env.title": "环境检查",
+    "startup.writer-busy": "已有其他宿主在写入此房间目录。请先关闭该宿主，再重新加载插件。",
+    "startup.unsupported-sqlite": "当前 Node 缺少所需的 SQLite 支持。请检查宿主的运行版本，再重新加载插件。",
+    "startup.missing-database": "当前选用的数据库缺失。请将已验证的备份还原到新目录。",
+    "startup.invalid-store": "无法验证房间存储。请检查数据目录、权限和存储版本，再重新加载插件。",
     "env.host": "宿主与存储",
     "env.storage": "房间数据",
     "env.memory": "临时模式",
@@ -403,6 +407,10 @@
   var EN = {
     ...historyLabels("en"),
     "env.title": "Environment",
+    "startup.writer-busy": "Another host is writing to this room directory. Stop it and reload the plugin.",
+    "startup.unsupported-sqlite": "This Node installation lacks required SQLite support. Check your host version and reload the plugin.",
+    "startup.missing-database": "The selected database is missing. Restore a verified backup to a new directory.",
+    "startup.invalid-store": "Cannot verify room storage. Check the directory, permissions and store version before reloading the plugin.",
     "env.host": "Host and storage",
     "env.storage": "Room data",
     "env.memory": "Temporary",
@@ -3439,7 +3447,12 @@
     useEffect(() => {
       refreshDirectory().catch((cause) => {
         setLoading(false);
-        setError(errorText(cause));
+        const code = errorCode(cause);
+        if (code && ["writer-busy", "unsupported-sqlite", "missing-database"].includes(code)) {
+          setError(t("startup." + code));
+        } else if (code && ["storage-failed", "invalid-record", "unknown-database", "unsafe-path", "migration-conflict"].includes(code)) {
+          setError(t("startup.invalid-store"));
+        } else setError(errorText(cause));
       });
     }, [refreshDirectory]);
     useEffect(() => {

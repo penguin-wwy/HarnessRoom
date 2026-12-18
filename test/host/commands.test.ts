@@ -5,8 +5,9 @@ import { mountHost } from './mount.js'
 import { owner } from './fakes.js'
 
 test('DSH requires an authenticated owner and stops event streams on revocation', async t => {
-  const { dir, plugin, request, fake } = mountHost(t)
+  const { dir, plugin, request, fake } = await mountHost(t)
   const room = plugin.runtime.rooms.create({ name: 'Access', cwd:dir })
+  await room.flush()
   assert.equal((fake.routes[0] as unknown as { auth: string }).auth, 'required')
   const path = '/v2/state?room=' + room.id
   assert.equal((await request('GET', path, undefined, undefined, null)).status,401)
@@ -24,8 +25,9 @@ test('DSH requires an authenticated owner and stops event streams on revocation'
 })
 
 test('HTTP controls cancel only the selected queue entry and reject stale or forged commands', async t => {
-  const {dir,plugin,request} = mountHost(t)
+  const {dir,plugin,request} = await mountHost(t)
   const service = plugin.runtime.rooms.create({name:'Queue',cwd:dir,members:[{kind:'kimi',handle:'a',model:'hold-room'}]})
+  await service.flush()
   const room = service.id
   const state = async () => (await request('GET','/v2/state?room='+room)).payload as unknown as Snapshot
   const stream = await request('GET','/v2/events?room='+room)
@@ -71,8 +73,9 @@ test('HTTP controls cancel only the selected queue entry and reject stale or for
 })
 
 test('task detail is owner-only, validates the exact execution and never includes prompt or private state', async t => {
-  const {dir,plugin,request} = mountHost(t)
+  const {dir,plugin,request} = await mountHost(t)
   const service = plugin.runtime.rooms.create({ name:'Monitor',cwd:dir,members:[{kind:'kimi',handle:'worker',model:'receiver'}] })
+  await service.flush()
   const room = service.id
   await service.send('@worker PRIVATE_REQUEST')
   await service.waitForIdle()

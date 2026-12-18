@@ -212,6 +212,7 @@ test('the installed package runs its worker and classifies stop reasons from out
   const host = join(consumer, 'host.mjs')
   writeFileSync(host, `import { createRuntime } from './node_modules/dsh-harness-room/dist/vendor/agent-room-runtime/index.js'
 const runtime = createRuntime({ dataDir: process.argv[2] })
+await runtime.ready
 const room = runtime.rooms.create({ name: 'installed', cwd: process.cwd(), members: [{ kind: 'kimi', handle: 'kimi' }] })
 await room.send('@kimi end_turn')
 await room.waitForIdle()
@@ -285,7 +286,8 @@ test('three mount, reload and unload cycles leave nothing behind', async t => {
     assert.equal(fake.dsh.disposes, 1, `cycle ${cycle}: the native handle is released`)
     assert.throws(() => plugin.runtime.rooms.list(), /directory-closed/, `cycle ${cycle}: the Runtime is closed`)
     assert.equal(existsSync(join(dir, 'state.json')), false)
-    assert.equal(existsSync(join(dir, 'runtime-v2.json')), true)
+    assert.equal(existsSync(join(dir, 'runtime-v2.json')), false)
+    assert.equal(existsSync(join(dir, 'runtime-v3.sqlite')), true)
   }
 
   // The rooms written earlier are still readable after the last unload.

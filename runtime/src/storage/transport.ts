@@ -1,3 +1,4 @@
+import type { BackupOperation, BackupResult } from './backup.js'
 import type { ImportCounts } from './preflight.js'
 import type { ArchivePage, ArchiveQuery, HistoryPage, TimelineQuery } from '../contracts/history.js'
 import type { Viewer } from './history.js'
@@ -9,6 +10,7 @@ import type { RoomWrite, LoadedRoom, PackedRoom } from './commit.js'
 export type MigrationResult = ImportCounts & { ok: true; status: 'imported' | 'unchanged' }
 
 export interface StorageCalls {
+  snapshot: { input: BackupOperation; output: BackupResult }
   support: { input: null; output: { supported: boolean; version: string } }
   readOnly: { input: { directory: string }; output: void }
   archives: { input: { access: Viewer; input: ArchiveQuery }; output: ArchivePage }
@@ -30,6 +32,24 @@ export async function migrateStorage(directory: string): Promise<MigrationResult
   try { return await client.request('migrate', { directory }) } finally { await client.close() }
 }
 
+async function snapshot(operation: BackupOperation): Promise<BackupResult> {
+  const client = new StorageConnection()
+  try { return await client.request('snapshot', operation) } finally { await client.close() }
+}
+
+/** Offline only. An existing destination is never a valid target. */
+export function backupStorage(directory: string, destination: string) {
+  return snapshot({ operation: 'backup', directory, destination })
+}
+
+export function verifyBackup(directory: string) {
+  return snapshot({ operation: 'verify', directory })
+}
+
+export function restoreStorage(directory: string, destination: string) {
+  return snapshot({ operation: 'restore', directory, destination })
+}
+
 /** Only trusted, typed operations cross this channel. No SQL is supplied by callers. */
 export class StorageConnection {
   private readonly worker: Worker
@@ -40,8 +60,7 @@ export class StorageConnection {
 
   constructor() {
     // A worker with a clean execArgv must still respect the embedding process's SQLite policy.
-    if (!isBuiltin('node:sqlite')) throw new StorageError('unsupported-sqlite')
-    const execArgv = process.execArgv.filter(arg => arg === '--experimental-sqlite')
+    const execArgv = process.execArgv.filter(arg => arg === '--experimental-sqlite' || arg === '--no-experimental-sqlite')
     this.worker = new Worker(new URL('./worker.js', import.meta.url), { execArgv, name: 'room-storage' })
     const fail = () => {
       this.failed = true
@@ -61,6 +80,9 @@ export class StorageConnection {
 
   request<K extends keyof StorageCalls>(method: K, input: StorageCalls[K]['input']): Promise<StorageCalls[K]['output']> {
     if (this.closing || this.failed) return Promise.reject(new StorageError(this.failed ? 'storage-failed' : 'storage-closed'))
+    if (method !== 'snapshot' && method !== 'close' && !isBuiltin('node:sqlite')) {
+      return Promise.reject(new StorageError('unsupported-sqlite'))
+    }
     const id = ++this.next
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve: value => resolve(value as StorageCalls[K]['output']), reject })

@@ -1,14 +1,18 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 export const databaseName = 'runtime-v3.sqlite'
 export const activeName = 'runtime-storage.json'
 export const leaseName = 'runtime-writer.sqlite'
+export const jsonName = 'runtime-v2.json'
+export const manifestName = 'room-backup.json'
+export const snapshotName = 'room-snapshot.bin'
 
 export const storageCodes = ['unsafe-path', 'unsupported-sqlite', 'unknown-database', 'writer-busy',
   'storage-failed', 'storage-closed', 'revision-conflict', 'migration-required', 'source-changed',
   'migration-conflict', 'missing-database', 'invalid-record', 'invalid-configuration', 'forbidden',
-  'unknown-room', 'invalid-request', 'stale-page'] as const
+  'unknown-room', 'invalid-request', 'stale-page', 'backup-directory', 'invalid-backup', 'destination-exists'] as const
 export type StorageCode = typeof storageCodes[number]
 
 export class StorageError extends Error {
@@ -53,4 +57,26 @@ export function databasePath(root: string, name: string, create = false) {
     } finally { closeSync(fd) }
   }
   return path
+}
+
+export function syncDirectory(root: string) {
+  if (process.platform === 'win32') return
+  const fd = openSync(root, 'r')
+  try { fsyncSync(fd) } finally { closeSync(fd) }
+}
+
+export function publish(root: string, name: string, data: Buffer | string) {
+  const temp = join(root, '.' + randomUUID() + '.tmp')
+  const fd = openSync(temp, 'wx', 0o600)
+  try {
+    try {
+      writeFileSync(fd, data)
+      fsyncSync(fd)
+    } finally { closeSync(fd) }
+    requireStorage(!checkFile(join(root, name)), 'migration-conflict')
+    renameSync(temp, join(root, name))
+    syncDirectory(root)
+  } finally {
+    try { unlinkSync(temp) } catch { /* Renamed or already absent. */ }
+  }
 }

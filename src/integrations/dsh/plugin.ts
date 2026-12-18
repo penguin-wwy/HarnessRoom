@@ -3,8 +3,9 @@ import type { KimiProfiles, Scheduling } from '../../../vendor/agent-room-runtim
 import { RoomApplication, type ToolExec } from './application.js'
 import { listPublicBackends } from './backends.js'
 import { environmentChecks } from './environment.js'
+import { refusal } from './errors.js'
 import { resolveDataDirectory } from './directory.js'
-import { createRoomHttp, type WebPeer } from './http.js'
+import { createRoomHttp } from './http.js'
 import { Disposers } from './lifecycle.js'
 import { createNativeAdapter } from './native-adapter.js'
 import { createRuntime, type Runtime } from './runtime.js'
@@ -51,11 +52,6 @@ export interface MountedPlugin {
   dispose(): Promise<void>
 }
 
-function refuse(res: { writeHead(status: number, headers: Record<string, string>): void; end(body: string): void }): void {
-  res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
-  res.end(JSON.stringify({ version: 2, ok: false, code: 'unloading', error: 'harness-room is unloading' }))
-}
-
 export async function mountRoomPlugin(options: MountOptions): Promise<MountedPlugin> {
   const plugin = assembleRoomPlugin(options)
   try { await plugin.runtime.ready; return plugin }
@@ -87,41 +83,31 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
     disposers.add('runtime', () => runtime.dispose())
     runtime.useNative((spec, binding) => createNativeAdapter({ ctx, logger: ctx.logger }, spec, binding))
     let accepting = true
-    const ready = runtime.ready.then(() => true, () => {
-      ctx.logger.warn('harness-room: storage unavailable')
-      return false
+    const ready = runtime.ready.then(() => null, error => {
+      const failure = refusal(error)
+      ctx.logger.warn('harness-room: storage unavailable (%s)', failure.code)
+      return failure.code === 'internal' ? refusal({ code: 'storage-failed' }) : failure
     })
     const app = new RoomApplication(runtime)
     const checks = environmentChecks(ctx, runtime)
     disposers.add('environment', checks.close)
-    const http = createRoomHttp({ rooms: runtime.rooms, admin: app, logger: ctx.logger, checkEnvironment: checks.check })
-    disposers.add('route', ctx.webServer.register({
-      ...http.route,
-      handler: async (req: unknown, res: Parameters<typeof refuse>[0], peer?: WebPeer) => {
-        const available = runtime.rooms.isReady || await ready
-        if (!available) {
-          res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
-          res.end(JSON.stringify({ version: 2, ok: false, code: 'storage-failed', error: 'storage unavailable' }))
-          return
-        }
-        if (!accepting) {
-          refuse(res)
-          return undefined
-        }
-        return http.route.handler(req, res, peer)
-      },
-    }))
+    const http = createRoomHttp({
+      rooms: runtime.rooms, admin: app, logger: ctx.logger, checkEnvironment: checks.check,
+      ready, accepting: () => accepting,
+    })
+    disposers.add('route', ctx.webServer.register(http.route))
     for (const tool of createRoomTools({ app, backends: listPublicBackends(runtime), logger: ctx.logger })) {
       disposers.add(`tool:${tool.name}`, ctx.tools.register({
         ...tool,
         execute: async (args: unknown, exec: unknown) => {
-          if (!runtime.rooms.isReady && !await ready) throw new Error('storage unavailable')
+          const failure = runtime.rooms.isReady ? null : await ready
           if (!accepting) throw new Error('harness-room is unloading')
+          if (failure) throw Object.assign(new Error(failure.message), { code: failure.code })
           return tool.execute(args, exec as ToolExec | undefined)
         },
       }))
     }
-    ctx.logger.info('harness-room: mounted in %s', directory)
+    ctx.logger.info('harness-room: registered with %s storage', runtime.storage)
     return {
       directory,
       runtime,

@@ -92,7 +92,8 @@ for (const fail of [false,true]) {
   test('a real worker publishes and confirms only a committed settlement, rollback='+fail,bounds,async t=>{
     const dataDir=mkdtempSync(join(tmpdir(),'room-ack-'))
     const rt=await openRuntime({entry:new URL('./fixtures/worker.js',import.meta.url),dataDir,storage:'sqlite'})
-    const db=new DatabaseSync(join(dataDir,databaseName))
+    const db = new DatabaseSync(join(dataDir, databaseName))
+    db.exec('PRAGMA busy_timeout=200')
     t.after(async()=>{
       db.close()
       try{await rt.dispose()}catch(err){if(!fail)throw err}

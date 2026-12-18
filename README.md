@@ -162,17 +162,35 @@ The current request is always scoped to its recipient group. Context modes
 govern the room history supplied to a backend. A persistent conversation
 also retains its own previous turns.
 
-By default the plugin stores rooms in `runtime-v2.json` under
-`$DSH_HOME/dsh-harness-room`. The default home is `~/.dsh`. The optional
+Fresh directories use `runtime-v3.sqlite` under `$DSH_HOME/dsh-harness-room`.
+The default home is `~/.dsh`. The optional
 bundle settings are `dataDir`, a stable non-secret `identityRef` for binding
 checks, and trusted `kimiProfiles` for the [Runtime](runtime/README.md).
 Keep this directory private. A workspace can be shared by several members.
 
-Set `storage: sqlite` for a new directory to use SQLite with an independent
-writer thread. To import a V2 directory, stop DSH and other writers, back
-up the directory, and use the [Runtime migration commands](runtime/README.md#importing-a-v2-directory).
-After selection the plugin automatically opens the SQLite database.
-Keep using a SQLite-aware Host with this directory.
+Check the active format under **Environment**. Existing `runtime-v2.json`
+directories stay on JSON until an explicit import. To create a separate
+compatibility directory, set `storage: json`. A new Web profile can still
+share the same data directory. Set a distinct `dataDir` for a trial.
+
+### Offline backups and migration
+
+Stop DSH and every other writer to the directory. Use the standalone
+`agent-room` CLI or replace it with `node dist/vendor/agent-room-runtime/standalone/main.js`
+from the installed plugin root. Use absolute paths for these examples.
+
+```sh
+agent-room --data-dir DIR --backup NEW-BACKUP
+agent-room --verify-backup NEW-BACKUP
+agent-room --restore NEW-BACKUP --data-dir NEW-DIR
+```
+
+Use new destinations under existing private directories. A backup covers
+the current room store and its private session references. Keep workspaces
+and agent-managed data separately. Verify trusted backups before restoring
+and keep only one copy active. For a V2 JSON import, run `agent-room
+--preflight --data-dir DIR`, verify the backup and switch explicitly with
+`agent-room --migrate --data-dir DIR`. New writes require a SQLite-aware host.
 
 Archiving a room preserves its history and retires its active bindings.
 Only the current room store is opened. Older `state.json` files are left

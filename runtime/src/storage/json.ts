@@ -1,10 +1,12 @@
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { RoomRecord, RoomStore } from '../contracts/storage.js'
 import { validateRecord } from './records.js'
 import { guard } from './guard.js'
+import { ImportError, readSource } from './preflight.js'
+import { jsonName } from './files.js'
 
 const envelope = z.strictObject({ version: z.literal(2), rooms: z.array(z.unknown()) })
 
@@ -17,20 +19,20 @@ export class JsonRoomStore implements RoomStore {
 
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
-    this.file = join(directory, 'runtime-v2.json')
+    this.file = join(directory, jsonName)
     this.release = guard(directory, 'json')
-    try { this.read() } catch (error) {
+    try { this.read(directory) } catch (error) {
       this.release()
       throw error
     }
   }
 
-  private read() {
+  private read(directory: string) {
     let bytes: string
     try {
-      bytes = readFileSync(this.file, 'utf8')
+      bytes = readSource(directory).toString('utf8')
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      if (error instanceof ImportError && ['empty-directory', 'missing-file'].includes(error.code)) return
       throw new Error('Room store unavailable')
     }
     try {

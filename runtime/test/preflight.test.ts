@@ -36,7 +36,7 @@ test('missing or invalid sources cannot initialize another store', t => {
 
 test('CLI preflight reads only the specified file and never reveals private room data', async t => {
   const dir = directory(t)
-  const rt = createRuntime({ dataDir: dir })
+  const rt = createRuntime({ dataDir: dir, storage: 'json' })
   const room = rt.rooms.create({ name: 'PRIVATE', cwd: dir, members: [{ kind: 'kimi', handle: 'reviewer' }] })
   await room.control(room.getSessions()[0]!.memberId, 'disconnect')
   await room.send('@reviewer PRIVATE')

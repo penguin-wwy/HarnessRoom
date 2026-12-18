@@ -5,14 +5,14 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
-import { createRuntime, type AgentAdapter } from '../src/index.js'
+import { openRuntime, type AgentAdapter } from '../src/index.js'
 
 const entry = new URL('./fixtures/protocol-worker.js', import.meta.url)
 const bounds = { timeout: 15_000 }
 const mini = { kind: 'mcode', transport: 'acp' } as const
-function setup(t: TestContext) {
+async function setup(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), 'room-acp-'))
-  const rt = createRuntime({ entry, dataDir: cwd })
+  const rt = await openRuntime({ entry, dataDir: cwd })
   t.after(async () => {
     try { await rt.dispose() } finally { rmSync(cwd, { force: true, recursive: true }) }
   })
@@ -30,7 +30,7 @@ async function send(adapter: AgentAdapter, input: string) {
 }
 
 test('MiniMax ACP keeps process-scoped modes and session references separate on a shared worker', bounds, async t => {
-  const { rt, cwd, trace } = setup(t)
+  const { rt, cwd, trace } = await setup(t)
   const caps = rt.resolveRemoteBackend(mini)
   assert.equal(caps.permissionFields[0]?.name, 'permissionMode')
   assert.deepEqual(caps.permissionFields[0]?.options.map(option => option.value), ['default', 'auto', 'bypassPermissions'])
@@ -65,7 +65,7 @@ test('MiniMax ACP keeps process-scoped modes and session references separate on 
 
 for (const [flag, code] of [['no-mode', 'unsupported'], ['reject-mode', 'unsupported'], ['unauthenticated', 'authentication_required']]) {
   test('MiniMax fails before prompting when setup is unconfirmed: ' + flag, bounds, async t => {
-    const { rt, cwd, trace } = setup(t)
+    const { rt, cwd, trace } = await setup(t)
     writeFileSync(join(cwd, flag!), '')
     const adapter = rt.adapters.register({ ...mini, memberId: 'm', cwd, permission: 'auto' })
     assert.deepEqual(await send(adapter, 'settings'), { status: 'failed', code })
@@ -75,7 +75,7 @@ for (const [flag, code] of [['no-mode', 'unsupported'], ['reject-mode', 'unsuppo
 }
 
 test('MiniMax ACP isolates a cancelled stream, resumes the original binding and refuses lost history', bounds, async t => {
-  const { rt, cwd, trace } = setup(t)
+  const { rt, cwd, trace } = await setup(t)
   const adapter = rt.adapters.register({ ...mini, memberId: 'm', cwd })
   const events: string[] = []
   adapter.subscribe(event => { if (event.name === 'text.delta') events.push(event.text) })
@@ -95,7 +95,7 @@ test('MiniMax ACP isolates a cancelled stream, resumes the original binding and 
 })
 
 test('MiniMax requires explicit ACP and binds both data directory and profile', bounds, async t => {
-  const { rt, cwd } = setup(t)
+  const { rt, cwd } = await setup(t)
   const spec = { ...mini, memberId: 'm', cwd }
   assert.throws(() => rt.adapters.register({ ...spec, transport: undefined }))
   assert.throws(() => rt.adapters.register({ ...spec, permission: 'allow' }))

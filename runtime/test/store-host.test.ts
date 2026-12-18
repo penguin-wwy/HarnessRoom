@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setImmediate as tick } from 'node:timers/promises'
@@ -8,9 +8,9 @@ import { createRuntime, openRuntime, migrateStorage, type RoomEvent } from '../s
 
 const entry = new URL('./fixtures/worker.js', import.meta.url)
 
-test('SQLite activates only by explicit choice and persists across close and archive', async t => {
+test('SQLite is the default in a fresh directory and persists across close and archive', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'sqlite-host-'))
-  const rt = await openRuntime({ dataDir, storage: 'sqlite', entry })
+  const rt = await openRuntime({ dataDir, entry })
   t.after(async () => { await rt.dispose(); rmSync(dataDir, { recursive: true, force: true }) })
   assert(!existsSync(join(dataDir, 'runtime-v2.json')))
   await assert.rejects(openRuntime({ dataDir, entry }), /writer-busy/)
@@ -71,7 +71,7 @@ test('a failed asynchronous write cannot reach subscribers, waiters or adapters'
 test('a selected SQLite directory uses the migrated data, never the old JSON', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'sqlite-host-'))
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
-  const old = createRuntime({ dataDir })
+  const old = createRuntime({ dataDir, storage: 'json' })
   const room = old.rooms.create({ name: 'old', cwd: dataDir })
   await old.dispose()
   await assert.rejects(openRuntime({ dataDir, storage: 'sqlite' }), /migration-required/)
@@ -83,4 +83,41 @@ test('a selected SQLite directory uses the migrated data, never the old JSON', a
   } finally { await next.dispose() }
   const last = await openRuntime({ dataDir })
   try { assert.equal(last.rooms.list().length, 2) } finally { await last.dispose() }
+})
+
+test('storage selection keeps temporary and JSON modes and never downgrades a selected store', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'storage-mode-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const memory = createRuntime()
+  assert.equal(memory.storage, 'memory')
+  await memory.dispose()
+  const legacy = join(root, 'state.json')
+  writeFileSync(legacy, 'ignored V1 history')
+  const current = await openRuntime({ dataDir: root })
+  assert.equal(current.storage, 'sqlite')
+  assert.equal(current.rooms.list().length, 0)
+  await current.dispose()
+  assert.equal(readFileSync(legacy, 'utf8'), 'ignored V1 history')
+  await assert.rejects(openRuntime({ dataDir: root, storage: 'json' }), /migration-conflict/)
+  rmSync(join(root, 'runtime-v3.sqlite'))
+  await assert.rejects(openRuntime({ dataDir: root }), /missing-database/)
+  assert(!existsSync(join(root, 'runtime-v2.json')))
+})
+
+test('a legacy symlink or orphan journal cannot select empty replacement storage', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'storage-select-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'runtime-v2.json')
+  if (process.platform !== 'win32') {
+    symlinkSync('nonexistent', file)
+    await assert.rejects(openRuntime({ dataDir: dir }), /unsafe-path/)
+    rmSync(file)
+  }
+  const wal = join(dir, 'runtime-v3.sqlite-wal')
+  writeFileSync(wal, 'must remain', { mode: 0o600 })
+  await assert.rejects(openRuntime({ dataDir: dir, storage: 'json' }), /migration-conflict/)
+  await assert.rejects(openRuntime({ dataDir: dir }), /migration-conflict|missing-database/)
+  assert.equal(readFileSync(wal, 'utf8'), 'must remain')
+  assert(!existsSync(file))
+  assert(!existsSync(join(dir, 'runtime-v3.sqlite')))
 })

@@ -84,7 +84,7 @@ test('one ACP worker keeps two identities and permissions separate across reconn
       env: { ROOM_TEST_NAME: name, ['ONLY_' + name]: 'PRIVATE_VALUE_' + name },
     })
     const kimiProfiles = { red: profile('a'), blue: profile('b') }
-    const options = { entry, dataDir, kimiProfiles }
+    const options = { entry, dataDir, kimiProfiles, storage: 'json' as const }
     const first = createRuntime(options)
     t.after(async () => {
       try { await first.dispose() } finally { rmSync(dataDir, { recursive: true, force: true }) }

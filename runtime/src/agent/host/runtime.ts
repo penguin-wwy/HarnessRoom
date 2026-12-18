@@ -1,7 +1,7 @@
 import { AdapterRegistry } from './registry.js'
 import { RemoteAdapter } from './remote-adapter.js'
 import { Supervisor, type SupervisionOptions } from './supervisor.js'
-import { hasDatabase } from '../../storage/guard.js'
+import { selectStorage } from '../../storage/guard.js'
 import { SqliteRoomStore } from '../../storage/sqlite.js'
 import { JsonRoomStore } from '../../storage/json.js'
 import { Scheduler, type Scheduling } from '../../room/scheduler.js'
@@ -58,10 +58,10 @@ export function createRuntime(options: RuntimeOptions = {}) {
     return new RemoteAdapter(spec, supervisor, binding, configuration)
   })
   const scheduler = new Scheduler(options.scheduling)
-  const useSqlite = options.dataDir !== undefined && (options.storage === 'sqlite' ||
-    (options.storage === undefined && hasDatabase(options.dataDir)))
+  const storage = options.dataDir !== undefined ? selectStorage(options.dataDir, options.storage)
+    : options.store ? 'custom' as const : 'memory' as const
   const store = options.store ?? (options.dataDir === undefined ? undefined :
-    useSqlite ? new SqliteRoomStore(options.dataDir) : new JsonRoomStore(options.dataDir))
+    storage === 'sqlite' ? new SqliteRoomStore(options.dataDir) : new JsonRoomStore(options.dataDir))
   const prepareRemoteMember = configuration.prepare.bind(configuration)
   let rooms: RoomManager
   try { rooms = new RoomManager(adapters, store, options.identityRef, scheduler) }
@@ -76,7 +76,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   }
   return {
     adapters, rooms, ready: rooms.ready, application: new RoomApplication(rooms),
-    storage: !store ? 'memory' as const : options.store ? 'custom' as const : useSqlite ? 'sqlite' as const : 'json' as const,
+    storage,
     prepareRemoteMember, listRemoteBackends, resolveRemoteBackend,
     ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },
     useNative(factory: NativeFactory) {

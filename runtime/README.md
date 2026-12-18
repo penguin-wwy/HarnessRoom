@@ -38,13 +38,15 @@ Private profiles are checked by their own backend during normal use.
 
 ### Selecting storage
 
-Use `agent-room --data-dir DIR --storage sqlite` for a new, private
-SQLite directory. For existing V2 data use the import command below.
-After selection, the directory opens as SQLite without a flag. A missing
-or mismatched database fails closed. An unmarked directory retains JSON
-compatibility by default. A room without a data directory stays temporary.
+Run `agent-room --data-dir DIR` to open a private local store. A fresh
+directory uses SQLite. Existing `runtime-v2.json` directories keep their
+original format until you migrate them. To create a new JSON store for
+compatibility, use `--storage json`. An explicitly selected SQLite store
+always takes precedence over its historical JSON. A missing or mismatched
+database fails closed. Without `--data-dir`, rooms remain temporary.
 
-In an embedding host, use `await openRuntime({ dataDir, storage: 'sqlite' })`.
+In an embedding host, use `await openRuntime({ dataDir })`. The
+`runtime.storage` field identifies the selected store.
 With the synchronous `createRuntime` factory, await `runtime.ready` before
 accessing rooms. Direct room creation and roster edits schedule writes.
 Use `await room.flush()` before relying on their durability. The application
@@ -52,11 +54,42 @@ API awaits writes. Always await `runtime.dispose()` to drain and release
 the worker. SQLite is loaded in that worker only. Use Node 22.16 or newer
 on the 22.x line, or Node 24+, with built-in SQLite enabled.
 
+### Offline backups and recovery
+
+Stop every Host that writes to this directory, including any older DSH
+installation. Use private locations on a local disk. The parent directories
+must already exist. Use a fresh destination for each backup and restore.
+
+```sh
+agent-room --data-dir DIR --backup NEW-BACKUP
+agent-room --verify-backup NEW-BACKUP
+agent-room --restore NEW-BACKUP --data-dir NEW-DIR
+agent-room --data-dir NEW-DIR --list
+```
+
+The corresponding asynchronous APIs are `backupStorage(directory, destination)`,
+`verifyBackup(directory)` and `restoreStorage(backup, destination)`.
+They return the format and counts, without starting agents or reconciling
+work. A restored store keeps its format. Review counts before switching
+your host to the new directory. Start only one copy of a room with the
+original account and workspace. Pending work in SQLite still needs review.
+
+The snapshot contains the active room store, including messages and private
+session references. It excludes agent-managed conversations, secrets held
+in external profiles, workspaces, unrelated files and obsolete JSON after
+cutover. Protect both snapshot files like the original data. SHA-256 detects
+accidental corruption. Only restore backups from a trusted source.
+
+The SQLite backup API includes committed WAL data. Verification checks the
+digest, storage schema and record relationships. A live writer, corrupt
+snapshot or occupied restore path stops the operation. Never open a backup
+directory as a live store.
+
 ### Importing a V2 directory
 
 Stop every writer to the directory, including any older DSH instance.
-Keep a separate backup. Run `agent-room --preflight --data-dir DIR`
-first, then `agent-room --migrate --data-dir DIR` to switch explicitly.
+Run `agent-room --preflight --data-dir DIR`, take and verify an offline
+backup, then use `agent-room --migrate --data-dir DIR` to switch explicitly.
 The import keeps the original file and a private digest-named copy. It
 validates the staged database after reopening it, then selects it with
 `runtime-storage.json`. Repeating an identical import is safe. A changed
@@ -64,8 +97,8 @@ source, an inconsistent marker or an active writer stops the operation.
 
 Keep the whole directory private and on a local filesystem. After new
 work is committed, the original JSON is historical. Never downgrade to
-a JSON-only host on the same live directory. Close all writers before
-backing up SQLite and retain its sidecar files.
+a JSON-only host on the same live directory. For a manual directory backup,
+stop all writers first and retain the SQLite sidecar files.
 
 ## Backend selection
 

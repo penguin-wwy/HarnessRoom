@@ -3,13 +3,16 @@ import { createInterface, clearLine, cursorTo } from 'node:readline'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { inspectEnvironment, openRuntime, openHistory, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
+import { backupStorage, restoreStorage, verifyBackup, inspectEnvironment, openRuntime, openHistory, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
 import { controlCommand, formatMessage } from './controls.js'
 
 const help = `Agent Room · standalone
 Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --data-dir DIR [--list | --room ROOM-ID]
-       agent-room --data-dir DIR --storage sqlite    initialize an empty SQLite directory
+       agent-room --data-dir DIR [--storage sqlite|json]   new directories default to SQLite
+       agent-room --data-dir DIR --backup NEW-BACKUP       take a verified offline snapshot
+       agent-room --verify-backup BACKUP                   check an existing snapshot
+       agent-room --restore BACKUP --data-dir NEW-DIR      restore to an unused path
        agent-room --data-dir DIR --preflight    check existing V2 data without writing
        agent-room --data-dir DIR --archives
        agent-room --data-dir DIR --timeline ROOM [--root MESSAGE | --task TASK] [--messages]
@@ -66,12 +69,26 @@ async function main() {
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
     archives: { type: 'boolean' }, timeline: { type: 'string' }, root: { type: 'string' }, task: { type: 'string' }, messages: { type: 'boolean' },
+    backup: { type: 'string' }, 'verify-backup': { type: 'string' }, restore: { type: 'string' },
     storage: { type: 'string' }, preflight: { type: 'boolean' }, migrate: { type: 'boolean' }, 'data-dir': { type: 'string' }, room: { type: 'string' }, list: { type: 'boolean' },
   } })
   if (values.help) { console.log(help); return }
   if (values.doctor) {
     if (Object.keys(values).length !== 1) throw new Error('Use --doctor alone')
     console.log(JSON.stringify(await inspectEnvironment()))
+    return
+  }
+  if (values.backup !== undefined || values.restore !== undefined || values['verify-backup'] !== undefined) {
+    const keys = Object.keys(values)
+    const dir = values['data-dir']
+    const path = (name: string) => resolve(process.env.INIT_CWD || process.cwd(), name)
+    if (values['verify-backup']?.trim() && keys.length === 1) {
+      console.log(JSON.stringify(await verifyBackup(path(values['verify-backup']))))
+    } else if (dir?.trim() && keys.length === 2 && values.backup?.trim()) {
+      console.log(JSON.stringify(await backupStorage(path(dir), path(values.backup))))
+    } else if (dir?.trim() && keys.length === 2 && values.restore?.trim()) {
+      console.log(JSON.stringify(await restoreStorage(path(values.restore), path(dir))))
+    } else throw new Error('Use --backup or --restore with --data-dir, or --verify-backup alone')
     return
   }
   if (values.archives || values.timeline !== undefined || values.root !== undefined || values.task !== undefined || values.messages) {

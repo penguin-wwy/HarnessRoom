@@ -54,6 +54,8 @@ export interface HttpTimers {
 
 export interface HttpOptions {
   rooms: V2Rooms
+  ready?: Promise<{ code: string; message: string } | null>
+  accepting?(): boolean
   /** A feed-only host can omit administration. */
   admin?: RoomAdmin
   checkEnvironment?: () => Promise<EnvironmentReport>
@@ -463,6 +465,28 @@ export function createRoomHttp(options: HttpOptions): {
     const admin = options.admin
     const unknown = () => refuse(res, 404, 'unknown-route', 'this room route does not exist')
     try {
+      const unloading = () => refuse(res, 503, 'unloading', 'harness-room is unloading')
+      if (options.accepting && !options.accepting()) return unloading()
+      // Attach the bounded body reader before yielding to asynchronous storage initialization.
+      let body: Record<string, unknown> | undefined
+      if (req.method === 'POST' && POST.has(path)) {
+        try {
+          const parsed = parseBody(await readBody(req))
+          if (path === '/v2/environment' && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+              Object.keys(parsed).length || url.search)) {
+            return refuse(res, 400, 'invalid-request', 'the environment check takes no parameters')
+          }
+          body = fields(parsed)
+        } catch (cause) {
+          return fields(cause).code === 'too-large'
+            ? refuse(res, 413, 'too-large', 'the request body is too large')
+            : refuse(res, 400, 'invalid-json', 'the request body is not valid JSON')
+        }
+      }
+      const failure = options.ready && await options.ready
+      if (options.accepting && !options.accepting()) return unloading()
+      if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+      if (failure) return refuse(res, 503, failure.code, failure.message)
       if (req.method === 'GET') {
         if (path === '/v2/rooms' && admin) {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
@@ -521,21 +545,7 @@ export function createRoomHttp(options: HttpOptions): {
         const history = fields(await room.getHistory(since))
         return write(res, 200, { ok: true, messages: Array.isArray(history.messages) ? history.messages.map(messageView) : [] })
       }
-      if (req.method !== 'POST' || !POST.has(path)) return unknown()
-      let body: Record<string, unknown>
-      try {
-        const parsed = parseBody(await readBody(req))
-        if (path === '/v2/environment' && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
-            Object.keys(parsed).length || url.search)) {
-          return refuse(res, 400, 'invalid-request', 'the environment check takes no parameters')
-        }
-        body = fields(parsed)
-      } catch (cause) {
-        return fields(cause).code === 'too-large'
-          ? refuse(res, 413, 'too-large', 'the request body is too large')
-          : refuse(res, 400, 'invalid-json', 'the request body is not valid JSON')
-      }
-      if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+      if (!body) return unknown()
       if (path === '/v2/environment') {
         if (!options.checkEnvironment) return unknown()
         const report = await options.checkEnvironment()

@@ -12,8 +12,8 @@ const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(process.cwd(), 'contracts/room-ui/m4', name), 'utf8')) as unknown
 
 test('the host lists Native plus the Runtime catalog without starting work or exposing private fields', async t => {
-  const { dir, fake, plugin, request } = mountHost(t)
-  const room = plugin.runtime.rooms.create({ name: 'Catalog', cwd: dir }).id
+  const { dir, fake, plugin, request } = await mountHost(t)
+  const room = (await plugin.runtime.application.createRoom({ kind: 'human' }, { name: 'Catalog', cwd: dir })).room.id
   const result = await request('GET', '/v2/backends?room=' + room)
   assert.equal(result.status, 200)
   assert.deepEqual(result.payload, sample('backends.json'))
@@ -46,8 +46,8 @@ test('the host lists Native plus the Runtime catalog without starting work or ex
 })
 
 test('capability queries stay read-only and an unbound caller cannot list them', async t => {
-  const { dir, fake, plugin, request } = mountHost(t)
-  const room = plugin.runtime.rooms.create({ name: 'Auth', cwd: dir }).id
+  const { dir, fake, plugin, request } = await mountHost(t)
+  const room = (await plugin.runtime.application.createRoom({ kind: 'human' }, { name: 'Auth', cwd: dir })).room.id
   const app = new RoomApplication(plugin.runtime)
   await assert.rejects(app.listBackends({ agent: { session: { id: 'external-session' } } }, { room }), { code: 'forbidden' })
   assert.equal((await request('GET', '/v2/backends?room=' + room)).status, 200)
@@ -56,7 +56,7 @@ test('capability queries stay read-only and an unbound caller cannot list them',
 })
 
 test('HTTP and the add-member tool reject the same unsupported selections and private fields', async t => {
-  const { fake, plugin, request } = mountHost(t)
+  const { fake, plugin, request } = await mountHost(t)
   const created = await request('POST', '/v2/room', { name: 'Inputs' })
   const room = (created.payload.room as { id: string }).id
   const inputs = sample('inputs.json') as { rejected: Array<Record<string, unknown> & { code: string }> }
@@ -107,8 +107,9 @@ test('HTTP and the add-member tool reject the same unsupported selections and pr
 })
 
 test('CLI routes are explicit and the add-member tool uses the public catalog', async t => {
-  const { dir, fake, plugin, request } = mountHost(t)
+  const { dir, fake, plugin, request } = await mountHost(t)
   const room = plugin.runtime.rooms.create({ name: 'CLI', cwd: dir })
+  await room.flush()
   const tool = fake.tool('harness_room_add_member')
   const { properties } = tool.parameters as { properties: Record<string, { enum: string[], description: string }> }
   assert.deepEqual(properties.kind!.enum, ['dsh', 'kimi', 'codex', 'mcode'])
@@ -134,8 +135,9 @@ test('CLI routes are explicit and the add-member tool uses the public catalog', 
 })
 
 test('three persistent products keep independent sessions across two panel and tool turns', async t => {
-  const { dir, fake, plugin, request } = mountHost(t)
+  const { dir, fake, plugin, request } = await mountHost(t)
   const room = plugin.runtime.rooms.create({ name: 'Persistent', cwd: dir })
+  await room.flush()
   const ids: string[] = []
   for (const [kind, transport] of [['mcode', 'acp'], ['codex', 'app-server'], ['kimi', 'acp']]) {
     const result = await request('POST', '/v2/member', { room: room.id, name: kind, kind, transport, model: 'stress' })

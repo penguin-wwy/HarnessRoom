@@ -18,7 +18,7 @@ function directory(t: TestContext) {
     finally { rmSync(dataDir, { recursive: true, force: true }) }
   })
   const start = () => {
-    const rt = createRuntime({ entry, dataDir })
+    const rt = createRuntime({ entry, dataDir, storage: 'json' })
     instances.push(rt)
     return rt
   }
@@ -198,7 +198,7 @@ test('invalid stores are never overwritten and a failed intent write prevents di
 
 test('private bindings reject changed host identity, room and member substitutions before launch', bounds, async t => {
   const { dataDir, file } = directory(t)
-  const original = createRuntime({ entry, dataDir, identityRef: 'private-ref-A' })
+  const original = createRuntime({ entry, dataDir, storage: 'json', identityRef: 'private-ref-A' })
   const room = original.rooms.create({ name: 'ownership', cwd: dataDir, members: [reviewer] })
   try {
     await room.send('@a original')

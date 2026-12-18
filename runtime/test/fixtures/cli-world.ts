@@ -20,7 +20,7 @@ export function cliWorld(t: TestContext) {
   }
   const previous = process.env.PATH
   process.env.PATH = bin + ':' + dirname(process.execPath)
-  const runtime = createRuntime({ dataDir: cwd })
+  const runtime = createRuntime({ dataDir: cwd, storage: 'json' })
   t.after(async () => {
     try { await runtime.dispose() } finally {
       if (previous === undefined) delete process.env.PATH

@@ -9,8 +9,8 @@ import { mountHost } from './mount.js'
 const endpoint = '/v2/member/permissions'
 
 test('an authorized edit is versioned and its pending and confirmed member events match the snapshot', async t => {
-  const { dir, fake, plugin, request } = mountHost(t)
-  const room = plugin.runtime.rooms.create({ name: 'Local policy', cwd: dir }).id
+  const { dir, fake, plugin, request } = await mountHost(t)
+  const room = (await plugin.runtime.application.createRoom({ kind: 'human' }, { name: 'Local policy', cwd: dir })).room.id
   const stream = await request('GET', '/v2/events?room=' + room)
   t.after(() => { stream.close() })
   const added = await request('POST', '/v2/member', { room, kind: 'kimi', name: 'Kim', transport: 'acp' })
@@ -41,8 +41,8 @@ test('an authorized edit is versioned and its pending and confirmed member event
 })
 
 test('a deferred native update neither starts a session nor fabricates a confirmation', async t => {
-  const { dir, plugin, request } = mountHost(t)
-  const room = plugin.runtime.rooms.create({ name: 'Staged permissions', cwd: dir }).id
+  const { dir, plugin, request } = await mountHost(t)
+  const room = (await plugin.runtime.application.createRoom({ kind: 'human' }, { name: 'Staged permissions', cwd: dir })).room.id
   for (const [kind, transport, values] of [
     ['codex', 'app-server', { sandbox: 'workspace-write' }],
     ['mcode', 'acp', { permissionMode: 'bypassPermissions' }],
@@ -63,9 +63,9 @@ test('a deferred native update neither starts a session nor fabricates a confirm
 })
 
 test('permissions refuse forged callers, invalid values, other rooms and unsupported members before work starts', async t => {
-  const { dir, fake, plugin, request } = mountHost(t)
-  const room = plugin.runtime.rooms.create({ name: 'One', cwd: dir }).id
-  const other = plugin.runtime.rooms.create({ name: 'Two', cwd: dir }).id
+  const { dir, fake, plugin, request } = await mountHost(t)
+  const room = (await plugin.runtime.application.createRoom({ kind: 'human' }, { name: 'One', cwd: dir })).room.id
+  const other = (await plugin.runtime.application.createRoom({ kind: 'human' }, { name: 'Two', cwd: dir })).room.id
   const selected = await request('POST', '/v2/member', { room, kind: 'kimi', name: 'Kim' })
   const member = selected.payload.member as Member
   const update = { room, memberId: member.id, action: 'set', expectedRevision: 0, values: { permission: 'allow' } }
@@ -110,8 +110,8 @@ test('permission projections only include declared fields, options and safe stat
 })
 
 test('the panel stores Codex approval policy separately from the sandbox and rejects incompatible inputs',async t=>{
-  const {dir,request,plugin}=mountHost(t)
-  const room=plugin.runtime.rooms.create({name:'Native fields',cwd:dir}).id
+  const {dir,request,plugin}=await mountHost(t)
+  const room = (await plugin.runtime.application.createRoom({ kind: 'human' }, {name:'Native fields',cwd:dir})).room.id
   const values={sandbox:'workspace-write',approvalPolicy:'on-request'}
   const spec={room,name:'Dev',kind:'codex',transport:'app-server',permissionValues:values,interactions:{input:true}}
   for(const input of [

@@ -22,7 +22,7 @@ function scratch(t: TestContext) {
 test('offline migration preserves active bindings, permissions, pending fences, removed senders and archives', async t => {
   const { dir, file, conn } = scratch(t)
   let release: () => void = () => { }
-  const rt = createRuntime({ dataDir: dir, nativeFactory: spec => ({
+  const rt = createRuntime({ dataDir: dir, storage: 'json', nativeFactory: spec => ({
     memberId: spec.memberId, status: 'ready', sessionId: 'PRIVATE_SESSION_' + spec.memberId,
     async connect() { }, async disconnect() { }, async reconnect() { }, async reset() { }, async recover() { return false },
     async cancel() { return false }, async ack() { }, subscribe() { return () => { } }, async snapshot() { return null },
@@ -107,7 +107,7 @@ for (const phase of ['backup', 'database', 'marker']) {
   test('offline import survives a SIGKILL after publishing the ' + phase,
     { skip: process.platform === 'win32', timeout: 15_000 }, async t => {
       const { dir, file } = scratch(t)
-      const old = createRuntime({ dataDir: dir })
+      const old = createRuntime({ dataDir: dir, storage: 'json' })
       old.rooms.create({ id: 'original', name: 'test', cwd: dir })
       await old.dispose()
       const bytes = readFileSync(file)

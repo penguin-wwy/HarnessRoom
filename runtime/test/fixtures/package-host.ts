@@ -42,7 +42,8 @@ sockets.on('connection', socket => {
 })
 http.listen(join(directory, 'app-server-control.sock'))
 await once(http, 'listening')
-const options = { dataDir: join(cwd, 'saved') }
+// Exercise the installed upgrade path from a pre-existing JSON directory.
+const options = { dataDir: join(cwd, 'saved'), storage: 'json' as const }
 const initial = api.createRuntime(options)
 const pids: number[] = []
 try {

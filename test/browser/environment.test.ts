@@ -61,3 +61,13 @@ test('a host without a diagnostics capability never gets probed', async t => {
   t.after(() => page.unmount())
   assert(!page.container.querySelector('[data-action=environment]'))
 })
+
+test('an occupied data directory gives a remediation without including native error details', async t => {
+  const host = createMockPanelHost()
+  host.listRooms = async () => { throw Object.assign(new Error('PRIVATE_PATH'), { code: 'writer-busy' }) }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const text = page.container.textContent!
+  assert.match(text, /关闭该宿主/)
+  assert.doesNotMatch(text, /PRIVATE_PATH/)
+})

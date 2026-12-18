@@ -110,6 +110,17 @@ export class Sql {
     requireStorage(this.number('SELECT count(*) FROM rooms r WHERE event_seq<>(SELECT count(*) FROM events e WHERE e.room=r.room)') === 0)
   }
 
+  /** Copy a consistent view including committed WAL pages, then seal one portable file. */
+  async snapshot(destination: string) {
+    const { backup } = await import('node:sqlite')
+    requireStorage(typeof backup === 'function', 'unsupported-sqlite')
+    await backup(this.db, destination)
+    const standalone = new DatabaseSync(destination)
+    try {
+      requireStorage(standalone.prepare('PRAGMA journal_mode=DELETE').get()?.journal_mode === 'delete')
+    } finally { standalone.close() }
+  }
+
   checkpoint() {
     const state = this.get<{ busy: number }>('PRAGMA wal_checkpoint(TRUNCATE)')
     requireStorage(state?.busy === 0)

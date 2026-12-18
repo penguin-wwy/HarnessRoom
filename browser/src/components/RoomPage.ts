@@ -102,7 +102,12 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   useEffect(() => {
     refreshDirectory().catch((cause: unknown) => {
       setLoading(false)
-      setError(errorText(cause))
+      const code = errorCode(cause)
+      if (code && ['writer-busy', 'unsupported-sqlite', 'missing-database'].includes(code)) {
+        setError(t('startup.' + code))
+      } else if (code && ['storage-failed', 'invalid-record', 'unknown-database', 'unsafe-path', 'migration-conflict'].includes(code)) {
+        setError(t('startup.invalid-store'))
+      } else setError(errorText(cause))
     })
   }, [refreshDirectory])
 

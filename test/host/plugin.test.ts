@@ -81,7 +81,8 @@ test('a successful mount has one route and seven unique tools, and releases them
     'tool-harness_room_remove_member', 'tool-harness_room_add_member', 'tool-harness_room_create', 'route-',
   ])
   assert.equal(existsSync(join(dir, 'state.json')), false)
-  assert.equal(existsSync(join(dir, 'runtime-v2.json')), true)
+  assert.equal(existsSync(join(dir, 'runtime-v2.json')), false)
+  assert.equal(existsSync(join(dir, 'runtime-v3.sqlite')), true)
   assert.throws(() => plugin.runtime.rooms.list(), /directory-closed/, 'the Runtime is released with the plugin')
   await assert.rejects(create.execute({ name: 'late' }) as Promise<unknown>, /unloading/, 'a tool refuses work after unloading')
 })
@@ -99,6 +100,7 @@ test('a failure at the fourth tool releases everything, and a remount succeeds',
   const again = fakeContext()
   const plugin = assembleRoomPlugin({ ctx: again.ctx, config: { dataDir: dir } })
   assert.deepEqual(again.tools.map(tool => tool.name), TOOLS)
+  await plugin.runtime.ready
   await plugin.dispose()
 })
 
@@ -177,21 +179,21 @@ test('a DSH Native member in a v2 room resumes its saved binding after a reload'
 
   await plugin.dispose()
   assert.equal(fake.dsh.disposes, 1, 'the plugin releases only its own handle')
-  const saved = JSON.parse(readFileSync(join(dir, 'runtime-v2.json'), 'utf8')) as { rooms: Array<{ members: Array<{ binding?: { sessionId?: string } }> }> }
-  assert.equal(saved.rooms[0]?.members[0]?.binding?.sessionId, sessionId)
+  assert.equal(existsSync(join(dir, 'runtime-v3.sqlite')), true)
 
   const again = fakeContext()
   const reloaded = assembleRoomPlugin({ ctx: again.ctx, config: { dataDir: dir } })
   t.after(() => reloaded.dispose())
   await again.tool('harness_room_say').execute({ room: created.room.id, text: '@native again' })
   await waitUntil(async () => (await reloaded.runtime.rooms.get(created.room.id)!.getState()).messages.length === 4)
+  assert.equal(reloaded.runtime.adapters.get(memberId).sessionId, sessionId)
   assert.equal(again.dsh.creates, 0, 'a reload resumes the saved conversation')
   assert.equal(again.dsh.resumes, 1)
 })
 
 test('an unsupported saved Native permission blocks only that member and preserves its binding', async t => {
   const dir = workspace(t)
-  const original = assembleRoomPlugin({ ctx: fakeContext().ctx, config: { dataDir: dir } })
+  const original = assembleRoomPlugin({ ctx: fakeContext().ctx, config: { dataDir: dir, storage: 'json' } })
   t.after(() => original.dispose())
   const room = original.runtime.rooms.create({ name: 'Saved', cwd: dir, members: [
     { kind: 'dsh', handle: 'blocked' }, { kind: 'dsh', handle: 'peer' },

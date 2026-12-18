@@ -44,6 +44,8 @@ export async function sqlRoom(t: TestContext, scheduling?: Scheduling, queueLimi
   }
   const rt = await start()
   const db = new DatabaseSync(join(dataDir, databaseName), { readOnly: true })
+  // Match the production reader while older SQLite releases briefly lock their rollback journal.
+  db.exec('PRAGMA busy_timeout=200')
   t.after(async () => {
     db.close()
     try { await Promise.all(hosts.map(h => h.dispose())) }

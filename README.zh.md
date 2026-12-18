@@ -86,13 +86,27 @@ DSH Web 接口要求使用本机已登录的 owner 会话。仅访问回环地�
 
 当前请求始终按收件人分组。上下文模式控制房间补充给后端的历史范围。长连接会话还会保留自身的对话记忆。
 
-插件默认在 `$DSH_HOME/dsh-harness-room/runtime-v2.json` 中保存房间和归档历史。`DSH_HOME` 默认是 `~/.dsh`。插件配置可指定 `dataDir`、用于绑定校验的非敏感身份标识 `identityRef`，以及由管理员维护的 [Runtime Kimi 配置](runtime/README.md) `kimiProfiles`。请妥善保护数据目录。多名成员可以共享工作目录。
+插件在 `$DSH_HOME/dsh-harness-room` 中保存房间和归档历史。新目录默认使用 `runtime-v3.sqlite`。`DSH_HOME` 默认是 `~/.dsh`。插件配置可指定 `dataDir`、用于绑定校验的非敏感身份标识 `identityRef`，以及由管理员维护的 [Runtime Kimi 配置](runtime/README.md) `kimiProfiles`。请妥善保护数据目录。多名成员可以共享工作目录。
 
-新目录可配置 `storage: sqlite`，由 Runtime 的专用线程负责写入。已有 V2 数据需先停止 DSH 和其他写入者，备份目录并运行 [Runtime 预检与迁移](runtime/README.md#importing-a-v2-directory)。切换成功后插件将自动读取 SQLite，后续不要用仅支持 JSON 的旧版访问该目录。
+在侧栏的**环境检查**里可以确认当前存储。已有 `runtime-v2.json` 的目录继续使用 JSON，只有显式迁移才会切换。需要创建兼容目录时可设置 `storage: json`。不同 DSH profile 可能共用默认数据目录，单独试用请另设 `dataDir`。
 
 归档房间会保留历史，释放活动会话绑定。插件只打开当前存储，原有的 `state.json` 文件保持原样。重启后恢复成员和正式消息，结果不明的执行保留中断标记，等待核对。JSON 模式下，尚未执行的队列和已完成的回执只保存在内存中。面板断线重连后会读取最新快照。
 
 SQLite 模式下，重启后打开**核对队列**，检查原始任务和当前权限，再选择**只继续第一项**或**继续所列任务**。不打算执行的任务可在原回执取消。结果待核对的执行会占用并发名额，直至核对成功或用户确认重置。已发出的审批和追问答案不会自动重发。
+
+### 离线备份、还原与迁移
+
+先停止 DSH 和所有写入该目录的进程。可用独立终端命令 `agent-room`，也可在安装好的插件根目录用 `node dist/vendor/agent-room-runtime/standalone/main.js` 替换下面的 `agent-room`。示例中的目录名请替换为绝对路径，备份和还原的目标目录应是已有私有目录下尚未使用的新路径。
+
+```sh
+agent-room --data-dir DIR --backup NEW-BACKUP
+agent-room --verify-backup NEW-BACKUP
+agent-room --restore NEW-BACKUP --data-dir NEW-DIR
+```
+
+备份只保存当前生效的房间数据，包括正式消息和私有会话引用。后端自行管理的原生会话、账号配置和工作区文件需另行保管。摘要可以检查文件是否损坏，请仅还原来源可信的备份。还原会保留存储格式，切换前请核对统计并确保只启用一份房间数据。
+
+已有 V2 JSON 目录可先执行 `agent-room --preflight --data-dir DIR`，完成并验证备份后再执行 `agent-room --migrate --data-dir DIR`。有新写入后，请继续使用支持 SQLite 的宿主，避免旧版写入历史 JSON。
 
 ### 查看历史
 

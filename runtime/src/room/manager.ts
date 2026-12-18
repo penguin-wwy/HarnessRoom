@@ -34,7 +34,13 @@ export class RoomManager {
     this.adapters = adapters
     this.store = store
     if (store?.initialize) {
-      this.ready = store.initialize().then(() => this.restore()).catch(async error => {
+      // Synchronous plugin registration may still fail. Skip opening a writer on a discarded instance.
+      this.ready = Promise.resolve().then(async () => {
+        if (this.closing) invalid('directory-closed')
+        await store.initialize!()
+        if (this.closing) invalid('directory-closed')
+        this.restore()
+      }).catch(async error => {
         await store.close()
         throw error
       })
