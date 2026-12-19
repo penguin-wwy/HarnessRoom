@@ -87,11 +87,11 @@ export class AgentServer {
     return slot
   }
 
-  private async ensure(slot: Slot, signal: AbortSignal): Promise<AgentSession> {
+  private async ensure(slot: Slot, signal: AbortSignal, purpose: 'execute' | 'control' = 'control'): Promise<AgentSession> {
     signal.throwIfAborted()
     if (slot.session && !slot.session.closed && !slot.uncertain) return slot.session
     if (slot.opening) return slot.opening
-    slot.opening = this.reopen(slot, signal).then(async session => {
+    slot.opening = this.reopen(slot, signal, purpose).then(async session => {
       if (signal.aborted || slot.lifetime.signal.aborted || this.closing) {
         await session.dispose()
         throw new SessionError('disposed')
@@ -126,13 +126,13 @@ export class AgentServer {
     }
   }
 
-  private async reopen(slot: Slot, signal: AbortSignal): Promise<AgentSession> {
+  private async reopen(slot: Slot, signal: AbortSignal, purpose: 'execute' | 'control'): Promise<AgentSession> {
     // A lost stream can begin closing before the next task gets here.
     // Never start a second writer while the previous lease is retiring.
     if (slot.session) await slot.session.dispose()
     signal.throwIfAborted()
     if (typeof this.open !== 'function') throw new SessionError('unsupported')
-    return this.open(slot.spec, slot.resumeId, signal, slot.firstTurnPending)
+    return this.open(slot.spec, slot.resumeId, signal, slot.firstTurnPending, purpose)
   }
 
   /** Changes carry the old binding. No preview or model request is issued by this control. */
@@ -213,7 +213,7 @@ export class AgentServer {
 
   private async runPersistent(slot: Slot, run: Run): Promise<ExecutionResult> {
     const { signal } = run.controller
-    const session = await this.ensure(slot, signal)
+    const session = await this.ensure(slot, signal, 'execute')
     signal.throwIfAborted()
     if (session.models?.current && !run.snapshot.modelInfo) {
       const { model, reasoningEffort } = session.models.current

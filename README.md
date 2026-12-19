@@ -69,6 +69,12 @@ Neither check copies credentials or starts a sign-in flow.
 | Kimi Code | CLI | No permission selector. The prompt is a process argument and may be visible to local users. |
 | MiniMax Code | CLI | `permission` accepts `smart`, `full` or `off`. |
 
+Codex model IDs are case-sensitive. Leave the field blank to use the
+backend default. For App Server connections, a unique display name
+that differs from the model ID only in capitalization resolves to the
+listed ID. Private aliases and ambiguous or incomplete catalog matches
+keep their original spelling. Failed requests are never replayed.
+
 Make the selected executable available on the DSH host's path and sign
 in under the same OS account. Opening the form reads the capability catalog
 without starting a model. Each CLI turn starts a new process and can reuse

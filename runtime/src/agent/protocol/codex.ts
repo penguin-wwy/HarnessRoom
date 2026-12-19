@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { AgentUpdate, ExecutionResult } from '../../contracts/agent.js'
 import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
 import { reportedModel } from '../../contracts/model.js'
+import { codexModelId, lastTurnRejectedModel, missingModel } from './codex-model.js'
 import { supportedSelection } from '../../contracts/configuration.js'
 import { codexApproval, codexQuestion } from './prompts.js'
 import type { Interactions } from '../server/interactions.js'
@@ -37,7 +38,7 @@ function decline(method: string): unknown {
 /** There is no public thread selector. Only a binding returned to this adapter is resumed. */
 export function codexProvider(path = defaultCodexSocket()): OpenSession {
   const provider = new ExternalProvider(path)
-  return async (spec, resumeId, signal) => {
+  return async (spec, resumeId, signal, _firstTurnPending, purpose = 'control') => {
     if (spec.kind !== 'codex' || spec.transport === 'cli' || !supportedSelection(spec)) throw new SessionError('unsupported')
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(false)
@@ -45,9 +46,11 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
     rpc.onRequest = decline
     try {
       await initializeCodex(rpc, signal)
+      const model = await codexModelId(rpc, spec.model, signal)
+      const corrected = model !== spec.model
       const sandbox = spec.permission ?? 'read-only'
       // Enable questions only on this opted-in thread. Never alter the shared daemon's config.
-      const settings = { cwd: spec.cwd, model: spec.model, approvalPolicy: spec.approvalPolicy ?? 'never', sandbox,
+      const settings = { cwd: spec.cwd, model, approvalPolicy: spec.approvalPolicy ?? 'never', sandbox,
         ...(spec.interactions?.input && { config: { 'features.default_mode_request_user_input': true } }) }
       const opened = resumeId
         ? await rpc.request('thread/resume', { ...settings, threadId: resumeId, excludeTurns: true }, setup)
@@ -59,8 +62,14 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
       if (typeof id !== 'string' || !id || id.length > 256 || (resumeId && id !== resumeId)) {
         throw new SessionError(resumeId ? 'resume_failed' : 'backend_failure')
       }
-      if (fields(thread.status).type === 'active') throw new SessionError('busy')
-      if (resumeId && fields(thread.status).type !== 'idle') throw new SessionError('resume_failed')
+      const status = fields(thread.status).type
+      if (status === 'active') throw new SessionError('busy')
+      if (resumeId && status !== 'idle') {
+        if (status !== 'systemError' || !corrected || purpose !== 'execute' ||
+            !await lastTurnRejectedModel(rpc, id, signal)) throw new SessionError('resume_failed')
+      }
+      // A loaded thread can ignore thread/resume overrides. Apply the corrected ID on its next explicit turn.
+      let nextModel = corrected && opened.model !== model ? model : undefined
       const expected = sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite'
       if ((opened.sandbox || spec.permission || spec.approvalPolicy || spec.interactions?.input) && fields(opened.sandbox).type !== expected) throw new SessionError('unsupported')
       const models = new SessionModels()
@@ -69,7 +78,10 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
         if (method !== 'thread/settings/updated' || params.threadId !== id) return
         const settings = fields(params.threadSettings)
         const next = reportedModel(settings.model, settings.effort)
-        if (next) models.set(next)
+        if (next) {
+          if (next.model === nextModel) nextModel = undefined
+          models.set(next)
+        }
       }
       return {
         id, models,
@@ -78,7 +90,8 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
         get closed() { return lease.closed },
         async execute(request, abort, emit, interactions, located) {
           const outcome = await turn(rpc, id, request.input, abort, emit, spec.cwd, interactions,
-            spec.approvalPolicy === 'on-request', spec.interactions?.input === true, located)
+            spec.approvalPolicy === 'on-request', spec.interactions?.input === true, located, nextModel)
+          if (outcome.status === 'completed') nextModel = undefined
           if (outcome.status === 'interrupted') await lease.invalidate()
           return outcome
         },
@@ -96,6 +109,7 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
 async function turn(
   rpc: RpcPeer, threadId: string, input: string, signal: AbortSignal, emit: (update: AgentUpdate) => void, cwd: string,
   port: Interactions | undefined, approvals: boolean, questions: boolean, located?: (turn: string) => void,
+  overrideModel?: string,
 ): Promise<ExecutionResult> {
   if (signal.aborted) return { status: 'cancelled' }
   let turnId: string | undefined
@@ -144,6 +158,7 @@ async function turn(
       const turn = fields(params.turn)
       if (turn.id !== turnId) return
       if (turn.status === 'interrupted' || signal.aborted) return finish({ status: 'cancelled' })
+      if (turn.status === 'failed' && missingModel(turn.error)) return finish({ status: 'failed', code: 'unsupported' })
       const answer = final || plain
       if (turn.status !== 'completed' || !answer.trim()) return finish({ status: 'failed', code: 'backend_failure' })
       if (answer.length > 256_000) return finish({ status: 'truncated', text: answer.slice(0, 256_000), reason: 'max_tokens' })
@@ -239,7 +254,7 @@ async function turn(
     // Keep waiting for the real ID during cancellation so an interrupt cannot
     // target another user's thread or a different turn on this daemon.
     void rpc.request('turn/start', {
-      threadId, input: [{ type: 'text', text: input, text_elements: [] }],
+      threadId, ...(overrideModel && { model: overrideModel }), input: [{ type: 'text', text: input, text_elements: [] }],
     }, { timeoutMs: 30_000 }).then(started => {
       if (settled) return
       const id = fields(started.turn).id

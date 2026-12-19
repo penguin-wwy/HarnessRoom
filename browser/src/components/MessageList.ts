@@ -83,6 +83,7 @@ function failureHint(error: string): string {
   if (error === 'member_removing') return t('delivery.removing')
   if (error === 'authentication_required') return t('delivery.signIn')
   if (error === 'resume_failed') return t('delivery.resumeFailed')
+  if (error === 'unsupported') return t('delivery.unsupported')
   if (error === 'unavailable') return t('delivery.unavailable')
   return error
 }

@@ -10,4 +10,4 @@ const backend = kind.parse(process.argv[2])
 const script = fileURLToPath(new URL('./fake-kimi.js', import.meta.url))
 serve(backend, process.argv[3]!, processes => backend !== 'codex'
   ? acpProvider(backend, new DedicatedProvider(processes, process.execPath, [script, backend]))
-  : (spec, resume, signal) => codexProvider(join(spec.cwd, 'mock.sock'))(spec, resume, signal))
+  : (spec, resume, signal, first, purpose) => codexProvider(join(spec.cwd, 'mock.sock'))(spec, resume, signal, first, purpose))

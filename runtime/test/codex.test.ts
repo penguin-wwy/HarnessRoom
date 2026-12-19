@@ -35,6 +35,10 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   const trace: Array<{ method: string; threadId?: string; turnId?: string }> = []
   const prompts: string[] = []
   const modelParams: object[] = []
+  const turnModels: Array<string | undefined> = []
+  let catalog: (cursor?: string) => object | undefined = () => undefined
+  let loadedModel: string | undefined
+  let lastTurn: object | undefined
   const sandboxes: string[] = []
   const approvals: string[] = []
   const replies = new Map<string,unknown>()
@@ -57,6 +61,17 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
       trace.push({ method, threadId: params?.threadId, turnId: params?.turnId })
       if (method === 'initialize') return reply({})
       if (method === 'initialized') return
+      if (method === 'model/list') {
+        assert.equal(params.includeHidden, true)
+        const page = catalog(params.cursor)
+        if (!page) return send({ id, error: { code: -32601, message: 'PRIVATE_UNAVAILABLE' } })
+        return reply(page)
+      }
+      if (method === 'thread/turns/list') {
+        assert.deepEqual(params, { threadId: params.threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' })
+        assert.equal(conversations.get(params.threadId), socket)
+        return reply({ data: lastTurn ? [lastTurn] : [] })
+      }
       if (method === 'thread/start' || method === 'thread/resume') {
         if (!testPermissions) assert.equal(params.sandbox, 'read-only')
         sandboxes.push(params.sandbox)
@@ -70,7 +85,8 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
         conversations.set(threadId, socket)
         const type = method === 'thread/resume' ? resumeStatus : 'idle'
         if (params.model) return reply({ thread: { id: threadId, status: { type } },
-          model: method === 'thread/resume' ? 'restored' : 'selected', reasoningEffort: 'high', token: 'PRIVATE' })
+          model: loadedModel ?? (method === 'thread/resume' ? 'restored' : 'selected'),
+          reasoningEffort: 'high', token: 'PRIVATE' })
         const sandbox = params.sandbox === 'workspace-write' ? 'workspaceWrite' : 'readOnly'
         return reply({ ...(interactive && { approvalPolicy: params.approvalPolicy }), thread: { id: threadId, status: { type } }, sandbox: { type: sandbox } })
       }
@@ -83,6 +99,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
       assert.equal(method, 'turn/start')
       const input = params.input[0].text
       prompts.push(input)
+      turnModels.push(params.model)
       const turnId = randomUUID()
       const start = () => reply({ turn: { id: turnId } })
       if (input.endsWith('route-once')) {
@@ -116,6 +133,10 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
       }
       if (input === 'disconnect') return socket.close()
       if (input === 'failed') return complete(threadId, turnId, 'failed')
+      if (input === 'missing-model') {
+        lastTurn = { id: turnId, status: 'failed', error: { codexErrorInfo: 'modelNotFound', message: 'PRIVATE_ERROR' } }
+        return send({ method: 'turn/completed', params: { threadId, turn: lastTurn } })
+      }
       complete('foreign', turnId, 'failed')
       complete(threadId, 'previous', 'failed')
       send({ method: 'item/agentMessage/delta', params: { threadId, turnId: 'previous', itemId: 'a', delta: 'WRONG' } })
@@ -144,6 +165,10 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
   return { member, rt, conversations, trace, prompts, modelParams, approvals, replies, http, cwd, sandboxes,
+    turnModels,
+    setCatalog(value: typeof catalog) { catalog = value },
+    setLoadedModel(value: string) { loadedModel = value },
+    setLastTurn(value: object | undefined) { lastTurn = value },
     completeHeld() { finishHeld?.() },
     setResumeStatus(status: string) { resumeStatus = status },
     release() { delayed?.() }, setRejectResume() { rejectResume = true } }
@@ -529,4 +554,100 @@ test('Codex binds early multi-question requests and one-shot decisions to the ri
   const applied=(await room.getState(room.id)).members[0]?.permissions
   assert.deepEqual(applied?.effective,{approvalPolicy:'never',sandbox:'workspace-write'})
   assert.equal(applied?.effectiveRevision,1)
+})
+
+const pickerName = 'GPT-6.3-Astra'
+const pickerId = 'gpt-6.3-astra'
+const picker = { id: pickerId, model: pickerId, displayName: pickerName }
+
+test('a uniquely listed Codex label uses the exact model ID on creation and a loaded resume', bounds, async t => {
+  const world = await setup(t)
+  const { rt, cwd, modelParams, turnModels, trace, prompts } = world
+  world.setCatalog(cursor => cursor ? { data: [picker], nextCursor: null } : { data: [], nextCursor: 'second' })
+  world.setLoadedModel(pickerId)
+  const a = rt.adapters.register({ kind: 'codex', memberId: 'a', cwd, model: pickerName })
+  assert.equal((await run(a, 'first')).status, 'completed')
+  const original = a.sessionId
+  await a.disconnect()
+  world.setLoadedModel(pickerName)
+  await a.reconnect()
+  assert.equal(a.sessionId, original)
+  assert.deepEqual(prompts, ['first'])
+  assert.equal((await run(a, 'second')).status, 'completed')
+  assert.equal((await run(a, 'third')).status, 'completed')
+  assert.deepEqual(modelParams, [{ model: pickerId }, { model: pickerId }])
+  assert.deepEqual(turnModels, [undefined, pickerId, undefined])
+  assert.equal(trace.filter(e => e.method === 'model/list').length, 4)
+  assert.deepEqual(prompts, ['first', 'second', 'third'])
+})
+
+test('exact IDs, aliases and incomplete or ambiguous Codex catalogs never change the requested route', bounds, async t => {
+  const { rt, cwd, modelParams, setCatalog, trace } = await setup(t)
+  const cases: Array<(cursor?: string) => object | undefined> = [
+    () => undefined,
+    () => ({ data: [] }),
+    () => ({ data: [picker], nextCursor: 'cycle' }),
+    cursor => cursor ? undefined : { data: [picker], nextCursor: 'more' },
+    cursor => cursor ? { data: [{ ...picker, id: pickerName }] } : { data: [picker], nextCursor: 'later' },
+    () => ({ data: [picker, { ...picker, id: 'different', model: 'different' }] }),
+    () => ({ data: [picker, { ...picker, id: 'Gpt-6.3-astra', model: 'Gpt-6.3-astra' }] }),
+    () => ({ data: [{ ...picker, displayName: 'Some other label' }] }),
+  ]
+  for (const [i, catalog] of cases.entries()) {
+    setCatalog(catalog)
+    const a = rt.adapters.register({ kind: 'codex', memberId: 'catalog-' + i, cwd, model: pickerName })
+    await a.connect()
+    assert.deepEqual(modelParams.at(-1), { model: pickerName })
+  }
+  const queries = trace.filter(r => r.method === 'model/list').length
+  for (const [i, model] of [pickerId, 'private/My.Model:V2', undefined].entries()) {
+    const a = rt.adapters.register({ kind: 'codex', memberId: 'raw-' + i, cwd, model })
+    await a.connect()
+    assert.deepEqual(modelParams.at(-1), model ? { model } : {})
+  }
+  assert.equal(trace.filter(r => r.method === 'model/list').length, queries)
+  assert.equal(trace.filter(r => r.method === 'turn/start').length, 0)
+})
+
+test('a known model rejection can be corrected on the next task without replay or adopting a new thread', bounds, async t => {
+  const world = await setup(t)
+  const { rt, cwd, setCatalog, setLoadedModel, setResumeStatus, prompts, turnModels, trace } = world
+  setLoadedModel(pickerName)
+  const a = rt.adapters.register({ kind: 'codex', memberId: 'dev', cwd, model: pickerName })
+  assert.deepEqual(await run(a, 'missing-model'), { status: 'failed', code: 'unsupported' })
+  const original = a.sessionId
+  await a.disconnect()
+  setCatalog(() => ({ data: [picker] }))
+  setResumeStatus('systemError')
+  await assert.rejects(a.connect(), /resume_failed/)
+  assert.deepEqual(prompts, ['missing-model'])
+  assert.equal((await run(a, 'explicit-next')).status, 'completed')
+  assert.equal(a.sessionId, original)
+  assert.deepEqual(prompts, ['missing-model', 'explicit-next'])
+  assert.deepEqual(turnModels, [undefined, pickerId])
+  assert.equal(trace.filter(r => r.method === 'thread/start').length, 1)
+  assert.equal(trace.filter(r => r.method === 'thread/turns/list').length, 1)
+})
+
+test('model correction cannot lift the recovery fence or override unrelated failures', bounds, async t => {
+  const { rt, cwd, setCatalog, setLastTurn, setResumeStatus, prompts } = await setup(t)
+  setCatalog(() => ({ data: [picker] }))
+  const a = rt.adapters.register({ kind: 'codex', memberId: 'dev', cwd, model: pickerName })
+  await a.connect()
+  await a.disconnect()
+  setResumeStatus('systemError')
+  const rejected = { id: 'latest', status: 'failed', error: { codexErrorInfo: 'modelNotFound' } }
+  for (const record of [undefined, { ...rejected, status: 'inProgress' },
+    { ...rejected, error: { message: 'modelNotFound' } }, { ...rejected, error: { codexErrorInfo: 'other' } }]) {
+    setLastTurn(record)
+    assert.deepEqual(await run(a, 'blocked'), { status: 'failed', code: 'resume_failed' })
+  }
+  assert.deepEqual(prompts, [])
+  setResumeStatus('idle')
+  assert.equal((await run(a, 'disconnect')).status, 'interrupted')
+  setLastTurn(rejected)
+  setResumeStatus('systemError')
+  assert.equal(await a.recover(), false)
+  assert.equal(a.status, 'interrupted')
+  assert.deepEqual(prompts, ['disconnect'])
 })

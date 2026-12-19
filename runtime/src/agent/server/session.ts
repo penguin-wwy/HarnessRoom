@@ -36,7 +36,8 @@ export class SessionModels {
 }
 
 export type OpenSession = (
-  spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean
+  spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean,
+  purpose?: 'execute' | 'control',
 ) => Promise<AgentSession>
 
 /** One execution owns the process. A native conversation ID may outlive it. */
