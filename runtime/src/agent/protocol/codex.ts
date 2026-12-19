@@ -3,6 +3,9 @@ import { join } from 'node:path'
 import type { AgentUpdate, ExecutionResult } from '../../contracts/agent.js'
 import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
 import { reportedModel } from '../../contracts/model.js'
+import { emptyCatalog } from '../../contracts/models.js'
+import { unixWebSocket } from '../transport/unix-websocket.js'
+import { codexCatalog, type CodexOptions } from './codex-catalog.js'
 import { codexModelId, lastTurnRejectedModel, missingModel } from './codex-model.js'
 import { supportedSelection } from '../../contracts/configuration.js'
 import { codexApproval, codexQuestion } from './prompts.js'
@@ -46,11 +49,12 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
     rpc.onRequest = decline
     try {
       await initializeCodex(rpc, signal)
-      const model = await codexModelId(rpc, spec.model, signal)
+      const model = await codexModelId(rpc, spec.model, signal, spec.modelProvider)
       const corrected = model !== spec.model
       const sandbox = spec.permission ?? 'read-only'
       // Enable questions only on this opted-in thread. Never alter the shared daemon's config.
-      const settings = { cwd: spec.cwd, model, approvalPolicy: spec.approvalPolicy ?? 'never', sandbox,
+      const settings = { cwd: spec.cwd, model, ...(spec.modelProvider && { modelProvider: spec.modelProvider }),
+        approvalPolicy: spec.approvalPolicy ?? 'never', sandbox,
         ...(spec.interactions?.input && { config: { 'features.default_mode_request_user_input': true } }) }
       const opened = resumeId
         ? await rpc.request('thread/resume', { ...settings, threadId: resumeId, excludeTurns: true }, setup)
@@ -62,16 +66,23 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
       if (typeof id !== 'string' || !id || id.length > 256 || (resumeId && id !== resumeId)) {
         throw new SessionError(resumeId ? 'resume_failed' : 'backend_failure')
       }
+      if (spec.modelProvider && (opened.modelProvider ?? thread.modelProvider) !== spec.modelProvider) {
+        throw new SessionError('unsupported')
+      }
       const status = fields(thread.status).type
       if (status === 'active') throw new SessionError('busy')
       if (resumeId && status !== 'idle') {
-        if (status !== 'systemError' || !corrected || purpose !== 'execute' ||
+        if (status !== 'systemError' || (!corrected && (!model || model === opened.model)) || purpose !== 'execute' ||
             !await lastTurnRejectedModel(rpc, id, signal)) throw new SessionError('resume_failed')
       }
       // A loaded thread can ignore thread/resume overrides. Apply the corrected ID on its next explicit turn.
       let nextModel = corrected && opened.model !== model ? model : undefined
       const expected = sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite'
       if ((opened.sandbox || spec.permission || spec.approvalPolicy || spec.interactions?.input) && fields(opened.sandbox).type !== expected) throw new SessionError('unsupported')
+      const boundProvider = opened.modelProvider ?? thread.modelProvider
+      let options: CodexOptions | undefined
+      let effortOverridden = false
+      let lastChoice: string | undefined
       const models = new SessionModels()
       models.set(reportedModel(opened.model, opened.reasoningEffort))
       rpc.onNotification = (method, params) => {
@@ -83,14 +94,64 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
           models.set(next)
         }
       }
+      async function clearEffort(target: string, signal: AbortSignal) {
+        // Omitting effort (even sending null) keeps the last override on a loaded Codex thread.
+        // Detach this client only. Verify the same idle thread and policy before sending anything.
+        const setup = { signal, timeoutMs: 30_000 }
+        try {
+          const detached = await rpc.request('thread/unsubscribe', { threadId: id }, setup)
+          if (detached.status !== 'unsubscribed') throw new SessionError('resume_failed')
+          const restored = await rpc.request('thread/resume', {
+            ...settings, threadId: id, model: target, excludeTurns: true,
+          }, setup)
+          const thread = fields(restored.thread)
+          if (thread.id !== id || fields(thread.status).type !== 'idle') throw new SessionError('resume_failed')
+          if (restored.model !== target || restored.approvalPolicy !== settings.approvalPolicy ||
+              fields(restored.sandbox).type !== expected || (restored.modelProvider ?? thread.modelProvider) !== boundProvider ||
+              (restored.reasoningEffort ?? undefined) !== options?.projectEffort) throw new SessionError('unsupported')
+          models.set(reportedModel(restored.model, restored.reasoningEffort))
+          effortOverridden = false
+        } catch (error) {
+          await lease.invalidate()
+          throw error
+        }
+      }
       return {
         id, models,
         approvalPolicy: opened.approvalPolicy === settings.approvalPolicy ? settings.approvalPolicy : undefined,
         permission: fields(opened.sandbox).type === expected ? sandbox : undefined,
         get closed() { return lease.closed },
         async execute(request, abort, emit, interactions, located) {
+          const change = request.selection
+          if (change && change.provider !== spec.modelProvider) throw new SessionError('unsupported')
+          let target = change ? await codexModelId(rpc, change.model, abort, change.provider) : nextModel
+          let effort = change ? change.reasoningEffort : spec.reasoningEffort
+          if (change || effort) {
+            const choice = JSON.stringify([target, effort])
+            if (!options || options.catalog.status === 'unavailable' || lastChoice !== choice) {
+              options = await codexCatalog(rpc, AbortSignal.any([abort, AbortSignal.timeout(6000)]), spec.cwd, spec.modelProvider)
+              lastChoice = choice
+            }
+            const { catalog } = options
+            if (change && !target) {
+              target = options.projectModel ?? catalog.defaultModel
+              if (!target) throw new SessionError('unsupported')
+            }
+            const selected = target ?? model ?? models.current?.model ?? catalog.defaultModel
+            const listed = catalog.models.find(option => option.id === selected)
+            if (effort && !listed?.efforts.some(option => option.id === effort)) throw new SessionError('unsupported')
+            if (change && !effort) {
+              effort = listed?.defaultEffort
+              if (!effort && effortOverridden && target) await clearEffort(target, abort)
+            }
+          }
+          if ((target && target !== models.current?.model) || (effort && effort !== models.current?.reasoningEffort)) {
+            // Await a settings notification before calling a requested value backend-confirmed.
+            models.set(undefined)
+          }
+          if (effort) effortOverridden = true
           const outcome = await turn(rpc, id, request.input, abort, emit, spec.cwd, interactions,
-            spec.approvalPolicy === 'on-request', spec.interactions?.input === true, located, nextModel)
+            spec.approvalPolicy === 'on-request', spec.interactions?.input === true, located, target, effort)
           if (outcome.status === 'completed') nextModel = undefined
           if (outcome.status === 'interrupted') await lease.invalidate()
           return outcome
@@ -109,7 +170,7 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
 async function turn(
   rpc: RpcPeer, threadId: string, input: string, signal: AbortSignal, emit: (update: AgentUpdate) => void, cwd: string,
   port: Interactions | undefined, approvals: boolean, questions: boolean, located?: (turn: string) => void,
-  overrideModel?: string,
+  overrideModel?: string, effort?: string,
 ): Promise<ExecutionResult> {
   if (signal.aborted) return { status: 'cancelled' }
   let turnId: string | undefined
@@ -254,7 +315,7 @@ async function turn(
     // Keep waiting for the real ID during cancellation so an interrupt cannot
     // target another user's thread or a different turn on this daemon.
     void rpc.request('turn/start', {
-      threadId, ...(overrideModel && { model: overrideModel }), input: [{ type: 'text', text: input, text_elements: [] }],
+      threadId, ...(overrideModel && { model: overrideModel }), ...(effort && { effort }), input: [{ type: 'text', text: input, text_elements: [] }],
     }, { timeoutMs: 30_000 }).then(started => {
       if (settled) return
       const id = fields(started.turn).id
@@ -283,4 +344,15 @@ async function turn(
     rpc.onNotification = settings
     rpc.onClose = undefined
   }
+}
+
+export async function readCodexCatalog(cwd: string, provider: string | undefined, lifetime: AbortSignal) {
+  const signal = AbortSignal.any([lifetime, AbortSignal.timeout(7000)])
+  let rpc: RpcPeer | undefined
+  try {
+    rpc = new RpcPeer(await unixWebSocket(defaultCodexSocket(), signal), false)
+    await initializeCodex(rpc, signal)
+    return (await codexCatalog(rpc, signal, cwd, provider)).catalog
+  } catch { return emptyCatalog('codex') }
+  finally { await rpc?.close().catch(() => {}) }
 }

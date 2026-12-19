@@ -57,6 +57,14 @@ export const CSS = `
 .sqr-add, .sqr-permissions { overflow-y: auto; min-height: min(128px, 35%); }
 .sqr-add > * { flex: none; }
 .sqr-add-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sqr-model-picker { min-width: 0; grid-column: 1 / -1; padding: 10px 12px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
+.sqr-model-panel .sqr-model-picker { margin: 10px 0; }
+.sqr-model-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 148px),1fr)); gap: 8px 12px; }
+.sqr-model-fields .sqr-input { text-overflow: ellipsis; min-width: 0; }
+.sqr-model-meta { display: flex; gap: 5px 12px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.sqr-model-meta .sqr-field-note { font-size: 11px; }
+.sqr-model-meta .sqr-action { font-size: 12px; }
+.sqr-model-panel .sqr-actions { justify-content: flex-end; }
 .sqr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .sqr-field-label { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .sqr-field-note { font-size: 10px; line-height: 1.35; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }

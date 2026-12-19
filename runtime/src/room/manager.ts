@@ -2,7 +2,7 @@ import type { RoomCaller } from '../contracts/application.js'
 import type { ArchiveQuery, TimelineQuery } from '../contracts/history.js'
 import type { Member, MemberOptions, RoomOptions } from '../contracts/room.js'
 import type { RoomRecord, RoomRef, RoomStore } from '../contracts/storage.js'
-import { validateRecord } from '../storage/records.js'
+import { bindingOwner, validateRecord } from '../storage/records.js'
 import type { RoomAdapters } from './lane.js'
 import { RoomService } from './service.js'
 import { invalid } from './segments.js'
@@ -101,6 +101,19 @@ export class RoomManager {
       .sort((a, b) => b.room.createdAt.localeCompare(a.room.createdAt))
       .map(({ room, archivedAt }) => ({ id: room.id, name: room.name, protocol: 2,
         contextMode: room.contextMode, ...(archivedAt && { archivedAt }) }))
+  }
+
+  /** Resolve catalog access from the last committed record without activating a dormant member. */
+  modelScope(room: string, memberId?: string) {
+    this.check()
+    const record = this.records.get(room)
+    if (!record || record.archivedAt || this.archiving.has(room) || this.retiring.has(room)) invalid('unknown-room')
+    const member = memberId ? record.members.find(m => m.id === memberId) : undefined
+    if (memberId && !member) invalid('unknown-member')
+    if (member?.binding && member.binding.owner !== bindingOwner(member.options, this.identityRef)) invalid('binding-owner-mismatch')
+    const options = member?.options
+    return { cwd: options?.cwd ?? record.room.cwd, profileRef: options?.profileRef,
+      kind: options?.kind, transport: options?.transport, revision: member?.modelRevision ?? 0 }
   }
 
   /** Room-scoped host feed. Archives expose only read-only history. */

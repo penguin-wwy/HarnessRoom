@@ -27,8 +27,10 @@ function* events(text: string): Generator<Fields> {
 }
 
 const codex: CliDriver = {
-  command({ permission, model }, resume, prompt) {
+  command({ permission, model, modelProvider, reasoningEffort }, resume, prompt) {
     const args = ['exec', '--skip-git-repo-check', '--json']
+    if (modelProvider) args.push('-c', 'model_provider=' + JSON.stringify(modelProvider))
+    if (reasoningEffort) args.push('-c', 'model_reasoning_effort=' + JSON.stringify(reasoningEffort))
     if (model) args.push('--model=' + model)
     if (permission) args.push('--sandbox', permission)
     if (resume) args.push('resume', resume)
@@ -84,8 +86,9 @@ const kimi: CliDriver = {
 }
 
 const mcode: CliDriver = {
-  command({ permission, model }, resume, prompt) {
+  command({ permission, model, reasoningEffort }, resume, prompt) {
     const args = ['exec', '--output-format', 'json', '--input', '-']
+    if (reasoningEffort) args.push('--effort', reasoningEffort)
     if (model) args.push('--model=' + model)
     if (permission) args.push('--permission', permission)
     if (resume) args.push('--session', resume)

@@ -1,6 +1,7 @@
 import type { AdapterBinding, AgentAdapter, AgentEvent, ExecutionEvidence, AgentSpec, ExecutionSnapshot, ModelInfo } from '../contracts/agent.js'
 import type { Delivery, Member, MemberControl, MemberOptions, MemberSession, Message, Room, TaskAttempt } from '../contracts/room.js'
 import type { StoredMember } from '../contracts/storage.js'
+import { modelValues, type ModelSettings } from '../contracts/models.js'
 import { configuredModel, projectModel } from '../contracts/model.js'
 import { bindingOwner } from '../storage/records.js'
 import { MemberPolicy } from './permissions.js'
@@ -45,6 +46,8 @@ export interface Job {
   attempts: TaskAttempt[]
   uncertain?: boolean
   selection?: ModelInfo
+  configured?: ModelInfo
+  modelRevision?: number
 }
 
 interface LaneOptions {
@@ -77,7 +80,8 @@ export class MemberLane {
   readonly adapter: AgentAdapter
   readonly options: MemberOptions
   readonly instructionPeers: string[]
-  readonly configured?: ModelInfo
+  configured?: ModelInfo
+  modelRevision: number
   readonly acks: Acknowledgements
   readonly queue: Job[] = []
   private readonly owner: string
@@ -103,6 +107,7 @@ export class MemberLane {
     const { member, config, prior, room, roster, adapters } = hooks
     this.member = member
     this.options = config
+    this.modelRevision = prior?.modelRevision ?? 0
     this.adapters = adapters
     this.cwd = config.cwd ?? room.cwd
     this.owner = bindingOwner(config, hooks.identityRef)
@@ -116,11 +121,12 @@ export class MemberLane {
     this.priorSession = prior?.binding?.sessionId
     this.firstTurnPending = prior?.binding?.firstTurnPending ?? true
     const common = { memberId: member.id, cwd: this.cwd, model: config.model || undefined,
+      ...(config.reasoningEffort && { reasoningEffort: config.reasoningEffort }),
       instructions: instructions(room.name, member, roster) }
     const spec: AgentSpec = config.kind === 'dsh'
       ? { ...common, kind: config.kind, roomId: room.id, provider: config.provider,
           preset: config.preset, permission: config.permission }
-      : { ...common, kind: config.kind, transport: config.transport, profileRef: config.profileRef, permission: config.permission,
+      : { ...common, kind: config.kind, transport: config.transport, ...(config.provider && { modelProvider: config.provider }), profileRef: config.profileRef, permission: config.permission,
           approvalPolicy: config.approvalPolicy, interactions: config.interactions }
     const adapter = this.adapter = adapters.register(spec, prior?.binding)
     this.policy = new MemberPolicy(member, config, adapter, prior?.permissions)
@@ -131,7 +137,7 @@ export class MemberLane {
       void adapters.remove(member.id).catch(() => {})
       invalid('member-initialization-failed')
     }
-    this.configured = configuredModel(config.model)
+    this.configured = configuredModel(config.model, config.reasoningEffort)
     try {
       if (config.permission !== undefined) member.adapter.permission = config.permission
       if (adapter.unavailable) {
@@ -141,6 +147,7 @@ export class MemberLane {
       this.selected = projectModel(adapter.modelInfo)
       member.modelInfo = this.selected ?? this.configured ?? null
       if (this.configured) member.adapter.model = this.configured.model
+      if (config.provider) member.adapter.provider = config.provider
       if (adapter.subscribeEvidence) this.stops.push(adapter.subscribeEvidence(event => {
         if (hooks.current(this)) hooks.evidence(event)
       }))
@@ -169,6 +176,11 @@ export class MemberLane {
     }
   }
 
+  settings(): ModelSettings {
+    const locked = this.options.kind === 'codex' && !!(this.priorSession || this.adapter.sessionId || this.running)
+    return { ...modelValues(this.options), revision: this.modelRevision, ...(locked && { providerLocked: true as const }) }
+  }
+
   record(): StoredMember {
     const pending = this.blocked?.delivery ?? (this.running?.delivery.state === 'running' &&
       this.running.phase !== 'prepared' ? this.running.delivery : undefined)
@@ -179,7 +191,7 @@ export class MemberLane {
       firstTurnPending: this.firstTurnPending && (this.adapter.firstPromptPending ?? !this.adapter.sessionId),
       interruptedExecutionId: pending?.executionId ?? undefined,
     }
-    return { id: this.member.id, createdAt: this.member.createdAt, options: { ...this.options }, lastSeq: this.after,
+    return { id: this.member.id, createdAt: this.member.createdAt, ...(this.modelRevision && { modelRevision: this.modelRevision }), options: { ...this.options }, lastSeq: this.after,
       permissions: this.member.permissions, peerIds: this.peerIds, paused: this.paused || this.stopping, binding, pending: pending && { ...pending, partial: '' } }
   }
 

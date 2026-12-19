@@ -24,10 +24,12 @@ export function clientFor(fake: ReturnType<typeof fakeContext>) {
     let status = 0
     let payload: Record<string, unknown> | undefined
     const events: RoomEvent[] = []
+    const hints: string[] = []
     const res = Object.assign(new EventEmitter(), {
       writeHead(value: number) { status = value },
       end(text?: string) { if (text !== undefined) payload = JSON.parse(text) as Record<string, unknown> },
       write(chunk: string) {
+        if (chunk.startsWith('event: ')) hints.push(chunk)
         if (chunk.startsWith('data: ')) events.push(JSON.parse(chunk.slice(6)) as RoomEvent)
         return true
       },
@@ -38,6 +40,6 @@ export function clientFor(fake: ReturnType<typeof fakeContext>) {
       req.emit('end')
     }
     await done
-    return { status, payload: payload ?? {}, events, close: () => req.emit('close') }
+    return { status, payload: payload ?? {}, events, hints, close: () => req.emit('close') }
   }
 }

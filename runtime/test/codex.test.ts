@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { databaseName } from '../src/storage/files.js'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -25,8 +25,16 @@ async function until(check: () => boolean) {
   assert.fail('Expected daemon state was not reached')
 }
 
-async function setup(t: TestContext, testPermissions = false, interactive = false) {
-  const cwd = mkdtempSync(join(tmpdir(), 'room-ws-'))
+async function setup(t: TestContext, testPermissions = false, interactive = false, serveCatalog = false) {
+  // The full app-server-control path must fit Darwin's 104-byte Unix socket address.
+  const cwd = mkdtempSync(join(serveCatalog && process.platform === 'darwin' ? '/tmp' : tmpdir(), 'room-ws-'))
+  if (serveCatalog) {
+    const home = process.env.CODEX_HOME
+    process.env.CODEX_HOME = cwd
+    t.after(() => { if (home === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = home })
+    mkdirSync(join(cwd, 'app-server-control'))
+    symlinkSync(join(cwd, 'mock.sock'), join(cwd, 'app-server-control', 'app-server-control.sock'))
+  }
   const http = createServer()
   const daemon = new WebSocketServer({ server: http, path: '/rpc' })
   const rt = createRuntime({ entry, ...(interactive && { dataDir:cwd, storage:'sqlite' as const }) })
@@ -36,7 +44,12 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   const prompts: string[] = []
   const modelParams: object[] = []
   const turnModels: Array<string | undefined> = []
+  const turnEfforts: Array<string | undefined> = []
+  const providers: Array<string | undefined> = []
+  const queries: Array<{ modelProvider?: string; includeHidden: boolean }> = []
   let catalog: (cursor?: string) => object | undefined = () => undefined
+  let project: object = {}
+  let staleEffort: string | undefined
   let loadedModel: string | undefined
   let lastTurn: object | undefined
   const sandboxes: string[] = []
@@ -47,6 +60,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   let rejectResume = false
   let resumeStatus = 'idle'
   daemon.on('connection', socket => {
+    let detached: string | undefined
     const send = (message: object) => socket.send(JSON.stringify(message))
     const complete = (threadId: string, id: string, status: string) =>
       send({ method: 'turn/completed', params: { threadId, turn: { status, id, error: { message: 'PRIVATE_ERROR' } } } })
@@ -61,11 +75,27 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
       trace.push({ method, threadId: params?.threadId, turnId: params?.turnId })
       if (method === 'initialize') return reply({})
       if (method === 'initialized') return
+      if (method === 'config/read') {
+        assert.equal(params.includeLayers, false)
+        assert.equal(params.cwd, cwd)
+        return reply({ config: { ...project, env: 'PRIVATE', credentials: 'PRIVATE' } })
+      }
+      if (method === 'modelProvider/list') {
+        return reply({ defaultProviderId: 'test', data: [
+          { id: 'test', name: 'Workspace', settings: 'PRIVATE', baseUrl: 'https://PRIVATE' }, { id: 'other', name: 'Other' },
+        ] })
+      }
       if (method === 'model/list') {
-        assert.equal(params.includeHidden, true)
+        assert.equal(params.includeHidden, !serveCatalog)
+        queries.push(params)
         const page = catalog(params.cursor)
         if (!page) return send({ id, error: { code: -32601, message: 'PRIVATE_UNAVAILABLE' } })
         return reply(page)
+      }
+      if (method === 'thread/unsubscribe') {
+        assert.equal(conversations.get(params.threadId), socket)
+        detached = params.threadId
+        return reply({ status: 'unsubscribed' })
       }
       if (method === 'thread/turns/list') {
         assert.deepEqual(params, { threadId: params.threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' })
@@ -81,14 +111,22 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
           return send({ id, error: { code: -1, message: 'PRIVATE' } })
         }
         const threadId = params.threadId ?? randomUUID()
+        providers.push(params.modelProvider)
         modelParams.push('model' in params ? { model: params.model } : {})
         conversations.set(threadId, socket)
         const type = method === 'thread/resume' ? resumeStatus : 'idle'
-        if (params.model) return reply({ thread: { id: threadId, status: { type } },
+        if (detached) {
+          assert.equal(method, 'thread/resume')
+          assert.equal(threadId, detached)
+          detached = undefined
+          return reply({ thread: { id: threadId, status: { type } }, modelProvider: params.modelProvider,
+            sandbox: { type: 'readOnly' }, approvalPolicy: 'never', model: params.model, reasoningEffort: staleEffort ?? null })
+        }
+        if (params.model) return reply({ thread: { id: threadId, status: { type } }, modelProvider: params.modelProvider,
           model: loadedModel ?? (method === 'thread/resume' ? 'restored' : 'selected'),
           reasoningEffort: 'high', token: 'PRIVATE' })
         const sandbox = params.sandbox === 'workspace-write' ? 'workspaceWrite' : 'readOnly'
-        return reply({ ...(interactive && { approvalPolicy: params.approvalPolicy }), thread: { id: threadId, status: { type } }, sandbox: { type: sandbox } })
+        return reply({ modelProvider: params.modelProvider, ...(interactive && { approvalPolicy: params.approvalPolicy }), thread: { id: threadId, status: { type } }, sandbox: { type: sandbox } })
       }
       const threadId = params.threadId
       assert.equal(conversations.get(threadId), socket)
@@ -100,6 +138,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
       const input = params.input[0].text
       prompts.push(input)
       turnModels.push(params.model)
+      turnEfforts.push(params.effort)
       const turnId = randomUUID()
       const start = () => reply({ turn: { id: turnId } })
       if (input.endsWith('route-once')) {
@@ -165,8 +204,10 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
   return { member, rt, conversations, trace, prompts, modelParams, approvals, replies, http, cwd, sandboxes,
-    turnModels,
+    turnModels, turnEfforts, providers, queries,
     setCatalog(value: typeof catalog) { catalog = value },
+    setProject(value: object) { project = value },
+    keepEffort(value: string) { staleEffort = value },
     setLoadedModel(value: string) { loadedModel = value },
     setLastTurn(value: object | undefined) { lastTurn = value },
     completeHeld() { finishHeld?.() },
@@ -650,4 +691,165 @@ test('model correction cannot lift the recovery fence or override unrelated fail
   assert.equal(await a.recover(), false)
   assert.equal(a.status, 'interrupted')
   assert.deepEqual(prompts, ['disconnect'])
+})
+
+test('Codex model catalogs are paged, scoped, sanitized and applied to an existing thread only on dispatch', bounds, async t => {
+  const world = await setup(t, false, false, true)
+  const { rt, cwd, turnModels, turnEfforts, providers, queries, conversations, prompts } = world
+  const user = { kind: 'human' } as const
+  const { application } = rt
+  const room = rt.rooms.create({ name: 'models', cwd, members: [] })
+  const route = { room: room.id, kind: 'codex', transport: 'app-server', provider: 'test' } as const
+  world.setCatalog(cursor => cursor ? { data: [{
+    model: 'small', displayName: 'Small', defaultReasoningEffort: 'low',
+    supportedReasoningEfforts: [{ reasoningEffort: 'low', description: 'PRIVATE' }],
+  }] } : { data: [{ ...picker, isDefault: true, supportedReasoningEfforts: [
+    { reasoningEffort: 'high', description: 'PRIVATE' }, { reasoningEffort: 'ultra' }, { reasoningEffort: 'high' },
+  ], defaultReasoningEffort: 'high' }, { model: 'hidden', hidden: true }], nextCursor: 'next' })
+  world.setLoadedModel(pickerId)
+  const catalog = await application.listModels(user, route)
+  assert.equal(catalog.status, 'ready')
+  assert.equal(catalog.defaultProvider, route.provider)
+  assert.equal(catalog.defaultModel, pickerId)
+  assert.deepEqual(catalog.models.map(m => [m.id, m.efforts.map(e => e.id)]), [
+    [pickerId, ['high', 'ultra']], ['small', ['low']],
+  ])
+  assert.equal(catalog.models[0]?.label, pickerName)
+  assert.doesNotMatch(JSON.stringify(catalog), /PRIVATE|baseUrl|hidden/)
+  assert.deepEqual(queries.map(query => query.modelProvider), ['test', 'test'])
+  assert.equal(rt.servers().length, 0)
+  assert.equal(conversations.size, 0)
+  await assert.rejects(application.addMember(user, { ...route, model: 'small', reasoningEffort: 'high', handle: 'dev' }),
+    /unsupported-effort/)
+  await assert.rejects(application.addMember(user, { ...route, provider: 'missing', model: 'small', handle: 'dev' }),
+    /invalid-model/)
+  const { member } = await application.addMember(user, {
+    ...route, model: pickerId, reasoningEffort: 'ultra', handle: 'dev',
+  })
+  const send = async () => {
+    await room.send('@dev go')
+    await room.waitForIdle()
+    const state = await room.getState(room.id)
+    assert.equal(state.deliveries.at(-1)?.state, 'replied')
+    return state
+  }
+  const saved = { room: room.id, memberId: member.id, expectedRevision: 0, provider: 'test', model: 'small' }
+  const first = await send()
+  assert(first.members[0]?.modelSettings?.providerLocked)
+  await assert.rejects(application.setModel(user, { ...saved, provider: 'other' }), /model-provider-locked/)
+  await assert.rejects(application.setModel(user, { ...saved, reasoningEffort: 'ultra' }), /unsupported-effort/)
+  await application.setModel(user, saved)
+  assert.equal(prompts.length, 1)
+  await send()
+  await application.setModel(user, { room: room.id, memberId: member.id, expectedRevision: 1, provider: 'test' })
+  const state = await send()
+  assert.equal(conversations.size, 1)
+  assert.deepEqual(providers, ['test'])
+  assert.deepEqual(turnModels, [undefined, 'small', pickerId])
+  assert.deepEqual(turnEfforts, ['ultra', 'low', 'high'])
+  assert.deepEqual(state.messages[1]?.from, first.messages[1]?.from)
+  assert.doesNotMatch(JSON.stringify(prompts), /reasoningEffort|gpt-6|ultra|modelSettings/)
+  world.setCatalog(() => ({ data: [picker], nextCursor: 'loop' }))
+  assert.equal((await application.listModels(user, route)).status, 'partial')
+  assert.equal(conversations.size, 1)
+})
+
+test('Codex remembers pre-dispatch edits on reconnect and unlocks the provider only after an explicit reset', bounds, async t => {
+  const { rt, cwd, setCatalog, providers, modelParams, prompts, conversations } = await setup(t, false, false, true)
+  const user = { kind: 'human' } as const
+  setCatalog(() => ({ data: [picker] }))
+  const room = rt.rooms.create({ name: 'Codex', cwd, members: [{ kind: 'codex', handle: 'dev' }] })
+  const memberId = room.getSessions()[0]!.memberId
+  const change = (expectedRevision: number, provider: string) => rt.application.setModel(user,
+    { room: room.id, memberId, expectedRevision, provider, model: pickerId })
+  const dispatch = async () => {
+    await room.send('@dev go')
+    await room.waitForIdle()
+    assert.equal((await room.getState(room.id)).deliveries.at(-1)?.state, 'replied')
+  }
+  await change(0, 'other')
+  assert.equal(conversations.size, 0)
+  await dispatch()
+  const first = rt.adapters.get(memberId).sessionId
+  assert(first)
+  await room.control(memberId, 'disconnect')
+  await assert.rejects(change(1, 'test'), /model-provider-locked/)
+  await room.control(memberId, 'reconnect')
+  assert.equal(rt.adapters.get(memberId).sessionId, first)
+  await dispatch()
+  assert.deepEqual(providers, ['other', 'other'])
+  assert.deepEqual(modelParams, [{ model: pickerId }, { model: pickerId }])
+  await room.control(memberId, 'reset')
+  assert.equal(rt.adapters.get(memberId).sessionId, undefined)
+  assert.equal((await room.getState(room.id)).members[0]?.modelSettings?.providerLocked, undefined)
+  await change(1, 'test')
+  assert.equal(conversations.size, 1)
+  assert.equal(prompts.length, 2)
+  await dispatch()
+  assert.deepEqual(providers, ['other', 'other', 'test'])
+  assert.equal(conversations.size, 2)
+  assert.notEqual(rt.adapters.get(memberId).sessionId, first)
+})
+
+test('workspace defaults can differ from the Codex catalog recommendation and never leak across providers', bounds, async t => {
+  const { rt, cwd, setProject, setCatalog, conversations, turnModels } = await setup(t, false, false, true)
+  const room = rt.rooms.create({ name: 'workspace', cwd, members: [] })
+  const models = (provider?: string) => rt.application.listModels({ kind: 'human' }, { room: room.id, kind: 'codex', provider })
+  setCatalog(() => ({ data: [
+    { ...picker, isDefault: true }, { model: 'saved', defaultReasoningEffort: 'low', supportedReasoningEfforts: [
+      { reasoningEffort: 'low' }, { reasoningEffort: 'high' },
+    ] },
+  ] }))
+  setProject({ model_provider: 'test', model: 'saved', model_reasoning_effort: 'high' })
+  const local = await models()
+  assert.equal(local.defaultModel, 'saved')
+  assert.equal(local.models[1]?.defaultEffort, 'high')
+  assert.doesNotMatch(JSON.stringify(local), /PRIVATE|env|credentials/)
+  const second = await models('other')
+  assert.equal(second.defaultModel, pickerId)
+  assert.equal(second.models[1]?.defaultEffort, 'low')
+  setProject({ model: 'private-alias' })
+  const unknown = await models()
+  assert.equal(unknown.defaultModel, undefined)
+  assert.equal(unknown.status, 'partial')
+  assert.doesNotMatch(JSON.stringify(unknown), /private-alias/)
+  assert.equal(conversations.size, 0)
+  const { member } = await rt.application.addMember({ kind: 'human' }, {
+    room: room.id, kind: 'codex', handle: 'dev', model: pickerId,
+  })
+  await room.send('@dev before')
+  await room.waitForIdle()
+  await room.setModel({ room: room.id, memberId: member.id, expectedRevision: 0 })
+  await room.send('@dev after')
+  await room.waitForIdle()
+  assert.deepEqual(turnModels, [undefined, 'private-alias'])
+})
+
+test('clearing an inherited Codex effort reloads only this thread and refuses an unconfirmed cleanup before prompting', bounds, async t => {
+  const { rt, cwd, setProject, setCatalog, keepEffort, conversations, turnEfforts, prompts, trace } = await setup(t, false, false, true)
+  setProject({ model: 'private' })
+  setCatalog(() => ({ data: [{ ...picker, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] }))
+  const high = { model: pickerId, reasoningEffort: 'high' }
+  const room = rt.rooms.create({ name: 'reset', cwd, members: [{ kind: 'codex', handle: 'dev', ...high }] })
+  const memberId = room.getSessions()[0]!.memberId
+  async function send() {
+    await room.send('@dev work')
+    await room.waitForIdle()
+    return (await room.getState(room.id)).deliveries.at(-1)
+  }
+  assert.equal((await send())?.state, 'replied')
+  const id = rt.adapters.get(memberId).sessionId
+  await room.setModel({ room: room.id, memberId, expectedRevision: 0 })
+  assert.equal((await send())?.state, 'replied')
+  assert.equal((await send())?.state, 'replied')
+  assert.equal(rt.adapters.get(memberId).sessionId, id)
+  assert.equal(trace.filter(row => row.method === 'thread/unsubscribe').length, 1)
+  assert.deepEqual(turnEfforts, ['high', undefined, undefined])
+  await room.setModel({ room: room.id, memberId, expectedRevision: 1, ...high })
+  assert.equal((await send())?.state, 'replied')
+  keepEffort('high')
+  await room.setModel({ room: room.id, memberId, expectedRevision: 2 })
+  assert.equal((await send())?.error, 'unsupported')
+  assert.equal(prompts.length, 4)
+  assert.equal(conversations.size, 1)
 })

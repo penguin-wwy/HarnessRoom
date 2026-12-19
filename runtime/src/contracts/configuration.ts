@@ -132,9 +132,11 @@ export function remoteCapabilities(kind: RemoteKind, transport?: string) {
     supportsProfiles: route.kind === 'kimi' && route.transport === 'acp' }
 }
 
-export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef' | 'approvalPolicy' | 'interactions'>): boolean {
+export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef' | 'approvalPolicy' | 'interactions' | 'modelProvider' | 'reasoningEffort'>): boolean {
   const route = lookup(spec.kind, spec.transport)
-  return !!route && ((spec.approvalPolicy === undefined && spec.interactions === undefined) ||
+  return !!route && (!spec.modelProvider || route.kind === 'codex') &&
+    (!spec.reasoningEffort || !(route.kind === 'kimi' && route.transport === 'cli')) &&
+    ((spec.approvalPolicy === undefined && spec.interactions === undefined) ||
     (route.kind === 'codex' && route.transport === 'app-server')) && (spec.permission === undefined ||
     !!route.permissionFields[0]?.options.some(option => option.value === spec.permission)) &&
     (spec.profileRef === undefined || (route.kind === 'kimi' && route.transport === 'acp'))

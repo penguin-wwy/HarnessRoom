@@ -44,6 +44,7 @@ const labels: Record<HistoryKind, [string,string]> = {
   'member.reset-requested':['请求重置','Reset requested'],
   'member.reset':['已重置会话','Conversation reset'],
   'member.recovered':['已核对原会话','Conversation verified'],
+  'member.model':['更新模型设置','Model settings changed'],
   'member.permissions':['已更新权限设置','Permission settings changed'],
   'member.paused':['成员已暂停','Member paused'],
   'member.resumed':['成员已重新连接','Member reconnected'],

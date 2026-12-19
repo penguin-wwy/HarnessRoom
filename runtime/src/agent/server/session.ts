@@ -1,3 +1,4 @@
+import type { ModelCatalog } from '../../contracts/models.js'
 import type { Interactions } from './interactions.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, FailureCode, ModelInfo } from '../../contracts/agent.js'
 
@@ -13,6 +14,8 @@ export class SessionError extends Error {
 export interface AgentSession {
   readonly id: string
   readonly models?: SessionModels
+  /** A projection of previously received settings. This must not mutate a live conversation. */
+  catalog?(): ModelCatalog
   /** Confirmed by the native server or the installed local policy. */
   readonly permission?: string
   readonly approvalPolicy?: string
@@ -35,10 +38,20 @@ export class SessionModels {
   }
 }
 
-export type OpenSession = (
-  spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean,
-  purpose?: 'execute' | 'control',
-) => Promise<AgentSession>
+export interface CatalogRequest {
+  scope: string
+  cwd: string
+  profileRef?: string
+  model?: string
+  discover: boolean
+}
+
+export interface OpenSession {
+  (spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean,
+    purpose?: 'execute' | 'control'): Promise<AgentSession>
+  describeModels?(query: CatalogRequest): Promise<ModelCatalog>
+  closeCatalog?(): Promise<void>
+}
 
 /** One execution owns the process. A native conversation ID may outlive it. */
 export interface OneShotDriver {

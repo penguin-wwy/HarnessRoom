@@ -1,3 +1,5 @@
+import type { ModelSelection } from '../../contracts/models.js'
+import { supportedSelection } from '../../contracts/configuration.js'
 import { Interactions } from './interactions.js'
 import { observe } from '../observation.js'
 import { isAbsolute } from 'node:path'
@@ -14,6 +16,7 @@ type Binding = { spec: RemoteAgentSpec; sessionGeneration: string; resumeId?: st
 type Execute = Extract<Command, {method:'task.execute'}>
 type Slot = {
   spec: RemoteAgentSpec
+  selection?: ModelSelection
   generation: string
   firstTurnPending: boolean
   resumeId?: string
@@ -117,13 +120,19 @@ export class AgentServer {
         this.publish({ version, type: 'session.model', serverGeneration: this.generation,
           memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id,
           modelInfo: modelInfo ?? null })
-        if (slot.active && !slot.active.rerouted && modelInfo) {
+        if (slot.active && !slot.active.rerouted && (modelInfo || slot.active.snapshot.modelInfo)) {
           this.update(slot.active, { name: 'model.reported', scope: 'session',
-            model: modelInfo.model, reasoningEffort: modelInfo.reasoningEffort })
+            model: modelInfo?.model ?? null, reasoningEffort: modelInfo?.reasoningEffort ?? null })
         }
       }
       if (announce) session.models.onChange(session.models.current)
     }
+  }
+
+  private selected(slot: Slot, spec = slot.spec): RemoteAgentSpec {
+    const target = slot.selection
+    if (!target) return spec
+    return { ...spec, modelProvider: target.provider, model: target.model, reasoningEffort: target.reasoningEffort }
   }
 
   private async reopen(slot: Slot, signal: AbortSignal, purpose: 'execute' | 'control'): Promise<AgentSession> {
@@ -132,7 +141,7 @@ export class AgentServer {
     if (slot.session) await slot.session.dispose()
     signal.throwIfAborted()
     if (typeof this.open !== 'function') throw new SessionError('unsupported')
-    return this.open(slot.spec, slot.resumeId, signal, slot.firstTurnPending, purpose)
+    return this.open(this.selected(slot), slot.resumeId, signal, slot.firstTurnPending, purpose)
   }
 
   /** Changes carry the old binding. No preview or model request is issued by this control. */
@@ -176,7 +185,7 @@ export class AgentServer {
     slot.session = undefined
     await old?.dispose()
     signal.throwIfAborted()
-    const session = await this.open(next, slot.resumeId, signal, slot.firstTurnPending)
+    const session = await this.open(this.selected(slot, next), slot.resumeId, signal, slot.firstTurnPending)
     try {
       signal.throwIfAborted()
       if (slot.resumeId && slot.resumeId !== session.id) throw new SessionError('resume_failed')
@@ -250,7 +259,7 @@ export class AgentServer {
     if (typeof this.open === 'function') throw new SessionError('unsupported')
     const { signal } = run.controller
     const { result: reply, sessionId } = await this.open.runOnce(
-      slot.spec, slot.resumeId, slot.firstTurnPending, run.command.request, signal)
+      this.selected(slot), slot.resumeId, slot.firstTurnPending, run.command.request, signal)
     if (signal.aborted || reply.status !== 'completed') return reply
     if (!sessionId || (slot.resumeId && sessionId !== slot.resumeId)) throw new SessionError('resume_failed')
     if (!slot.resumeId) {
@@ -323,6 +332,16 @@ export class AgentServer {
     const slot = this.bind(command)
     if (slot.uncertain) return { status: 'rejected', code: 'resume_failed' }
     if (slot.active || slot.opening || slot.configuring) return { status: 'busy' }
+    const selection = command.request.selection
+    if (selection) {
+      if (!supportedSelection({ ...slot.spec, modelProvider: selection.provider, reasoningEffort: selection.reasoningEffort })) {
+        return { status: 'rejected', code: 'unsupported' }
+      }
+      if (slot.resumeId && (slot.selection ? slot.selection.provider : slot.spec.modelProvider) !== selection.provider) {
+        return { status: 'rejected', code: 'unsupported' }
+      }
+      slot.selection = selection
+    }
     const now = Date.now()
     const run: Run = {
       command, controller: new AbortController(),
@@ -375,6 +394,21 @@ export class AgentServer {
       switch (command.method) {
         case 'server.initialize': return { status: 'rejected', code: 'invalid_request' }
         case 'server.ping': return { status: 'ok' }
+        case 'server.models': {
+          if (this.mode !== 'persistent' || typeof this.open !== 'function' || !this.open.describeModels ||
+              !isAbsolute(command.cwd) || (command.profileRef && this.kind !== 'kimi')) {
+            return { status: 'rejected', code: 'unsupported' }
+          }
+          const slot = command.memberId ? this.members.get(command.memberId) : undefined
+          if (slot && !command.discover && !slot.uncertain && !slot.lifetime.signal.aborted &&
+              slot.spec.cwd === command.cwd && slot.spec.profileRef === command.profileRef &&
+              slot.session?.catalog && !slot.session.closed) {
+            const catalog = slot.session.catalog()
+            if (catalog.models.length) return { status: 'models', catalog }
+          }
+          // Changing a preview selection must never call a setter on a real member's session.
+          return { status: 'models', catalog: await this.open.describeModels(command) }
+        }
         case 'server.status': {
           let running = 0
           for (const run of this.runs.values()) if (!run.result) running++
@@ -458,6 +492,7 @@ export class AgentServer {
 
   async dispose(): Promise<void> {
     this.closing = true
+    if (typeof this.open === 'function') await this.open.closeCatalog?.().catch(() => {})
     await Promise.allSettled([...this.members].map(([id, slot]) => this.remove(id, slot)))
     for (const run of this.runs.values()) clearTimeout(run.resend)
     this.runs.clear()

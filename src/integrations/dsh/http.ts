@@ -1,4 +1,5 @@
 /* One room protocol for the directory, administration, snapshots and events. */
+import { modelCatalog, modelSettings } from '../../../vendor/agent-room-runtime/index.js'
 import type { EnvironmentReport } from '../../../contracts/room-ui/v2.js'
 import type { RoomApplication } from './application.js'
 import { historyRequest, historyResponse } from './history.js'
@@ -45,7 +46,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication,'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline'>>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication,'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel'>>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -116,6 +117,7 @@ function modelView(value: unknown): Record<string, unknown> | null {
 export function memberView(raw: unknown): Record<string, unknown> {
   const member = fields(raw)
   const adapter = fields(member.adapter)
+  const settings = modelSettings.safeParse(member.modelSettings)
   const view: Record<string, unknown> = {
     id: str(member.id),
     roomId: str(member.roomId),
@@ -128,6 +130,7 @@ export function memberView(raw: unknown): Record<string, unknown> {
     createdAt: str(member.createdAt),
     adapter: { kind: str(adapter.kind) },
     modelInfo: modelView(member.modelInfo),
+    ...(settings.success && { modelSettings: settings.data }),
   }
   for (const key of ['transport', 'model', 'provider', 'preset', 'permission'] as const) {
     if (key === 'permission' && adapter.kind === 'dsh') continue
@@ -388,17 +391,18 @@ const commands = new Map<string, 'cancel' | 'retry' | 'recover' | 'reset'>([
   ['/v2/task/cancel', 'cancel'], ['/v2/task/retry', 'retry'],
   ['/v2/member/recover', 'recover'], ['/v2/member/reset', 'reset'],
 ])
-const POST = new Set(['/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
+const POST = new Set(['/v2/models', '/v2/member/model', '/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'required'; handler(req: unknown, res: unknown, peer?: WebPeer): Promise<void> }
   /** End every open stream; used when the plugin unloads. */
+  invalidateModels(): void
   close(): void
 } {
   const heartbeatMs = options.heartbeatMs ?? 15_000
   const backlogLimit = options.backlogLimit ?? 256
   const timers = options.timers ?? { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: handle => clearInterval(handle as ReturnType<typeof setInterval>) }
-  const streams = new Map<() => void, string>()
+  const streams = new Map<() => void, { roomId: string; send(chunk: string): void }>()
 
   const resolveRoom = (res: ResponseLike, roomId: string | null): V2Room | undefined => {
     if (roomId === null || roomId === '') {
@@ -444,7 +448,7 @@ export function createRoomHttp(options: HttpOptions): {
     unsubscribe = room.subscribe(event => send(`data: ${JSON.stringify(eventView(event))}\n\n`))
     // A heartbeat is a comment line: it never carries or changes a cursor.
     heartbeat = timers.setInterval(() => send(': ping\n\n'), heartbeatMs)
-    streams.set(stop, room.id)
+    streams.set(stop, { roomId: room.id, send })
     signal.addEventListener('abort', stop, { once: true })
     res.on('drain', () => { backlog = 0 })
     res.on('close', stop)
@@ -493,6 +497,7 @@ export function createRoomHttp(options: HttpOptions): {
           const features = {
             ...(admin.hasHistory && { history: { archives: !!admin.listArchives, timeline: !!admin.getTimeline } }),
             ...(options.checkEnvironment && { diagnostics: true }),
+            ...(admin.listModels && { models: { list: true, update: !!admin.setModel } }),
           }
           return write(res, 200, { ok: true, rooms, ...(Object.keys(features).length && { capabilities: features }) })
         }
@@ -563,6 +568,19 @@ export function createRoomHttp(options: HttpOptions): {
           ...(parsed.requestId && {requestId:parsed.requestId}) })
       }
       if (!admin) return unknown()
+      if (path === '/v2/models' || path === '/v2/member/model') {
+        if (url.search) return refuse(res, 400, 'invalid-request', 'supply model fields in the request body')
+        if (path === '/v2/models') {
+          if (!admin.listModels) return unknown()
+          const catalog = modelCatalog.parse(await admin.listModels(undefined, body))
+          if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+          return write(res, 200, { ok: true, catalog })
+        }
+        if (!admin.setModel) return unknown()
+        const result = await admin.setModel(undefined, body)
+        if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+        return write(res, 200, { ok: true, settings: modelSettings.parse(result.settings) })
+      }
       if (path === '/v2/member/continue') return admin.continueQueue
         ? write(res,200,{ok:true,...await admin.continueQueue(body)}) : unknown()
       if (path === '/v2/interaction/respond') return write(res, 200, { ok: true, ...await admin.respond(body) })
@@ -574,7 +592,7 @@ export function createRoomHttp(options: HttpOptions): {
       }
       if (path === '/v2/room/archive') {
         const { removed } = await admin.archiveRoom(body)
-        if (removed) for (const [stop, id] of streams) if (id === body.room) stop()
+        if (removed) for (const [stop, stream] of streams) if (stream.roomId === body.room) stop()
         return write(res, 200, { ok: true, removed })
       }
       if (path === '/v2/member') return write(res, 200, { ok: true, ...await admin.addMember(undefined, body) })
@@ -588,6 +606,10 @@ export function createRoomHttp(options: HttpOptions): {
 
   return {
     route: { kind: 'prefix', path: API_PREFIX, auth: 'required', handler },
+    invalidateModels() {
+      // A hint about the host registry, independent of the durable room cursor.
+      for (const { send } of streams.values()) send('event: models-changed\ndata: {}\n\n')
+    },
     close() {
       for (const stop of streams.keys()) stop()
     },

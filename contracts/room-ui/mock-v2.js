@@ -131,7 +131,7 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
       member.status = 'running'
       member.modelInfo = {
         model: member.adapter.model || 'demo-' + member.handle,
-        reasoningEffort: member.handle === 'codex' ? 'high' : 'medium',
+        reasoningEffort: member.modelSettings?.reasoningEffort ?? (member.handle === 'codex' ? 'high' : 'medium'),
         source: 'reported',
       }
       member.lastError = null

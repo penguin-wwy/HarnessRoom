@@ -12,6 +12,8 @@ export interface MemberBarProps {
   onRemove(member: Member): void
   editing?: string | null
   onPermissions?(member: Member): void
+  modelMember?: string | null
+  onModel?(member: Member): void
   /** Session actions the current user may take. Omit for none. */
   actions?: readonly TaskAction[]
   /** Member IDs with a session request in flight. */
@@ -50,6 +52,11 @@ export function MemberBar(props: MemberBarProps): ReactElement {
       h(ModelTags, { info: member.modelInfo }),
       member.role === '' ? null : el('span', { className: 'sqr-chip-role' }, member.role),
       ),
+      props.onModel && member.modelSettings ? el('button', {
+        type: 'button', className: 'sqr-chip-permission', 'data-action': 'edit-model',
+        'aria-label': t('members.fieldModel') + ' @' + member.handle, 'aria-expanded': props.modelMember === member.id,
+        onClick: () => props.onModel?.(member),
+      }, t('members.fieldModel')) : null,
       props.onPermissions && member.permissions?.memberId === member.id
         ? el('button', {
           type: 'button',

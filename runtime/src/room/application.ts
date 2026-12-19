@@ -1,3 +1,6 @@
+import type { CatalogLookup } from '../agent/host/catalog.js'
+import { resolveRemoteBackend } from '../contracts/configuration.js'
+import { modelQuery, modelUpdate, type ModelQuery, type ModelSelection, type ModelCatalog } from '../contracts/models.js'
 import { responseInput } from '../contracts/interactions.js'
 import { taskQuery } from '../contracts/observation.js'
 import type { ArchiveQuery, TimelineQuery } from '../contracts/history.js'
@@ -46,7 +49,7 @@ export interface CreateRoomCommand {
 export class RoomApplication {
   private readonly rooms: RoomManager
 
-  constructor(rooms: RoomManager) { this.rooms = rooms }
+  constructor(rooms: RoomManager, private readonly catalog?: CatalogLookup) { this.rooms = rooms }
 
   /** Bind a tool call to the execution observed when it started. */
   callerFor(sessionId?: string): RoomCaller {
@@ -82,10 +85,58 @@ export class RoomApplication {
     return { room: (await room.getState(room.id)).room }
   }
 
+  async listModels(caller: RoomCaller, input: unknown): Promise<ModelCatalog> {
+    const parsed = modelQuery.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    const query = parsed.data
+    human(caller, 'manage', query.room)
+    human(caller, 'read', query.room)
+    if (!this.catalog) invalid('unsupported-action')
+    const scope = this.rooms.modelScope(query.room, query.memberId)
+    if (scope.kind) {
+      if (scope.kind !== query.kind) invalid('invalid-request')
+      if (query.kind !== 'dsh') {
+        const actual = resolveRemoteBackend({ kind: query.kind, transport: scope.transport })
+        if (query.transport && query.transport !== actual.transport) invalid('invalid-request')
+        query.transport = actual.transport
+      }
+    }
+    const catalog = await this.catalog(query, scope)
+    this.rooms.modelScope(query.room, query.memberId)
+    return catalog
+  }
+
+  private async checkSelection(caller: RoomCaller, route: ModelQuery, target: ModelSelection) {
+    const { model, provider, reasoningEffort } = target
+    if (route.kind === 'dsh' && !!model !== !!provider) invalid('invalid-model')
+    if (!reasoningEffort && !(route.kind === 'codex' && provider)) return
+    if (route.kind === 'kimi' && route.transport === 'cli') invalid('unsupported-effort')
+    // This read never opens an ACP session. A native setter confirms the choice before the first prompt.
+    const catalog = await this.listModels(caller, { ...route, model, provider })
+    if (provider && !catalog.providers.some(item => item.id === provider)) invalid('invalid-model')
+    if (!reasoningEffort) return
+    const selected = catalog.models.find(m => m.id === (model ?? catalog.defaultModel))
+    if (catalog.source === 'acp' && !selected?.efforts.length) return
+    if (!selected?.efforts.some(e => e.id === reasoningEffort)) invalid('unsupported-effort')
+  }
+
+  async setModel(caller: RoomCaller, input: unknown) {
+    const parsed = modelUpdate.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    const { room, memberId, expectedRevision } = parsed.data
+    human(caller, 'manage', room)
+    const target = this.rooms.modelScope(room, memberId)
+    if (!target.kind) invalid('unknown-member')
+    if (target.revision !== expectedRevision) invalid('stale-configuration')
+    await this.checkSelection(caller, { room, memberId, kind: target.kind, transport: target.transport }, parsed.data)
+    return { settings: await this.rooms.open(room).setModel(parsed.data) }
+  }
+
   async addMember(caller: RoomCaller, input: MemberOptions & { room: string }) {
     human(caller, 'manage', input.room)
     if (input.profileRef !== undefined) invalid('forbidden-setting')
     const { room, ...config } = input
+    if (this.catalog) await this.checkSelection(caller, { room, kind: config.kind, transport: config.transport }, config)
     const member = this.rooms.addMember(room, config)
     await this.rooms.open(room).flush()
     return { member }

@@ -2,6 +2,7 @@
 import type { KimiProfiles, Scheduling } from '../../../vendor/agent-room-runtime/index.js'
 import { RoomApplication, type ToolExec } from './application.js'
 import { listPublicBackends } from './backends.js'
+import { nativeCatalog } from './model-catalog.js'
 import { environmentChecks } from './environment.js'
 import { refusal } from './errors.js'
 import { resolveDataDirectory } from './directory.js'
@@ -81,7 +82,8 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
       ...(options.config?.kimiProfiles === undefined ? {} : { kimiProfiles: options.config.kimiProfiles }),
     })
     disposers.add('runtime', () => runtime.dispose())
-    runtime.useNative((spec, binding) => createNativeAdapter({ ctx, logger: ctx.logger }, spec, binding))
+    const models = nativeCatalog(ctx)
+    runtime.useNative((spec, binding) => createNativeAdapter({ ctx, logger: ctx.logger }, spec, binding), models)
     let accepting = true
     const ready = runtime.ready.then(() => null, error => {
       const failure = refusal(error)
@@ -96,6 +98,12 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
       ready, accepting: () => accepting,
     })
     disposers.add('route', ctx.webServer.register(http.route))
+    for (const event of ['llm/adapters-updated', 'llm/models-updated']) {
+      disposers.add(event, ctx.on(event, () => {
+        models.invalidate()
+        if (accepting) http.invalidateModels()
+      }))
+    }
     for (const tool of createRoomTools({ app, backends: listPublicBackends(runtime), logger: ctx.logger })) {
       disposers.add(`tool:${tool.name}`, ctx.tools.register({
         ...tool,

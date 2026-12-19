@@ -160,6 +160,7 @@ test('the member form auto-selects a single available transport and sends native
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.textContent),
     ['默认 · 只读', '只读', '工作区写入'])
   await setValue(ui.field('权限'), 'workspace-write')
+  await click(page.container.querySelector('[data-action=toggle-custom-model]')!)
   await setValue(ui.field('模型 ID（可自定义）'), 'private/alias')
   await ui.submit()
   assert.deepEqual(inputs.at(-1), { room, name: 'Codex', kind: 'codex', model: 'private/alias', transport: 'app-server', permission: 'workspace-write' })
@@ -176,6 +177,7 @@ test('the member form auto-selects a single available transport and sends native
   await setValue(ui.field('名字'), 'Kimi')
   await setValue(ui.field('后端'), 'codex')
   await setValue(ui.field('权限'), 'workspace-write')
+  await click(page.container.querySelector('[data-action=toggle-custom-model]')!)
   await setValue(ui.field('模型 ID（可自定义）'), 'x')
   await setValue(ui.field('后端'), 'kimi')
   assert.equal(ui.field('模型').value, '')
@@ -202,6 +204,7 @@ test('the member form auto-selects a single available transport and sends native
   assert.equal(ui.hasField('权限'), false)
   assert.equal(ui.hasField('连接方式'), false)
   await setValue(ui.field('预设'), 'reviewer')
+  await click(page.container.querySelector('[data-action=custom-provider]')!)
   await setValue(ui.field('Provider'), 'prov')
   await setValue(ui.field('模型（provider/model）'), 'prov/model')
   await ui.submit()
@@ -372,6 +375,7 @@ test('the host catalog supplies connection choices, and route switches clear rou
   assert.match(codexPermission.closest('label')?.textContent ?? '', /sandbox/)
   assert.match(codexPermission.closest('label')?.textContent ?? '', /后端原生权限/)
   await setValue(codexPermission, 'workspace-write')
+  await click(page.container.querySelector('[data-action=toggle-custom-model]')!)
   await setValue(ui.field('模型 ID（可自定义）'), 'private/alias')
   await setValue(ui.field('连接方式'), 'cli')
   const codexCli = ui.field('权限') as HTMLSelectElement
@@ -379,7 +383,7 @@ test('the host catalog supplies connection choices, and route switches clear rou
     ['', 'read-only', 'workspace-write', 'danger-full-access'])
   assert.equal(codexCli.options[0]?.textContent, '未设置')
   assert.equal(codexCli.value, '')
-  assert.equal(ui.field('模型 ID（可自定义）').value, '')
+  assert.equal(ui.field('模型').value, '')
 
   await setValue(ui.field('后端'), 'kimi')
   assert.deepEqual(Array.from((ui.field('连接方式') as HTMLSelectElement).options, o => o.value), ['', 'acp', 'cli'])

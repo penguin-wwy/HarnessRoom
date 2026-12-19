@@ -10,6 +10,7 @@ export interface HttpHostOptions {
 }
 
 export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
+  const catalogListeners = new Set<() => void>()
   const base = (options.base ?? API) + '/v2'
   const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
   async function call<T>(path: string, body?: object): Promise<T> {
@@ -42,6 +43,12 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
   return {
     listRooms: () => call('/rooms'),
     checkEnvironment: () => call('/environment', {}),
+    onModelsChanged(listener) {
+      catalogListeners.add(listener)
+      return () => { catalogListeners.delete(listener) }
+    },
+    listModels: input => call('/models', input),
+    setModel: input => call('/member/model', input),
     listArchives: input => call('/archives?' + search(input)),
     getTimeline: input => call('/timeline?' + search(input)),
     listBackends: input => call(`/backends?room=${encodeURIComponent(input.room)}`),
@@ -80,7 +87,12 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
         }
         if (payload?.version === 2 && payload.roomId === room && Number.isSafeInteger(payload.cursor)) onEvent(payload)
       }
-      return () => source.close()
+      const invalidate = () => { for (const listener of catalogListeners) listener() }
+      source.addEventListener?.('models-changed', invalidate)
+      return () => {
+        source.removeEventListener?.('models-changed', invalidate)
+        source.close()
+      }
     },
   }
 }

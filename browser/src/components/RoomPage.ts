@@ -14,6 +14,7 @@ import { Environment } from './Environment.js'
 import { RoomSidebar } from './RoomSidebar.js'
 import { HistoryPanel, type HistorySelection } from './HistoryPanel.js'
 import { QueueReview } from './QueueReview.js'
+import { ModelPanel } from './ModelPicker.js'
 import { MemberBar } from './MemberBar.js'
 import { PermissionPanel } from './PermissionPanel.js'
 import {
@@ -34,6 +35,8 @@ export interface RoomPageProps {
 export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}): ReactElement {
   const { useCallback, useEffect, useMemo, useRef, useState } = hooks
   const [reading, setReading] = useState<HistorySelection|null>(null)
+  const [models, setModels] = useState<{ list: boolean; update: boolean } | undefined>()
+  const [modelMember, setModelMember] = useState<string | null>(null)
   const [canCheck, setCanCheck] = useState(false)
   const [canRead, setCanRead] = useState(false)
   const [rooms, setRooms] = useState<RoomRef[]>([])
@@ -76,6 +79,10 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   }, [selectedId, streamId])
   const admin = resolved.admin
   const updatePermissions = admin?.setPermissions?.bind(admin)
+  const watchModels = useMemo(() => admin?.onModelsChanged?.bind(admin), [admin])
+  const loadModels = useMemo(() => models?.list ? admin?.listModels?.bind(admin) : undefined, [admin, models?.list])
+  const updateModel = models?.update && feed.synchronized ? admin?.setModel?.bind(admin) : undefined
+  const modelTarget = feed.state.members.find(m => m.id === modelMember && m.roomId === selectedId)
   const canManage = admin !== undefined
   const state = feed.state
   const editingMember = state.members.find(member => member.id === editing && member.roomId === selectedId)
@@ -88,6 +95,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setRooms(list)
     const features = resolved.directory.capabilities?.()
     setCanCheck(features?.diagnostics === true)
+    setModels(features?.models)
     const history = features?.history
     const available = !!(resolved.history && history?.archives && history.timeline)
     setCanRead(available)
@@ -120,6 +128,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     capabilityRequest.current += 1
     setAdding(false)
     setEditing(null)
+    setModelMember(null)
     setForm(EMPTY_FORM)
     setFormError(null)
     setBackends(null)
@@ -175,6 +184,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     capabilityRequest.current += 1
     setAdding(false)
     setEditing(null)
+    setModelMember(null)
     setForm(EMPTY_FORM)
     setFormError(null)
     setBackends(null)
@@ -189,10 +199,17 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     }
     if (selected === null) return
     setEditing(null)
+    setModelMember(null)
     setForm(EMPTY_FORM)
     setFormError(null)
     setAdding(true)
     void loadCapabilities(selected.id)
+  }
+
+  const openModel = (member: Member): void => {
+    if (!loadModels || !updateModel || selected?.id !== member.roomId) return
+    closeForm()
+    if (modelMember !== member.id) setModelMember(member.id)
   }
 
   const openPermissions = (member: Member): void => {
@@ -382,6 +399,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setReading(null)
     setCanRead(false)
     setCanCheck(false)
+    setModels(undefined)
+    setModelMember(null)
     setError(message)
   }
 
@@ -461,6 +480,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               canRemove: canManage,
               editing,
               onPermissions: updatePermissions ? openPermissions : undefined,
+              modelMember,
+              onModel: loadModels && updateModel ? openModel : undefined,
               onPick: pick,
               onRemove: removeMember,
               actions,
@@ -473,6 +494,10 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                 key:[streamId,member.id,member.control!.revision].join('/'),member,state,
                 submit:resolved.continueQueue!,reload:feed.reload,fail:controlError,
               })) : null,
+            modelTarget?.modelSettings && loadModels && updateModel ? h(ModelPanel, {
+              key: [streamId, modelTarget.id].join('/'), member: modelTarget, settings: modelTarget.modelSettings,
+              load: loadModels, watch: watchModels, save: updateModel, close: closeForm, reload: feed.reload,
+            }) : null,
             editingMember?.permissions && updatePermissions
               ? h(PermissionPanel, {
                 key: editingMember.id, member: editingMember, state: editingMember.permissions,
@@ -487,7 +512,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                 backends,
                 capabilitiesLoading,
                 capabilitiesError,
-                roomCwd: room.cwd,
+                roomCwd: room.cwd, roomId: room.id, loadModels, watchModels,
                 error: formError,
                 onChange: next => { setFormError(null); setForm(next) },
                 onSubmit: addMember,

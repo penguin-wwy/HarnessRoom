@@ -34,6 +34,13 @@ test('the v2 subscription reads the SSE route and closes with the returned funct
     onopen: (() => void) | undefined
     onerror: (() => void) | undefined
     onmessage: ((event: { data: string }) => void) | undefined
+    invalidated?: () => void
+    addEventListener(name: string, listener: () => void) {
+      if (name === 'models-changed') this.invalidated = listener
+    }
+    removeEventListener(name: string, listener: () => void) {
+      if (name === 'models-changed' && listener === this.invalidated) this.invalidated = undefined
+    }
     closed = false
     constructor(readonly url: string) { FakeSource.last = this }
     close() { this.closed = true }
@@ -51,10 +58,18 @@ test('the v2 subscription reads the SSE route and closes with the returned funct
   source.onmessage?.({ data: JSON.stringify({ version: 1, roomId: 'room-1', type: 'delta' }) })
   source.onmessage?.({ data: JSON.stringify({ version: 2, roomId: 'other', type: 'message', cursor: 5 }) })
   assert.equal(events.length, 1, 'a malformed frame is ignored')
+  let refreshes = 0
+  const off = host.onModelsChanged!(() => { refreshes++ })
+  source.invalidated!()
+  off()
+  source.invalidated!()
+  assert.equal(refreshes, 1)
+  assert.equal(events.length, 1, 'catalog hints are independent of the room cursor')
   source.onerror?.()
   assert.equal(connected, false)
   stop()
   assert.equal(source.closed, true)
+  assert.equal(source.invalidated, undefined)
 })
 
 test('all directory and administration requests use the v2 routes and refuse older envelopes', async () => {

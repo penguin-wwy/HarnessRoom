@@ -31,6 +31,8 @@ Use a trusted workspace. Server processes start lazily.
   @kimi review @codex implement     two distinct groups
   @all introduce yourselves         address this room's roster
   /status   /servers   /sessions    inspect queues, worker health and member sessions
+  /models @HANDLE [JSON]           list models and effort levels (ACP opens a temporary session)
+  /model @HANDLE [JSON|reset]       read or replace model settings for future tasks
   /permissions @HANDLE [JSON|reset] inspect or change native permission settings
   /continue @HANDLE [N]             resume the first N reviewed tasks (default all held)
   /requests                         list open approvals and questions
@@ -234,7 +236,7 @@ async function main() {
       return
     }
     const [verb = '', arg = '', extra] = line.split(/\s+/)
-    if (verb === '/permissions' || verb === '/respond' || verb === '/continue') {
+    if (['/model', '/models', '/permissions', '/respond', '/continue'].includes(verb)) {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return
     }

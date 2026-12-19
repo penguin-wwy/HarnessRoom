@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { selection } from '../contracts/models.js'
 import { responseInput } from '../contracts/interactions.js'
 import type { createRuntime, PermissionValues, MemberControl, Message, RoomService } from '../index.js'
 
-type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'> & Partial<Pick<ReturnType<typeof createRuntime>, 'capacity'>>
+type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'> & Partial<Pick<ReturnType<typeof createRuntime>, 'capacity' | 'application'>>
 
 const encode = (data: unknown) => JSON.stringify(data)
 
@@ -55,6 +56,38 @@ export async function controlCommand(
         memberId:card.memberId, interactionId:id, kind:card.kind, ...fields })
       if (!input.success) throw new Error('invalid-request')
       return encode(await room.respond('terminal',input.data))
+    }
+    case '/models':
+    case '/model': {
+      const [handle] = arg.split(/\s+/, 1)
+      const { memberId } = member(handle)
+      const target = (await room.getState(room.id)).members.find(row => row.id === memberId)
+      const saved = target?.modelSettings
+      if (!target || !saved || !runtime.application) throw new Error('unsupported-action')
+      const caller = { kind: 'human', principalId: 'terminal' } as const
+      const payload = arg.slice(handle!.length).trim()
+      if (verb === '/model' && !payload) return encode(saved)
+      const reset = verb === '/model' && payload === 'reset'
+      let input: unknown = {}
+      if (payload && !reset) {
+        try { input = JSON.parse(payload) } catch { throw new Error('Expected model settings as JSON') }
+      }
+      const parsed = selection.safeParse(input)
+      if (!parsed.success) throw new Error('invalid-request')
+      const { provider, model, reasoningEffort } = parsed.data
+      if (verb === '/models') {
+        if (reasoningEffort) throw new Error('Use /models @member with an optional provider or model')
+        const { kind, transport } = target.adapter
+        return encode(await runtime.application.listModels(caller, {
+          room: room.id, memberId, kind, transport, provider: provider ?? saved.provider,
+          model: model ?? saved.model, ...((kind === 'kimi' || kind === 'mcode') && { discover: true }),
+        }))
+      }
+      const { settings } = await runtime.application.setModel(caller, {
+        room: room.id, memberId, expectedRevision: saved.revision,
+        provider: provider ?? (saved.providerLocked ? saved.provider : undefined), model, reasoningEffort,
+      })
+      return encode(settings)
     }
     case '/permissions': {
       const [address] = arg.split(/\s+/)

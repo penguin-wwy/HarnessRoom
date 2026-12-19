@@ -91,6 +91,34 @@ its history and binding but reports `unsupported` for that member. Other
 members can continue. Add a new Native member without this field to start
 a separate session.
 
+### Choosing a model and reasoning effort
+
+When adding a member, choose the backend and connection first, then
+**Provider** (if available), **Model** and **Reasoning effort**. The menu
+shows the choices advertised by the backend and saves their native IDs.
+Changing the provider or model clears the previous effort. Leave settings
+blank to use the backend defaults.
+
+- **DSH Native** uses the host catalog. Select a provider and a model together
+  or leave both blank. A member change leaves the deployment default alone.
+- **Codex** reads the existing App Server catalog, also available to CLI
+  members. Use **Custom ID** for private models missing from the list.
+  A bound conversation can change models and effort within its provider.
+  To change providers, wait for an empty queue, confirm a session reset,
+  then choose the provider before the next task. A reset starts a new
+  conversation.
+- **Kimi Code and MiniMax Code** offer **Load models**. An existing ACP
+  session can supply its current choices. When a preview is necessary,
+  the plugin reuses a temporary ACP session without sending a prompt.
+  The backend may keep an empty session record. Kimi CLI has no effort
+  selector.
+
+For an existing member, click **Model** beside the name, then **Save model
+settings**. The next task uses the new selection. Active tasks and earlier
+replies keep their original labels. Retry failed tasks explicitly. Labels
+prefer the backend report and mark unconfirmed settings. A catalog entry
+alone cannot guarantee access to a model.
+
 ### Editing permissions
 
 Select **Permission** beside a configurable member to change its settings

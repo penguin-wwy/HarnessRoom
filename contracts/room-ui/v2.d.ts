@@ -179,6 +179,7 @@ export type MemberBackend =
   | { kind: 'mcode', transport: 'acp' | 'cli' }
 
 export type MemberInput = MemberBackend & {
+  reasoningEffort?: string
   permissionValues?: PermissionValues
   interactions?: { input: boolean }
   room: string
@@ -226,6 +227,7 @@ export interface ModelInfo {
 }
 
 export interface Member {
+  modelSettings?: ModelSettings
   interactions?: { input: boolean }
   control?: SessionControl
   /** Present only for configurable members. Submission alone does not confirm a change. */
@@ -366,7 +368,7 @@ export type HistoryKind =
   | 'interaction.answered' | 'interaction.submitted' | 'interaction.expired' | 'interaction.unknown'
   | 'interaction.resolved' | 'ack.confirmed' | 'ack.detached' | 'member.removed' | 'member.reset'
   | 'room.archived' | 'history.imported' | 'task.continued' | 'member.added'
-  | 'member.recovered' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
+  | 'member.recovered' | 'member.model' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
   | 'execution.retrying' | 'execution.located' | 'execution.cancel-requested' | 'member.stopping'
 
 export interface TimelineQuery {
@@ -432,12 +434,56 @@ export interface EnvironmentReport {
   daemon: { status: 'available' | 'missing' | 'unavailable' | 'timeout'; login: LoginStatus }
 }
 
+export interface ModelSelection {
+  provider?: string
+  model?: string
+  reasoningEffort?: string
+}
+export interface ModelSettings extends ModelSelection {
+  revision: number
+  providerLocked?: true
+}
+export interface ModelQuery {
+  room: string
+  memberId?: string
+  kind: BackendKind
+  transport?: BackendTransport
+  provider?: string
+  model?: string
+  /** Only an explicit owner action may open a short-lived ACP options session. */
+  discover?: true
+}
+export interface ModelChoice { id: string; label: string }
+export interface ModelOption extends ModelChoice {
+  efforts: ModelChoice[]
+  defaultEffort?: string
+}
+export interface ModelCatalog {
+  source: 'codex' | 'dsh' | 'acp'
+  status: 'ready' | 'partial' | 'not-loaded' | 'unavailable' | 'authentication_required'
+  providers: ModelChoice[]
+  provider?: string
+  defaultProvider?: string
+  defaultModel?: string
+  models: ModelOption[]
+}
+export interface ModelUpdate extends ModelSelection {
+  room: string
+  memberId: string
+  expectedRevision: number
+}
+
 export interface DirectoryCapabilities {
+  models?: { list: boolean; update: boolean }
   diagnostics?: true
   history?: { archives: boolean; timeline: boolean }
 }
 
 export interface RoomAdmin {
+  /** Optional native registry invalidation. Has no room cursor or model payload. */
+  onModelsChanged?(listener: () => void): () => void
+  listModels?(input: ModelQuery): Promise<Success<{ catalog: ModelCatalog }>>
+  setModel?(input: ModelUpdate): Promise<Success<{ settings: ModelSettings }>>
   /** Explicit owner action. No arguments, room, custom paths or command parameters. */
   checkEnvironment?(): Promise<Success<{ report: EnvironmentReport }>>
   listRooms(): Promise<Success<{ rooms: RoomRef[]; capabilities?: DirectoryCapabilities }>>

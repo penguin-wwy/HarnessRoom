@@ -134,3 +134,33 @@ for (const action of ['cancel', 'remove', 'shutdown', 'crash', 'orphan'] as cons
     assert.equal(calls().length, 1)
   })
 }
+
+test('CLI applies per-turn model and effort with literal native arguments and rejects unsupported thinking', bounds, async t => {
+  const { runtime, cwd, calls } = cliWorld(t)
+  const room = runtime.rooms.create({ name: 'Routes', cwd, members: [
+    { handle: 'cc', kind: 'codex', transport: 'cli', provider: 'local', model: 'private/cc', reasoningEffort: 'high' },
+    { handle: 'mm', kind: 'mcode', transport: 'cli', model: 'private/mm', reasoningEffort: 'max' },
+  ] })
+  await assert.rejects(runtime.application.addMember({ kind: 'human' }, {
+    room: room.id, handle: 'k', kind: 'kimi', transport: 'cli', reasoningEffort: 'on',
+  }), /unsupported-effort/)
+  for (const handle of ['cc', 'mm']) {
+    await room.send('@' + handle + ' run')
+    await room.waitForIdle()
+  }
+  const trace = calls()
+  assert.equal(trace.length, 2)
+  assert(trace[0]!.args.includes('model_provider="local"'))
+  assert(trace[0]!.args.includes('model_reasoning_effort="high"'))
+  assert(trace[0]!.args.includes('--model=private/cc'))
+  assert(trace[1]!.args.includes('--model=private/mm'))
+  assert.equal(trace[1]!.args[trace[1]!.args.indexOf('--effort') + 1], 'max')
+  const id = room.getSessions()[1]!.memberId
+  await room.setModel({ room: room.id, memberId: id, expectedRevision: 0, model: 'next', reasoningEffort: 'low' })
+  await room.send('@mm again')
+  await room.waitForIdle()
+  const last = calls().at(-1)!
+  assert.equal(last.resume, trace[1]!.sessionId)
+  assert(last.args.includes('--model=next'))
+  assert.equal(last.args[last.args.indexOf('--effort') + 1], 'low')
+})

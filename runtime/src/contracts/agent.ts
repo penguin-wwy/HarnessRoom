@@ -1,3 +1,4 @@
+import type { ModelSelection } from './models.js'
 import type { Interaction, InteractionRef, Decision } from './interactions.js'
 import type { Activity, BackendRetry, ConnectionState, FileSummary, ToolSummary, Usage, Telemetry } from './observation.js'
 export type { Activity } from './observation.js'
@@ -52,9 +53,11 @@ interface BaseSpec {
   readonly cwd: string
   readonly instructions?: string
   readonly model?: string
+  readonly reasoningEffort?: string
 }
 
 export interface RemoteAgentSpec extends BaseSpec {
+  readonly modelProvider?: string
   readonly kind: RemoteKind
   readonly transport?: RemoteTransport
   readonly approvalPolicy?: 'never' | 'on-request'
@@ -79,6 +82,8 @@ export interface ExecutionRequest {
   readonly taskId: string
   readonly executionId: string
   readonly input: string
+  /** Frozen on dispatch. Configuration changes cannot alter an in-flight request. */
+  readonly selection?: ModelSelection
 }
 
 export type FailureCode = 'unavailable' | 'invalid_request' | 'authentication_required'
@@ -150,6 +155,8 @@ export interface AgentAdapter {
   readonly confirmedPermission?: string
   readonly confirmedApprovalPolicy?: string
   respond?(input: InteractionRef & { answer: Decision }): Promise<'submitted' | 'unknown' | 'expired'>
+  /** Cache the next binding's desired selection without opening a session or changing the current turn. */
+  stageModel?(selection: ModelSelection): void
   applyPermissions?(change: PermissionChange): Promise<PermissionReceipt>
   readonly unavailable?: FailureCode
   /** A native adapter that sets its own system instructions can opt out of the first-turn prefix. */

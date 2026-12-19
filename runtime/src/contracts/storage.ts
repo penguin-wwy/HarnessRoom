@@ -9,6 +9,7 @@ export interface StoredMember {
   id: string
   createdAt: string
   options: MemberOptions
+  modelRevision?: number
   permissions?: MemberPermissions
   lastSeq: number
   peerIds?: string[]

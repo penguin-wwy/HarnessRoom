@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { z } from 'zod'
+import { effortId } from '../contracts/models.js'
 import type { StoredTask } from '../contracts/journal.js'
 import type { MemberOptions, Message } from '../contracts/room.js'
 import type { RoomRecord } from '../contracts/storage.js'
@@ -22,11 +23,11 @@ export const memberOptions = z.strictObject({
   brief: z.string().max(4000).optional(), model: z.string().trim().max(256).optional(), cwd: cwd.optional(),
   transport: transport.optional(), approvalPolicy: z.enum(['never','on-request']).optional(),
   interactions: z.strictObject({ input: z.boolean() }).optional(),
-  provider: id.optional(), preset: id.optional(), permission: id.optional(),
+  reasoningEffort: effortId.optional(), provider: id.optional(), preset: id.optional(), permission: id.optional(),
   profileRef: profileRef.optional(),
 }).refine(config => {
   if (config.kind === 'dsh') return config.transport === undefined && config.profileRef === undefined && !config.interactions && !config.approvalPolicy
-  return config.provider === undefined && config.preset === undefined && supportedSelection({ ...config, kind: config.kind })
+  return config.preset === undefined && supportedSelection({ ...config, kind: config.kind, modelProvider: config.provider })
 }) satisfies z.ZodType<MemberOptions>
 
 const from = z.union([
@@ -82,7 +83,7 @@ const record = z.strictObject({
   room: z.strictObject({ id, name: z.string().trim().min(1), cwd, nextSeq: seq.positive(),
     contextMode: z.enum(['full', 'group', 'direct']), createdAt: stamp }),
   members: z.array(z.strictObject({
-    id, createdAt: stamp, options: memberOptions, lastSeq: seq, peerIds: z.array(id).optional(), paused: z.boolean(),
+    id, createdAt: stamp, options: memberOptions, modelRevision: seq.optional(), lastSeq: seq, peerIds: z.array(id).optional(), paused: z.boolean(),
     binding: binding.optional(), pending: pending.optional(), permissions: permissionState.optional(),
   })),
   messages: z.array(message), cursor: seq, queueLimit: seq.positive(), archivedAt: stamp.optional(),

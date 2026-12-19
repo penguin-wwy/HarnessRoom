@@ -25,7 +25,7 @@ const memberInput = z.strictObject({
   room: value, name: value, handle: value.optional(),
   role: z.string().trim().max(256).optional(), brief: z.string().trim().max(4000).optional(),
   kind: z.enum(['dsh', 'kimi', 'codex', 'mcode']), cwd: directory.optional(),
-  model: value.optional(), provider: value.optional(), preset: value.optional(),
+  reasoningEffort: value.optional(), model: value.optional(), provider: value.optional(), preset: value.optional(),
   permissionValues: z.record(z.string().min(1).max(256), z.json()).optional(),
   interactions: z.strictObject({input:z.boolean()}).optional(),
   transport: z.enum(['acp', 'app-server', 'cli']).optional(), permission: z.string().min(1).max(256).optional(),
@@ -84,6 +84,18 @@ export class RoomApplication {
     if (caller.roomIds !== undefined && !caller.roomIds.includes(room)) reject('forbidden')
     if (this.runtime.rooms.protocolOf(room) !== 2) reject('unknown-room')
     return { backends: listPublicBackends(this.runtime) }
+  }
+
+  async listModels(exec: ToolExec | undefined, input: Input) {
+    const caller = this.admin(exec)
+    if (privateFields.some(key => Object.hasOwn(input, key))) reject('forbidden')
+    return this.runtime.application.listModels(caller, input)
+  }
+
+  async setModel(exec: ToolExec | undefined, input: Input) {
+    const caller = this.admin(exec)
+    if (privateFields.some(key => Object.hasOwn(input, key))) reject('forbidden')
+    return this.runtime.application.setModel(caller, input)
   }
 
   async createRoom(exec: ToolExec | undefined, input: Input) {

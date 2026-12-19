@@ -476,6 +476,43 @@ updates, verifies group and ACK counts, and resumes all six conversations
 after reopening the room. It also tests the installed terminal entry.
 No DSH checkout, account or network connection is required.
 
+## Model selection
+
+The standalone terminal can inspect and replace one member's settings.
+Choose IDs listed by that member's backend. The following commands assume
+a Codex member named `dev` and a catalog offering the illustrated values.
+
+```text
+/models @dev
+/models @dev {"provider":"openai"}
+/model @dev {"provider":"openai","model":"gpt-6.3-astra","reasoningEffort":"high"}
+/model @dev
+/model @dev reset
+```
+
+`/model` with no JSON displays the desired selection and revision. A JSON
+object replaces the selection for the next task. `/model @dev reset` clears
+the overrides while keeping a bound Codex provider. `/reset @dev` separately
+abandons that conversation. A new Codex thread binds its provider on the
+next use. Select the provider before sending a task.
+
+For Kimi or MiniMax, `/models @dev {"model":"ID"}` queries model-specific
+choices. Explicit discovery can create a short-lived ACP preview session,
+which never receives a prompt. Kimi uses `thinking` on ACP, MiniMax uses
+`thinkingEffort` on ACP and `--effort` on CLI. Kimi CLI has no effort option.
+Codex reads its existing daemon's provider and model catalogs and uses
+workspace defaults when available. An unlisted private ID can still be set.
+
+Hosts call `runtime.application.listModels(caller, query)` with the room,
+backend, transport and optionally a member, provider or model. Only an
+explicit `discover: true` request may open an ACP preview. Use
+`runtime.application.setModel(caller, update)` with `room`, `memberId`,
+`expectedRevision` from `member.modelSettings.revision` and the desired
+selection. A stale revision fails without overwriting a newer selection.
+The room sends a snapshot of the choice at dispatch. A running job keeps
+its original settings, and the room persists the next selection separately
+from reported model information.
+
 ## Model labels
 
 A room member's optional `modelInfo` contains only `model`, `reasoningEffort`

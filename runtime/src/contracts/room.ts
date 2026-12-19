@@ -1,3 +1,4 @@
+import type { ModelSettings } from './models.js'
 import type { Workload } from '../room/scheduler.js'
 import type { Interaction } from './interactions.js'
 import type { Progress } from './observation.js'
@@ -69,6 +70,7 @@ export interface MemberOptions {
   role?: string
   brief?: string
   model?: string
+  reasoningEffort?: string
   cwd?: string
 }
 
@@ -87,6 +89,7 @@ export interface Member {
   control?: SessionControl
   permissions?: MemberPermissions
   modelInfo?: ModelInfo | null
+  modelSettings?: ModelSettings
   id: string
   roomId: string
   handle: string

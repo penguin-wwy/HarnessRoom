@@ -5,6 +5,7 @@ import {
   errorCode, errorText, type Backend, type BackendKind, type BackendTransport, type Json, type Member, type MemberInput,
   type PermissionField,
 } from '../types.js'
+import { ModelPicker, type LoadModels, type WatchModels } from './ModelPicker.js'
 import { Field } from './primitives.js'
 
 export type MemberKind = BackendKind
@@ -20,6 +21,7 @@ export interface MemberFormState {
   allowQuestions?: boolean
   cwd: string
   model: string
+  reasoningEffort?: string
   preset: string
   provider: string
   brief: string
@@ -104,7 +106,7 @@ export function selectKind(form: MemberFormState, kind: BackendKind, backends: r
   if (routes.length === 0) return form
   return {
     ...form, kind, transport: routes.length === 1 ? routes[0]!.transport ?? '' : '',
-    permission: '', additional: {}, allowQuestions: false, model: '', preset: '', provider: '',
+    permission: '', additional: {}, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '',
   }
 }
 
@@ -112,7 +114,7 @@ export function selectTransport(
   form: MemberFormState, transport: BackendTransport, backends: readonly Backend[],
 ): MemberFormState {
   if (!routesForKind(backends, form.kind).some(route => route.transport === transport)) return form
-  return { ...form, transport, permission: '', additional: {}, allowQuestions: false, model: '', preset: '', provider: '' }
+  return { ...form, transport, permission: '', additional: {}, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '' }
 }
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -129,12 +131,15 @@ export function validateMember(form: MemberFormState, members: readonly Member[]
   if (handle === 'all') return 'members.error.reserved'
   if (!HANDLE.test(handle)) return 'members.error.handle'
   if (members.some(member => member.handle === handle)) return 'members.error.duplicate'
+  if (form.kind === 'dsh' && !!form.provider.trim() !== !!form.model.trim()) return 'model.pair'
   return null
 }
 
 /** Turn a host refusal into an actionable hint. Unknown refusals keep the host's own sentence. */
 export function memberErrorKey(cause: unknown): string | null {
   const code = errorCode(cause)
+  if (code === 'invalid-model') return 'model.invalid'
+  if (code === 'unsupported-effort') return 'model.invalidEffort'
   if (code === 'unsupported-permission') return 'members.error.permission'
   if (code === 'unsupported-backend') return 'members.error.backend'
   if (code === 'unsupported-transport') return 'members.error.transport'
@@ -168,6 +173,7 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
     ...(cwd === undefined ? {} : { cwd }),
     // A blank model keeps the backend default; a private Codex alias passes through unchanged.
     ...(model === undefined ? {} : { model }),
+    ...(form.reasoningEffort && { reasoningEffort: form.reasoningEffort }),
   }
   if (form.kind === 'dsh') {
     if (form.transport !== '') throw new Error('dsh does not accept a connection')
@@ -180,6 +186,7 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
     if (form.transport !== 'app-server' && form.transport !== 'cli') throw new Error('codex requires a connection')
     const options = Object.fromEntries(Object.entries(form.additional ?? {}).filter(([, value]) => value !== ''))
     return { ...common, kind: 'codex', transport: form.transport,
+      ...(form.provider.trim() && { provider: form.provider.trim() }),
       ...(form.transport === 'app-server' && form.allowQuestions && { interactions: { input: true } }),
       ...(form.transport === 'app-server' && Object.keys(options).length
         ? { permissionValues: { ...options, ...(permission && { sandbox: permission }) } }
@@ -203,6 +210,9 @@ export interface MemberFormProps {
   capabilitiesError?: string | null
   /** Room directory used when the member leaves its working directory blank. */
   roomCwd?: string
+  roomId?: string
+  loadModels?: LoadModels
+  watchModels?: WatchModels
   /** Actionable hint for the last refusal; the form stays open so it can be corrected. */
   error?: string | null
   onChange(form: MemberFormState): void
@@ -255,7 +265,7 @@ function capabilityState(
 }
 
 export function MemberForm({
-  form, backends, capabilitiesLoading = false, capabilitiesError = null, roomCwd, error, onChange, onSubmit, onCancel, onReload,
+  form, backends, capabilitiesLoading = false, capabilitiesError = null, roomCwd, roomId, loadModels, watchModels, error, onChange, onSubmit, onCancel, onReload,
 }: MemberFormProps): ReactElement {
   const { useEffect } = hooks
   useEffect(() => {
@@ -332,7 +342,12 @@ export function MemberForm({
         placeholder: roomCwd === undefined ? t('members.placeholderCwd') : `${t('members.cwdHint')}${roomCwd}`,
         onChange: event => set({ cwd: event.target.value }),
       })),
-      h(Field, { label: modelLabel }, el('input', {
+      loadModels && !route ? h(Field, { label: t('members.fieldModel') },
+        el('select', { className: 'sqr-input', disabled: true },
+          el('option', { value: '' }, t('members.connectionPlaceholder'))))
+      : loadModels && roomId && route ? h(ModelPicker, { key: [roomId, form.kind, form.transport].join('/'),
+        room: roomId, kind: form.kind, transport: route.transport, value: form, load: loadModels, watch: watchModels, change: set,
+      }) : h(Field, { label: modelLabel }, el('input', {
         className: 'sqr-input',
         value: form.model,
         spellCheck: false,
@@ -347,7 +362,7 @@ export function MemberForm({
         placeholder: t('members.placeholderPreset'),
         onChange: event => set({ preset: event.target.value }),
       })) : null,
-      form.kind === 'dsh' ? h(Field, { label: t('members.provider') }, el('input', {
+      form.kind === 'dsh' && !loadModels ? h(Field, { label: t('members.provider') }, el('input', {
         className: 'sqr-input',
         value: form.provider,
         placeholder: t('members.placeholderProvider'),

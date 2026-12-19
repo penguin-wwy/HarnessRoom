@@ -79,6 +79,7 @@
     "member.reset-requested": ["请求重置", "Reset requested"],
     "member.reset": ["已重置会话", "Conversation reset"],
     "member.recovered": ["已核对原会话", "Conversation verified"],
+    "member.model": ["更新模型设置", "Model settings changed"],
     "member.permissions": ["已更新权限设置", "Permission settings changed"],
     "member.paused": ["成员已暂停", "Member paused"],
     "member.resumed": ["成员已重新连接", "Member reconnected"]
@@ -91,6 +92,30 @@
   var NAMESPACE = "dsh-harness-room";
   var ZH = {
     ...historyLabels("zh"),
+    "model.load": "读取模型",
+    "model.refresh": "刷新目录",
+    "model.next": "保存后从下一次任务生效，当前执行不受影响。",
+    "model.save": "保存模型设置",
+    "model.effort": "推理强度",
+    "model.default": "跟随后端",
+    "model.unknown": "未提供可选档位",
+    "model.waiting": "读取模型后可选",
+    "model.pair": "请同时指定 Provider 和模型，或将两项都留空。",
+    "model.unverified": "未验证",
+    "model.invalid": "请检查 Provider 与模型 ID 是否匹配。",
+    "model.invalidEffort": "当前模型不支持此推理强度，请刷新目录后重新选择。",
+    "model.locked": "当前 Codex 会话已绑定 Provider。如需更换，请先确认重置会话。",
+    "model.stale": "模型设置已更新。请关闭并重新打开，核对后再保存。",
+    "model.busy": "成员正在处理其他配置，请稍后重试。",
+    "model.failed": "模型设置请求失败，请刷新后重试。",
+    "model.loading": "正在读取模型…",
+    "model.login": "请在宿主环境登录后重新读取。",
+    "model.probeHint": "读取目录会临时打开 ACP 会话，不发送模型请求。",
+    "model.unavailable": "目录暂不可用，仍可手填模型 ID。",
+    "model.partial": "目录可能不完整。",
+    "model.custom": "自定义 ID",
+    "model.customProvider": "自定义 Provider",
+    "model.fromList": "从列表选择",
     "env.title": "环境检查",
     "startup.writer-busy": "已有其他宿主在写入此房间目录。请先关闭该宿主，再重新加载插件。",
     "startup.unsupported-sqlite": "当前 Node 缺少所需的 SQLite 支持。请检查宿主的运行版本，再重新加载插件。",
@@ -407,6 +432,30 @@
   };
   var EN = {
     ...historyLabels("en"),
+    "model.load": "Load models",
+    "model.refresh": "Refresh catalog",
+    "model.next": "New settings apply to the next task. The active turn continues unchanged.",
+    "model.save": "Save model settings",
+    "model.effort": "Reasoning effort",
+    "model.default": "Backend default",
+    "model.unknown": "No available levels",
+    "model.waiting": "Load models first",
+    "model.pair": "Choose both a provider and a model, or leave both blank.",
+    "model.unverified": "Unverified",
+    "model.invalid": "Check the provider and model ID.",
+    "model.invalidEffort": "This model cannot confirm that effort level. Refresh and choose again.",
+    "model.locked": "This Codex session is bound to its provider. Reset the session before changing providers.",
+    "model.stale": "Settings changed. Reopen this panel and review them before saving.",
+    "model.busy": "Another member operation is in progress. Try again shortly.",
+    "model.failed": "Model request failed. Refresh and try again.",
+    "model.loading": "Loading models…",
+    "model.login": "Sign in on the host, then load models again.",
+    "model.probeHint": "Loading opens a temporary ACP session without sending a prompt.",
+    "model.unavailable": "Catalog unavailable. You can still enter a model ID.",
+    "model.partial": "Catalog may be incomplete.",
+    "model.custom": "Custom ID",
+    "model.customProvider": "Custom provider",
+    "model.fromList": "Choose from list",
     "env.title": "Environment",
     "startup.writer-busy": "Another host is writing to this room directory. Stop it and reload the plugin.",
     "startup.unsupported-sqlite": "This Node installation lacks required SQLite support. Check your host version and reload the plugin.",
@@ -813,6 +862,7 @@
   // browser/src/host/http.ts
   var API = "dsh-harness-room/api";
   function createHttpHostV2(options = {}) {
+    const catalogListeners = /* @__PURE__ */ new Set();
     const base = (options.base ?? API) + "/v2";
     const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     async function call(path, body) {
@@ -844,6 +894,14 @@
     return {
       listRooms: () => call("/rooms"),
       checkEnvironment: () => call("/environment", {}),
+      onModelsChanged(listener) {
+        catalogListeners.add(listener);
+        return () => {
+          catalogListeners.delete(listener);
+        };
+      },
+      listModels: (input) => call("/models", input),
+      setModel: (input) => call("/member/model", input),
       listArchives: (input) => call("/archives?" + search(input)),
       getTimeline: (input) => call("/timeline?" + search(input)),
       listBackends: (input) => call(`/backends?room=${encodeURIComponent(input.room)}`),
@@ -883,7 +941,14 @@
           }
           if (payload?.version === 2 && payload.roomId === room && Number.isSafeInteger(payload.cursor)) onEvent(payload);
         };
-        return () => source.close();
+        const invalidate = () => {
+          for (const listener of catalogListeners) listener();
+        };
+        source.addEventListener?.("models-changed", invalidate);
+        return () => {
+          source.removeEventListener?.("models-changed", invalidate);
+          source.close();
+        };
       }
     };
   }
@@ -1681,6 +1746,342 @@
     );
   }
 
+  // browser/src/components/ModelPicker.ts
+  var option = (entry) => el(
+    "option",
+    { key: entry.id, value: entry.id, title: entry.id },
+    entry.label.toLowerCase() === entry.id.toLowerCase() ? entry.label : entry.label + " · " + entry.id
+  );
+  function modelError(cause) {
+    switch (errorCode(cause)) {
+      case "invalid-model":
+        return t("model.invalid");
+      case "unsupported-effort":
+        return t("model.invalidEffort");
+      case "model-provider-locked":
+        return t("model.locked");
+      case "stale-configuration":
+        return t("model.stale");
+      case "member-busy":
+        return t("model.busy");
+      case "recovery-required":
+        return t("action.verifyFirst");
+      case "forbidden":
+      case "unauthenticated":
+        return t("action.denied");
+      default:
+        return t("model.failed");
+    }
+  }
+  function ModelPicker({ room, kind, transport, memberId, value, locked, disabled, load, watch, change }) {
+    const { useState, useEffect } = hooks;
+    const acp = kind === "kimi" || kind === "mcode";
+    const [discover, setDiscover] = useState(false);
+    const [refresh, setRefresh] = useState(0);
+    const [custom, setCustom] = useState(false);
+    const [customProvider, setCustomProvider] = useState(false);
+    const [selectedAcp, setSelectedAcp] = useState(value.model);
+    const [provider, setProvider] = useState(value.provider);
+    useEffect(() => {
+      if (kind !== "dsh" || !watch) return;
+      return watch(() => {
+        setProvider(customProvider ? "" : value.provider);
+        setRefresh((n) => n + 1);
+      });
+    }, [kind, watch, customProvider, value.provider]);
+    const target = acp ? selectedAcp : "";
+    const key = JSON.stringify([room, kind, transport, memberId, provider, target, discover, refresh]);
+    const [result, setResult] = useState(null);
+    useEffect(() => {
+      let active2 = true;
+      void load({
+        room,
+        kind,
+        ...transport && { transport },
+        ...memberId && { memberId },
+        ...provider && { provider },
+        ...target && { model: target },
+        ...acp && discover && { discover: true }
+      }).then(({ catalog: catalog2 }) => {
+        if (active2) setResult({ key, catalog: catalog2 });
+      }).catch((error) => {
+        if (active2) setResult({ key, error: modelError(error) });
+      });
+      return () => {
+        active2 = false;
+      };
+    }, [key, load, room, kind, transport, memberId, provider, target, acp, discover]);
+    const current2 = result?.key === key ? result : void 0;
+    const catalog = current2?.catalog;
+    const loading = !current2;
+    const providers = catalog?.providers ?? [];
+    const models = catalog?.models ?? [];
+    const exact = models.find((item) => item.id === value.model);
+    const labels2 = models.filter((item) => item.label === value.model && item.id.toLowerCase() === value.model.toLowerCase());
+    const selected = exact ?? (kind === "codex" && catalog?.status === "ready" && labels2.length === 1 ? labels2[0] : void 0);
+    const needsProbe = acp && catalog?.status === "not-loaded";
+    const waiting = loading || needsProbe;
+    const manual = custom || customProvider || !waiting && !models.length;
+    const manualProvider = customProvider || !loading && (!providers.length || !!value.provider && !providers.some((p) => p.id === value.provider));
+    const incomplete = kind === "dsh" && !!value.provider.trim() !== !!value.model.trim();
+    const active = !manual && !incomplete && (selected || !value.model && models.find((m) => m.id === catalog?.defaultModel));
+    const efforts = active ? active.efforts : [];
+    const defaultEffort = active ? active.defaultEffort : void 0;
+    const empty2 = t("model.default");
+    const idLabel = kind === "codex" ? t("members.codexModel") : kind === "dsh" ? t("members.modelDsh") : t("members.fieldModel");
+    const status = loading ? t("model.loading") : current2.error ?? (catalog?.status === "authentication_required" ? t("model.login") : needsProbe ? t("model.probeHint") : catalog?.status === "unavailable" ? t("model.unavailable") : catalog?.status === "partial" ? t("model.partial") : "");
+    function chooseModel(id) {
+      setCustom(false);
+      if (acp) {
+        setSelectedAcp(id);
+        if (models.length && (transport !== "cli" || kind === "mcode")) setDiscover(true);
+      }
+      const pin = kind === "dsh" || kind === "codex" && !locked;
+      let nextProvider = value.provider;
+      if (id && pin) nextProvider ||= catalog?.provider ?? "";
+      if (kind === "dsh" && !id) {
+        setProvider("");
+        nextProvider = "";
+      }
+      change({ provider: nextProvider, model: id, reasoningEffort: "" });
+    }
+    return el(
+      "div",
+      { className: "sqr-model-picker", "aria-busy": loading },
+      el(
+        "div",
+        { className: "sqr-model-fields" },
+        kind === "dsh" || kind === "codex" && (providers.length || value.provider) ? h(Field, {
+          label: t("members.provider")
+        }, manualProvider && kind === "dsh" ? el("input", {
+          className: "sqr-input",
+          value: value.provider,
+          disabled,
+          "data-field": "provider-id",
+          placeholder: t("members.placeholderProvider"),
+          autoComplete: "off",
+          spellCheck: false,
+          onChange: (e) => {
+            setCustomProvider(true);
+            setProvider("");
+            change({ provider: e.target.value, model: "", reasoningEffort: "" });
+          }
+        }) : el(
+          "select",
+          {
+            className: "sqr-input",
+            value: value.provider,
+            disabled: disabled || locked || loading,
+            "data-field": "provider",
+            onChange: (e) => {
+              setCustom(false);
+              setProvider(e.target.value);
+              change({ provider: e.target.value, model: "", reasoningEffort: "" });
+            }
+          },
+          el("option", { value: "" }, empty2 + (catalog?.defaultProvider ? " · " + catalog.defaultProvider : "")),
+          value.provider && !providers.some((p) => p.id === value.provider) ? el("option", { value: value.provider }, value.provider) : null,
+          ...providers.map(option)
+        )) : null,
+        manual ? h(Field, { label: idLabel }, el("input", {
+          className: "sqr-input",
+          value: value.model,
+          "data-field": "model-id",
+          spellCheck: false,
+          autoCapitalize: "none",
+          autoComplete: "off",
+          disabled,
+          placeholder: t(kind === "codex" ? "members.codexModelHint" : "members.placeholderModel"),
+          onChange: (e) => {
+            setCustom(true);
+            change({ provider: value.provider, model: e.target.value, reasoningEffort: "" });
+          }
+        })) : h(Field, { label: t("members.fieldModel") }, el(
+          "select",
+          {
+            className: "sqr-input",
+            "data-field": "model",
+            value: selected?.id ?? value.model,
+            disabled: disabled || waiting,
+            title: selected?.id,
+            onChange: (e) => chooseModel(e.target.value)
+          },
+          el("option", { value: "" }, loading ? t("model.loading") : empty2 + (catalog?.defaultModel ? " · " + catalog.defaultModel : "")),
+          !selected && value.model ? el(
+            "option",
+            { value: value.model },
+            value.model + (waiting ? "" : " · " + t("model.unverified"))
+          ) : null,
+          ...models.map(option)
+        )),
+        kind === "kimi" && transport === "cli" ? null : h(Field, { label: t("model.effort") }, el(
+          "select",
+          {
+            className: "sqr-input",
+            "data-field": "effort",
+            disabled: disabled || loading || !efforts.length && !value.reasoningEffort,
+            value: value.reasoningEffort ?? "",
+            onChange: (e) => change({
+              provider: value.provider,
+              model: selected?.id ?? value.model,
+              reasoningEffort: e.target.value
+            })
+          },
+          el("option", { value: "" }, waiting ? t("model.waiting") : efforts.length ? empty2 + (defaultEffort ? " · " + defaultEffort : "") : t("model.unknown")),
+          value.reasoningEffort && !efforts.some((option2) => option2.id === value.reasoningEffort) ? el("option", { value: value.reasoningEffort }, value.reasoningEffort + " · " + t("model.unverified")) : null,
+          ...efforts.map(option)
+        ))
+      ),
+      el(
+        "div",
+        { className: "sqr-model-meta" },
+        status ? el("span", { className: "sqr-field-note", role: "status" }, status) : null,
+        incomplete ? el("span", { className: "sqr-field-note" }, t("model.pair")) : null,
+        manual && value.model ? el("span", { className: "sqr-field-note" }, t("model.unverified")) : null,
+        locked ? el("span", { className: "sqr-field-note" }, t("model.locked")) : null,
+        el(
+          "button",
+          {
+            type: "button",
+            className: "sqr-action",
+            "data-action": "load-models",
+            disabled: disabled || loading,
+            onClick: () => {
+              if (acp) {
+                setSelectedAcp(value.model.trim());
+                setDiscover(true);
+                setCustom(false);
+              } else setProvider(customProvider ? "" : value.provider);
+              setRefresh((n) => n + 1);
+            }
+          },
+          t(acp && !discover ? "model.load" : "model.refresh")
+        ),
+        models.length || needsProbe ? el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "toggle-custom-model",
+          disabled,
+          onClick: () => {
+            if (manual) {
+              setCustomProvider(false);
+              if (customProvider) {
+                setProvider("");
+                change({ provider: "", model: "", reasoningEffort: "" });
+              } else if (selected) chooseModel(selected.id);
+              else change({ provider: value.provider, model: value.model, reasoningEffort: "" });
+              setCustom(false);
+            } else {
+              setCustom(true);
+              change({
+                provider: value.provider || kind === "dsh" && catalog?.provider || "",
+                model: selected?.id ?? value.model,
+                reasoningEffort: ""
+              });
+            }
+          }
+        }, t(manual ? "model.fromList" : "model.custom")) : null,
+        kind === "dsh" && providers.length && !customProvider ? el("button", {
+          type: "button",
+          className: "sqr-action",
+          "data-action": "custom-provider",
+          disabled,
+          onClick: () => {
+            setProvider("");
+            setCustomProvider(true);
+            setCustom(true);
+            change({ provider: "", model: "", reasoningEffort: "" });
+          }
+        }, t("model.customProvider")) : null
+      )
+    );
+  }
+  function ModelPanel({ member, settings, load, watch, save, close, reload }) {
+    const { useState, useRef, useEffect } = hooks;
+    const [initial] = useState(settings);
+    const [value, change] = useState({
+      provider: initial.provider ?? "",
+      model: initial.model ?? "",
+      reasoningEffort: initial.reasoningEffort ?? ""
+    });
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState(null);
+    const alive = useRef(true);
+    const sent = useRef(false);
+    useEffect(() => {
+      alive.current = true;
+      return () => {
+        alive.current = false;
+      };
+    }, []);
+    const stale = settings.revision !== initial.revision;
+    const incomplete = member.adapter.kind === "dsh" && !!value.provider.trim() !== !!value.model.trim();
+    async function submit() {
+      if (stale || incomplete || sent.current || !alive.current) return;
+      sent.current = true;
+      setBusy(true);
+      setError(null);
+      const provider = value.provider.trim();
+      const model = value.model.trim();
+      try {
+        await save({
+          room: member.roomId,
+          memberId: member.id,
+          expectedRevision: initial.revision,
+          ...model && { model },
+          ...provider && { provider },
+          ...value.reasoningEffort && { reasoningEffort: value.reasoningEffort }
+        });
+        if (alive.current) close();
+      } catch (cause) {
+        if (alive.current) setError(modelError(cause));
+      } finally {
+        if (alive.current) {
+          setBusy(false);
+          sent.current = false;
+          reload();
+        }
+      }
+    }
+    return el(
+      "section",
+      { className: "sqr-permissions sqr-model-panel" },
+      el(
+        "div",
+        { className: "sqr-permission-head" },
+        el("strong", null, "@" + member.handle + " · " + t("members.fieldModel")),
+        el("span", { className: "sqr-muted" }, t("model.next")),
+        el("button", { type: "button", className: "sqr-ghost-button", onClick: close, "data-action": "close-model" }, t("permission.close"))
+      ),
+      h(ModelPicker, {
+        room: member.roomId,
+        memberId: member.id,
+        kind: member.adapter.kind,
+        transport: member.adapter.transport,
+        load,
+        watch,
+        value,
+        change,
+        disabled: busy || stale,
+        locked: settings.providerLocked
+      }),
+      error || stale ? el("div", { role: "alert", className: "sqr-form-error" }, stale ? t("model.stale") : error) : null,
+      el(
+        "div",
+        { className: "sqr-actions" },
+        el("button", {
+          type: "button",
+          className: "sqr-button",
+          "data-action": "save-model",
+          disabled: busy || stale || incomplete,
+          onClick: () => {
+            void submit();
+          }
+        }, t("model.save"))
+      )
+    );
+  }
+
   // browser/src/components/MemberForm.ts
   var EMPTY_FORM = {
     name: "",
@@ -1767,13 +2168,14 @@
       additional: {},
       allowQuestions: false,
       model: "",
+      reasoningEffort: "",
       preset: "",
       provider: ""
     };
   }
   function selectTransport(form, transport, backends) {
     if (!routesForKind(backends, form.kind).some((route) => route.transport === transport)) return form;
-    return { ...form, transport, permission: "", additional: {}, allowQuestions: false, model: "", preset: "", provider: "" };
+    return { ...form, transport, permission: "", additional: {}, allowQuestions: false, model: "", reasoningEffort: "", preset: "", provider: "" };
   }
   var HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   function effectiveHandle(form) {
@@ -1785,10 +2187,13 @@
     if (handle === "all") return "members.error.reserved";
     if (!HANDLE.test(handle)) return "members.error.handle";
     if (members.some((member) => member.handle === handle)) return "members.error.duplicate";
+    if (form.kind === "dsh" && !!form.provider.trim() !== !!form.model.trim()) return "model.pair";
     return null;
   }
   function memberErrorKey(cause) {
     const code = errorCode(cause);
+    if (code === "invalid-model") return "model.invalid";
+    if (code === "unsupported-effort") return "model.invalidEffort";
     if (code === "unsupported-permission") return "members.error.permission";
     if (code === "unsupported-backend") return "members.error.backend";
     if (code === "unsupported-transport") return "members.error.transport";
@@ -1819,7 +2224,8 @@
       ...brief === void 0 ? {} : { brief },
       ...cwd === void 0 ? {} : { cwd },
       // A blank model keeps the backend default; a private Codex alias passes through unchanged.
-      ...model === void 0 ? {} : { model }
+      ...model === void 0 ? {} : { model },
+      ...form.reasoningEffort && { reasoningEffort: form.reasoningEffort }
     };
     if (form.kind === "dsh") {
       if (form.transport !== "") throw new Error("dsh does not accept a connection");
@@ -1835,6 +2241,7 @@
         ...common,
         kind: "codex",
         transport: form.transport,
+        ...form.provider.trim() && { provider: form.provider.trim() },
         ...form.transport === "app-server" && form.allowQuestions && { interactions: { input: true } },
         ...form.transport === "app-server" && Object.keys(options).length ? { permissionValues: { ...options, ...permission && { sandbox: permission } } } : permission === void 0 ? {} : { permission }
       };
@@ -1849,9 +2256,9 @@
     return { ...common, kind: "mcode", transport: form.transport, ...permission === void 0 ? {} : { permission } };
   }
   function createPermissionField(field, value, onChange, label = t("members.fieldPermission")) {
-    const defaultOption = field.defaultValue === void 0 ? void 0 : field.options.find((option) => JSON.stringify(option.value) === JSON.stringify(field.defaultValue));
+    const defaultOption = field.defaultValue === void 0 ? void 0 : field.options.find((option2) => JSON.stringify(option2.value) === JSON.stringify(field.defaultValue));
     const defaultLabel = field.defaultValue === void 0 ? t("members.permissionUnset") : `${t("members.permissionDefault")} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`;
-    const options = field.options.filter((option) => typeof option.value === "string");
+    const options = field.options.filter((option2) => typeof option2.value === "string");
     const hasHidden = options.length !== field.options.length;
     return h(
       Field,
@@ -1864,10 +2271,10 @@
           onChange: (event) => onChange(event.target.value)
         },
         el("option", { value: "" }, defaultLabel),
-        options.map((option) => el(
+        options.map((option2) => el(
           "option",
-          { key: option.value, value: option.value },
-          permissionLabel(option.value, option.label)
+          { key: option2.value, value: option2.value },
+          permissionLabel(option2.value, option2.label)
         ))
       ),
       el(
@@ -1902,6 +2309,9 @@
     capabilitiesLoading = false,
     capabilitiesError = null,
     roomCwd,
+    roomId,
+    loadModels,
+    watchModels,
     error,
     onChange,
     onSubmit,
@@ -1998,7 +2408,24 @@
           placeholder: roomCwd === void 0 ? t("members.placeholderCwd") : `${t("members.cwdHint")}${roomCwd}`,
           onChange: (event) => set({ cwd: event.target.value })
         })),
-        h(Field, { label: modelLabel }, el("input", {
+        loadModels && !route ? h(
+          Field,
+          { label: t("members.fieldModel") },
+          el(
+            "select",
+            { className: "sqr-input", disabled: true },
+            el("option", { value: "" }, t("members.connectionPlaceholder"))
+          )
+        ) : loadModels && roomId && route ? h(ModelPicker, {
+          key: [roomId, form.kind, form.transport].join("/"),
+          room: roomId,
+          kind: form.kind,
+          transport: route.transport,
+          value: form,
+          load: loadModels,
+          watch: watchModels,
+          change: set
+        }) : h(Field, { label: modelLabel }, el("input", {
           className: "sqr-input",
           value: form.model,
           spellCheck: false,
@@ -2013,7 +2440,7 @@
           placeholder: t("members.placeholderPreset"),
           onChange: (event) => set({ preset: event.target.value })
         })) : null,
-        form.kind === "dsh" ? h(Field, { label: t("members.provider") }, el("input", {
+        form.kind === "dsh" && !loadModels ? h(Field, { label: t("members.provider") }, el("input", {
           className: "sqr-input",
           value: form.provider,
           placeholder: t("members.placeholderProvider"),
@@ -2049,8 +2476,8 @@
     if (values === null) return t("permission.unconfirmed");
     const value = values[field.name];
     if (value === void 0) return t("permission.inherited");
-    const option = field.options.find((row) => JSON.stringify(row.value) === JSON.stringify(value));
-    return optionText(value, option?.label);
+    const option2 = field.options.find((row) => JSON.stringify(row.value) === JSON.stringify(value));
+    return optionText(value, option2?.label);
   }
   function refusal(cause) {
     switch (errorCode(cause)) {
@@ -2209,7 +2636,7 @@
                 }
               },
               el("option", { value: "" }, t("permission.choose")),
-              field.options.map((option, index) => el("option", { key: index, value: String(index) }, optionText(option.value, option.label)))
+              field.options.map((option2, index) => el("option", { key: index, value: String(index) }, optionText(option2.value, option2.label)))
             )
           ),
           el(
@@ -2284,6 +2711,14 @@
           h(ModelTags, { info: member.modelInfo }),
           member.role === "" ? null : el("span", { className: "sqr-chip-role" }, member.role)
         ),
+        props.onModel && member.modelSettings ? el("button", {
+          type: "button",
+          className: "sqr-chip-permission",
+          "data-action": "edit-model",
+          "aria-label": t("members.fieldModel") + " @" + member.handle,
+          "aria-expanded": props.modelMember === member.id,
+          onClick: () => props.onModel?.(member)
+        }, t("members.fieldModel")) : null,
         props.onPermissions && member.permissions?.memberId === member.id ? el(
           "button",
           {
@@ -2419,15 +2854,15 @@
         el("span", { role: "status" }, card.state === "pending" && notice ? notice : t("interaction." + card.state))
       ),
       card.kind === "approval" ? el("span", { dir: "auto" }, card.scope) : null,
-      allowed && !sending ? card.kind === "approval" ? el("span", { className: "sqr-actions" }, card.options.map((option) => el("button", {
-        key: option,
+      allowed && !sending ? card.kind === "approval" ? el("span", { className: "sqr-actions" }, card.options.map((option2) => el("button", {
+        key: option2,
         type: "button",
-        className: option === "allow_once" ? "sqr-button" : "sqr-ghost-button",
-        "data-action": option,
+        className: option2 === "allow_once" ? "sqr-button" : "sqr-ghost-button",
+        "data-action": option2,
         onClick: () => {
-          void submit(option);
+          void submit(option2);
         }
-      }, t("interaction." + option)))) : el(
+      }, t("interaction." + option2)))) : el(
         "span",
         { className: "sqr-questions" },
         card.questions.map((q) => el(
@@ -3074,19 +3509,19 @@
           "aria-label": t("composer.candidates"),
           onMouseDown: (event) => event.preventDefault()
         },
-        options.map((option, position) => el(
+        options.map((option2, position) => el(
           "li",
           {
-            key: option.id,
-            id: `${listId.current}-${option.id}`,
+            key: option2.id,
+            id: `${listId.current}-${option2.id}`,
             role: "option",
             "aria-selected": position === active,
             className: "sqr-option" + (position === active ? " sqr-option-active" : ""),
-            onClick: () => confirm(option)
+            onClick: () => confirm(option2)
           },
-          el("span", { className: "sqr-option-handle" }, "@" + option.handle),
-          option.id === ALL ? null : el("span", { className: "sqr-option-name" }, option.name),
-          option.role === "" ? null : el("span", { className: "sqr-option-role" }, option.role)
+          el("span", { className: "sqr-option-handle" }, "@" + option2.handle),
+          option2.id === ALL ? null : el("span", { className: "sqr-option-name" }, option2.name),
+          option2.role === "" ? null : el("span", { className: "sqr-option-role" }, option2.role)
         ))
       ),
       el("div", {
@@ -3238,6 +3673,14 @@
 .sqr-add, .sqr-permissions { overflow-y: auto; min-height: min(128px, 35%); }
 .sqr-add > * { flex: none; }
 .sqr-add-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sqr-model-picker { min-width: 0; grid-column: 1 / -1; padding: 10px 12px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
+.sqr-model-panel .sqr-model-picker { margin: 10px 0; }
+.sqr-model-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 148px),1fr)); gap: 8px 12px; }
+.sqr-model-fields .sqr-input { text-overflow: ellipsis; min-width: 0; }
+.sqr-model-meta { display: flex; gap: 5px 12px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.sqr-model-meta .sqr-field-note { font-size: 11px; }
+.sqr-model-meta .sqr-action { font-size: 12px; }
+.sqr-model-panel .sqr-actions { justify-content: flex-end; }
 .sqr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .sqr-field-label { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .sqr-field-note { font-size: 10px; line-height: 1.35; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
@@ -3387,6 +3830,8 @@
   function RoomPage({ sources: resolved = httpSources } = {}) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
     const [reading, setReading] = useState(null);
+    const [models, setModels] = useState();
+    const [modelMember, setModelMember] = useState(null);
     const [canCheck, setCanCheck] = useState(false);
     const [canRead, setCanRead] = useState(false);
     const [rooms, setRooms] = useState([]);
@@ -3426,6 +3871,10 @@
     }, [selectedId, streamId]);
     const admin = resolved.admin;
     const updatePermissions = admin?.setPermissions?.bind(admin);
+    const watchModels = useMemo(() => admin?.onModelsChanged?.bind(admin), [admin]);
+    const loadModels = useMemo(() => models?.list ? admin?.listModels?.bind(admin) : void 0, [admin, models?.list]);
+    const updateModel = models?.update && feed.synchronized ? admin?.setModel?.bind(admin) : void 0;
+    const modelTarget = feed.state.members.find((m) => m.id === modelMember && m.roomId === selectedId);
     const canManage = admin !== void 0;
     const state = feed.state;
     const editingMember = state.members.find((member) => member.id === editing && member.roomId === selectedId);
@@ -3437,6 +3886,7 @@
       setRooms(list);
       const features = resolved.directory.capabilities?.();
       setCanCheck(features?.diagnostics === true);
+      setModels(features?.models);
       const history = features?.history;
       const available = !!(resolved.history && history?.archives && history.timeline);
       setCanRead(available);
@@ -3465,6 +3915,7 @@
       capabilityRequest.current += 1;
       setAdding(false);
       setEditing(null);
+      setModelMember(null);
       setForm(EMPTY_FORM);
       setFormError(null);
       setBackends(null);
@@ -3513,6 +3964,7 @@
       capabilityRequest.current += 1;
       setAdding(false);
       setEditing(null);
+      setModelMember(null);
       setForm(EMPTY_FORM);
       setFormError(null);
       setBackends(null);
@@ -3526,10 +3978,16 @@
       }
       if (selected === null) return;
       setEditing(null);
+      setModelMember(null);
       setForm(EMPTY_FORM);
       setFormError(null);
       setAdding(true);
       void loadCapabilities(selected.id);
+    };
+    const openModel = (member) => {
+      if (!loadModels || !updateModel || selected?.id !== member.roomId) return;
+      closeForm();
+      if (modelMember !== member.id) setModelMember(member.id);
     };
     const openPermissions = (member) => {
       if (selected?.id !== member.roomId || !member.permissions) return;
@@ -3715,6 +4173,8 @@
       setReading(null);
       setCanRead(false);
       setCanCheck(false);
+      setModels(void 0);
+      setModelMember(null);
       setError(message);
     };
     const room = state.roomId === selectedId ? state.room : null;
@@ -3815,6 +4275,8 @@
             canRemove: canManage,
             editing,
             onPermissions: updatePermissions ? openPermissions : void 0,
+            modelMember,
+            onModel: loadModels && updateModel ? openModel : void 0,
             onPick: pick,
             onRemove: removeMember,
             actions,
@@ -3830,6 +4292,16 @@
             reload: feed.reload,
             fail: controlError
           })) : null,
+          modelTarget?.modelSettings && loadModels && updateModel ? h(ModelPanel, {
+            key: [streamId, modelTarget.id].join("/"),
+            member: modelTarget,
+            settings: modelTarget.modelSettings,
+            load: loadModels,
+            watch: watchModels,
+            save: updateModel,
+            close: closeForm,
+            reload: feed.reload
+          }) : null,
           editingMember?.permissions && updatePermissions ? h(PermissionPanel, {
             key: editingMember.id,
             member: editingMember,
@@ -3849,6 +4321,9 @@
             capabilitiesLoading,
             capabilitiesError,
             roomCwd: room.cwd,
+            roomId: room.id,
+            loadModels,
+            watchModels,
             error: formError,
             onChange: (next) => {
               setFormError(null);

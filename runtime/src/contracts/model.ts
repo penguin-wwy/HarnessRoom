@@ -12,13 +12,13 @@ export function reportedModel(id: unknown, effort?: unknown): ModelInfo | undefi
   return model ? { model, reasoningEffort: modelValue(effort) ?? null, source: 'reported' } : undefined
 }
 
-export function configuredModel(id: unknown): ModelInfo | undefined {
+export function configuredModel(id: unknown, effort?: unknown): ModelInfo | undefined {
   const model = modelValue(id)
-  return model ? { model, reasoningEffort: null, source: 'configured' } : undefined
+  return model ? { model, reasoningEffort: modelValue(effort) ?? null, source: 'configured' } : undefined
 }
 
 export function projectModel(info?: ModelInfo | null): ModelInfo | undefined {
   if (info?.source === 'reported') return reportedModel(info.model, info.reasoningEffort)
-  if (info?.source === 'configured') return configuredModel(info.model)
+  if (info?.source === 'configured') return configuredModel(info.model, info.reasoningEffort)
   return undefined
 }

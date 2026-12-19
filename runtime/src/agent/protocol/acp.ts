@@ -1,10 +1,10 @@
 import { acpApproval } from './prompts.js'
 import type { Interactions } from '../server/interactions.js'
-import type { ExecutionResult } from '../../contracts/agent.js'
+import type { ExecutionResult, RemoteAgentSpec } from '../../contracts/agent.js'
 import { toolInfo, tokenUsage } from './telemetry.js'
-import { SessionError, SessionModels, type OpenSession } from '../server/session.js'
+import { SessionError, type OpenSession } from '../server/session.js'
 import { fields, type Fields } from '../transport/json-rpc.js'
-import { reportedModel } from '../../contracts/model.js'
+import { AcpModels, acpCatalog, type AcpSession } from './acp-model.js'
 import { supportedSelection } from '../../contracts/configuration.js'
 import type { BackendProvider } from '../server/backend.js'
 
@@ -25,20 +25,11 @@ function contentText(content: unknown): string {
   return block.type === 'text' && typeof block.text === 'string' ? block.text : ''
 }
 
-function readSelection(models: SessionModels, response: Fields): void {
-  const options = Array.isArray(response.configOptions) ? response.configOptions.map(fields) : []
-  const model = options.find(o => o.id === 'model' || o.category === 'model')
-  const effort = options.find(o => o.id === 'thinking' || o.id === 'thinkingEffort' || o.category === 'thought_level')
-  const id = model?.currentValue ?? fields(response.models).currentModelId
-  if (id == null && !effort) return
-  const next = reportedModel(id ?? models.current?.model, effort?.currentValue)
-  if (next) models.set(next)
-}
-
 /** A retired connection can never collect updates for another execution. */
 export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider): OpenSession {
   if (provider.ownership !== 'dedicated') throw new SessionError('unsupported')
-  return async (spec, resumeId, signal, firstTurnPending = !resumeId) => {
+  async function open(spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal,
+    firstTurnPending = !resumeId): Promise<AcpSession> {
     if (spec.kind !== product || spec.transport === 'cli' || !supportedSelection(spec)) throw new SessionError('unsupported')
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(true)
@@ -71,12 +62,12 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
       }, setup)
       if (init.protocolVersion !== 1) throw new SessionError('unsupported')
       let id: string
-      const models = new SessionModels()
+      const models = new AcpModels()
       let activeUpdate: ((update: Fields) => void) | undefined
       rpc.onNotification = (method, params) => {
         if (method !== 'session/update' || params.sessionId !== id) return
         const update = fields(params.update)
-        if (update.sessionUpdate === 'config_option_update') readSelection(models, update)
+        if (update.sessionUpdate === 'config_option_update') models.read(update)
         else activeUpdate?.(update)
       }
       const params = { cwd: spec.cwd, mcpServers: [] }
@@ -99,19 +90,13 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
         id = created.sessionId
         settings = created
       }
-      readSelection(models, settings)
-      if (spec.model) {
-        // A successful setter with no reported selection is still unconfirmed.
-        if (spec.model !== models.current?.model) models.set(undefined)
-        const changed = await rpc.request('session/set_model', { sessionId: id, modelId: spec.model }, setup)
-        readSelection(models, changed)
-        if (Array.isArray(changed.configOptions)) settings = changed
-      }
+      models.read(settings)
+      let appliedModel = spec.model
+      let appliedEffort = spec.reasoningEffort
+      await models.configure(rpc, id, spec.model, spec.reasoningEffort, signal, true)
       // MiniMax exposes permissionMode at process scope. Each member owns a separate process.
-      const option = (source: Fields) => Array.isArray(source.configOptions)
-        ? source.configOptions.map(fields).find(field => field.id === 'permissionMode') : undefined
       if (product === 'mcode' && spec.permission !== undefined) {
-        const current = option(settings)
+        const current = models.permissionMode
         if (!Array.isArray(current?.options) || !current.options.some(item => fields(item).value === spec.permission)) {
           throw new SessionError('unsupported')
         }
@@ -119,22 +104,45 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
           const changed = await rpc.request('session/set_config_option', {
             sessionId: id, configId: 'permissionMode', value: spec.permission,
           }, setup)
-          if (option(changed)?.currentValue !== spec.permission) throw new SessionError('unsupported')
-          settings = changed
-          readSelection(models, changed)
+          models.read(changed)
+          if (models.permissionMode?.currentValue !== spec.permission) throw new SessionError('unsupported')
         }
       }
-      const nativeMode = option(settings)?.currentValue
+      const nativeMode = models.permissionMode?.currentValue
       const confirmed = typeof nativeMode === 'string' &&
         supportedSelection({ kind: 'mcode', transport: 'acp', permission: nativeMode }) ? nativeMode : undefined
       let needsInstructions = firstTurnPending && !!spec.instructions
       return {
-        id, models,
+        id, models, catalog: () => models.catalog(),
+        async previewModel(model, abort) {
+          await models.configure(rpc, id, model, undefined, abort)
+        },
+        async closePreview() {
+          if (fields(fields(init.agentCapabilities).sessionCapabilities).close) {
+            await rpc.request('session/close', { sessionId: id }, { timeoutMs: 900 }).catch(() => {})
+          }
+          await lease.release()
+        },
         get permission() { return product === 'kimi' ? policy : confirmed },
         setLocalPermission: product === 'kimi' ? value => { policy = value ?? 'reject' } : undefined,
         get closed() { return lease.closed },
         dispose: () => lease.release(),
         async execute(request, abort, emit, interactions) {
+          const choice = request.selection
+          if (choice && (choice.model !== appliedModel || choice.reasoningEffort !== appliedEffort)) {
+            try {
+              await models.configure(rpc, id, choice.model, choice.reasoningEffort, abort)
+              if (product === 'mcode' && confirmed && models.permissionMode?.currentValue !== confirmed) {
+                throw new SessionError('unsupported')
+              }
+              appliedModel = choice.model
+              appliedEffort = choice.reasoningEffort
+            } catch (error) {
+              await lease.invalidate()
+              throw error
+            }
+          }
+          abort.throwIfAborted()
           current = interactions
           let draft = ''
           let generating = false
@@ -209,4 +217,6 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
       throw error
     }
   }
+  return Object.assign(open, acpCatalog((query, signal) =>
+    open({ kind: product, transport: 'acp', memberId: 'model-catalog', cwd: query.cwd, profileRef: query.profileRef }, undefined, signal)))
 }

@@ -18,8 +18,9 @@ const MEMBER_FIELDS: Record<string, Field> = {
   brief: { type: 'string', description: 'Role card for the member session: its responsibilities and constraints. It is set once per conversation, not repeated each turn.' },
   cwd: { type: 'string', description: 'Working directory for this member; defaults to the room directory.' },
   preset: { type: 'string', description: 'DSH agent preset id for kind=dsh. Defaults to standard.' },
-  provider: { type: 'string', description: 'Model provider route for kind=dsh, paired with model.' },
-  model: { type: 'string', description: 'Model override: provider/model for dsh, a model id for other members. Blank keeps the backend default.' },
+  provider: { type: 'string', description: 'Provider ID for DSH Native or Codex, paired with model.' },
+  model: { type: 'string', description: 'Exact backend model ID. Blank keeps the backend default.' },
+  reasoningEffort: { type: 'string', description: 'Optional native reasoning effort supported by that model and transport.' },
 }
 
 /** Derive the tool's choices from the same public catalog used by the panel. */

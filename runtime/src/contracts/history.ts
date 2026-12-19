@@ -8,7 +8,7 @@ export type HistoryKind =
   | 'interaction.answered' | 'interaction.submitted' | 'interaction.expired' | 'interaction.unknown'
   | 'interaction.resolved' | 'ack.confirmed' | 'ack.detached' | 'member.removed' | 'member.reset'
   | 'room.archived' | 'history.imported' | 'task.continued' | 'member.added'
-  | 'member.recovered' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
+  | 'member.recovered' | 'member.model' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
   | 'execution.retrying' | 'execution.located' | 'execution.cancel-requested' | 'member.stopping'
 
 export interface TimelineQuery {

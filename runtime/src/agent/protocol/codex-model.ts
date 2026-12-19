@@ -3,7 +3,7 @@ import { fields, type RpcPeer } from '../transport/json-rpc.js'
 
 /** Resolve a picker label only when this daemon confirms a unique, case-only match.
  * A private model ID is opaque. An incomplete catalog cannot authorize a substitution. */
-export async function codexModelId(rpc: RpcPeer, requested: string | undefined, signal: AbortSignal) {
+export async function codexModelId(rpc: RpcPeer, requested: string | undefined, signal: AbortSignal, provider?: string) {
   if (!requested || !/[A-Z]/.test(requested) || /[/:]/.test(requested)) return requested
   const matches = new Set<string>()
   const cursors = new Set<string>()
@@ -11,7 +11,7 @@ export async function codexModelId(rpc: RpcPeer, requested: string | undefined, 
   let cursor: string | undefined
   try {
     for (let page = 0; page < 8; page++) {
-      const response = await rpc.request('model/list', { limit: 100, includeHidden: true, cursor }, { signal: deadline })
+      const response = await rpc.request('model/list', { limit: 100, includeHidden: true, cursor, ...(provider && { modelProvider: provider }) }, { signal: deadline })
       if (!Array.isArray(response.data)) return requested
       for (const row of response.data) {
         const { id, model, displayName } = fields(row)

@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
+import { effortId, modelId } from '../../contracts/models.js'
 import type { AdapterBinding, RemoteAgentSpec, RemoteKind } from '../../contracts/agent.js'
 import {
   remoteCapabilities, RemoteConfigurationError, type KimiProfile, type KimiProfiles,
@@ -13,6 +14,7 @@ import { validateProfiles } from '../transport/launch-profiles.js'
 
 const hostSettings = z.strictObject({
   memberId: z.string().min(1).max(256), cwd: z.string().refine(value => isAbsolute(value) && !value.includes('\0')), kind,
+  modelProvider: modelId.optional(), reasoningEffort: effortId.optional(),
   model: z.string().optional(), instructions: z.string().optional(), transport: z.string().optional(),
   approvalPolicy: z.enum(['never','on-request']).optional(), interactions: z.strictObject({ input: z.boolean() }).optional(),
   permission: z.string().optional(), profileRef: z.string().optional(),

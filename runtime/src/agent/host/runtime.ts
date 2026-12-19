@@ -11,6 +11,8 @@ import type { RoomStore } from '../../contracts/storage.js'
 import type { NativeFactory } from '../../contracts/agent.js'
 import { unavailable } from './unavailable.js'
 import { z } from 'zod'
+import { catalogLookup } from './catalog.js'
+import { effortId, type NativeModels } from '../../contracts/models.js'
 import { RemoteConfiguration } from './configuration.js'
 import { listRemoteBackends, resolveRemoteBackend, type KimiProfiles } from '../../contracts/configuration.js'
 
@@ -18,7 +20,7 @@ const id = z.string().min(1).max(256)
 const nativeSpec = z.strictObject({
   kind: z.literal('dsh'), memberId: id, cwd: z.string().min(1).max(4096), roomId: id.optional(),
   instructions: z.string().max(16_000).optional(), provider: id.optional(), preset: id.optional(),
-  permission: id.optional(), model: z.string().trim().max(256).transform(value => value || undefined).optional(),
+  permission: id.optional(), reasoningEffort: effortId.optional(), model: z.string().trim().max(256).transform(value => value || undefined).optional(),
 })
 
 export interface RuntimeOptions {
@@ -31,6 +33,7 @@ export interface RuntimeOptions {
   /** Stable, non-secret host identity/profile reference for binding checks. */
   identityRef?: string
   nativeFactory?: NativeFactory
+  nativeModels?: NativeModels
   /** Immutable, trusted launch profiles. Member input can only select a reference. */
   kimiProfiles?: KimiProfiles
 }
@@ -44,6 +47,9 @@ export function createRuntime(options: RuntimeOptions = {}) {
   const configuration = new RemoteConfiguration(options.kimiProfiles, options.identityRef)
   const supervisor = new Supervisor(options.entry, options.supervision, configuration.launchProfiles())
   let native = options.nativeFactory
+  let nativeModels = options.nativeModels
+  const lifetime = new AbortController()
+  const catalog = catalogLookup(supervisor, configuration, () => nativeModels, lifetime.signal)
   const adapters = new AdapterRegistry((spec, binding) => {
     if (spec.kind === 'dsh') {
       const parsed = nativeSpec.safeParse(spec)
@@ -68,6 +74,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   catch (error) { void store?.close(); throw error }
   let closing: Promise<void> | undefined
   async function close(): Promise<void> {
+    lifetime.abort()
     try {
       await rooms.dispose()
     } finally {
@@ -75,14 +82,15 @@ export function createRuntime(options: RuntimeOptions = {}) {
     }
   }
   return {
-    adapters, rooms, ready: rooms.ready, application: new RoomApplication(rooms),
+    adapters, rooms, ready: rooms.ready, application: new RoomApplication(rooms, catalog),
     storage,
     prepareRemoteMember, listRemoteBackends, resolveRemoteBackend,
     ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },
-    useNative(factory: NativeFactory) {
+    useNative(factory: NativeFactory, models?: NativeModels) {
       if (closing) throw new Error('Runtime closed')
       if (native && native !== factory) throw new Error('Native factory already registered')
       native = factory
+      if (models) nativeModels = models
     },
     capacity: () => scheduler.stats(),
     servers: () => supervisor.list(),

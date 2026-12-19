@@ -1,3 +1,4 @@
+import type { ModelSelection } from '../../contracts/models.js'
 import { observe } from '../observation.js'
 import type { InteractionRef, Decision } from '../../contracts/interactions.js'
 import type { ConnectionState } from '../../contracts/observation.js'
@@ -41,6 +42,8 @@ export class RemoteAdapter implements AgentAdapter {
   private revision = 0
   private readonly configuration: RemoteConfiguration
   private spec: RemoteAgentSpec
+  private desired?: ModelSelection
+  private boundSelection?: ModelSelection
   private readonly mode: Mode
   private readonly supervisor: Supervisor
   private readonly listeners = new Set<(event: AgentEvent) => void>()
@@ -148,8 +151,16 @@ export class RemoteAdapter implements AgentAdapter {
     return { memberId: this.memberId, sessionGeneration: this.generation }
   }
 
+  stageModel(selection: ModelSelection): void {
+    this.desired = { ...selection }
+  }
+
   private get binding() {
-    return { spec: this.spec, sessionGeneration: this.generation, resumeId: this.resumeId,
+    // Registration stays immutable for one worker generation. Each turn can carry a newer selection.
+    const choice = this.boundSelection
+    const spec = !choice ? this.spec : { ...this.spec, model: choice.model,
+      modelProvider: choice.provider, reasoningEffort: choice.reasoningEffort }
+    return { spec, sessionGeneration: this.generation, resumeId: this.resumeId,
       firstTurnPending: this.firstTurnPending }
   }
 
@@ -273,6 +284,7 @@ export class RemoteAdapter implements AgentAdapter {
     if (!this.configuration.current(this.spec.kind)) throw new Error('binding-mismatch')
     if (this.phase === 'disposed' || this.generation !== generation) throw new Error('Member disposed')
     if (this.connection !== connection) {
+      this.boundSelection = this.active ? this.active.request.selection : this.desired
       this.unsubscribe?.()
       this.unsubscribe = connection.subscribe(frame => {
         if (connection === this.connection) this.observe(frame)
@@ -384,7 +396,8 @@ export class RemoteAdapter implements AgentAdapter {
         this.bindingChanged()
       }
       this.phase = 'disconnected'
-      if (operation === 'disconnect') return
+      // A new Codex thread binds its provider immediately. Leave the choice open until the next use.
+      if (operation === 'disconnect' || (operation === 'reset' && this.spec.kind === 'codex')) return
     }
     this.phase = 'connecting'
     try {

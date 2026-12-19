@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { effortId, modelId, modelCatalog, selection } from './models.js'
 import { interaction, decision } from './interactions.js'
 import { permissionValues } from './permissions.js'
 import { supportedSelection } from './configuration.js'
@@ -20,10 +21,11 @@ export const spec = z.strictObject({
   memberId: id, kind, transport: transport.optional(), cwd: z.string().min(1).max(4096),
   approvalPolicy: z.enum(['never','on-request']).optional(), interactions: z.strictObject({ input: z.boolean() }).optional(),
   permission: id.optional(), profileRef: profileRef.optional(),
+  modelProvider: modelId.optional(), reasoningEffort: effortId.optional(),
   instructions: z.string().max(16_000).optional(), model: z.string().trim().max(256).transform(s => s || undefined).optional(),
 }).refine(supportedSelection) satisfies z.ZodType<RemoteAgentSpec>
 export const request = z.strictObject({
-  taskId: id, executionId: id, input: text.min(1),
+  taskId: id, executionId: id, input: text.min(1), selection: selection.optional(),
 }) satisfies z.ZodType<ExecutionRequest>
 const code = z.enum(['unavailable', 'invalid_request', 'authentication_required', 'resume_failed',
   'rejected', 'backend_failure', 'unsupported', 'busy', 'disposed']) satisfies z.ZodType<FailureCode>
@@ -59,6 +61,8 @@ const command = z.discriminatedUnion('method', [
   z.strictObject({ method: z.literal('server.initialize'), kind, mode }),
   z.strictObject({ method: z.literal('server.ping') }),
   z.strictObject({ method: z.literal('server.status') }),
+  z.strictObject({ method: z.literal('server.models'), cwd: z.string().min(1).max(4096), scope: id,
+    memberId: id.optional(), profileRef: profileRef.optional(), model: modelId.optional(), discover: z.boolean() }),
   z.strictObject({ method: z.literal('server.shutdown') }),
   z.strictObject({ method: z.literal('session.ensure'), ...binding }),
   z.strictObject({ method: z.literal('session.configure'), ...binding, configRevision: z.int().positive(), values: permissionValues }),
@@ -77,6 +81,7 @@ const stats = z.strictObject({
 }) satisfies z.ZodType<WorkerStats>
 const response = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('stats'), stats }),
+  z.strictObject({ status: z.literal('models'), catalog: modelCatalog }),
   z.strictObject({ status: z.literal('ready'), kind, mode, pid: z.int().positive(), capabilities: z.array(z.enum(['observation','interaction','turn-reference'])) }),
   z.strictObject({ status: z.literal('ok') }),
   z.strictObject({ status: z.literal('configured'), ...target, configRevision: z.int().positive(),

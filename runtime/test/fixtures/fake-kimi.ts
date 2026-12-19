@@ -7,7 +7,19 @@ import { fileURLToPath } from 'node:url'
 const mini = process.argv[2] === 'mcode' || /[/\\]mcode$/.test(process.argv[1]!)
 let permissionMode = 'default'
 let model = 'mock/minimax'
+const catalog = existsSync('catalog-options')
+const effortKey = mini ? 'thinkingEffort' : 'thinking'
+let effort = mini ? 'low' : 'off'
 function settings() {
+  if (catalog) return { configOptions: [
+    { id: 'model', currentValue: model, options: [{ group: 'private', options: [
+      { value: 'mock/minimax', name: 'Workspace', token: 'PRIVATE' }, { value: 'alternate', name: 'Second' },
+    ] }] },
+    { id: 'permissionMode', category: 'thought_level', currentValue: permissionMode,
+      options: ['default', 'auto', 'bypassPermissions'].map(value => ({ value })) },
+    ...(model === 'alternate' ? [{ id: effortKey, currentValue: effort,
+      options: (mini ? ['low', 'max'] : ['off', 'on']).map(value => ({ value, name: value, description: 'PRIVATE' })) }] : []),
+  ] }
   return { configOptions: [
     { id: 'model', currentValue: model }, { id: 'thinkingEffort', currentValue: 'high' },
     ...(existsSync('no-mode') ? [] : [{ id: 'permissionMode', currentValue: permissionMode,
@@ -53,7 +65,7 @@ lines.on('line', raw => {
       return
     case 'session/new':
       if (existsSync('unauthenticated')) send({ id, error: { code: -32000, message: 'PRIVATE_AUTH' } })
-      else if (mini) reply({ sessionId, ...settings() })
+      else if (mini || catalog) reply({ sessionId, ...settings() })
       else if (existsSync('report-model')) reply({ sessionId, configOptions: [
         { id: 'model', currentValue: 'native-model', meta: 'PRIVATE' },
         { id: 'thinking', currentValue: 'off' },
@@ -64,18 +76,30 @@ lines.on('line', raw => {
       if (existsSync('reject-load')) return void deny()
       sessionId = params.sessionId
       chunk('replayed history')
-      if (mini) reply(settings())
+      if (mini || catalog) reply(settings())
       else if (existsSync('report-model')) reply({ models: { currentModelId: 'resumed-model' },
         configOptions: [{ category: 'thought_level', currentValue: 'medium' }] })
       else reply({})
       return
     case 'session/set_config_option':
+      if (catalog && params.configId === effortKey && params.sessionId === sessionId) {
+        effort = params.value
+        reply(settings())
+        return
+      }
       if (!mini || params.sessionId !== sessionId || params.configId !== 'permissionMode') return void deny()
       if (!existsSync('reject-mode')) permissionMode = params.value
       reply(settings())
       return
     case 'session/set_model':
-      if (mini) model = params.modelId
+      if (mini || catalog) model = params.modelId
+      if (catalog && !mini) {
+        reply({})
+        setTimeout(() => send({ method: 'session/update', params: { sessionId, update: {
+          sessionUpdate: 'config_option_update', ...settings(),
+        } } }), 15)
+        return
+      }
       reply(mini ? settings() : {})
       return
     case 'session/prompt': {

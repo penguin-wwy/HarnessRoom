@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { unavailableAdapter } from '../../../vendor/agent-room-runtime/index.js'
 import type {
   AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, AgentUpdate, DispatchResult, ExecutionRequest,
-  ExecutionEvidence, ExecutionSnapshot, ModelInfo, NativeAgentSpec,
+  ExecutionEvidence, ExecutionSnapshot, ModelInfo, ModelSelection, NativeAgentSpec,
 } from '../../../vendor/agent-room-runtime/index.js'
 
 export interface NativeClock {
@@ -36,7 +36,7 @@ interface AgentLike {
   session: SessionLike
   followup(message: unknown): void
   cancel?(options: unknown): void
-  model?: { current?: () => unknown }
+  model?: { current?: () => unknown; select?: (selection: ModelRoute) => unknown }
   options?: unknown
 }
 
@@ -181,17 +181,20 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
   }
 
   /** Explicit route, host default, or a half that provably belongs to the default. */
-  const resolveRoute = (): ModelRoute => {
-    const provider = spec.provider?.trim() || undefined
-    const model = spec.model?.trim() || undefined
+  const resolveRoute = (selection: ModelSelection = spec): ModelRoute => {
+    const provider = selection.provider?.trim() || undefined
+    const model = selection.model?.trim() || undefined
     const defaultsSource = fields(ctx.get('agentDefaultModel'))
     const defaults = fields(typeof defaultsSource.currentSelection === 'function' ? (defaultsSource.currentSelection as () => unknown)() : undefined)
     const fallback = {
       provider: typeof defaults.provider === 'string' ? defaults.provider : undefined,
       model: typeof defaults.model === 'string' ? defaults.model : undefined,
-      reasoningEffort: typeof defaults.reasoningEffort === 'string' ? defaults.reasoningEffort : undefined,
+      reasoningEffort: selection.reasoningEffort ??
+        (typeof defaults.reasoningEffort === 'string' ? defaults.reasoningEffort : undefined),
     }
-    if (provider !== undefined && model !== undefined) return { provider, model }
+    if (provider !== undefined && model !== undefined) {
+      return { provider, model, ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) }
+    }
     if (provider === undefined && model === undefined) {
       if (fallback.provider === undefined || fallback.model === undefined) {
         throw new Error('this DSH member needs a model route: set its provider and model, or configure the deployment default model')
@@ -206,12 +209,12 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
     return { provider: fallback.provider, model: fallback.model, ...(fallback.reasoningEffort === undefined ? {} : { reasoningEffort: fallback.reasoningEffort }) }
   }
 
-  const ensure = async (): Promise<AgentLike> => {
+  const ensure = async (selection?: ModelSelection): Promise<AgentLike> => {
     if (disposed) throw new Error('Member disposed')
     if (agent !== undefined) return agent
     const agents = ctx.get('agents') as AgentsRegistry | undefined
     if (agents === undefined) throw new Error('this deployment has no agent registry (ctx.agents)')
-    const route = resolveRoute()
+    const route = resolveRoute(selection)
     const presets = ctx.get('agentPresets') as { mount?: (agentCtx: unknown, preset?: string) => Promise<void> } | undefined
     const common = {
       agentOptions: { provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }) },
@@ -482,13 +485,33 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
       status = 'running'
       let source: AgentLike
       try {
-        source = await ensure()
+        source = await ensure(request.selection)
+        if (request.selection || spec.reasoningEffort) {
+          const desired = resolveRoute(request.selection)
+          const current = fields(source.model?.current?.() ?? source.options)
+          if (current.provider !== desired.provider || current.model !== desired.model ||
+              (current.reasoningEffort ?? undefined) !== desired.reasoningEffort) {
+            const llm = ctx.get('llm') as { resolveCallConfig?(choice: ModelRoute): Promise<unknown> } | undefined
+            if (!source.model?.select) throw new Error('unsupported-model')
+            if (llm?.resolveCallConfig) await llm.resolveCallConfig(desired)
+            if (!opening?.cancelled && !disposed && pending === task) {
+              // Limit selection to this member. The DSH session controller would also save a global default.
+              await source.model.select(desired)
+              const applied = fields(source.model.current?.())
+              if (source.model.current && (applied.provider !== desired.provider || applied.model !== desired.model ||
+                  (applied.reasoningEffort ?? undefined) !== desired.reasoningEffort)) {
+                throw new Error('unsupported-model')
+              }
+            }
+          }
+        }
       } catch (error) {
         pending = undefined
         opening = undefined
         status = 'ready'
         const message = String(fields(error).message ?? error)
-        const code = /model route/.test(message) ? 'invalid_request'
+        const code = message === 'unsupported-model' ? 'unsupported'
+          : /model route/.test(message) ? 'invalid_request'
           : /no longer exists|not the saved one/.test(message) ? 'resume_failed'
             : /agent registry/.test(message) ? 'unavailable' : 'backend_failure'
         return { status: 'failed', code }

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { AgentEvent, DispatchResult, ExecutionResult } from '../contracts/agent.js'
 import { permissionUpdate, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
-import { projectModel, reportedModel } from '../contracts/model.js'
+import { modelUpdate, modelValues, type ModelSettings, type ModelUpdate } from '../contracts/models.js'
+import { configuredModel, projectModel, reportedModel } from '../contracts/model.js'
 import type {
   Delivery, Member, MemberControl, MemberOptions, MemberSession, Message, Room, RoomEvent, RoomOptions,
   SegmentInput, Snapshot, Source, TaskDetails, TaskSummary,
@@ -501,7 +502,7 @@ export class RoomService {
 
   private memberView(member: Member): Member {
     const lane = this.lanes.get(member.id)
-    return lane ? { ...member, control: sessionControl(lane) } : { ...member }
+    return lane ? { ...member, modelSettings: lane.settings(), control: sessionControl(lane) } : { ...member }
   }
 
   private connection(lane?: Lane): ConnectionState {
@@ -616,7 +617,7 @@ export class RoomService {
     if (lane.retired || this.stopped) return
     const next = sessionControl(lane)
     const key = JSON.stringify({ ...next, revision: undefined,
-      ...(next.recovery && { config: lane.member.permissions?.configRevision, peers: this.roster.map(m => m.id) }) })
+      ...(next.recovery && { config: lane.member.permissions?.configRevision, modelRevision: lane.modelRevision, peers: this.roster.map(m => m.id) }) })
     if (key !== lane.lastControl) {
       lane.lastControl = key
       lane.revision++
@@ -708,6 +709,44 @@ export class RoomService {
       details.observation = live && d.state === 'running' ? 'live' : 'last_known'
     }
     return details
+  }
+
+  /** Replace the desired route atomically. An already dispatched job owns its original selection. */
+  async setModel(input: ModelUpdate): Promise<ModelSettings> {
+    const checked = modelUpdate.safeParse(input)
+    if (!checked.success) invalid('invalid-configuration')
+    const update = checked.data
+    this.check(update.room)
+    const lane = this.memberLane(update.memberId)
+    if (this.archiving || lane.stopping || lane.control || lane.applying) invalid('member-busy')
+    if (lane.blocked) invalid('recovery-required')
+    if (lane.modelRevision !== update.expectedRevision || !Number.isSafeInteger(lane.modelRevision + 1)) {
+      invalid('stale-configuration')
+    }
+    const next = modelValues(update)
+    if (lane.settings().providerLocked && lane.options.provider !== next.provider) invalid('model-provider-locked')
+    const config = { ...lane.options, provider: next.provider, model: next.model, reasoningEffort: next.reasoningEffort }
+    this.normalize(config)
+    if (config.kind === 'dsh' && !!config.provider !== !!config.model) invalid('invalid-model')
+    if (JSON.stringify(next) === JSON.stringify(modelValues(lane.options))) return lane.settings()
+    lane.adapter.stageModel?.(next)
+    Object.assign(lane.options, config)
+    lane.modelRevision++
+    lane.configured = configuredModel(config.model, config.reasoningEffort)
+    const { member } = lane
+    if (config.model) member.adapter.model = config.model
+    else delete member.adapter.model
+    if (config.provider) member.adapter.provider = config.provider
+    else delete member.adapter.provider
+    if (!lane.running) {
+      lane.selected = undefined
+      member.modelInfo = lane.configured ?? null
+    }
+    const result = lane.settings()
+    this.journal?.event('member.model', { member: member.id })
+    this.publishPolicy(lane)
+    await this.flush()
+    return result
   }
 
   /** Store the user's intent before any driver RPC. A pending setting never interrupts an active turn. */
@@ -993,7 +1032,8 @@ export class RoomService {
   }
 
   private displayModel(lane: Lane): void {
-    const model = lane.running?.selection ?? lane.selected ?? lane.configured ?? null
+    const fallback = lane.running?.modelRevision !== undefined ? lane.running.configured : lane.configured
+    const model = lane.running?.selection ?? lane.selected ?? fallback ?? null
     const previous = lane.member.modelInfo
     if (previous?.model === model?.model && previous?.reasoningEffort === model?.reasoningEffort &&
         previous?.source === model?.source) return
@@ -1167,6 +1207,9 @@ export class RoomService {
   private async perform(lane: Lane, job: Job, executionId: string): Promise<void> {
     const { member, adapter } = lane
     const { delivery: d, trigger } = job
+    job.modelRevision = lane.modelRevision
+    job.configured = lane.configured
+    const selection = lane.modelRevision ? modelValues(lane.options) : undefined
     job.selection = undefined
     job.sequence = 0
     d.executionId = executionId
@@ -1209,7 +1252,7 @@ export class RoomService {
       if (job.cancelling) outcome = { status: 'cancelled' }
       else if (!verified) outcome = { status: 'failed', code: 'resume_failed' }
       else {
-        outcome = await adapter.execute({ taskId: d.id, executionId, input: prefix + job.input })
+        outcome = await adapter.execute({ taskId: d.id, executionId, input: prefix + job.input, ...(selection && { selection }) })
         requiresAck = adapter.requiresAck?.(executionId, outcome) === true
         confirm = lane.acks.afterCommit(executionId, outcome)
       }
@@ -1305,6 +1348,7 @@ export class RoomService {
         d.replyMessageId = this.recordMessage(inputs, { member, source, text, hop: job.trigger.hop + 1 }, job.budget, work).id
       }
     }
+    if (lane.modelRevision !== job.modelRevision) lane.selected = undefined
     member.modelInfo = lane.selected ?? lane.configured ?? null
     job.selection = undefined
     job.attempts.push({ executionId, startedAt: d.startedAt!, completedAt: d.completedAt,

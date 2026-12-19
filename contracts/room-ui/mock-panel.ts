@@ -1,6 +1,7 @@
 /** Deterministic directory and member administration for the offline panel. */
 import { MockHistory } from './mock-history.js'
 import { selectBackend, todayBackends, validateBackend } from './m4-catalog.js'
+import { mockModels } from './mock-models.js'
 import { createMockRoomHostV2 } from './mock-v2.js'
 import type { Backend, Delivery, Member, MockInput, MockReply, PanelHost, PermissionField, TaskMutation, MemberMutation, Room, RoomRef } from './v2.js'
 
@@ -123,7 +124,10 @@ export function createMockPanelHost(options: {
     }
     const member: Member = { id: 'm' + ++nextMember, roomId: room, handle, role, brief, name,
       status: 'idle', lastError: null, createdAt: new Date(Date.UTC(2026, 0, 1) + nextMember).toISOString(),
-      adapter }
+      adapter, modelSettings: { revision: 0, ...(model && { model }), ...(provider && { provider }),
+        ...(input.reasoningEffort && { reasoningEffort: input.reasoningEffort }) } }
+    if (model) adapter.model = model
+    if (provider) adapter.provider = provider
     if (input.interactions?.input) member.interactions = {input:true}
     const field = editable(member)
     if (field) {
@@ -145,7 +149,27 @@ export function createMockPanelHost(options: {
   }
   return {
     async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })),
-      capabilities: { diagnostics: true as const, history: { archives: true, timeline: true } } }) },
+      capabilities: { diagnostics: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
+    async listModels(input) {
+      find(input.room)
+      return ok({ catalog: mockModels(input) })
+    },
+    async setModel(input) {
+      const { members, feed } = find(input.room)
+      const member = members.find(row => row.id === input.memberId) ?? refuse('unknown-member')
+      if (member.modelSettings?.revision !== input.expectedRevision) refuse('stale-configuration')
+      const { model, provider, reasoningEffort } = input
+      const settings = { revision: input.expectedRevision + 1, ...(model && { model }), ...(provider && { provider }),
+        ...(reasoningEffort && { reasoningEffort }) }
+      member.modelSettings = settings
+      if (model) member.adapter.model = model
+      else delete member.adapter.model
+      if (provider) member.adapter.provider = provider
+      else delete member.adapter.provider
+      if (member.status !== 'running') member.modelInfo = model ? { model, reasoningEffort: reasoningEffort ?? null, source: 'configured' } : null
+      feed.publishMember(member)
+      return ok({ settings: structuredClone(settings) })
+    },
     async checkEnvironment() {
       return ok({ report: {
         node: '24.24.0', dsh: { version: '0.3.0-rc.3', nodeCompatible: true, native: true },
