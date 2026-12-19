@@ -94,9 +94,26 @@ DSH Web 接口要求使用本机已登录的 owner 会话。仅访问回环地�
 | --- | --- |
 | 聚合 `group` | 本成员参与的分组消息、组内回复及转交给其他成员后的返回结果 |
 | 独立 `direct` | 直接点名本成员的片段 |
-| 全量 `full` | 最近的房间讨论，排除该成员自己的回复 |
+| 全量 `full` | 房间讨论，排除该成员自己的回复，可配置增量历史的上限 |
 
-当前请求始终按收件人分组。上下文模式控制房间补充给后端的历史范围。长连接会话还会保留自身的对话记忆。
+当前请求始终按收件人分组。房间只补充该成员上次进度之后、本次请求之前的可见消息。独立和聚合模式送齐全部可见增量，不限制历史条数和长度。长连接仍会保留自己的对话记忆。
+
+### 设置全量模式的增量历史
+
+新建房间时选择**全量**，或在已有全量房间点击标题下方的**增量历史**。新建全量房间默认不截断。没有保存过设置的旧全量房间沿用 15 条和 14,000 字两项上限，均可修改或取消。
+
+| 选项 | 投递规则 |
+| --- | --- |
+| 不截断 | 发送本次全部可见增量 |
+| 按消息条数 | 取最近 N 条可见消息，保留每条的完整正文 |
+| 按正文长度 | 取最近 N 个 Unicode 字符，边界落在一条消息中时保留末尾并标记为片段 |
+| 按条数和长度 | 从最新消息往前计算，达到任一上限即停止 |
+
+消息按原顺序发送。长度按可见正文计算，包含正文中的点名、空格和换行，排除打包用的 JSON 字段和转义开销。当前请求始终单独发送，不占历史额度。仅在实际省略历史时，任务回执才显示**历史已截取**。原始聊天记录保持完整，已跳过的历史不会在后续成功投递后自动补发。
+
+修改设置只影响之后首次准备输入的任务，已准备的输入和重试保持原样。设置不会清除 Agent 已有的记忆。长历史可能增加模型用量，仍受后端上下文窗口及系统传输能力限制。Kimi CLI 通过命令行传递提示词，超出系统参数长度时会明确报错。
+
+### 房间存储
 
 插件在 `$DSH_HOME/dsh-harness-room` 中保存房间和归档历史。新目录默认使用 `runtime-v3.sqlite`。`DSH_HOME` 默认是 `~/.dsh`。插件配置可指定 `dataDir`、用于绑定校验的非敏感身份标识 `identityRef`，以及由管理员维护的 [Runtime Kimi 配置](runtime/README.md) `kimiProfiles`。请妥善保护数据目录。多名成员可以共享工作目录。
 
@@ -141,6 +158,8 @@ agent-room --restore NEW-BACKUP --data-dir NEW-DIR
 工具添加成员时，`kind` 可选 `dsh`、`codex`、`kimi` 或 `mcode`。DSH 省略 `transport`。Codex 长连接使用 `app-server`，Kimi 和 MiniMax 长连接使用 `acp`，单次执行使用 `cli`。
 
 [RoomHost v2 契约](contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/backends?room=…`、`/state`、`/history` 和 `/events`（SSE），通过 GET 查询 `/task` 的受控详情，通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove`、`/member/permissions`、`/task/cancel`、`/task/retry`、`/member/recover`、`/member/reset`、`/interaction/respond` 和 `/say`。宿主声明能力后，可通过 GET 读取 `/archives` 和 `/timeline`，通过 POST `/member/continue` 继续确认过的队列。发送消息时提交房间 ID 和带收件人 ID 的结构化片段。支持发送回执时可附带 `requestId`，丢失响应后使用 GET `/send-receipt` 核对。修改权限时提交成员的 `expectedRevision`，通过快照或成员事件确认生效结果。
+
+宿主声明 `capabilities.historyPolicy` 后，全量房间可在创建时设置 `historyPolicy`，并通过 `POST /room/history-policy` 修改。提交 `room`、从快照 `room.historyRevision` 取得的 `expectedRevision` 和完整的 `historyPolicy`。`maxMessages` 和 `maxCharacters` 均为可选正整数，空对象表示不截断。
 
 ## 开发
 

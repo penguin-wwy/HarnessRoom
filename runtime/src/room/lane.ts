@@ -1,6 +1,7 @@
 import type { AdapterBinding, AgentAdapter, AgentEvent, ExecutionEvidence, AgentSpec, ExecutionSnapshot, ModelInfo } from '../contracts/agent.js'
 import type { Delivery, Member, MemberControl, MemberOptions, MemberSession, Message, Room, TaskAttempt } from '../contracts/room.js'
 import type { StoredMember } from '../contracts/storage.js'
+import type { HistoryPolicy } from '../contracts/history-policy.js'
 import { modelValues, type ModelSettings } from '../contracts/models.js'
 import { configuredModel, projectModel } from '../contracts/model.js'
 import { bindingOwner } from '../storage/records.js'
@@ -25,6 +26,7 @@ export interface Job {
   admission?: string
   phase?: Phase
   after?: number
+  historyPolicy?: HistoryPolicy
   route?: { serverGeneration?: string; sessionGeneration?: string; nativeTurn?: string }
   capacity?: Capacity
   workload?: Workload

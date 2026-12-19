@@ -1,3 +1,4 @@
+import type { HistoryPolicy } from './history-policy.js'
 import type { ModelSettings } from './models.js'
 import type { Workload } from '../room/scheduler.js'
 import type { Interaction } from './interactions.js'
@@ -79,6 +80,7 @@ export interface RoomOptions {
   name: string
   cwd: string
   mode?: ContextMode
+  historyPolicy?: HistoryPolicy
   members: MemberOptions[]
   /** Pending tasks per member, excluding the running turn. */
   queueLimit?: number
@@ -110,6 +112,8 @@ export interface Room {
   cwd: string
   nextSeq: number
   contextMode: ContextMode
+  historyPolicy?: HistoryPolicy
+  historyRevision?: number
   createdAt: string
 }
 
@@ -148,6 +152,8 @@ export interface Message {
 }
 
 export interface Delivery {
+  /** A configured room limit omitted some eligible history from this input. */
+  historyTruncated?: true
   workload?: Workload
   interactions?: Interaction[]
   progress?: Progress

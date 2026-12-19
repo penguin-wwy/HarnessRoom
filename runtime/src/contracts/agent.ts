@@ -86,7 +86,7 @@ export interface ExecutionRequest {
   readonly selection?: ModelSelection
 }
 
-export type FailureCode = 'unavailable' | 'invalid_request' | 'authentication_required'
+export type FailureCode = 'unavailable' | 'invalid_request' | 'input_too_large' | 'authentication_required'
   | 'resume_failed' | 'rejected' | 'backend_failure' | 'unsupported' | 'busy' | 'disposed'
 
 export type ExecutionResult =

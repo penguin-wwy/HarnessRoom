@@ -25,9 +25,10 @@ export const spec = z.strictObject({
   instructions: z.string().max(16_000).optional(), model: z.string().trim().max(256).transform(s => s || undefined).optional(),
 }).refine(supportedSelection) satisfies z.ZodType<RemoteAgentSpec>
 export const request = z.strictObject({
-  taskId: id, executionId: id, input: text.min(1), selection: selection.optional(),
+  // The response/delta bound is independent of the room's input history policy.
+  taskId: id, executionId: id, input: z.string().min(1), selection: selection.optional(),
 }) satisfies z.ZodType<ExecutionRequest>
-const code = z.enum(['unavailable', 'invalid_request', 'authentication_required', 'resume_failed',
+const code = z.enum(['unavailable', 'invalid_request', 'input_too_large', 'authentication_required', 'resume_failed',
   'rejected', 'backend_failure', 'unsupported', 'busy', 'disposed']) satisfies z.ZodType<FailureCode>
 export const result = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('completed'), text, modelInfo: modelInfo.optional() }),

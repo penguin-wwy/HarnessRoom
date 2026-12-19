@@ -79,6 +79,7 @@ interface ReceiptProps {
 
 /** Explain stable execution failures without guessing from a backend's output. */
 function failureHint(error: string): string {
+  if (error === 'input_too_large') return t('delivery.inputTooLarge')
   if (error === 'workspace_unavailable') return t('delivery.invalidCwd')
   if (error === 'member_removing') return t('delivery.removing')
   if (error === 'authentication_required') return t('delivery.signIn')
@@ -110,6 +111,7 @@ function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRet
     ? el('span', { className: 'sqr-muted' }, t('delivery.pastInterruption'))
     : el('span', { className: 'sqr-uncertain' }, t('delivery.uncertain')) : null,
   !cancelling && entry.control ? el('span',{className:'sqr-progress'},progressText(entry, display.now)) : null,
+  entry.historyTruncated ? el('span', { className: 'sqr-history-cut', title: t('limits.cutHint') }, t('limits.cut')) : null,
   entry.workload?.shared && entry.state === 'running' ? el('span',{ className:'sqr-shared', title:t('workspace.hint') },
     t('workspace.shared'), entry.workload.otherVisible ? ' +' + entry.workload.otherVisible : '') : null,
   display.inspect && entry.control

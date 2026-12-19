@@ -111,11 +111,19 @@ const outputLimit = 8 * 1024 * 1024
 async function collect(manager: ProcessManager, spec: RemoteAgentSpec, command: Command, signal: AbortSignal) {
   signal.throwIfAborted()
   if (command.args.some(arg => arg.includes('\0'))) throw new SessionError('invalid_request')
-  const owned = manager.launch(spec.kind, command.args, spec.cwd)
+  // Some CLIs accept prompts only as a single argument. Never silently shorten or split a turn.
+  let owned: ReturnType<ProcessManager['launch']>
+  try {
+    owned = manager.launch(spec.kind, command.args, spec.cwd)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'E2BIG') throw new SessionError('input_too_large')
+    throw error
+  }
   const { child, stdin, stdout } = owned
   const chunks: Buffer[] = []
   let size = 0
   let invalidOutput = false
+  let tooLarge = false
   const stop = () => { void owned.close().catch(() => {}) }
   const failed = () => { invalidOutput = true; stop() }
   const ended = new Promise<void>(resolve => {
@@ -124,7 +132,10 @@ async function collect(manager: ProcessManager, spec: RemoteAgentSpec, command: 
   })
   const exited = new Promise<number | null>(resolve => {
     child.once('exit', resolve)
-    child.once('error', () => resolve(127))
+    child.once('error', (error: NodeJS.ErrnoException) => {
+      tooLarge = error.code === 'E2BIG'
+      resolve(127)
+    })
   })
   stdout.on('error', failed)
   stdin.on('error', () => { invalidOutput = true })
@@ -147,6 +158,7 @@ async function collect(manager: ProcessManager, spec: RemoteAgentSpec, command: 
   const drain = setTimeout(() => { invalidOutput = true; stdout.destroy() }, 1500)
   try { await ended } finally { clearTimeout(drain) }
   if (signal.aborted) throw new SessionError('disposed')
+  if (tooLarge) throw new SessionError('input_too_large')
   if (code === 127 || code === 126) throw new SessionError('unavailable')
   if (code !== 0 || invalidOutput) invalid()
   return Buffer.concat(chunks, size).toString('utf8')

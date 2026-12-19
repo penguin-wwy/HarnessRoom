@@ -152,3 +152,20 @@ test('cancellation discards the mock draft and queued input excludes future mess
   assert.ok((await h.getState(room)).deliveries.every(d => d.state === 'cancelled' && !d.partial))
   assert.equal((await h.getHistory(room, 1)).messages.length, 2)
 })
+
+test('mock history respects full-room Unicode limits and passes complete peer replies in group mode', async () => {
+  const report = 'x'.repeat(14_210) + '完毕🙂'
+  for (const mode of ['group', 'direct', 'full']) {
+    const host = createMockRoomHostV2({ mode, reply: ({ memberId }) => ({ text: memberId === 'm2' ? report : 'own' }),
+      ...(mode === 'full' && { historyPolicy: { maxCharacters: 3 } }) })
+    for (const to of [['m1', 'm2'], ['m1'], ['m1']]) {
+      await host.say({ room: host.roomId, segments: [{ to, text: 'check' }] })
+      while (host.advance()) { /* drain */ }
+    }
+    const requests = host.inspect().filter(row => row.memberId === 'm1')
+    const visible = requests[1].history
+    assert.deepEqual(visible.map(m => m.text), mode === 'full' ? ['完毕🙂'] : mode === 'group' ? [report] : [])
+    assert.equal(visible[0]?.truncated, mode === 'full' ? true : undefined)
+    assert.deepEqual(requests[2].history, [])
+  }
+})

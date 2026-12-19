@@ -86,10 +86,10 @@ export function createMockPanelHost(options: {
       }
     }
   }
-  const create = (name: string, mode: Room['contextMode'] = 'group', cwd = '/example') => {
+  const create = (name: string, mode: Room['contextMode'] = 'group', cwd = '/example', historyPolicy?: Room['historyPolicy']) => {
     const id = 'room-' + ++nextRoom
     const members: Member[] = []
-    const feed = createMockRoomHostV2({ roomId: id, name, mode, cwd, roster: members, reply: options.reply, onTurn })
+    const feed = createMockRoomHostV2({ roomId: id, name, mode, cwd, historyPolicy, roster: members, reply: options.reply, onTurn })
     feed.subscribe(id,history.track(id),()=>{})
     rooms.set(id, { streamId: 'stream-' + id, info: { id, name, protocol: 2, contextMode: mode }, members, feed })
     return id
@@ -149,7 +149,7 @@ export function createMockPanelHost(options: {
   }
   return {
     async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })),
-      capabilities: { diagnostics: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
+      capabilities: { diagnostics: true as const, historyPolicy: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
     async listModels(input) {
       find(input.room)
       return ok({ catalog: mockModels(input) })
@@ -189,8 +189,11 @@ export function createMockPanelHost(options: {
       return ok({ backends: structuredClone(catalog) })
     },
     async createRoom(input) {
-      const id = create(input.name, input.contextMode, input.cwd)
+      const id = create(input.name, input.contextMode, input.cwd, input.historyPolicy)
       return ok({ room: (await find(id).feed.getState(id)).room })
+    },
+    async setHistoryPolicy({ room, historyPolicy, expectedRevision }) {
+      return ok(find(room).feed.setHistoryPolicy(historyPolicy, expectedRevision))
     },
     async archiveRoom({ room }) {
       const row=rooms.get(room)

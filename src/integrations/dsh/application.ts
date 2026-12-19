@@ -1,7 +1,7 @@
 /** DSH identity resolution and shared validation for panel and tool commands. */
 import { z } from 'zod'
 import type { ArchiveQuery, TimelineQuery, HistoryPage, ArchivePage, Backend } from '../../../contracts/room-ui/v2.js'
-import { acceptsValues, permissionUpdate, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
+import { acceptsValues, historyPolicy, permissionUpdate, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
 import { allowedCreatePermission, listPublicBackends, NATIVE_BACKEND, projectRemoteBackend } from './backends.js'
 import { memberView } from './http.js'
 import { taskDetail } from './controls.js'
@@ -19,7 +19,7 @@ const value = z.string().trim().min(1).max(256)
 const directory = z.string().trim().min(1).max(4096)
 const roomInput = z.strictObject({
   name: value, cwd: directory.optional(), contextMode: z.enum(['full', 'group', 'direct']).default('group'),
-  protocol: z.literal(2).optional(),
+  protocol: z.literal(2).optional(), historyPolicy: historyPolicy.optional(),
 })
 const memberInput = z.strictObject({
   room: value, name: value, handle: value.optional(),
@@ -103,8 +103,12 @@ export class RoomApplication {
     if (input.protocol !== undefined && input.protocol !== 2) reject('unsupported-protocol')
     const parsed = roomInput.safeParse(input)
     if (!parsed.success) reject('invalid-room')
-    const { name, cwd, contextMode } = parsed.data
-    return this.runtime.application.createRoom(caller, { name, cwd: cwd ?? process.cwd(), contextMode })
+    const { name, cwd, contextMode, historyPolicy } = parsed.data
+    return this.runtime.application.createRoom(caller, { name, cwd: cwd ?? process.cwd(), contextMode, historyPolicy })
+  }
+
+  async setHistoryPolicy(exec: ToolExec | undefined, input: Input) {
+    return this.runtime.application.setHistoryPolicy(this.admin(exec), input)
   }
 
   async archiveRoom(input: Input) {

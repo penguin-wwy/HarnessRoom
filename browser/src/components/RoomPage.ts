@@ -11,6 +11,7 @@ import {
 } from '../types.js'
 import { Banner } from './primitives.js'
 import { Environment } from './Environment.js'
+import { HistoryPolicyEditor, historySummary } from './HistoryPolicy.js'
 import { RoomSidebar } from './RoomSidebar.js'
 import { HistoryPanel, type HistorySelection } from './HistoryPanel.js'
 import { QueueReview } from './QueueReview.js'
@@ -38,6 +39,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const [models, setModels] = useState<{ list: boolean; update: boolean } | undefined>()
   const [modelMember, setModelMember] = useState<string | null>(null)
   const [canCheck, setCanCheck] = useState(false)
+  const [hasLimits, setHasLimits] = useState(false)
+  const [editingLimits, setEditingLimits] = useState(false)
   const [canRead, setCanRead] = useState(false)
   const [rooms, setRooms] = useState<RoomRef[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -84,6 +87,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const updateModel = models?.update && feed.synchronized ? admin?.setModel?.bind(admin) : undefined
   const modelTarget = feed.state.members.find(m => m.id === modelMember && m.roomId === selectedId)
   const canManage = admin !== undefined
+  const saveLimits = hasLimits ? admin?.setHistoryPolicy?.bind(admin) : undefined
   const state = feed.state
   const editingMember = state.members.find(member => member.id === editing && member.roomId === selectedId)
   const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? []
@@ -95,6 +99,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setRooms(list)
     const features = resolved.directory.capabilities?.()
     setCanCheck(features?.diagnostics === true)
+    setHasLimits(features?.historyPolicy === true)
     setModels(features?.models)
     const history = features?.history
     const available = !!(resolved.history && history?.archives && history.timeline)
@@ -128,6 +133,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     capabilityRequest.current += 1
     setAdding(false)
     setEditing(null)
+    setEditingLimits(false)
     setModelMember(null)
     setForm(EMPTY_FORM)
     setFormError(null)
@@ -184,6 +190,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     capabilityRequest.current += 1
     setAdding(false)
     setEditing(null)
+    setEditingLimits(false)
     setModelMember(null)
     setForm(EMPTY_FORM)
     setFormError(null)
@@ -199,6 +206,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     }
     if (selected === null) return
     setEditing(null)
+    setEditingLimits(false)
     setModelMember(null)
     setForm(EMPTY_FORM)
     setFormError(null)
@@ -399,6 +407,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setReading(null)
     setCanRead(false)
     setCanCheck(false)
+    setHasLimits(false)
+    setEditingLimits(false)
     setModels(undefined)
     setModelMember(null)
     setError(message)
@@ -409,7 +419,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
 
   return el('div', { className: 'sqr-root' },
     el('style', null, CSS),
-    h(RoomSidebar, { rooms, selected:reading?null:selectedId, canCreate:canManage, onSelect:select, onCreate:createRoom,
+    h(RoomSidebar, { rooms, selected:reading?null:selectedId, canCreate:canManage, canLimitHistory:hasLimits, onSelect:select, onCreate:createRoom,
       environment: canCheck && resolved.checkEnvironment ? h(Environment, {
         check: resolved.checkEnvironment,
         denied: () => denied(t('action.denied')),
@@ -441,6 +451,12 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                     (['full', 'group', 'direct'] as const).map(mode => el('option', { key: mode, value: mode }, t(`context.${mode}`))),
                     ))
                   : el('span', { className: 'sqr-badge' }, t(`context.${room.contextMode}`)),
+                room.contextMode === 'full' && saveLimits && room.historyPolicy && room.historyRevision !== undefined
+                  ? el('button', { type: 'button', className: 'sqr-limit-summary', 'data-action': 'edit-history-policy',
+                    'aria-expanded': editingLimits, disabled: !feed.synchronized,
+                    onClick: () => { closeForm(); setEditingLimits(!editingLimits) },
+                  }, historySummary(room.historyPolicy), el('span', { 'aria-hidden': true }, editingLimits ? ' ▴' : ' ▾'))
+                  : null,
               ),
               canManage || canRead
                 ? el('div', { className: 'sqr-header-actions' },
@@ -474,6 +490,11 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                 )
                 : null,
             ),
+            editingLimits && feed.synchronized && saveLimits && room.contextMode === 'full' &&
+              room.historyPolicy && room.historyRevision !== undefined ? h(HistoryPolicyEditor, {
+                key: room.id + '/' + streamId, room: room.id, policy: room.historyPolicy, revision: room.historyRevision,
+                save: saveLimits, close: closeForm, reload: feed.reload,
+              }) : null,
             h(MemberBar, {
               key: 'members-' + (streamId ?? room.id),
               members: state.members,

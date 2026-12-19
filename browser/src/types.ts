@@ -1,6 +1,6 @@
 /** The panel speaks only the public room protocol. */
 import type {
-  ModelSettings, ModelCatalog, ModelQuery, ModelSelection, ModelOption, ModelChoice, ModelUpdate,
+  HistoryPolicy, HistoryPolicyUpdate, ModelSettings, ModelCatalog, ModelQuery, ModelSelection, ModelOption, ModelChoice, ModelUpdate,
   EnvironmentReport, ArchivePage, ArchiveQuery, HistoryHost, HistoryPage, HistoryEntry, HistoryKind, HistoryRoom, TimelineQuery, DirectoryCapabilities,
   Interaction, ResponseInput, Answer, TaskDetail, TaskQuery, Progress, RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, Message as MessageV2, Mode, ModelInfo,
@@ -9,7 +9,7 @@ import type {
 } from '../../contracts/room-ui/v2.js'
 
 export type {
-  ModelSettings, ModelCatalog, ModelQuery, ModelSelection, ModelOption, ModelChoice, ModelUpdate,
+  HistoryPolicy, HistoryPolicyUpdate, ModelSettings, ModelCatalog, ModelQuery, ModelSelection, ModelOption, ModelChoice, ModelUpdate,
   EnvironmentReport, ArchivePage, ArchiveQuery, HistoryHost, HistoryPage, HistoryEntry, HistoryKind, HistoryRoom, TimelineQuery, DirectoryCapabilities,
   Interaction, ResponseInput, Answer, TaskDetail, TaskQuery, Progress, RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, DeliveryV2, Json, ListBackends,
   Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, MessageV2, Mode, ModelInfo,

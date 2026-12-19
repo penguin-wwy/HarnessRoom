@@ -7,7 +7,7 @@ export type HistoryKind =
   | 'interaction.approval' | 'interaction.input' | 'interaction.allow_once' | 'interaction.deny'
   | 'interaction.answered' | 'interaction.submitted' | 'interaction.expired' | 'interaction.unknown'
   | 'interaction.resolved' | 'ack.confirmed' | 'ack.detached' | 'member.removed' | 'member.reset'
-  | 'room.archived' | 'history.imported' | 'task.continued' | 'member.added'
+  | 'room.archived' | 'room.history-policy' | 'history.imported' | 'task.continued' | 'member.added'
   | 'member.recovered' | 'member.model' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
   | 'execution.retrying' | 'execution.located' | 'execution.cancel-requested' | 'member.stopping'
 

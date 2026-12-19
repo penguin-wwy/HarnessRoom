@@ -1,3 +1,4 @@
+import { historyPolicyUpdate, type HistoryPolicy } from '../contracts/history-policy.js'
 import type { CatalogLookup } from '../agent/host/catalog.js'
 import { resolveRemoteBackend } from '../contracts/configuration.js'
 import { modelQuery, modelUpdate, type ModelQuery, type ModelSelection, type ModelCatalog } from '../contracts/models.js'
@@ -39,6 +40,7 @@ export interface CreateRoomCommand {
   name: string
   cwd: string
   contextMode?: ContextMode
+  historyPolicy?: HistoryPolicy
   protocol?: 2
 }
 
@@ -81,8 +83,16 @@ export class RoomApplication {
   async createRoom(caller: RoomCaller, input: CreateRoomCommand) {
     human(caller, 'manage')
     if (input.protocol !== undefined && input.protocol !== 2) invalid('unsupported-protocol')
-    const room = this.rooms.create({ name: input.name, cwd: input.cwd, mode: input.contextMode })
+    const room = this.rooms.create({ name: input.name, cwd: input.cwd, mode: input.contextMode,
+      historyPolicy: input.historyPolicy })
     return { room: (await room.getState(room.id)).room }
+  }
+
+  async setHistoryPolicy(caller: RoomCaller, input: unknown) {
+    const parsed = historyPolicyUpdate.safeParse(input)
+    if (!parsed.success) invalid('invalid-history-policy')
+    human(caller, 'manage', parsed.data.room)
+    return this.rooms.open(parsed.data.room).setHistoryPolicy(parsed.data)
   }
 
   async listModels(caller: RoomCaller, input: unknown): Promise<ModelCatalog> {

@@ -1,12 +1,14 @@
 /** Room list and room creation. Only the choices the host declares are offered. */
-import { el, hooks, type ReactElement } from '../react.js'
+import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
+import { HistoryFields, historyDraft, historyValues } from './HistoryPolicy.js'
 import type { ContextMode, CreateRoomInput, RoomRef } from '../types.js'
 
 export interface RoomSidebarProps {
   rooms: readonly RoomRef[]
   selected: string | null
   canCreate: boolean
+  canLimitHistory?: boolean
   onArchives?(): void
   readingArchives?: boolean
   environment?: ReactElement
@@ -16,15 +18,19 @@ export interface RoomSidebarProps {
 
 const MODES = ['full', 'group', 'direct'] as const
 
-export function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, onArchives, readingArchives, environment }: RoomSidebarProps): ReactElement {
+export function RoomSidebar({ rooms, selected, canCreate, canLimitHistory, onSelect, onCreate, onArchives, readingArchives, environment }: RoomSidebarProps): ReactElement {
   const { useState } = hooks
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [contextMode, setContextMode] = useState<ContextMode>('group')
+  const [draft, change] = useState(() => historyDraft())
+  const configurable = canLimitHistory && contextMode === 'full'
+  const policy = configurable ? historyValues(draft) : undefined
   const submit = (): void => {
     const trimmed = name.trim()
-    if (trimmed === '') return
-    onCreate({ name: trimmed, contextMode })
+    if (trimmed === '' || (configurable && !policy)) return
+    onCreate({ name: trimmed, contextMode, ...(policy && { historyPolicy: policy }) })
+    change(historyDraft())
     setName('')
     setCreating(false)
   }
@@ -56,12 +62,13 @@ export function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, on
           onChange: event => setContextMode(event.target.value as ContextMode),
         }, MODES.map(value => el('option', { key: value, value }, t(`context.${value}`)))),
       ),
+      configurable ? h(HistoryFields, { draft, change }) : null,
       el('div', { className: 'sqr-create-actions' },
-        el('button', { type: 'button', className: 'sqr-button', onClick: submit }, t('rooms.create')),
+        el('button', { type: 'button', className: 'sqr-button', disabled: configurable && !policy, onClick: submit }, t('rooms.create')),
         el('button', {
           type: 'button',
           className: 'sqr-ghost-button',
-          onClick: () => { setCreating(false); setName('') },
+          onClick: () => { setCreating(false); setName(''); change(historyDraft()) },
         }, t('rooms.cancel')),
       ),
     ) : null,

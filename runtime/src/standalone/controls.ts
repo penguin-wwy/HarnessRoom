@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { historyPolicy, type HistoryPolicy } from '../contracts/history-policy.js'
 import { selection } from '../contracts/models.js'
 import { responseInput } from '../contracts/interactions.js'
 import type { createRuntime, PermissionValues, MemberControl, Message, RoomService } from '../index.js'
@@ -12,6 +13,21 @@ export function formatMessage(message: Message): string {
   const label = info ? ' [' + [info.model, info.reasoningEffort, info.source === 'configured' ? 'unconfirmed' : '']
     .filter(Boolean).join(' · ') + ']' : ''
   return '#' + message.seq + ' ' + message.from.name + label + ' > ' + message.text
+}
+
+export function parseHistoryPolicy(arg: string): HistoryPolicy {
+  const words = arg.trim().split(/\s+/)
+  const [kind, ...numbers] = words
+  const usage = 'Use unlimited, messages N, characters N or both N M with positive integers'
+  if (!numbers.every(n => /^[1-9]\d*$/.test(n))) throw new Error(usage)
+  if (kind === 'unlimited' && !numbers.length) return {}
+  const [n, m] = numbers.map(Number)
+  const choice = kind === 'messages' && numbers.length === 1 ? { maxMessages: n }
+    : kind === 'characters' && numbers.length === 1 ? { maxCharacters: n }
+    : kind === 'both' && numbers.length === 2 ? { maxMessages: n, maxCharacters: m } : null
+  const result = historyPolicy.safeParse(choice)
+  if (!result.success) throw new Error(usage)
+  return result.data
 }
 
 /** Host commands never parse agent output, take session IDs or select a worker executable. */
@@ -56,6 +72,16 @@ export async function controlCommand(
         memberId:card.memberId, interactionId:id, kind:card.kind, ...fields })
       if (!input.success) throw new Error('invalid-request')
       return encode(await room.respond('terminal',input.data))
+    }
+    case '/history-limit': {
+      const { room: current } = await room.getState(room.id)
+      if (current.contextMode !== 'full') {
+        if (arg) throw new Error('Only full rooms accept history limits')
+        return encode({ historyPolicy: {} })
+      }
+      if (!arg) return encode({ historyPolicy: current.historyPolicy, historyRevision: current.historyRevision })
+      return encode(await room.setHistoryPolicy({ room: current.id, expectedRevision: current.historyRevision!,
+        historyPolicy: parseHistoryPolicy(arg) }))
     }
     case '/models':
     case '/model': {

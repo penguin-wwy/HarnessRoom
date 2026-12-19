@@ -37,6 +37,7 @@ const labels: Record<HistoryKind, [string,string]> = {
   'ack.confirmed':['Worker 已确认结果','Worker acknowledged'],
   'ack.detached':['原连接失效，确认未知','Original connection lost'],
   'room.archived':['房间已归档','Room archived'],
+  'room.history-policy':['更新增量历史设置','History limits changed'],
   'history.imported':['已导入旧记录','History imported'],
   'member.stopping':['停止接收任务','Stopping admission'],
   'member.added':['成员加入','Member added'],

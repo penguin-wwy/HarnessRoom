@@ -69,7 +69,7 @@ export class RoomJournal {
     this.queued.set(job.delivery.id, {
       delivery: { ...job.delivery, partial: '' }, root, revision: job.revision, ticket: job.ticket,
       attempts: job.attempts.slice(), phase: job.phase, retiredInput: job.retiredInput,
-      after: job.after, peerIds: job.peerIds, needsPeers: job.needsPeers,
+      after: job.after, historyPolicy: job.historyPolicy, peerIds: job.peerIds, needsPeers: job.needsPeers,
     })
   }
 

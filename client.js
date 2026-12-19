@@ -72,6 +72,7 @@
     "ack.confirmed": ["Worker 已确认结果", "Worker acknowledged"],
     "ack.detached": ["原连接失效，确认未知", "Original connection lost"],
     "room.archived": ["房间已归档", "Room archived"],
+    "room.history-policy": ["更新增量历史设置", "History limits changed"],
     "history.imported": ["已导入旧记录", "History imported"],
     "member.stopping": ["停止接收任务", "Stopping admission"],
     "member.added": ["成员加入", "Member added"],
@@ -193,6 +194,26 @@
     "rooms.archive": "归档房间",
     "rooms.confirmArchive": "归档该房间：历史保留，仅供只读查询",
     "rooms.contextMode": "上下文模式",
+    "limits.label": "增量历史",
+    "limits.unlimited": "不截断",
+    "limits.messages": "按消息条数",
+    "limits.characters": "按正文长度",
+    "limits.both": "按条数和长度",
+    "limits.messagesLabel": "最多消息条数",
+    "limits.charactersLabel": "最多正文字数",
+    "limits.count": "最近 {n} 条",
+    "limits.length": "最近 {n} 字",
+    "limits.unlimitedHint": "发送尚未投递的全部可见历史。历史较长时可能增加模型用量。",
+    "limits.messagesHint": "保留最近的可见消息，每条都保留完整正文。",
+    "limits.charactersHint": "从最新消息往前计数。超出上限时，保留该条正文的末尾。",
+    "limits.bothHint": "从最新消息往前，达到任一上限就停止。超长正文保留末尾。",
+    "limits.next": "仅影响新准备的任务。当前请求不计入上限。",
+    "limits.invalid": "上限必须是正整数。",
+    "limits.save": "保存设置",
+    "limits.stale": "其他窗口已更新设置，请重新打开后核对。",
+    "limits.failed": "保存失败，请刷新后重试。",
+    "limits.cut": "历史已截取",
+    "limits.cutHint": "本次按房间设置截取了增量历史。原始消息和当前请求保持完整。",
     "members.title": "成员",
     "members.add": "添加成员",
     "members.empty": "还没有成员",
@@ -393,6 +414,7 @@
     "workspace.shared": "共享工作区",
     "workspace.hint": "其他任务正在使用同一工作区，具体文件是否重叠尚未确认。",
     "delivery.invalidCwd": "工作目录无法访问",
+    "delivery.inputTooLarge": "输入超过系统命令行长度限制，任务未发送。长历史建议使用长连接成员。",
     "delivery.removing": "正在移除成员，未派发",
     "wait.unresolved-limit": "有执行结果待核实",
     "action.verifyFirst": "执行结果仍未核实。请先恢复成员会话，或检查外部任务后确认重置。",
@@ -533,6 +555,26 @@
     "rooms.archive": "Archive room",
     "rooms.confirmArchive": "Archive this room: history stays, read-only",
     "rooms.contextMode": "Context mode",
+    "limits.label": "Incremental history",
+    "limits.unlimited": "No limit",
+    "limits.messages": "By message count",
+    "limits.characters": "By character count",
+    "limits.both": "Both limits",
+    "limits.messagesLabel": "Maximum messages",
+    "limits.charactersLabel": "Maximum characters",
+    "limits.count": "Last {n} messages",
+    "limits.length": "Last {n} characters",
+    "limits.unlimitedHint": "Send all unseen visible history. Long histories can increase model usage.",
+    "limits.messagesHint": "Keep the most recent visible messages with their complete text.",
+    "limits.charactersHint": "Count from the newest message. Keep the end of a message that crosses the limit.",
+    "limits.bothHint": "Keep recent history up to either limit, retaining the end of any partially included message.",
+    "limits.next": "Applies to newly prepared tasks. The current request is always included in full.",
+    "limits.invalid": "Enter positive whole numbers for the limits.",
+    "limits.save": "Save settings",
+    "limits.stale": "Settings changed in another window. Reopen to review.",
+    "limits.failed": "Settings could not be saved. Refresh and try again.",
+    "limits.cut": "History limited",
+    "limits.cutHint": "The room limits shortened this input’s history. Original messages and the current request are intact.",
     "members.title": "Members",
     "members.add": "Add member",
     "members.empty": "No members yet",
@@ -733,6 +775,7 @@
     "workspace.shared": "Shared workspace",
     "workspace.hint": "Other tasks are using this workspace. This does not establish a file conflict.",
     "delivery.invalidCwd": "Working directory unavailable",
+    "delivery.inputTooLarge": "The input exceeds the system command-line limit. Nothing was sent. Use a persistent member for long histories.",
     "delivery.removing": "Member being removed. Task was never dispatched.",
     "wait.unresolved-limit": "Waiting for an interrupted execution to be verified",
     "action.verifyFirst": "Verify the interrupted session or check for external work before resetting it.",
@@ -906,6 +949,7 @@
       getTimeline: (input) => call("/timeline?" + search(input)),
       listBackends: (input) => call(`/backends?room=${encodeURIComponent(input.room)}`),
       createRoom: (input) => call("/room", input),
+      setHistoryPolicy: (input) => call("/room/history-policy", input),
       archiveRoom: (input) => call("/room/archive", input),
       addMember: (input) => call("/member", input),
       setPermissions: (input) => call("/member/permissions", input),
@@ -1332,17 +1376,145 @@
     );
   }
 
+  // browser/src/components/HistoryPolicy.ts
+  var choices = ["unlimited", "messages", "characters", "both"];
+  function historyDraft(policy = {}) {
+    const { maxMessages, maxCharacters } = policy;
+    return {
+      choice: maxMessages ? maxCharacters ? "both" : "messages" : maxCharacters ? "characters" : "unlimited",
+      messages: String(maxMessages ?? 15),
+      characters: String(maxCharacters ?? 14e3)
+    };
+  }
+  function positive(value) {
+    return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+  }
+  function historyValues(draft) {
+    const policy = {};
+    if (draft.choice === "messages" || draft.choice === "both") {
+      if (!positive(draft.messages)) return void 0;
+      policy.maxMessages = Number(draft.messages);
+    }
+    if (draft.choice === "characters" || draft.choice === "both") {
+      if (!positive(draft.characters)) return void 0;
+      policy.maxCharacters = Number(draft.characters);
+    }
+    return policy;
+  }
+  function historySummary(policy) {
+    const limits = [
+      policy.maxMessages && t("limits.count").replace("{n}", String(policy.maxMessages)),
+      policy.maxCharacters && t("limits.length").replace("{n}", String(policy.maxCharacters))
+    ].filter(Boolean);
+    return t("limits.label") + " · " + (limits.join(" / ") || t("limits.unlimited"));
+  }
+  function HistoryFields({ draft, change, disabled }) {
+    function numeric(field) {
+      if (draft.choice !== "both" && draft.choice !== field) return null;
+      return h(Field, { label: t("limits." + field + "Label") }, el("input", {
+        className: "sqr-input",
+        type: "text",
+        inputMode: "numeric",
+        autoComplete: "off",
+        "data-field": "history-" + field,
+        value: draft[field],
+        disabled,
+        "aria-invalid": !positive(draft[field]),
+        onChange: (event) => change({ ...draft, [field]: event.target.value })
+      }));
+    }
+    return el(
+      "div",
+      { className: "sqr-limit-fields" },
+      h(Field, { label: t("limits.label") }, el("select", {
+        className: "sqr-input",
+        "data-field": "history-kind",
+        value: draft.choice,
+        disabled,
+        onChange: (event) => change({ ...draft, choice: event.target.value })
+      }, ...choices.map((choice) => el("option", { key: choice, value: choice }, t("limits." + choice))))),
+      numeric("messages"),
+      numeric("characters"),
+      historyValues(draft) ? el("span", { className: "sqr-field-note" }, t("limits." + draft.choice + "Hint")) : el("span", { className: "sqr-form-error", role: "alert" }, t("limits.invalid"))
+    );
+  }
+  function HistoryPolicyEditor({ room, policy, revision, save, close, reload }) {
+    const { useState, useRef, useEffect } = hooks;
+    const [initial] = useState(revision);
+    const [draft, change] = useState(() => historyDraft(policy));
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+    const alive = useRef(true);
+    const saving = useRef(false);
+    useEffect(() => {
+      alive.current = true;
+      return () => {
+        alive.current = false;
+      };
+    }, []);
+    const next = historyValues(draft);
+    const stale = initial !== revision;
+    async function submit() {
+      if (saving.current || stale || !next || !alive.current) return;
+      saving.current = true;
+      setBusy(true);
+      setError("");
+      try {
+        await save({ room, expectedRevision: initial, historyPolicy: next });
+        if (alive.current) close();
+      } catch (cause) {
+        if (!alive.current) return;
+        const code = errorCode(cause);
+        setError(t(code === "stale-configuration" ? "limits.stale" : code === "unauthenticated" || code === "forbidden" ? "action.denied" : "limits.failed"));
+      } finally {
+        saving.current = false;
+        if (alive.current) {
+          setBusy(false);
+          reload();
+        }
+      }
+    }
+    return el(
+      "section",
+      { className: "sqr-permissions sqr-limit-editor", "aria-label": t("limits.label") },
+      h(HistoryFields, { draft, change, disabled: busy || stale }),
+      el(
+        "div",
+        { className: "sqr-limit-footer" },
+        stale || error ? el("span", { className: "sqr-form-error", role: "alert" }, stale ? t("limits.stale") : error) : el("span", { className: "sqr-muted" }, t("limits.next")),
+        el(
+          "div",
+          { className: "sqr-actions" },
+          el("button", { type: "button", className: "sqr-ghost-button", onClick: close }, t("rooms.cancel")),
+          el("button", {
+            type: "button",
+            className: "sqr-button",
+            "data-action": "save-history-policy",
+            disabled: busy || stale || !next,
+            onClick: () => {
+              void submit();
+            }
+          }, t("limits.save"))
+        )
+      )
+    );
+  }
+
   // browser/src/components/RoomSidebar.ts
   var MODES = ["full", "group", "direct"];
-  function RoomSidebar({ rooms, selected, canCreate, onSelect, onCreate, onArchives, readingArchives, environment }) {
+  function RoomSidebar({ rooms, selected, canCreate, canLimitHistory, onSelect, onCreate, onArchives, readingArchives, environment }) {
     const { useState } = hooks;
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState("");
     const [contextMode, setContextMode] = useState("group");
+    const [draft, change] = useState(() => historyDraft());
+    const configurable = canLimitHistory && contextMode === "full";
+    const policy = configurable ? historyValues(draft) : void 0;
     const submit = () => {
       const trimmed = name.trim();
-      if (trimmed === "") return;
-      onCreate({ name: trimmed, contextMode });
+      if (trimmed === "" || configurable && !policy) return;
+      onCreate({ name: trimmed, contextMode, ...policy && { historyPolicy: policy } });
+      change(historyDraft());
       setName("");
       setCreating(false);
     };
@@ -1382,16 +1554,18 @@
             onChange: (event) => setContextMode(event.target.value)
           }, MODES.map((value) => el("option", { key: value, value }, t(`context.${value}`))))
         ),
+        configurable ? h(HistoryFields, { draft, change }) : null,
         el(
           "div",
           { className: "sqr-create-actions" },
-          el("button", { type: "button", className: "sqr-button", onClick: submit }, t("rooms.create")),
+          el("button", { type: "button", className: "sqr-button", disabled: configurable && !policy, onClick: submit }, t("rooms.create")),
           el("button", {
             type: "button",
             className: "sqr-ghost-button",
             onClick: () => {
               setCreating(false);
               setName("");
+              change(historyDraft());
             }
           }, t("rooms.cancel"))
         )
@@ -3048,6 +3222,7 @@
     return new Date(createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
   function failureHint(error) {
+    if (error === "input_too_large") return t("delivery.inputTooLarge");
     if (error === "workspace_unavailable") return t("delivery.invalidCwd");
     if (error === "member_removing") return t("delivery.removing");
     if (error === "authentication_required") return t("delivery.signIn");
@@ -3077,6 +3252,7 @@
       executionId === null ? null : el("span", { className: "sqr-receipt-exec", title: executionId }, executionId.slice(0, 8)),
       uncertain && !retryable ? entry.control?.recoveryClosed ? el("span", { className: "sqr-muted" }, t("delivery.pastInterruption")) : el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
       !cancelling && entry.control ? el("span", { className: "sqr-progress" }, progressText(entry, display.now)) : null,
+      entry.historyTruncated ? el("span", { className: "sqr-history-cut", title: t("limits.cutHint") }, t("limits.cut")) : null,
       entry.workload?.shared && entry.state === "running" ? el(
         "span",
         { className: "sqr-shared", title: t("workspace.hint") },
@@ -3369,7 +3545,7 @@
     const [options, setOptions] = useState([]);
     const [active, setActive] = useState(0);
     const query = useRef(null);
-    const choices = useRef([]);
+    const choices2 = useRef([]);
     const index = useRef(0);
     const listId = useRef(`sqr-options-${++instances}`);
     const ids = /* @__PURE__ */ new Set([ALL, ...members.map((member) => member.id)]);
@@ -3385,7 +3561,7 @@
     };
     const closeList = () => {
       query.current = null;
-      choices.current = [];
+      choices2.current = [];
       index.current = 0;
       setOptions([]);
       setActive(0);
@@ -3400,7 +3576,7 @@
         return;
       }
       query.current = found;
-      choices.current = matches;
+      choices2.current = matches;
       index.current = 0;
       setOptions(matches);
       setActive(0);
@@ -3487,7 +3663,7 @@
       onSubmit(segments2);
     };
     const move = (step) => {
-      const total = choices.current.length;
+      const total = choices2.current.length;
       if (total === 0) return;
       index.current = (index.current + step + total) % total;
       setActive(index.current);
@@ -3561,7 +3737,7 @@
             }
             if (event.key === "Enter" || event.key === "Tab") {
               event.preventDefault();
-              const entry = choices.current[index.current];
+              const entry = choices2.current[index.current];
               if (entry !== void 0) confirm(entry);
               return;
             }
@@ -3620,7 +3796,7 @@
 .sqr-sidebar { grid-area: 1 / 1 / -1 / 2; width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
 .sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
 .sqr-sidebar-title { font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
-.sqr-create { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+.sqr-create { max-height: 62vh; overflow-y: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
 .sqr-create-actions { display: flex; gap: 8px; }
 .sqr-room-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 .sqr-room { text-align: left; border: 1px solid transparent; background: transparent; color: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
@@ -3634,6 +3810,14 @@
 .sqr-title { margin: 0; font-size: 16px; font-weight: 600; }
 .sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-badge { display: inline-block; margin-top: 4px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.sqr-limit-summary { max-width: 100%; margin: 4px 0 0 6px; padding: 2px 7px; font: inherit; font-size: 11px; cursor: pointer; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); overflow-wrap: anywhere; }
+.sqr-limit-summary:hover, .sqr-limit-summary[aria-expanded=true] { border-color: var(--dsw-alias-brand-primary); }
+.sqr-limit-fields { display: grid; min-width: 0; gap: 6px 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
+.sqr-limit-fields .sqr-field-note, .sqr-limit-fields .sqr-form-error { grid-column: 1 / -1; font-size: 11px; line-height: 1.5; }
+.sqr-limit-fields [aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }
+.sqr-limit-footer { margin-top: 10px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+.sqr-limit-footer .sqr-actions { margin-left: auto; }
+.sqr-history-cut { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .sqr-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .sqr-members { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 16px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); max-height: min(24%, 152px); overflow-y: auto; flex: none; }
 .sqr-members-title { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 2px; }
@@ -3833,6 +4017,8 @@
     const [models, setModels] = useState();
     const [modelMember, setModelMember] = useState(null);
     const [canCheck, setCanCheck] = useState(false);
+    const [hasLimits, setHasLimits] = useState(false);
+    const [editingLimits, setEditingLimits] = useState(false);
     const [canRead, setCanRead] = useState(false);
     const [rooms, setRooms] = useState([]);
     const [selectedId, setSelectedId] = useState(null);
@@ -3876,6 +4062,7 @@
     const updateModel = models?.update && feed.synchronized ? admin?.setModel?.bind(admin) : void 0;
     const modelTarget = feed.state.members.find((m) => m.id === modelMember && m.roomId === selectedId);
     const canManage = admin !== void 0;
+    const saveLimits = hasLimits ? admin?.setHistoryPolicy?.bind(admin) : void 0;
     const state = feed.state;
     const editingMember = state.members.find((member) => member.id === editing && member.roomId === selectedId);
     const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? [];
@@ -3886,6 +4073,7 @@
       setRooms(list);
       const features = resolved.directory.capabilities?.();
       setCanCheck(features?.diagnostics === true);
+      setHasLimits(features?.historyPolicy === true);
       setModels(features?.models);
       const history = features?.history;
       const available = !!(resolved.history && history?.archives && history.timeline);
@@ -3915,6 +4103,7 @@
       capabilityRequest.current += 1;
       setAdding(false);
       setEditing(null);
+      setEditingLimits(false);
       setModelMember(null);
       setForm(EMPTY_FORM);
       setFormError(null);
@@ -3964,6 +4153,7 @@
       capabilityRequest.current += 1;
       setAdding(false);
       setEditing(null);
+      setEditingLimits(false);
       setModelMember(null);
       setForm(EMPTY_FORM);
       setFormError(null);
@@ -3978,6 +4168,7 @@
       }
       if (selected === null) return;
       setEditing(null);
+      setEditingLimits(false);
       setModelMember(null);
       setForm(EMPTY_FORM);
       setFormError(null);
@@ -4173,6 +4364,8 @@
       setReading(null);
       setCanRead(false);
       setCanCheck(false);
+      setHasLimits(false);
+      setEditingLimits(false);
       setModels(void 0);
       setModelMember(null);
       setError(message);
@@ -4187,6 +4380,7 @@
         rooms,
         selected: reading ? null : selectedId,
         canCreate: canManage,
+        canLimitHistory: hasLimits,
         onSelect: select,
         onCreate: createRoom,
         environment: canCheck && resolved.checkEnvironment ? h(Environment, {
@@ -4230,7 +4424,18 @@
                   },
                   ["full", "group", "direct"].map((mode) => el("option", { key: mode, value: mode }, t(`context.${mode}`)))
                 )
-              ) : el("span", { className: "sqr-badge" }, t(`context.${room.contextMode}`))
+              ) : el("span", { className: "sqr-badge" }, t(`context.${room.contextMode}`)),
+              room.contextMode === "full" && saveLimits && room.historyPolicy && room.historyRevision !== void 0 ? el("button", {
+                type: "button",
+                className: "sqr-limit-summary",
+                "data-action": "edit-history-policy",
+                "aria-expanded": editingLimits,
+                disabled: !feed.synchronized,
+                onClick: () => {
+                  closeForm();
+                  setEditingLimits(!editingLimits);
+                }
+              }, historySummary(room.historyPolicy), el("span", { "aria-hidden": true }, editingLimits ? " ▴" : " ▾")) : null
             ),
             canManage || canRead ? el(
               "div",
@@ -4269,6 +4474,15 @@
               }, t("rooms.archive")) : null
             ) : null
           ),
+          editingLimits && feed.synchronized && saveLimits && room.contextMode === "full" && room.historyPolicy && room.historyRevision !== void 0 ? h(HistoryPolicyEditor, {
+            key: room.id + "/" + streamId,
+            room: room.id,
+            policy: room.historyPolicy,
+            revision: room.historyRevision,
+            save: saveLimits,
+            close: closeForm,
+            reload: feed.reload
+          }) : null,
           h(MemberBar, {
             key: "members-" + (streamId ?? room.id),
             members: state.members,

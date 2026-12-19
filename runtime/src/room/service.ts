@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { AgentEvent, DispatchResult, ExecutionResult } from '../contracts/agent.js'
+import { historyPolicy, historyPolicyUpdate, type HistoryPolicyUpdate } from '../contracts/history-policy.js'
 import { permissionUpdate, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
 import { modelUpdate, modelValues, type ModelSettings, type ModelUpdate } from '../contracts/models.js'
 import { configuredModel, projectModel, reportedModel } from '../contracts/model.js'
@@ -82,12 +83,21 @@ export class RoomService {
     this.limit = restored?.queueLimit ?? options.queueLimit ?? 20
     if (!Number.isSafeInteger(this.limit) || this.limit < 1) invalid('invalid-queue-limit')
     if (!this.id.trim() || this.id.length > 256 || !options.name.trim() || !isAbsolute(options.cwd)) invalid('invalid-room')
-    const contextMode = options.mode ?? 'group'
+    const contextMode = restored?.room.contextMode ?? options.mode ?? 'group'
     if (!['full', 'group', 'direct'].includes(contextMode)) invalid('invalid-mode')
     this.room = restored ? { ...restored.room } : {
       id: this.id, name: options.name, cwd: options.cwd, contextMode, nextSeq: 1, createdAt: timestamp(),
     }
     if (restored?.archivedAt) invalid('archived-room')
+    const requested = restored ? restored.room.historyPolicy : options.historyPolicy
+    if (contextMode === 'full') {
+      // Make the previous full-room budgets visible and editable on upgrade.
+      const defaults = restored ? { maxMessages: 15, maxCharacters: 14_000 } : {}
+      const policy = historyPolicy.safeParse(requested === undefined ? defaults : requested)
+      if (!policy.success) invalid('invalid-history-policy')
+      this.room.historyPolicy = policy.data
+      this.room.historyRevision ??= 0
+    } else if (requested !== undefined) invalid('invalid-history-policy')
     this.events = new RoomEvents(this.id, restored?.cursor)
     // Managed journal messages are private validated snapshots, and are never mutated in place.
     this.messages = lifecycle.journal ? restored?.messages.slice() ?? [] : structuredClone(restored?.messages ?? [])
@@ -617,7 +627,8 @@ export class RoomService {
     if (lane.retired || this.stopped) return
     const next = sessionControl(lane)
     const key = JSON.stringify({ ...next, revision: undefined,
-      ...(next.recovery && { config: lane.member.permissions?.configRevision, modelRevision: lane.modelRevision, peers: this.roster.map(m => m.id) }) })
+      ...(next.recovery && { config: lane.member.permissions?.configRevision, modelRevision: lane.modelRevision,
+        historyRevision: this.room.historyRevision, peers: this.roster.map(m => m.id) }) })
     if (key !== lane.lastControl) {
       lane.lastControl = key
       lane.revision++
@@ -709,6 +720,34 @@ export class RoomService {
       details.observation = live && d.state === 'running' ? 'live' : 'last_known'
     }
     return details
+  }
+
+  /** Only newly prepared inputs use an edited policy. No message or member cursor changes here. */
+  async setHistoryPolicy(input: HistoryPolicyUpdate) {
+    const parsed = historyPolicyUpdate.safeParse(input)
+    if (!parsed.success || this.room.contextMode !== 'full') invalid('invalid-history-policy')
+    const { room, historyPolicy: next, expectedRevision } = parsed.data
+    this.check(room)
+    if (this.archiving || this.sealed) invalid('room-closing')
+    if (this.room.historyRevision !== expectedRevision || !Number.isSafeInteger(expectedRevision + 1)) {
+      invalid('stale-configuration')
+    }
+    const before = this.room.historyPolicy!
+    if (before.maxMessages !== next.maxMessages || before.maxCharacters !== next.maxCharacters) {
+      this.room.historyPolicy = next
+      this.room.historyRevision++
+      this.events.batch(() => {
+        this.journal?.event('room.history-policy', {})
+        this.events.publish({ type: 'invalidate', reason: 'actions' })
+        for (const lane of this.lanes.values()) {
+          if (lane.queue.some(job => job.awaitingReview)) this.publishMember(lane)
+        }
+        this.checkpoint()
+      })
+    }
+    const result = { historyPolicy: { ...this.room.historyPolicy }, historyRevision: this.room.historyRevision }
+    await this.flush()
+    return result
   }
 
   /** Replace the desired route atomically. An already dispatched job owns its original selection. */
@@ -864,6 +903,8 @@ export class RoomService {
             job.input = undefined
             job.peerIds = undefined
             job.after = undefined
+            job.historyPolicy = undefined
+            delete job.delivery.historyTruncated
             job.needsPeers = undefined
             this.journal?.task(job)
           }
@@ -1228,7 +1269,10 @@ export class RoomService {
       job.after ??= lane.after
       job.needsPeers = changed
       const update = changed ? 'Updated peers: ' + (peers(member, this.roster) || '(none)') + '\n\n' : ''
-      job.input = update + buildInput(this.room.contextMode, member.id, job.after, this.messages, trigger, d.groupId)
+      job.historyPolicy ??= this.room.historyPolicy
+      delete d.historyTruncated
+      job.input = update + buildInput(this.room.contextMode, member.id, job.after, this.messages, trigger, d.groupId,
+        job.historyPolicy, () => { d.historyTruncated = true })
     }
     this.journal?.phase(job, 'prepared')
     this.checkpoint()
@@ -1348,6 +1392,8 @@ export class RoomService {
         d.replyMessageId = this.recordMessage(inputs, { member, source, text, hop: job.trigger.hop + 1 }, job.budget, work).id
       }
     }
+    // Replied jobs cannot be retried. Avoid retaining a second copy of potentially large history.
+    if (d.state === 'replied') job.input = undefined
     if (lane.modelRevision !== job.modelRevision) lane.selected = undefined
     member.modelInfo = lane.selected ?? lane.configured ?? null
     job.selection = undefined

@@ -164,3 +164,18 @@ test('CLI applies per-turn model and effort with literal native arguments and re
   assert(last.args.includes('--model=next'))
   assert.equal(last.args[last.args.indexOf('--effort') + 1], 'low')
 })
+
+test('Kimi CLI returns an explicit error before launch when the OS rejects the argument size', {
+  skip: !['darwin', 'linux'].includes(process.platform), timeout: 20_000,
+}, async t => {
+  const { runtime, cwd, calls } = cliWorld(t)
+  const agent = runtime.adapters.register({ memberId: 'large', kind: 'kimi', transport: 'cli', cwd })
+  const executionId = randomUUID()
+  const result = await agent.execute({ input: 'x'.repeat(2 * 1024 * 1024), executionId, taskId: 'long' })
+  assert.deepEqual(result, { status: 'failed', code: 'input_too_large' })
+  await agent.ack(executionId)
+  assert.equal(agent.sessionId, undefined)
+  assert.equal(calls().length, 0)
+  assert.equal((await run(agent, 'normal')).status, 'completed')
+  assert.equal(calls().length, 1)
+})

@@ -3,6 +3,16 @@
 import { planMessage } from './segments.js'
 
 /** @typedef {import('./v2.js').Message} Message */
+/** @typedef {import('./v2.js').HistoryPolicy} HistoryPolicy */
+
+/** @param {HistoryPolicy} policy */
+function checkedPolicy(policy) {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy) || Object.entries(policy).some(([key, value]) =>
+    !['maxMessages', 'maxCharacters'].includes(key) || !Number.isSafeInteger(value) || value < 1)) {
+    throw Object.assign(new Error('invalid-history-policy'), { code: 'invalid-history-policy' })
+  }
+  return { ...policy }
+}
 /** @typedef {import('./v2.js').Delivery} Delivery */
 /** @typedef {import('./v2.js').Member} Member */
 /** @typedef {import('./v2.js').MockInput} MockInput */
@@ -10,20 +20,24 @@ import { planMessage } from './segments.js'
 /** @typedef {import('./v2.js').MockReply} MockReply */
 
 /** One mock room per instance. Use a fresh instance when changing modes.
- * @param {{mode?:import('./v2.js').ContextMode, roomId?:string, name?:string, cwd?:string, roster?:Member[],
+ * @param {{mode?:import('./v2.js').ContextMode, historyPolicy?:HistoryPolicy, roomId?:string, name?:string, cwd?:string, roster?:Member[],
  *   reply?:(input:MockInput) => MockReply, onTurn?:(member:Member, delivery:Delivery) => void}} [options]
  * @returns {import('./v2.js').RoomHost & {
  *   publishDelivery(delivery:Delivery):void,
  *   changeTask(action:'retry'|'cancel',input:import('./v2.js').TaskMutation):void,
  *   resetMember(memberId:string):void,
+ *   setHistoryPolicy(policy:HistoryPolicy,revision:number):{historyPolicy:HistoryPolicy,historyRevision:number},
  *   roomId:string, advance():boolean, inspect():MockInput[], release(memberId:string):void, publishMember(member:Member):void
  * }}
  */
-export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name = 'Compiler', cwd = '/example', roster, reply = () => ({ text: '任务已完成' }), onTurn } = {}) {
+export function createMockRoomHostV2({ mode = 'group', historyPolicy, roomId = 'room-1', name = 'Compiler', cwd = '/example', roster, reply = () => ({ text: '任务已完成' }), onTurn } = {}) {
   if (!['full', 'group', 'direct'].includes(mode)) throw new Error('invalid context mode')
   let clock = Date.UTC(2026, 0, 1)
   const now = () => new Date(++clock).toISOString()
-  const room = { id: roomId, name, contextMode: mode, cwd, nextSeq: 1, createdAt: now() }
+  if (mode !== 'full' && historyPolicy !== undefined) throw new Error('invalid-history-policy')
+  /** @type {import('./v2.js').Room} */
+  const room = { id: roomId, name, contextMode: mode, cwd, nextSeq: 1, createdAt: now(),
+    ...(mode === 'full' && { historyPolicy: checkedPolicy(historyPolicy ?? {}), historyRevision: 0 }) }
   /** @type {Member[]} */
   const members = roster ?? /** @type {const} */ ([
     { id: 'm1', handle: 'kimi', name: 'Kimi', role: '评审员', adapter: { kind: 'kimi', transport: 'acp' } },
@@ -80,6 +94,7 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
    * @param {string} memberId @param {Message} message
    */
   function visibleText(memberId, message) {
+    if (message.from.kind === 'system' || (!message.segments.length && !message.source)) return ''
     if (message.from.kind === 'member' && message.from.id === memberId) return ''
     if (mode === 'full' || (mode === 'group' && message.source?.returnAudienceIds.includes(memberId))) {
       return message.text
@@ -90,15 +105,36 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
   /** @param {Message} trigger @param {Delivery} task */
   function context(trigger, task) {
     const memberId = task.memberId
+    /** @type {MockInput['history']} */
     const history = []
-    for (const m of messages) {
-      if (m.seq <= (lastSeq.get(memberId) ?? 0) || m.seq >= trigger.seq) continue
+    const max = room.historyPolicy?.maxMessages
+    let left = room.historyPolicy?.maxCharacters
+    delete task.historyTruncated
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]
+      if (!m || m.seq <= (lastSeq.get(memberId) ?? 0)) break
+      if (m.seq >= trigger.seq) continue
       const text = visibleText(memberId, m)
-      if (text) history.push({ seq: m.seq, from: m.from.kind === 'member' ? m.from.handle : m.from.kind, text })
+      if (!text) continue
+      if (history.length === max || left === 0) {
+        task.historyTruncated = true
+        break
+      }
+      const row = { seq: m.seq, from: m.from.kind === 'member' ? m.from.handle : m.from.kind, text }
+      if (left !== undefined) {
+        const chars = Array.from(text)
+        if (chars.length > left) {
+          history.push({ ...row, text: chars.slice(-left).join(''), truncated: true })
+          task.historyTruncated = true
+          break
+        }
+        left -= chars.length
+      }
+      history.push(row)
     }
     return {
       taskId: task.id, memberId, sessionKey: roomId + '/' + memberId,
-      history: history.slice(-15),
+      history: history.reverse(),
       request: {
         from: trigger.from.kind === 'member' ? trigger.from.handle : trigger.from.kind,
         texts: trigger.segments.filter(s => s.groupId === task.groupId).map(s => s.text),
@@ -227,6 +263,18 @@ export function createMockRoomHostV2({ mode = 'group', roomId = 'room-1', name =
         task.error = task.executionId = task.startedAt = task.completedAt = null
         retries.get(task.id)?.()
       }
+    },
+    setHistoryPolicy(policy, revision) {
+      const previous = room.historyPolicy
+      if (!previous) throw Object.assign(new Error('invalid-history-policy'), { code: 'invalid-history-policy' })
+      if (revision !== room.historyRevision) throw Object.assign(new Error('stale-configuration'), { code: 'stale-configuration' })
+      const next = checkedPolicy(policy)
+      if (previous.maxMessages !== next.maxMessages || previous.maxCharacters !== next.maxCharacters) {
+        room.historyPolicy = next
+        room.historyRevision = revision + 1
+        emit({ version: 2, cursor: ++cursor, roomId, type: 'invalidate', reason: 'actions' })
+      }
+      return { historyPolicy: { ...next }, historyRevision: room.historyRevision }
     },
     resetMember(memberId) {
       lastSeq.set(memberId, room.nextSeq - 1)

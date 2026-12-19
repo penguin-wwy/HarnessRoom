@@ -313,3 +313,111 @@ test('queue overflow is visible and does not discard accepted or unrelated work'
   assert.equal(deliveries.filter(d => d.state === 'replied').length, 3)
   assert.equal(deliveries.find(d => d.error === 'queue_full')?.handle, 'kimi')
 })
+
+function injectedHistory(input: string) {
+  if (!input.includes('Room history (JSONL):\n')) return []
+  return input.split('Room history (JSONL):\n')[1]!.split('\n\n')[0]!.split('\n')
+    .map(line => JSON.parse(line) as { seq: number; from: string; text: string; truncated?: true })
+}
+
+test('group keeps an entire 14,213-character peer report exactly once on the next addressed request', async t => {
+  const report = 'R'.repeat(14_213)
+  const { send, calls } = setup(t, ({ handle }) => success(handle === 'codex' ? report : 'my own answer'), { mode: 'group' })
+  await send('@codex@kimi report')
+  await send('@minimax separate')
+  await send('@kimi verify')
+  await send('@kimi next')
+  const member = calls.filter(call => call.handle === 'kimi')
+  const rows = injectedHistory(member[1]!.input)
+  assert.deepEqual(rows.map(m => [m.from, m.text]), [['@codex', report]])
+  assert.deepEqual(injectedHistory(member[2]!.input), [])
+  assert.equal(member[2]!.input, 'Current request from human:\nnext')
+})
+
+for (const mode of ['direct', 'group', 'full'] as const) {
+  test(mode + ' delivers every visible unseen message across the old count and size boundaries', async t => {
+    const { room, calls } = setup(t, () => success('done'), { mode })
+    const target = room.getSessions().find(row => row.handle === 'kimi')!.memberId
+    await room.control(target, 'disconnect')
+    // Cancel pending work before dispatch. The addressed messages are still in the room log.
+    const bodies = Array.from({ length: 19 }, (_, i) => 'message-' + i + '-' + '中'.repeat(14_100))
+    for (const body of bodies) {
+      await room.send('@kimi ' + body + ' @codex sibling')
+      const task = room.getTasks().filter(item => item.handle === 'kimi').at(-1)!
+      assert(await room.cancel(task.taskId))
+    }
+    await room.waitForIdle()
+    await room.send('@kimi read-me')
+    await room.control(target, 'reconnect')
+    await room.waitForIdle()
+    const first = calls.find(call => call.handle === 'kimi')!
+    assert(first.input.length > 256_000)
+    const rows = injectedHistory(first.input)
+    if (mode === 'full') {
+      assert.equal(rows.length, bodies.length * 2)
+      assert.deepEqual(rows.filter(r => r.from === 'human').map(r => r.text), bodies.map(b => '@kimi ' + b + '\n@codex sibling'))
+    } else {
+      assert.deepEqual(rows.map(m => m.text), bodies)
+      assert.doesNotMatch(first.input, /sibling|done/)
+    }
+    assert.equal(rows.some(row => row.truncated), false)
+    await room.send('@kimi next')
+    await room.waitForIdle()
+    assert.equal(calls.at(-1)!.input, 'Current request from human:\nnext')
+    assert(!(await room.getState(room.id)).deliveries.some(d => d.historyTruncated))
+  })
+}
+
+test('full count limits apply after visibility, ignore character budgets and mark only actual omissions', async t => {
+  const long = 'x'.repeat(15_000)
+  const { room, calls, send, events } = setup(t, c => success(c.handle === 'codex' ? long : 'self'), {
+    mode: 'full', historyPolicy: { maxMessages: 2 },
+  })
+  await send('@kimi warm')
+  await send('@codex first')
+  const exact = await send('@kimi second')
+  assert.deepEqual(injectedHistory(calls.at(-1)!.input).map(m => m.text), ['@codex first', long])
+  assert(!exact.deliveries.at(-1)?.historyTruncated)
+  await send('@codex earlier')
+  await send('@codex latest')
+  const limited = await send('@kimi latest-request')
+  assert.deepEqual(injectedHistory(calls.at(-1)!.input).map(m => m.text), ['@codex latest', long])
+  assert(calls.at(-1)!.input.endsWith('latest-request'))
+  assert(limited.deliveries.at(-1)?.historyTruncated)
+  assert(events.some(e => e.type === 'delivery' && e.delivery.historyTruncated))
+  assert.equal((await room.getHistory(room.id)).messages.length, limited.messages.length)
+})
+
+test('character limits take the recent suffix before JSON escaping without splitting surrogate pairs or the current request', async t => {
+  const report = 'old😄\n"中'
+  const { send, calls, room } = setup(t, () => success(report), {
+    mode: 'full', historyPolicy: { maxCharacters: 4 },
+  })
+  await send('@codex history')
+  const request = 'this is longer than the configured history limit'
+  const limited = await send('@kimi ' + request)
+  assert.deepEqual(injectedHistory(calls.at(-1)!.input), [{ seq: 2, from: '@codex', text: '😄\n"中', truncated: true }])
+  assert(calls.at(-1)!.input.endsWith(request))
+  assert(limited.deliveries.at(-1)?.historyTruncated)
+  assert.equal(limited.messages[1]?.text, report)
+  await room.setHistoryPolicy({ room: room.id, expectedRevision: 0, historyPolicy: { maxCharacters: 9, maxMessages: 3 } })
+  await send('@codex abcdef')
+  await send('@kimi next')
+  assert.deepEqual(injectedHistory(calls.at(-1)!.input).map(row => row.text), ['ef', report])
+})
+
+test('history policy edits do not alter a retry, unhide siblings, or advance the cursor for another member', async t => {
+  const { room, send, calls } = setup(t, call => call.handle === 'kimi'
+    ? { status: 'failed', code: 'rejected' } : success('reply'), { mode: 'full', historyPolicy: { maxMessages: 1 } })
+  await send('@codex first')
+  const s = await send('@kimi inspect')
+  const frozen = calls.at(-1)!.input
+  const changed = await room.setHistoryPolicy({ room: room.id, expectedRevision: 0, historyPolicy: {} })
+  assert.deepEqual(changed, { historyRevision: 1, historyPolicy: {} })
+  await send('@codex later')
+  room.retry(s.deliveries.at(-1)!.id)
+  await room.waitForIdle()
+  assert.equal(calls.at(-1)!.input, frozen)
+  await send('@minimax fresh')
+  assert(injectedHistory(calls.at(-1)!.input).some(row => row.text.includes('first')))
+})

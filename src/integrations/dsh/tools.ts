@@ -8,6 +8,8 @@ interface Field {
   required?: boolean
   description: string
   enum?: string[]
+  properties?: Record<string, { type: 'integer'; minimum: number }>
+  additionalProperties?: boolean
 }
 
 const MEMBER_FIELDS: Record<string, Field> = {
@@ -100,6 +102,11 @@ export function createRoomTools(options: {
         name: { type: 'string', required: true, description: 'Room display name.' },
         cwd: { type: 'string', description: 'Default working directory for members; defaults to the Host process directory.' },
         contextMode: { type: 'string', enum: ['full', 'group', 'direct'], description: 'Room context mode. Defaults to group.' },
+        historyPolicy: {
+          type: 'object', description: 'Full rooms only. Limit recent history by messages and/or visible characters. Omit for unlimited.',
+          properties: { maxMessages: { type: 'integer', minimum: 1 }, maxCharacters: { type: 'integer', minimum: 1 } },
+          additionalProperties: false,
+        },
       }),
       (exec, input) => app.createRoom(exec, input)),
     tool('harness_room_add_member',

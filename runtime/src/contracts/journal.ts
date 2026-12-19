@@ -1,3 +1,4 @@
+import type { HistoryPolicy } from './history-policy.js'
 import type { Delivery, TaskAttempt } from './room.js'
 import type { ExecutionResult } from './agent.js'
 import type { HistoryKind } from './history.js'
@@ -25,6 +26,7 @@ export interface StoredTask {
   phase?: Phase
   /** Frozen context references for a prepared, never-admitted job. */
   after?: number
+  historyPolicy?: HistoryPolicy
   needsPeers?: boolean
   peerIds?: string[]
   retiredInput?: boolean

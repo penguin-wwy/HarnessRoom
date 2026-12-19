@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { z } from 'zod'
+import { historyPolicy } from '../contracts/history-policy.js'
 import { effortId } from '../contracts/models.js'
 import type { StoredTask } from '../contracts/journal.js'
 import type { MemberOptions, Message } from '../contracts/room.js'
@@ -49,10 +50,11 @@ const pending = z.object({
   id, roomId: id, memberId: id, messageId: id, seq: seq.positive(), handle, name: z.string(), role: z.string(),
   groupId: id, segmentIds: z.array(id), returnAudienceIds: z.array(id), executionId: id,
   state: z.enum(['running', 'failed']), outcome: z.literal('interrupted').optional(), partial: z.literal(''),
+  historyTruncated: z.literal(true).optional(),
   error: z.literal('interrupted').nullable(), startedAt: seq.nullable(), completedAt: seq.nullable(), replyMessageId: z.null(),
 })
 const outcome = z.enum(['completed','cancelled','failed','interrupted','truncated','refused'])
-const failure = z.enum(['unavailable','invalid_request','authentication_required','resume_failed','rejected',
+const failure = z.enum(['unavailable','invalid_request','input_too_large','authentication_required','resume_failed','rejected',
   'backend_failure','unsupported','busy','disposed','interrupted','workspace_unavailable','member_removing','queue_full'])
 const storedTask = z.strictObject({
   delivery: pending.extend({
@@ -64,7 +66,7 @@ const storedTask = z.strictObject({
     executionId: id, startedAt: seq, completedAt: seq, outcome, error: failure.nullable(),
   })),
   phase: z.enum(['prepared','intent','accepted','busy','cancelling','settled','interrupted','released']).optional(),
-  after: seq.optional(), peerIds: z.array(id).optional(), needsPeers: z.boolean().optional(),
+  after: seq.optional(), historyPolicy: historyPolicy.optional(), peerIds: z.array(id).optional(), needsPeers: z.boolean().optional(),
   retiredInput: z.boolean().optional(),
 }) satisfies z.ZodType<StoredTask>
 
@@ -81,7 +83,9 @@ const binding = z.strictObject({
 })
 const record = z.strictObject({
   room: z.strictObject({ id, name: z.string().trim().min(1), cwd, nextSeq: seq.positive(),
-    contextMode: z.enum(['full', 'group', 'direct']), createdAt: stamp }),
+    contextMode: z.enum(['full', 'group', 'direct']), createdAt: stamp,
+    historyPolicy: historyPolicy.optional(), historyRevision: seq.optional(),
+  }).refine(room => room.contextMode === 'full' || (room.historyPolicy === undefined && room.historyRevision === undefined)),
   members: z.array(z.strictObject({
     id, createdAt: stamp, options: memberOptions, modelRevision: seq.optional(), lastSeq: seq, peerIds: z.array(id).optional(), paused: z.boolean(),
     binding: binding.optional(), pending: pending.optional(), permissions: permissionState.optional(),

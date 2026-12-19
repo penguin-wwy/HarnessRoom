@@ -350,7 +350,7 @@ test('MiniMax ACP shows a live draft, its model and sign-in or session errors on
   assert.deepEqual(ui.drafts(), ['progress'])
   assert.deepEqual(ui.draftTags(), ['MiniMax-Mock'])
   for (const [error, hint] of [['authentication_required', '需要登录'], ['resume_failed', '无法恢复原会话'], ['unavailable', '无法连接'],
-    ['unsupported', '模型 ID']] as const) {
+    ['unsupported', '模型 ID'], ['input_too_large', '任务未发送']] as const) {
     await run(() => script.emit({ type: 'delivery', delivery: { ...active, state: 'failed', error } }))
     assert.ok(ui.receipt(active.id).textContent?.includes(hint))
     assert.equal(ui.receipt(active.id).title, error)

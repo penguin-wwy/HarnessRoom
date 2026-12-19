@@ -4,7 +4,7 @@ import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { backupStorage, restoreStorage, verifyBackup, inspectEnvironment, openRuntime, openHistory, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
-import { controlCommand, formatMessage } from './controls.js'
+import { controlCommand, formatMessage, parseHistoryPolicy } from './controls.js'
 
 const help = `Agent Room · standalone
 Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
@@ -21,6 +21,7 @@ Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
        agent-room --backends
        agent-room --member dev=codex:app-server --member qa=mcode:acp
 Optional limits: --max-running N and --max-running-per-room N.
+New full rooms accept --history-limit "messages N", "characters N", "both N M" or unlimited.
 Use --questions HANDLE to enable input for a new Codex App Server member.
 Repeat --member HANDLE=PRODUCT:TRANSPORT to replace the default roster.
 Without --data-dir the room is temporary. A stored room resumes only by explicit ID.
@@ -45,6 +46,7 @@ Use a trusted workspace. Server processes start lazily.
   /recover @kimi                    verify the interrupted conversation without resending
   /reset @kimi                      abandon the old binding and start a NEW conversation
   /context full|group|direct         begin a NEW empty room with fresh conversations
+  /history-limit [POLICY]           view or set full-room limits (same syntax as --history-limit)
   /history   /help   /quit          show messages, help or stop (also Ctrl+C)
 Plain lines without a recipient are rejected. EOF waits for runnable work.`
 
@@ -67,7 +69,7 @@ function member(input: string): MemberOptions {
 async function main() {
   const { values } = parseArgs({ options: {
     doctor: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, cwd: { type: 'string' }, context: { type: 'string' },
-    questions: { type: 'string', multiple: true },
+    questions: { type: 'string', multiple: true }, 'history-limit': { type: 'string' },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
     archives: { type: 'boolean' }, timeline: { type: 'string' }, root: { type: 'string' }, task: { type: 'string' }, messages: { type: 'boolean' },
@@ -146,6 +148,11 @@ async function main() {
   const cwd = resolve(base, values.cwd ?? '.')
   if (!statSync(cwd).isDirectory()) throw new Error('Invalid directory')
   const initialMode = context(values.context ?? 'group')
+  const historyLimit = values['history-limit']
+  if (historyLimit !== undefined && (initialMode !== 'full' || values.room !== undefined || values.list)) {
+    throw new Error('Use --history-limit with --context full for a new room')
+  }
+  const initialPolicy = historyLimit === undefined ? undefined : parseHistoryPolicy(historyLimit)
   const directory = values['data-dir']
   if (directory !== undefined && !directory.trim()) throw new Error('Invalid data directory')
   if (values.room !== undefined || values.list) {
@@ -194,13 +201,13 @@ async function main() {
       }
       const status = d.outcome ?? d.state
       print('[' + d.handle + '] ' + status + ' ' + d.id + (d.error ? ' · ' + d.error : '') +
-        (d.partial ? ' · ' + d.partial : ''))
+        (d.historyTruncated ? ' · history limited' : '') + (d.partial ? ' · ' + d.partial : ''))
     }
     if (event.type === 'delta') print('[' + event.deliveryId.slice(0, 8) + '] Δ ' + event.text)
   }
-  async function makeRoom(mode: ContextMode, id?: string) {
+  async function makeRoom(mode: ContextMode, id?: string, policy?: ReturnType<typeof parseHistoryPolicy>) {
     const room = id ? runtime.rooms.open(id) : runtime.rooms.create({
-      name: 'standalone', cwd, mode, members,
+      name: 'standalone', cwd, mode, members, historyPolicy: policy,
     })
     room.subscribe(room.id, observe)
     const state = await room.getState(room.id)
@@ -215,7 +222,7 @@ async function main() {
   }
   let room: RoomService
   try {
-    room = await makeRoom(initialMode, values.room)
+    room = await makeRoom(initialMode, values.room, initialPolicy)
   } catch (error) {
     input.close()
     await runtime.dispose()
@@ -236,7 +243,7 @@ async function main() {
       return
     }
     const [verb = '', arg = '', extra] = line.split(/\s+/)
-    if (['/model', '/models', '/permissions', '/respond', '/continue'].includes(verb)) {
+    if (['/history-limit', '/model', '/models', '/permissions', '/respond', '/continue'].includes(verb)) {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return
     }

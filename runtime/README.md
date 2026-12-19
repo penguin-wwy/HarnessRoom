@@ -375,11 +375,40 @@ model quota. The runtime does not forward interactive approvals.
 
 ### Context and routing
 
-Full mode adds recent public messages. Group mode (default) includes
+Full mode adds public room messages. Group mode (default) includes
 messages for co-recipients and returns a delegate's answer to the original
 group. Direct mode sends only directly addressed segments. All three reuse
 each member's own conversation across groups. This is context selection,
 not a confidentiality boundary. Separate members for independent memories.
+
+Group and Direct forward every visible history entry since the member's
+last progress boundary. All modes exclude the member's own replies and
+messages at or after the trigger. The current request is always separate.
+
+For Full rooms, pass `historyPolicy` when creating a room. Use `{}` for
+unlimited history, `{ maxMessages: 30 }` for the most recent 30 entries,
+`{ maxCharacters: 24000 }` for a character budget, or supply both positive
+integers. Limits count visible message bodies in Unicode code points before
+JSON encoding. A partial row contains the newest suffix and `truncated: true`.
+An actual omission sets `delivery.historyTruncated`. Stored messages and
+explicit history reads remain complete.
+
+New Full rooms start unlimited. Existing Full rooms without a policy
+start with 15 messages and 14,000 characters. Call
+`runtime.application.setHistoryPolicy(caller, { room, expectedRevision, historyPolicy })`
+as a manager, using `room.historyRevision` from the room snapshot. Updates
+replace both limits and leave previously prepared inputs unchanged.
+
+Use `--context full --history-limit "messages 30"` for a new standalone
+room. In the terminal use `/history-limit` to inspect settings or replace
+them with one of the following commands.
+
+```text
+/history-limit unlimited
+/history-limit messages 30
+/history-limit characters 24000
+/history-limit both 30 24000
+```
 
 A single message can create several groups. Equal recipient sets within a
 message merge in original segment order. Different groups have distinct

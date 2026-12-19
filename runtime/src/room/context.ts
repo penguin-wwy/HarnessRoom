@@ -1,3 +1,4 @@
+import type { HistoryPolicy } from '../contracts/history-policy.js'
 import type { ContextMode, Member, Message } from '../contracts/room.js'
 
 export function peers(member: Member, roster: readonly Member[]): string {
@@ -31,23 +32,40 @@ export function visibleText(mode: ContextMode, memberId: string, message: Messag
  */
 export function buildInput(
   mode: ContextMode, memberId: string, after: number, messages: readonly Message[],
-  trigger: Message, groupId: string,
+  trigger: Message, groupId: string, policy?: HistoryPolicy, onTruncated?: () => void,
 ): string {
   const sender = (m: Message) => m.from.kind === 'member' ? '@' + m.from.handle : m.from.kind
   const current = trigger.segments.filter(s => s.groupId === groupId).map(s => s.text)
   const request = 'Current request from ' + sender(trigger) + ':\n' + current.join('\n')
   const history: string[] = []
-  let remaining = 14_000
-  for (let i = messages.length - 1; i >= 0 && history.length < 15; i--) {
+  const limits = mode === 'full' ? policy : undefined
+  let remaining = limits?.maxCharacters
+  for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!
     if (message.seq <= after) break
     if (message.seq >= trigger.seq) continue
-    const text = visibleText(mode, memberId, message)
+    let text = visibleText(mode, memberId, message)
     if (!text) continue
-    const line = JSON.stringify({ seq: message.seq, from: sender(message), text })
-    if (line.length + 1 > remaining) break
-    remaining -= line.length + 1
-    history.push(line)
+    // Check after visibility so excluded rows neither use a slot nor cause a false truncation notice.
+    if (remaining === 0 || history.length === limits?.maxMessages) {
+      onTruncated?.()
+      break
+    }
+    let partial = false
+    if (remaining !== undefined) {
+      // Count Unicode code points of visible text, not the JSON envelope or escape sequences.
+      const chars = Array.from(text)
+      if (chars.length > remaining) {
+        text = chars.slice(-remaining).join('')
+        partial = true
+      }
+      remaining -= Math.min(remaining, chars.length)
+    }
+    history.push(JSON.stringify({ seq: message.seq, from: sender(message), text, ...(partial && { truncated: true }) }))
+    if (partial) {
+      onTruncated?.()
+      break
+    }
   }
   return history.length ? 'Room history (JSONL):\n' + history.reverse().join('\n') + '\n\n' + request : request
 }

@@ -196,3 +196,15 @@ for (const fault of ['worker', 'leader', 'member'] as const) {
       assert.equal(rt.servers()[0]?.ownedGroups, fault === 'member' ? 0 : 1)
     })
 }
+
+test('a complete incremental input larger than the response limit reaches ACP through real Worker IPC', bounds, async t => {
+  const { adapter, trace } = setup(t)
+  const executionId = randomUUID()
+  const input = 'begin\n' + '中文😃'.repeat(70_000) + '\nend_turn'
+  const result = await adapter.execute({ executionId, taskId: 'large-history', input })
+  assert.equal(result.status, 'completed')
+  await adapter.ack(executionId)
+  const prompts = trace().filter(row => row.method === 'session/prompt')
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].params.prompt[0].text, 'ROLE\n\n' + input)
+})

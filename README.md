@@ -190,11 +190,39 @@ an interrupted member or archiving its room.
 | --- | --- |
 | Group | Discussion and replies for groups that included the member, plus the results of their handoffs |
 | Direct | Only parts addressed to this member |
-| Full | Recent room discussion, excluding the member's own replies |
+| Full | Room discussion excluding the member's own replies, with configurable history limits |
 
-The current request is always scoped to its recipient group. Context modes
-govern the room history supplied to a backend. A persistent conversation
-also retains its own previous turns.
+The current request is scoped to its recipient group. The room adds visible
+messages after the member's previous progress boundary and before the
+current request. Group and Direct send that entire increment. A persistent
+conversation also retains its own previous turns.
+
+### History limits for Full rooms
+
+Choose **Full** when creating a room or click **Incremental history** under
+the title of an existing Full room. New Full rooms default to **No limit**.
+Older Full rooms without saved settings start with both previous limits of
+15 messages and 14,000 characters. You can change or remove either limit.
+
+| Setting | What the room sends |
+| --- | --- |
+| No limit | All newly visible history |
+| By message count | The most recent N visible messages, each in full |
+| By character count | The last N Unicode code points of visible text, marking a partial oldest message |
+| Both limits | Recent history up to whichever limit is reached first |
+
+The room sends messages in chronological order. Mentions, spaces and line
+breaks in visible text count toward the character limit. JSON formatting
+and the current request are outside the limit. **History limited** on a
+receipt indicates an actual omission. The chat log stays intact. Omitted
+history is not sent automatically on a later turn once the cursor advances.
+
+Changes apply when a task's input is first prepared. Already prepared
+inputs and retries keep the original selection. Long histories can increase
+model usage. Backend context windows and transport limits still apply.
+Kimi CLI reports a failure if the OS rejects an oversized argument.
+
+### Room storage
 
 Fresh directories use `runtime-v3.sqlite` under `$DSH_HOME/dsh-harness-room`.
 The default home is `~/.dsh`. The optional
@@ -277,6 +305,12 @@ advertises the corresponding capabilities, `/archives` and `/timeline`
 are owner-only GET routes. Use `/send-receipt` to check a send ID after
 a lost reply. `/member/continue` requires a new confirmation for an
 ordered prefix of the current queue.
+
+With `capabilities.historyPolicy`, Full rooms accept `historyPolicy` at
+creation. To edit it, post `room`, `expectedRevision` from the snapshot's
+`room.historyRevision` and the complete `historyPolicy` to
+`/room/history-policy`. Optional `maxMessages` and `maxCharacters` must be
+positive integers. An empty object removes both limits.
 
 ## Development
 

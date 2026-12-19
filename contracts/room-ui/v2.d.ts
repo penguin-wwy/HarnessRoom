@@ -163,10 +163,24 @@ export interface RoomControls {
   reset(input: MemberMutation): Promise<Receipt>
 }
 
+/** Full rooms limit only previously unseen, visible history. Omit both fields for unlimited. */
+export interface HistoryPolicy {
+  maxMessages?: number
+  /** Unicode code points in the visible message bodies, before JSON encoding. */
+  maxCharacters?: number
+}
+export interface HistoryPolicyUpdate {
+  room: string
+  expectedRevision: number
+  historyPolicy: HistoryPolicy
+}
+
 export interface Room {
   id: string
   name: string
   contextMode: ContextMode
+  historyPolicy?: HistoryPolicy
+  historyRevision?: number
   cwd: string
   nextSeq: number
   createdAt: string
@@ -261,6 +275,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  historyTruncated?: true
   workload?: { shared: boolean; otherVisible?: number }
   interactions?: Interaction[]
   progress?: Progress
@@ -354,7 +369,7 @@ export interface RoomHost {
 
 export type Failure = { version: 2, ok: false, code: string, error: string }
 export type RoomRef = Pick<Room, 'id' | 'name' | 'contextMode'> & { protocol: 2 }
-export type CreateRoomInput = { name: string, contextMode?: ContextMode, cwd?: string }
+export type CreateRoomInput = { name: string, contextMode?: ContextMode, cwd?: string, historyPolicy?: HistoryPolicy }
 
 /** The directory lists active rooms without opening sessions. Archiving preserves history. */
 /** Read-only history is an optional directory capability. No timeline item is an executable command. */
@@ -367,7 +382,7 @@ export type HistoryKind =
   | 'interaction.approval' | 'interaction.input' | 'interaction.allow_once' | 'interaction.deny'
   | 'interaction.answered' | 'interaction.submitted' | 'interaction.expired' | 'interaction.unknown'
   | 'interaction.resolved' | 'ack.confirmed' | 'ack.detached' | 'member.removed' | 'member.reset'
-  | 'room.archived' | 'history.imported' | 'task.continued' | 'member.added'
+  | 'room.archived' | 'room.history-policy' | 'history.imported' | 'task.continued' | 'member.added'
   | 'member.recovered' | 'member.model' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
   | 'execution.retrying' | 'execution.located' | 'execution.cancel-requested' | 'member.stopping'
 
@@ -474,12 +489,14 @@ export interface ModelUpdate extends ModelSelection {
 }
 
 export interface DirectoryCapabilities {
+  historyPolicy?: true
   models?: { list: boolean; update: boolean }
   diagnostics?: true
   history?: { archives: boolean; timeline: boolean }
 }
 
 export interface RoomAdmin {
+  setHistoryPolicy?(input: HistoryPolicyUpdate): Promise<Success<{ historyPolicy: HistoryPolicy; historyRevision: number }>>
   /** Optional native registry invalidation. Has no room cursor or model payload. */
   onModelsChanged?(listener: () => void): () => void
   listModels?(input: ModelQuery): Promise<Success<{ catalog: ModelCatalog }>>
@@ -527,7 +544,7 @@ export interface MockInput {
   taskId: string
   memberId: string
   sessionKey: string
-  history: { seq: number, from: string, text: string }[]
+  history: { seq: number, from: string, text: string, truncated?: true }[]
   request: { from: string, texts: string[] }
 }
 export type MockReply = { text: string, segments?: SegmentInput[], state?: 'failed' | 'cancelled' }
