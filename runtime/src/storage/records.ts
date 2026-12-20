@@ -79,7 +79,7 @@ export function validateTask(payload: string): StoredTask {
 const binding = z.strictObject({
   roomId: id, owner: id,
   bindingKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  memberId: id, kind, cwd, sessionId: id.optional(), firstTurnPending: z.boolean(), interruptedExecutionId: id.optional(),
+  memberId: id, kind, cwd, sessionId: id.optional(), kimiWebShared: z.boolean().optional(), firstTurnPending: z.boolean(), interruptedExecutionId: id.optional(),
 })
 const record = z.strictObject({
   room: z.strictObject({ id, name: z.string().trim().min(1), cwd, nextSeq: seq.positive(),
@@ -124,7 +124,10 @@ export function validateRecord(input: unknown): RoomRecord {
     members.add(member.id)
     handles.add(options.handle)
     if (binding && (binding.roomId !== data.room.id || binding.memberId !== member.id || binding.cwd !== (options.cwd ?? data.room.cwd)
-        || binding.kind !== options.kind || data.archivedAt)) throw new Error('Invalid member binding')
+        || binding.kind !== options.kind || data.archivedAt ||
+        (binding.kimiWebShared !== undefined && (!binding.sessionId || options.kind !== 'kimi' || options.transport === 'cli')))) {
+      throw new Error('Invalid member binding')
+    }
     if (binding?.interruptedExecutionId !== pending?.executionId || (pending &&
         (pending.memberId !== member.id || pending.roomId !== data.room.id || ids.get(pending.messageId) !== pending.seq))) {
       throw new Error('Invalid execution fence')

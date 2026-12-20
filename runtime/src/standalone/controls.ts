@@ -133,6 +133,7 @@ export async function controlCommand(
     case '/servers': return encode(await runtime.inspect())
     case '/sessions':
       return room.getSessions().map(s => '@' + s.handle + ' ' + s.status + (s.bound ? ' · bound' : '') +
+        (s.kimiWebShared === undefined ? '' : s.kimiWebShared ? ' · Kimi Web shared' : ' · Kimi Web unconfirmed') +
         (s.paused ? ' · paused' : '') + (s.interruptedTaskId ? ' · recover or reset' : '') +
         ' · queued ' + s.queued + ' · pending ACKs ' + s.pendingAcks).join('\n')
     case '/tasks':

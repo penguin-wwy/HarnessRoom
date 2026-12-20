@@ -59,6 +59,7 @@ interface LaneOptions {
   config: MemberOptions
   prior?: StoredMember
   identityRef?: string
+  shareKimiWithWeb?: boolean
   adapters: RoomAdapters
   current: (lane: MemberLane) => boolean
   preview: (event: AgentEvent) => void
@@ -129,6 +130,8 @@ export class MemberLane {
       ? { ...common, kind: config.kind, roomId: room.id, provider: config.provider,
           preset: config.preset, permission: config.permission }
       : { ...common, kind: config.kind, transport: config.transport, ...(config.provider && { modelProvider: config.provider }), profileRef: config.profileRef, permission: config.permission,
+          ...(config.kind === 'kimi' && config.transport !== 'cli' && hooks.shareKimiWithWeb === true &&
+            { shareKimiWithWeb: true as const }),
           approvalPolicy: config.approvalPolicy, interactions: config.interactions }
     const adapter = this.adapter = adapters.register(spec, prior?.binding)
     this.policy = new MemberPolicy(member, config, adapter, prior?.permissions)
@@ -147,6 +150,7 @@ export class MemberLane {
         member.lastError = adapter.unavailable
       }
       this.selected = projectModel(adapter.modelInfo)
+      if (adapter.kimiWebShared !== undefined) member.kimiWebShared = adapter.kimiWebShared
       member.modelInfo = this.selected ?? this.configured ?? null
       if (this.configured) member.adapter.model = this.configured.model
       if (config.provider) member.adapter.provider = config.provider
@@ -167,7 +171,10 @@ export class MemberLane {
       if (adapter.subscribeBinding) this.stops.push(adapter.subscribeBinding(() => {
         if (!hooks.current(this)) return
         if (!this.priorSession || this.control === 'reset') this.priorSession = adapter.sessionId
-        if (this.policy.observe()) hooks.policy(this)
+        const changed = member.kimiWebShared !== adapter.kimiWebShared
+        if (adapter.kimiWebShared === undefined) delete member.kimiWebShared
+        else member.kimiWebShared = adapter.kimiWebShared
+        if (this.policy.observe() || changed) hooks.policy(this)
         hooks.checkpoint()
         // A request made during first connect can now target this exact live session.
         if (this.policy.immediate && this.policy.pending) hooks.wake(this)
@@ -190,6 +197,7 @@ export class MemberLane {
       roomId: this.member.roomId, owner: this.owner, memberId: this.member.id, kind: this.options.kind, cwd: this.cwd,
       bindingKey: this.policy.bindingKey,
       sessionId: this.priorSession ?? this.adapter.sessionId,
+      ...(this.member.kimiWebShared !== undefined && { kimiWebShared: this.member.kimiWebShared }),
       firstTurnPending: this.firstTurnPending && (this.adapter.firstPromptPending ?? !this.adapter.sessionId),
       interruptedExecutionId: pending?.executionId ?? undefined,
     }
@@ -200,6 +208,7 @@ export class MemberLane {
   session(): MemberSession {
     return {
       memberId: this.member.id, handle: this.member.handle, status: this.adapter.status,
+      ...(this.member.kimiWebShared !== undefined && { kimiWebShared: this.member.kimiWebShared }),
       bound: !!(this.adapter.sessionId ?? this.priorSession), paused: this.paused, control: this.control,
       interruptedTaskId: this.blocked?.delivery.id, runningTaskId: this.running?.delivery.id,
       queued: this.queue.length, pendingAcks: this.acks.size,

@@ -26,7 +26,8 @@ function settings() {
       options: ['default', 'auto', 'bypassPermissions'].map(value => ({ value })) }]),
   ] }
 }
-let sessionId: string = randomUUID()
+const web = existsSync('web-test')
+let sessionId: string = (web ? 'session_' : '') + randomUUID()
 let stubborn = false
 let approvalPrompt: number | undefined
 let checking: { id: number; results: string[] } | undefined
@@ -61,7 +62,13 @@ lines.on('line', raw => {
   if (id === 800) return
   switch (method) {
     case 'initialize':
-      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
+      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true,
+        ...(web && { sessionCapabilities: { close: {} } }) },
+        ...(web && { agentInfo: { name: 'Kimi Code CLI', version: existsSync('old-kimi') ? '2.1.1' : '2.10.1' } }) })
+      return
+    case 'session/close':
+      if (params.sessionId !== sessionId || existsSync('reject-close')) return void deny()
+      reply({})
       return
     case 'session/new':
       if (existsSync('unauthenticated')) send({ id, error: { code: -32000, message: 'PRIVATE_AUTH' } })
@@ -74,6 +81,7 @@ lines.on('line', raw => {
       return
     case 'session/load':
       if (existsSync('reject-load')) return void deny()
+      if (existsSync('wrong-loaded-id')) return void reply({ sessionId: 'foreign' })
       sessionId = params.sessionId
       chunk('replayed history')
       if (mini || catalog) reply(settings())

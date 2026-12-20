@@ -233,6 +233,26 @@ until an explicit reset.
 
 ## Kimi ACP
 
+Use `openRuntime({ shareKimiWithWeb: true })` or pass `--share-kimi-with-web`
+to `agent-room` to include new Kimi ACP room sessions in the Kimi CLI
+and Web lists. Only opt in if those clients may see the session's full
+history and its project. Run `/sessions` to check the import result.
+
+Sharing defaults to off. The Kimi worker checks for a compatible 2.x
+agent (tested with 2.10.1), closes the newly created empty session,
+then calls Kimi's `sessions:import` for that single ID with target `cli`.
+A temporary `kimi web --json` helper uses the same profile and an
+ephemeral loopback port. The worker keeps its token private and reaps the
+helper. It loads the original ID and applies model and permission settings
+before the first prompt. A failed visibility check does not trigger a
+second prompt or reassign a session. A failed reload blocks dispatch.
+
+No import happens on an ordinary reconnect, a catalog preview or a
+one-shot CLI invocation. A reset creates a new conversation and uses the
+current host setting. Each binding may retain the last import result as
+`kimiWebShared`. The receipt describes the import at creation time.
+Disabling the setting does not revoke earlier grants.
+
 Install and sign in to Kimi Code as the current OS user. The worker starts
 `kimi acp` with inherited configuration and the member's working directory.
 Each member owns one process. Permission requests are declined by default. Use a

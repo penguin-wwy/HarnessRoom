@@ -113,7 +113,9 @@ export class AgentServer {
     slot.resumeId = session.id
     slot.session = session
     if (announce) this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
-      memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id, permission: session.permission, approvalPolicy: session.approvalPolicy })
+      memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id,
+      permission: session.permission, approvalPolicy: session.approvalPolicy,
+      ...(session.kimiWebShared !== undefined && { kimiWebShared: session.kimiWebShared }) })
     if (session.models) {
       session.models.onChange = modelInfo => {
         if (slot.session !== session || session.closed || slot.lifetime.signal.aborted) return

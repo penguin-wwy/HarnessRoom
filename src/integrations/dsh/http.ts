@@ -130,6 +130,8 @@ export function memberView(raw: unknown): Record<string, unknown> {
     createdAt: str(member.createdAt),
     adapter: { kind: str(adapter.kind) },
     modelInfo: modelView(member.modelInfo),
+    ...(adapter.kind === 'kimi' && adapter.transport === 'acp' && typeof member.kimiWebShared === 'boolean' &&
+      { kimiWebShared: member.kimiWebShared }),
     ...(settings.success && { modelSettings: settings.data }),
   }
   for (const key of ['transport', 'model', 'provider', 'preset', 'permission'] as const) {

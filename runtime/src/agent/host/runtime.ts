@@ -36,10 +36,15 @@ export interface RuntimeOptions {
   nativeModels?: NativeModels
   /** Immutable, trusted launch profiles. Member input can only select a reference. */
   kimiProfiles?: KimiProfiles
+  /** Opt in for newly created Kimi ACP room sessions, never for model previews or existing bindings. */
+  shareKimiWithWeb?: boolean
 }
 
 /** The entry URL is a trusted host option, never a member or room setting. */
 export function createRuntime(options: RuntimeOptions = {}) {
+  if (options.shareKimiWithWeb !== undefined && typeof options.shareKimiWithWeb !== 'boolean') {
+    throw new Error('invalid-configuration')
+  }
   if (options.store && options.dataDir !== undefined) throw new Error('Choose one room store')
   if (options.storage !== undefined && (!options.dataDir || !['sqlite', 'json'].includes(options.storage))) {
     throw new Error('invalid-configuration')
@@ -70,7 +75,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
     storage === 'sqlite' ? new SqliteRoomStore(options.dataDir) : new JsonRoomStore(options.dataDir))
   const prepareRemoteMember = configuration.prepare.bind(configuration)
   let rooms: RoomManager
-  try { rooms = new RoomManager(adapters, store, options.identityRef, scheduler) }
+  try { rooms = new RoomManager(adapters, store, options.identityRef, scheduler, options.shareKimiWithWeb) }
   catch (error) { void store?.close(); throw error }
   let closing: Promise<void> | undefined
   async function close(): Promise<void> {
@@ -83,6 +88,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   }
   return {
     adapters, rooms, ready: rooms.ready, application: new RoomApplication(rooms, catalog),
+    shareKimiWithWeb: options.shareKimiWithWeb === true,
     storage,
     prepareRemoteMember, listRemoteBackends, resolveRemoteBackend,
     ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },

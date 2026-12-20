@@ -1,3 +1,4 @@
+import { canShareKimiSession, type KimiImporter } from './kimi-web.js'
 import { acpApproval } from './prompts.js'
 import type { Interactions } from '../server/interactions.js'
 import type { ExecutionResult, RemoteAgentSpec } from '../../contracts/agent.js'
@@ -26,7 +27,7 @@ function contentText(content: unknown): string {
 }
 
 /** A retired connection can never collect updates for another execution. */
-export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider): OpenSession {
+export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider, share?: KimiImporter): OpenSession {
   if (provider.ownership !== 'dedicated') throw new SessionError('unsupported')
   async function open(spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal,
     firstTurnPending = !resumeId): Promise<AcpSession> {
@@ -71,17 +72,22 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
         else activeUpdate?.(update)
       }
       const params = { cwd: spec.cwd, mcpServers: [] }
-      let settings: Fields
-      if (resumeId) {
-        id = resumeId
+      const load = async (sessionId: string) => {
         if (fields(init.agentCapabilities).loadSession !== true) throw new SessionError('resume_failed')
         try {
-          settings = await rpc.request('session/load', { ...params, sessionId: resumeId }, setup)
-          if (settings.sessionId !== undefined && settings.sessionId !== id) throw new SessionError('resume_failed')
+          const loaded = await rpc.request('session/load', { ...params, sessionId }, setup)
+          if (loaded.sessionId !== undefined && loaded.sessionId !== sessionId) throw new SessionError('resume_failed')
+          return loaded
         } catch (error) {
           if (error instanceof SessionError && error.code === 'rejected') throw new SessionError('resume_failed')
           throw error
         }
+      }
+      let settings: Fields
+      let kimiWebShared: boolean | undefined
+      if (resumeId) {
+        id = resumeId
+        settings = await load(id)
       } else {
         const created = await rpc.request('session/new', params, setup)
         if (typeof created.sessionId !== 'string' || !created.sessionId || created.sessionId.length > 256) {
@@ -89,6 +95,22 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
         }
         id = created.sessionId
         settings = created
+        if (product === 'kimi' && spec.shareKimiWithWeb) {
+          kimiWebShared = false
+          if (share && canShareKimiSession(init, id)) {
+            // Release only this freshly created, empty session. A loaded session holds Kimi's write lock.
+            const closed = await rpc.request('session/close', { sessionId: id }, setup).then(() => true, error => {
+              // A rejected optional operation leaves the new session intact. A lost response is ambiguous.
+              if (error instanceof SessionError && error.code === 'rejected') return false
+              throw error
+            })
+            if (closed) {
+              kimiWebShared = await share(spec, id, signal)
+              signal.throwIfAborted()
+              settings = await load(id)
+            }
+          }
+        }
       }
       models.read(settings)
       let appliedModel = spec.model
@@ -113,7 +135,7 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
         supportedSelection({ kind: 'mcode', transport: 'acp', permission: nativeMode }) ? nativeMode : undefined
       let needsInstructions = firstTurnPending && !!spec.instructions
       return {
-        id, models, catalog: () => models.catalog(),
+        id, models, kimiWebShared, catalog: () => models.catalog(),
         async previewModel(model, abort) {
           await models.configure(rpc, id, model, undefined, abort)
         },

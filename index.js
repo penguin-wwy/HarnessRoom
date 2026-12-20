@@ -26,6 +26,7 @@ export const name = 'harness-room'
  *   storage?: 'sqlite' | 'json',
  *   scheduling?: { maxRunning?: number, maxRunningPerRoom?: number },
  *   identityRef?: string,
+ *   shareKimiWithWeb?: boolean,
  *   kimiProfiles?: Record<string, { identityRef: string, home?: string, command?: string, env?: Record<string, string> }>,
  * }} [config] - the row configuration.
  * @returns {() => Promise<void>} the disposer for this plugin instance.

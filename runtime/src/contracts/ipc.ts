@@ -21,7 +21,7 @@ export const spec = z.strictObject({
   memberId: id, kind, transport: transport.optional(), cwd: z.string().min(1).max(4096),
   approvalPolicy: z.enum(['never','on-request']).optional(), interactions: z.strictObject({ input: z.boolean() }).optional(),
   permission: id.optional(), profileRef: profileRef.optional(),
-  modelProvider: modelId.optional(), reasoningEffort: effortId.optional(),
+  modelProvider: modelId.optional(), reasoningEffort: effortId.optional(), shareKimiWithWeb: z.literal(true).optional(),
   instructions: z.string().max(16_000).optional(), model: z.string().trim().max(256).transform(s => s || undefined).optional(),
 }).refine(supportedSelection) satisfies z.ZodType<RemoteAgentSpec>
 export const request = z.strictObject({
@@ -101,7 +101,8 @@ export const outgoing = z.discriminatedUnion('type', [
   z.strictObject({ ...lease, type: z.literal('process.claim'), pid: z.int().min(2).max(2_147_483_647) }),
   z.strictObject({ ...lease, type: z.literal('process.release') }),
   z.strictObject({ ...header, type: z.literal('response'), requestId: id, response }),
-  z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id, permission: id.optional(), approvalPolicy: id.optional() }),
+  z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id,
+    permission: id.optional(), approvalPolicy: id.optional(), kimiWebShared: z.boolean().optional() }),
   z.strictObject({ ...header, type: z.literal('session.model'), ...target, sessionId: id, modelInfo: modelInfo.nullable() }),
   z.strictObject({ ...header, type: z.literal('turn.reference'), ...run, taskId: id, turn: id }),
   z.strictObject({ ...header, type: z.literal('session.prompted'), ...target, sessionId: id }),

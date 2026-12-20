@@ -308,6 +308,8 @@ export function MemberForm({
           onChange: event => onChange(selectKind(form, event.target.value as BackendKind, backends)),
         }, kinds.map(kind => el('option', { key: kind, value: kind }, kindLabel(kind)))),
         routeNote === null ? null : el('span', { className: 'sqr-field-note' }, routeNote),
+        route?.kind === 'kimi' && route.transport === 'acp' && route.shareKimiWithWeb
+          ? el('span', { className: 'sqr-field-note' }, t('members.kimiWebNotice')) : null,
       ),
       transports.length > 1 ? h(Field, { label: t('members.fieldTransport') }, el('select', {
         className: 'sqr-input',

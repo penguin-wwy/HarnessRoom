@@ -14,6 +14,7 @@ export type MemberControl = 'disconnect' | 'reconnect' | 'recover' | 'reset'
 
 /** Host diagnostics deliberately omit native session IDs and model input. */
 export interface MemberSession {
+  kimiWebShared?: boolean
   memberId: string
   handle: string
   status: AdapterStatus
@@ -87,6 +88,7 @@ export interface RoomOptions {
 }
 
 export interface Member {
+  kimiWebShared?: boolean
   interactions?: { input: boolean }
   control?: SessionControl
   permissions?: MemberPermissions

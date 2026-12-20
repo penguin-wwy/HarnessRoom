@@ -169,3 +169,22 @@ test('a host registry change refreshes an open native menu only and releases its
   await setValue(ui.byLabel('后端'), 'codex')
   assert.equal(invalidated, undefined)
 })
+
+test('the host opt-in notice follows the Kimi ACP route and never becomes a member setting', async t => {
+  const host = createMockPanelHost()
+  const catalog = host.listBackends.bind(host)
+  host.listBackends = async input => {
+    const result = await catalog(input)
+    return { ...result, backends: result.backends.map(row => row.kind === 'kimi' && row.transport === 'acp'
+      ? { ...row, shareKimiWithWeb: true as const } : row) }
+  }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.open()
+  await setValue(ui.byLabel('后端'), 'kimi')
+  await setValue(ui.byLabel('连接方式'), 'acp')
+  assert.match(page.container.textContent!, /Kimi CLI 和 Kimi Web/)
+  await setValue(ui.byLabel('连接方式'), 'cli')
+  assert.doesNotMatch(page.container.textContent!, /Kimi CLI 和 Kimi Web/)
+})

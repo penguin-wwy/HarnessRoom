@@ -253,6 +253,10 @@
     "members.fieldModel": "模型",
     "members.fieldTransport": "连接方式",
     "members.connectionPlaceholder": "选择连接方式",
+    "members.kimiWebNotice": "创建时会尝试将会话加入 Kimi CLI 和 Kimi Web 列表。",
+    "members.kimiWebHint": "已加入 Kimi CLI 和 Web 列表。请在群聊中继续操作，避免同时写入。",
+    "members.kimiWebUnknown": "Web 未确认",
+    "members.kimiWebFailed": "无法确认 Kimi Web 可见性。原 ACP 会话仍可使用。",
     "members.capabilitiesLoading": "正在读取后端能力…",
     "members.capabilitiesError": "无法读取后端能力。",
     "members.capabilitiesEmpty": "当前没有可用的后端。",
@@ -610,6 +614,10 @@
     "members.fieldModel": "Model",
     "members.fieldTransport": "Connection",
     "members.connectionPlaceholder": "Choose a connection",
+    "members.kimiWebNotice": "New sessions will request visibility in Kimi CLI and Kimi Web.",
+    "members.kimiWebHint": "Listed in Kimi CLI and Web. Keep sending from the room to avoid concurrent edits.",
+    "members.kimiWebUnknown": "Web unconfirmed",
+    "members.kimiWebFailed": "Kimi Web visibility could not be confirmed. The ACP session remains available.",
     "members.capabilitiesLoading": "Loading backend capabilities…",
     "members.capabilitiesError": "Could not load backend capabilities.",
     "members.capabilitiesEmpty": "No backends are available.",
@@ -2536,7 +2544,8 @@
             value: form.kind,
             onChange: (event) => onChange(selectKind(form, event.target.value, backends))
           }, kinds.map((kind) => el("option", { key: kind, value: kind }, kindLabel(kind)))),
-          routeNote === null ? null : el("span", { className: "sqr-field-note" }, routeNote)
+          routeNote === null ? null : el("span", { className: "sqr-field-note" }, routeNote),
+          route?.kind === "kimi" && route.transport === "acp" && route.shareKimiWithWeb ? el("span", { className: "sqr-field-note" }, t("members.kimiWebNotice")) : null
         ),
         transports.length > 1 ? h(Field, { label: t("members.fieldTransport") }, el(
           "select",
@@ -2883,6 +2892,15 @@
           el("span", null, memberLabel(member)),
           member.adapter.transport === "cli" ? el("span", { className: "sqr-chip-role", title: t("backend.resultOnly") }, t("transport.cli")) : null,
           h(ModelTags, { info: member.modelInfo }),
+          member.adapter.kind === "kimi" && member.adapter.transport === "acp" && member.kimiWebShared !== void 0 ? el(
+            "span",
+            {
+              className: "sqr-chip-role",
+              "data-kimi-web": member.kimiWebShared ? "visible" : "unconfirmed",
+              title: t(member.kimiWebShared ? "members.kimiWebHint" : "members.kimiWebFailed")
+            },
+            member.kimiWebShared ? "Kimi Web" : t("members.kimiWebUnknown")
+          ) : null,
           member.role === "" ? null : el("span", { className: "sqr-chip-role" }, member.role)
         ),
         props.onModel && member.modelSettings ? el("button", {

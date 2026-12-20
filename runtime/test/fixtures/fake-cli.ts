@@ -47,5 +47,6 @@ async function run() {
   if (flag === 'hang' || flag === 'tree') await wait(30_000)
 }
 
-if (args[0] === 'acp') await import('./fake-kimi.js')
+if (args[0] === 'web') await import('./fake-kimi-web.js')
+else if (args[0] === 'acp') await import('./fake-kimi.js')
 else await run()

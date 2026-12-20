@@ -32,6 +32,7 @@ interface RoomLifecycle {
   scheduler?: Scheduler
   restored?: RoomRecord
   identityRef?: string
+  shareKimiWithWeb?: boolean
   journal?: RoomJournalState
   save?(record: RoomRecord, changes?: JournalBatch): void | Promise<void>
   rosterChanged?(): void
@@ -173,6 +174,7 @@ export class RoomService {
   private attach(member: Member, config: MemberOptions, prior?: StoredMember): void {
     const lane = new Lane({
       room: this.room, roster: this.roster, member, config, prior, identityRef: this.lifecycle.identityRef,
+      shareKimiWithWeb: this.lifecycle.shareKimiWithWeb,
       adapters: this.adapters, current: target => !this.stopped && this.lanes.get(member.id) === target,
       preview: event => this.preview(event), model: target => this.displayModel(target),
       evidence: event => {

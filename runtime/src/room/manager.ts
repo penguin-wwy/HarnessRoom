@@ -28,7 +28,8 @@ export class RoomManager {
 
   private readonly scheduler: Scheduler
 
-  constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string, scheduler = new Scheduler()) {
+  constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string, scheduler = new Scheduler(),
+    private readonly shareKimiWithWeb = false) {
     this.scheduler = scheduler
     this.identityRef = identityRef
     this.adapters = adapters
@@ -153,7 +154,7 @@ export class RoomManager {
 
   private mount(options: RoomOptions, restored?: RoomRecord): RoomService {
     const service = new RoomService(options, this.adapters, {
-      restored, scheduler: this.scheduler, identityRef: this.identityRef,
+      restored, scheduler: this.scheduler, identityRef: this.identityRef, shareKimiWithWeb: this.shareKimiWithWeb,
       journal: this.store?.journal?.(restored?.room.id ?? options.id ?? ''),
       save: (record, changes) => {
         const saving = this.store?.save(this.store.initialize ? record : structuredClone(record), changes)

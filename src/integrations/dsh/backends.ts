@@ -40,11 +40,16 @@ export function projectRemoteBackend(raw: RemoteBackend): Backend {
 }
 
 export interface BackendCatalog {
+  readonly shareKimiWithWeb?: boolean
   listRemoteBackends(): readonly RemoteBackend[]
 }
 
 export function listPublicBackends(runtime: BackendCatalog): Backend[] {
-  return [NATIVE_BACKEND, ...runtime.listRemoteBackends().map(projectRemoteBackend)]
+  return [NATIVE_BACKEND, ...runtime.listRemoteBackends().map(raw => {
+    const backend = projectRemoteBackend(raw)
+    return runtime.shareKimiWithWeb && raw.kind === 'kimi' && raw.transport === 'acp'
+      ? { ...backend, shareKimiWithWeb: true as const } : backend
+  })]
 }
 
 /** Legacy scalar permission always names the primary field. */

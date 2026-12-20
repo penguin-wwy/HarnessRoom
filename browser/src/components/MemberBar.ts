@@ -50,6 +50,10 @@ export function MemberBar(props: MemberBarProps): ReactElement {
         ? el('span', { className: 'sqr-chip-role', title: t('backend.resultOnly') }, t('transport.cli'))
         : null,
       h(ModelTags, { info: member.modelInfo }),
+      member.adapter.kind === 'kimi' && member.adapter.transport === 'acp' && member.kimiWebShared !== undefined
+        ? el('span', { className: 'sqr-chip-role', 'data-kimi-web': member.kimiWebShared ? 'visible' : 'unconfirmed',
+          title: t(member.kimiWebShared ? 'members.kimiWebHint' : 'members.kimiWebFailed') },
+          member.kimiWebShared ? 'Kimi Web' : t('members.kimiWebUnknown')) : null,
       member.role === '' ? null : el('span', { className: 'sqr-chip-role' }, member.role),
       ),
       props.onModel && member.modelSettings ? el('button', {

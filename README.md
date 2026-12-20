@@ -119,6 +119,33 @@ replies keep their original labels. Retry failed tasks explicitly. Labels
 prefer the backend report and mark unconfirmed settings. A catalog entry
 alone cannot guarantee access to a model.
 
+### Viewing room sessions in Kimi Web
+
+Kimi Code 2.10.1 lists ACP conversations for ACP clients by default.
+To include new room conversations in Kimi CLI and Web, enable
+`shareKimiWithWeb` in your DSH Web profile. It defaults to off. If a
+`harness-room` entry already exists, merge the field into its `config`.
+
+```yaml
+- id: harness-room
+  name: dsh-harness-room
+  config:
+    shareKimiWithWeb: true
+```
+
+Clients using the same Kimi data directory can see the project and the
+shared session, including prompts, room context and tool activity.
+Only newly created Kimi ACP room conversations are imported. Existing
+bindings and model previews are skipped. Turning sharing off leaves
+previously shared sessions visible.
+
+The plugin requests visibility through a temporary local Kimi service
+and reloads the same conversation before the first prompt. **Kimi Web**
+beside a member indicates a confirmed import. **Web unconfirmed** means
+that sharing could not be verified. Earlier sessions may have no badge.
+Refresh Kimi Web and check the member's working directory. Updates may
+lag, so keep sending from the room to avoid concurrent edits.
+
 ### Editing permissions
 
 Select **Permission** beside a configurable member to change its settings

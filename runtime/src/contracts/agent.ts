@@ -57,6 +57,8 @@ interface BaseSpec {
 }
 
 export interface RemoteAgentSpec extends BaseSpec {
+  /** Host-only consent. Never accepted as room or model input. */
+  readonly shareKimiWithWeb?: true
   readonly modelProvider?: string
   readonly kind: RemoteKind
   readonly transport?: RemoteTransport
@@ -153,6 +155,8 @@ export interface AgentAdapter {
   readonly bindingKey?: string
   /** Last observed value for the current session, if the driver can confirm it. */
   readonly confirmedPermission?: string
+  /** Last result of requesting Kimi CLI/Web visibility for this conversation, if any. */
+  readonly kimiWebShared?: boolean
   readonly confirmedApprovalPolicy?: string
   respond?(input: InteractionRef & { answer: Decision }): Promise<'submitted' | 'unknown' | 'expired'>
   /** Cache the next binding's desired selection without opening a session or changing the current turn. */
@@ -202,6 +206,7 @@ export interface AdapterBinding {
   readonly kind: AgentKind
   readonly cwd: string
   readonly sessionId?: string
+  readonly kimiWebShared?: boolean
   readonly firstTurnPending: boolean
   readonly interruptedExecutionId?: string
 }

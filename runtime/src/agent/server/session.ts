@@ -14,6 +14,8 @@ export class SessionError extends Error {
 export interface AgentSession {
   readonly id: string
   readonly models?: SessionModels
+  /** Result of a requested Kimi visibility change, only for a newly created session. */
+  readonly kimiWebShared?: boolean
   /** A projection of previously received settings. This must not mutate a live conversation. */
   catalog?(): ModelCatalog
   /** Confirmed by the native server or the installed local policy. */

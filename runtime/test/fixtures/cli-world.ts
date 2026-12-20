@@ -6,12 +6,12 @@ import { createRuntime } from '../../src/index.js'
 
 export type Call = { kind: string; args: string[]; input: string; sessionId: string; resume?: string; pid: number }
 
-export function cliWorld(t: TestContext) {
+export function cliWorld(t: TestContext, shareKimiWithWeb?: boolean) {
   const cwd = mkdtempSync(join(tmpdir(), 'room-command-'))
   const bin = join(cwd, 'bin')
   mkdirSync(bin)
   writeFileSync(join(bin, 'package.json'), '{"type":"module"}')
-  for (const file of ['stubborn-descendant.js', 'fake-kimi.js']) {
+  for (const file of ['stubborn-descendant.js', 'fake-kimi.js', 'fake-kimi-web.js']) {
     copyFileSync(new URL(file, import.meta.url), join(bin, file))
   }
   const cli = readFileSync(new URL('./fake-cli.js', import.meta.url), 'utf8')
@@ -20,7 +20,7 @@ export function cliWorld(t: TestContext) {
   }
   const previous = process.env.PATH
   process.env.PATH = bin + ':' + dirname(process.execPath)
-  const runtime = createRuntime({ dataDir: cwd, storage: 'json' })
+  const runtime = createRuntime({ dataDir: cwd, storage: 'json', shareKimiWithWeb })
   t.after(async () => {
     try { await runtime.dispose() } finally {
       if (previous === undefined) delete process.env.PATH

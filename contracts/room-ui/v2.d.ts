@@ -216,6 +216,8 @@ export type BackendRoute =
   | { kind: Product, mode: 'oneshot', transport: 'cli' }
 
 export type Backend = BackendRoute & {
+  /** Trusted host has opted into CLI/Web visibility for new Kimi ACP sessions. */
+  readonly shareKimiWithWeb?: true
   readonly interactions?: { approval: boolean; input: boolean }
   readonly streaming: boolean
   readonly permissionFields: readonly PermissionField[]
@@ -241,6 +243,8 @@ export interface ModelInfo {
 }
 
 export interface Member {
+  /** Reported for new Kimi ACP sessions only. False means unconfirmed. */
+  kimiWebShared?: boolean
   modelSettings?: ModelSettings
   interactions?: { input: boolean }
   control?: SessionControl

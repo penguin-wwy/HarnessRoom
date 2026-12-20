@@ -23,6 +23,7 @@ Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
 Optional limits: --max-running N and --max-running-per-room N.
 New full rooms accept --history-limit "messages N", "characters N", "both N M" or unlimited.
 Use --questions HANDLE to enable input for a new Codex App Server member.
+Use --share-kimi-with-web to list newly created Kimi ACP sessions in Kimi CLI and Web.
 Repeat --member HANDLE=PRODUCT:TRANSPORT to replace the default roster.
 Without --data-dir the room is temporary. A stored room resumes only by explicit ID.
 Sending a message uses the selected backend accounts and may consume quota.
@@ -69,6 +70,7 @@ function member(input: string): MemberOptions {
 async function main() {
   const { values } = parseArgs({ options: {
     doctor: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, cwd: { type: 'string' }, context: { type: 'string' },
+    'share-kimi-with-web': { type: 'boolean' },
     questions: { type: 'string', multiple: true }, 'history-limit': { type: 'string' },
     member: { type: 'string', multiple: true }, backends: { type: 'boolean' },
     'max-running': { type: 'string' }, 'max-running-per-room': { type: 'string' },
@@ -166,7 +168,8 @@ async function main() {
   if (values.storage !== undefined && values.storage !== 'json' && values.storage !== 'sqlite') {
     throw new Error('Use --storage sqlite or json')
   }
-  const runtime = await openRuntime({ dataDir: directory ? resolve(base, directory) : undefined, storage: values.storage, scheduling: {
+  const runtime = await openRuntime({ dataDir: directory ? resolve(base, directory) : undefined, storage: values.storage,
+    shareKimiWithWeb: values['share-kimi-with-web'], scheduling: {
     maxRunning: limit(values['max-running']), maxRunningPerRoom: limit(values['max-running-per-room']),
   } })
   if (values.list) {

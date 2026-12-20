@@ -34,6 +34,8 @@ export interface PluginConfig {
   identityRef?: string
   /** Operator-approved Kimi launch profiles. Room input can only select them by reference. */
   kimiProfiles?: KimiProfiles
+  /** Grant CLI and Web visibility only on new Kimi ACP conversations. */
+  shareKimiWithWeb?: boolean
 }
 
 export interface MountOptions {
@@ -77,6 +79,7 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
       dataDir: directory,
       ...(options.config?.storage === undefined ? {} : { storage: options.config.storage }),
       scheduling: options.config?.scheduling,
+      shareKimiWithWeb: options.config?.shareKimiWithWeb,
       ...(options.entry === undefined ? {} : { entry: options.entry }),
       ...(identityRef === undefined ? {} : { identityRef }),
       ...(options.config?.kimiProfiles === undefined ? {} : { kimiProfiles: options.config.kimiProfiles }),

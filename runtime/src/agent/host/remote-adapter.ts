@@ -38,6 +38,7 @@ export class RemoteAdapter implements AgentAdapter {
   private stagedKey?: string
   private observed?: string
   private observedPolicy?: string
+  private shared?: boolean
   private configuring = false
   private revision = 0
   private readonly configuration: RemoteConfiguration
@@ -79,6 +80,7 @@ export class RemoteAdapter implements AgentAdapter {
         throw new Error('Member binding mismatch')
       }
       this.resumeId = prior.sessionId
+      if (this.resumeId && this.spec.kind === 'kimi' && this.mode === 'persistent') this.shared = prior.kimiWebShared
       this.firstTurnPending = prior.firstTurnPending
       this.uncertain = prior.interruptedExecutionId
       if (this.uncertain) {
@@ -90,6 +92,7 @@ export class RemoteAdapter implements AgentAdapter {
 
   get bindingKey(): string { return this.key }
   get confirmedApprovalPolicy(): string | undefined { return this.observedPolicy }
+  get kimiWebShared(): boolean | undefined { return this.shared }
   get confirmedPermission(): string | undefined { return this.observed }
   get status(): AdapterStatus { return this.phase }
   get connectionState(): ConnectionState {
@@ -212,6 +215,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.resumeId ??= frame.sessionId
       this.observed = frame.permission
       this.observedPolicy = frame.approvalPolicy
+      if (this.spec.shareKimiWithWeb && frame.kimiWebShared !== undefined) this.shared = frame.kimiWebShared
       this.bindingChanged()
       return
     }
@@ -390,6 +394,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.select()
       if (operation === 'reset') {
         this.resumeId = undefined
+        this.shared = undefined
         this.firstTurnPending = true
         this.uncertain = undefined
         this.latest = undefined

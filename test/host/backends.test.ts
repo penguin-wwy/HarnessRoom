@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RoomApplication } from '../../src/integrations/dsh/application.js'
 import { projectRemoteBackend } from '../../src/integrations/dsh/backends.js'
+import { memberView } from '../../src/integrations/dsh/http.js'
 import { mountHost } from './mount.js'
 import { waitUntil } from './helpers.js'
 
@@ -183,4 +184,28 @@ test('the public projection drops Runtime ownership and unknown permission field
     }],
   })
   assert.doesNotMatch(JSON.stringify(projected), /PRIVATE|ownership|workerKey|sessionId/)
+})
+
+test('only an opted-in host announces Kimi Web sharing, and only for Kimi ACP', async t => {
+  const { dir, plugin, request } = await mountHost(t, true)
+  const room = (await plugin.runtime.application.createRoom({ kind: 'human' }, { name: 'Share', cwd: dir })).room.id
+  const catalog = (await request('GET', '/v2/backends?room=' + room)).payload.backends as Array<{
+    kind: string; transport?: string; shareKimiWithWeb?: boolean
+  }>
+  assert.deepEqual(catalog.filter(r => r.shareKimiWithWeb).map(r => [r.kind, r.transport]), [['kimi', 'acp']])
+  const link = { kind: 'kimi', transport: 'acp' }
+  const valid = { room, ...link, name: 'Kimi' }
+  for (const extra of [{ shareKimiWithWeb: true }, { kimiWebShared: true }, { token: 'PRIVATE' }]) {
+    const reply = await request('POST', '/v2/member', { ...valid, ...extra })
+    assert.equal(reply.status, 400)
+    assert.doesNotMatch(JSON.stringify(reply.payload), /PRIVATE/)
+  }
+  assert.equal(plugin.runtime.servers().length, 0)
+  const raw = { adapter: link, sessionId: 'PRIVATE', kimiWebShared: true }
+  assert.equal(memberView(raw).kimiWebShared, true)
+  assert.equal(memberView({ ...raw, kimiWebShared: false }).kimiWebShared, false)
+  assert.equal(memberView({ ...raw, kimiWebShared: 'yes' }).kimiWebShared, undefined)
+  assert.equal(memberView({ ...raw, adapter: { ...link, transport: 'cli' } }).kimiWebShared, undefined)
+  assert.equal(memberView({ ...raw, adapter: { ...link, kind: 'mcode' } }).kimiWebShared, undefined)
+  assert.doesNotMatch(JSON.stringify(memberView(raw)), /PRIVATE/)
 })

@@ -73,9 +73,11 @@ export class ProcessManager {
     this.pending.get(leaseId)?.(allowed)
   }
 
-  launch(executable: string, args: string[], cwd: string, profileRef?: string): ManagedProcess {
+  launch(executable: string, args: string[], cwd: string, profileRef?: string,
+    overrides?: Readonly<Record<string, string>>): ManagedProcess {
     if (this.stopped) throw new Error('Process manager stopped')
     const { command = executable, env } = launchProfile(profileRef)
+    if (overrides) Object.assign(env, overrides)
     const posix = process.platform !== 'win32'
     const child = posix
       ? spawn('/bin/sh', ['-c', gateScript, 'agent-room', command, ...args],
