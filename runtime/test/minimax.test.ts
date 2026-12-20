@@ -18,7 +18,7 @@ async function setup(t: TestContext) {
   })
   function trace() {
     return readFileSync(join(cwd, 'trace'), 'utf8').trim().split('\n').map(line =>
-      JSON.parse(line) as { method: string; params: { configId?: string; value?: string }; pid: number })
+      JSON.parse(line) as { method: string; params: { configId?: string; value?: string; prompt?: Array<{ text: string }> }; pid: number })
   }
   return { rt, cwd, trace }
 }
@@ -55,6 +55,11 @@ test('MiniMax ACP keeps process-scoped modes and session references separate on 
   assert.deepEqual(bindings(), sessions)
   assert.equal(trace().filter(r => r.method === 'session/load').length, 2)
   assert.equal(trace().filter(r => r.method === 'session/new').length, 2)
+  const inputs = trace().filter(r => r.method === 'session/prompt').map(r => r.params.prompt![0]!.text)
+  assert.equal(inputs.length, 4)
+  assert.ok(inputs.every(value => value.includes('Context policy (group)')))
+  for (const input of inputs.slice(0, 2)) assert.equal(input.match(/# Delegation protocol/g)?.length, 1)
+  for (const input of inputs.slice(2)) assert.doesNotMatch(input, /# Identity|# Delegation protocol|[Pp]eers:/)
   const after = await room.getState(room.id)
   assert.deepEqual(after.messages.slice(-2).map(m => m.text).sort(), ['provider/first auto', 'provider/second default'])
   assert(!after.messages.some(m => m.text.includes('replayed history')))

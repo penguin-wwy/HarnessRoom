@@ -179,3 +179,27 @@ test('Kimi CLI returns an explicit error before launch when the OS rejects the a
   assert.equal((await run(agent, 'normal')).status, 'completed')
   assert.equal(calls().length, 1)
 })
+
+test('room prompts on CLI supply fixed instructions once per conversation and visibility every turn', bounds, async t => {
+  const { runtime, cwd, calls } = cliWorld(t)
+  const kinds = ['kimi', 'codex', 'mcode'] as const
+  const room = runtime.rooms.create({ name: 'CLI', cwd, mode: 'direct',
+    members: kinds.map(kind => ({ handle: kind, kind, transport: 'cli' })) })
+  await room.send('@all introduce', { singleRound: true })
+  await room.waitForIdle()
+  await room.send('@all continue')
+  await room.waitForIdle()
+  for (const kind of kinds) {
+    const trace = calls().filter(row => row.kind === kind)
+    assert.equal(trace.length, 2)
+    const first = trace[0]!.input
+    const second = trace[1]!.input
+    assert.equal(first.match(/# Delegation protocol/g)?.length, 1)
+    assert.ok(first.includes('You are @' + kind))
+    assert.match(first, /Single round only/)
+    assert.doesNotMatch(second, /# Identity|# Delegation protocol|[Pp]eers:|Single round only/)
+    assert.match(first, /Context policy \(direct\): Members see only text addressed to them/)
+    assert.match(second, /Context policy \(direct\): Members see only text addressed to them/)
+    assert.equal(trace[1]!.resume, trace[0]!.sessionId)
+  }
+})

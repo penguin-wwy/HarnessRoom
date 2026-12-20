@@ -365,6 +365,7 @@ test('ack only acknowledges a delivered result', async () => {
 test('the fixed instructions are set once per session and a binding change is announced', async () => {
   const host = fakeHost()
   const adapter = createNativeAdapter({ ctx: host.ctx }, { ...member, instructions: 'ROOM RULES' })
+  assert.equal(adapter.usesSessionInstructions, true)
   let announced = 0
   adapter.subscribeBinding?.(() => { announced += 1 })
   assert.equal(adapter.firstPromptPending, true)

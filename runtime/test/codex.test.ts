@@ -42,6 +42,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   const conversations = new Map<string, WebSocket>()
   const trace: Array<{ method: string; threadId?: string; turnId?: string }> = []
   const prompts: string[] = []
+  const developerInstructions: string[] = []
   const modelParams: object[] = []
   const turnModels: Array<string | undefined> = []
   const turnEfforts: Array<string | undefined> = []
@@ -103,6 +104,8 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
         return reply({ data: lastTurn ? [lastTurn] : [] })
       }
       if (method === 'thread/start' || method === 'thread/resume') {
+        if (method === 'thread/resume') assert.equal(params.developerInstructions, undefined)
+        else if (params.developerInstructions) developerInstructions.push(params.developerInstructions)
         if (!testPermissions) assert.equal(params.sandbox, 'read-only')
         sandboxes.push(params.sandbox)
         if (!interactive) assert.equal(params.approvalPolicy, 'never')
@@ -203,7 +206,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   function member(memberId: string) {
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
-  return { member, rt, conversations, trace, prompts, modelParams, approvals, replies, http, cwd, sandboxes,
+  return { member, rt, conversations, trace, prompts, developerInstructions, modelParams, approvals, replies, http, cwd, sandboxes,
     turnModels, turnEfforts, providers, queries,
     setCatalog(value: typeof catalog) { catalog = value },
     setProject(value: object) { project = value },
@@ -418,7 +421,7 @@ for (const lost of ['kimi', 'codex'] as const) {
 }
 
 test('offline room uses two real workers: Kimi stdio hands off only its addressed segment over Codex UDS', bounds, async t => {
-  const { rt, cwd, prompts, conversations } = await setup(t)
+  const { rt, cwd, prompts, conversations, developerInstructions } = await setup(t)
   const room = new RoomService({ name: 'handoff', cwd, mode: 'group', members: [
     { handle: 'kimi', kind: 'kimi' }, { handle: 'codex', kind: 'codex' },
   ] }, rt.adapters)
@@ -428,7 +431,17 @@ test('offline room uses two real workers: Kimi stdio hands off only its addresse
   assert.deepEqual(state.messages.map(m => m.text), [
     '@kimi delegate', 'Private notes.\n@codex verify the handoff', 'done',
   ])
-  assert.deepEqual(prompts, ['Current request from @kimi:\nverify the handoff'])
+  assert.equal(developerInstructions.length, 1)
+  assert.match(developerInstructions[0]!, /You are @codex/)
+  assert.match(developerInstructions[0]!, /\/delegate @handle task/)
+  assert.doesNotMatch(developerInstructions[0]!, /Peers:|Private notes|verify the handoff/)
+  assert.equal(prompts.length, 1)
+  const [roster, policy, request, ...extra] = prompts[0]!.split('\n\n')
+  assert.equal(roster, 'Peers: @kimi')
+  assert.match(policy!, /^Context policy \(group\): .*outside delegate/)
+  assert.equal(request, 'Current request from @kimi:\nverify the handoff')
+  assert.deepEqual(extra, [])
+  assert.doesNotMatch(prompts[0]!, /Private notes|Room history|# Identity|\/delegate/)
   assert.equal(new Set(rt.servers().map(s => s.pid)).size, 2)
   assert.equal(conversations.size, 1)
   assert.deepEqual(state.deliveries.map(d => d.outcome), ['completed', 'completed'])

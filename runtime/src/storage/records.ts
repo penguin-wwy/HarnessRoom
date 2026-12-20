@@ -88,7 +88,7 @@ const record = z.strictObject({
   }).refine(room => room.contextMode === 'full' || (room.historyPolicy === undefined && room.historyRevision === undefined)),
   members: z.array(z.strictObject({
     id, createdAt: stamp, options: memberOptions, modelRevision: seq.optional(), lastSeq: seq, peerIds: z.array(id).optional(),
-    explicitDelegation: z.literal(true).optional(), paused: z.boolean(),
+    instructionVersion: seq.optional(), explicitDelegation: z.literal(true).optional(), paused: z.boolean(),
     binding: binding.optional(), pending: pending.optional(), permissions: permissionState.optional(),
   })),
   messages: z.array(message), cursor: seq, queueLimit: seq.positive(), archivedAt: stamp.optional(),

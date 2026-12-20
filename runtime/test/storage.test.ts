@@ -279,37 +279,74 @@ test('direct room disposal and directory close retire precisely the same instanc
   assert.deepEqual(runtime.rooms.history(room.id).map(m => m.seq), [1, 2, 3, 4])
 })
 
-test('legacy sessions receive the new delegation rule once without losing their binding or replaying a send', bounds, async t => {
+for (const oldRules of [false, true]) {
+  test((oldRules ? 'v1' : 'legacy') + ' sessions receive the revised rules once and retain their binding', bounds, async t => {
+    const { dataDir, start, file } = directory(t)
+    const host = start()
+    const room = host.rooms.create({ name: 'v2', cwd: dataDir, members: [{ kind: 'kimi', handle: 'a' }] })
+    await room.send('@a before')
+    await room.waitForIdle()
+    const id = room.getSessions()[0]!.memberId
+    const session = host.adapters.get(id).sessionId
+    assert.ok(session)
+    await host.dispose()
+
+    const data = JSON.parse(readFileSync(file, 'utf8')) as { rooms: RoomRecord[] }
+    const saved = data.rooms[0]!.members[0]!
+    delete saved.instructionVersion
+    if (oldRules) saved.explicitDelegation = true
+    writeFileSync(file, JSON.stringify(data))
+    const next = start()
+    const resumed = next.rooms.open(room.id)
+    assert.equal((await resumed.getState(room.id)).messages.length, 2)
+    await resumed.send('@a new rule', { singleRound: true })
+    await resumed.waitForIdle()
+    const updated = (await resumed.getState(room.id)).messages.at(-1)!.text
+    assert.match(updated, /Updated room rules .*[\s\S]*\/delegate @handle task/)
+    assert.equal(updated.match(/# Delegation protocol/g)?.length, 1)
+    assert.doesNotMatch(updated, /# Identity/)
+    assert.match(updated, /Context policy \(group\)/)
+    assert.match(updated, /Single round only/)
+    assert.equal(next.adapters.get(id).sessionId, session)
+    await next.dispose()
+
+    const again = start()
+    const fresh = again.rooms.open(room.id)
+    assert.equal((await fresh.getState(room.id)).messages[2]?.singleRound, true)
+    await fresh.send('@a after')
+    await fresh.waitForIdle()
+    const input = (await fresh.getState(room.id)).messages.at(-1)!.text
+    assert.doesNotMatch(input, /Updated room rule|Single round only/)
+    assert.equal(again.adapters.get(id).sessionId, session)
+  })
+}
+
+test('pre-opened Codex threads need a rule update while an unsent ACP first prompt still supplies its template', bounds, async t => {
   const { dataDir, start, file } = directory(t)
   const host = start()
-  const room = host.rooms.create({ name: 'v2', cwd: dataDir, members: [{ kind: 'kimi', handle: 'a' }] })
-  await room.send('@a before')
-  await room.waitForIdle()
-  const id = room.getSessions()[0]!.memberId
-  const session = host.adapters.get(id).sessionId
-  assert.ok(session)
+  const room = host.rooms.create({ name: 'before first prompt', cwd: dataDir, members: [
+    { kind: 'codex', handle: 'review' }, { kind: 'kimi', handle: 'dev' },
+  ] })
+  for (const member of room.getSessions()) await host.adapters.get(member.memberId).connect()
   await host.dispose()
-
   const data = JSON.parse(readFileSync(file, 'utf8')) as { rooms: RoomRecord[] }
-  delete data.rooms[0]!.members[0]!.explicitDelegation
+  for (const saved of data.rooms[0]!.members) {
+    assert.ok(saved.binding?.sessionId)
+    assert.ok(saved.binding.firstTurnPending)
+    delete saved.instructionVersion
+    saved.explicitDelegation = true
+  }
   writeFileSync(file, JSON.stringify(data))
+
+  // The fixture echoes only the room input. The real ACP driver prefixes spec.instructions.
   const next = start()
   const resumed = next.rooms.open(room.id)
-  assert.equal((await resumed.getState(room.id)).messages.length, 2)
-  await resumed.send('@a new rule', { singleRound: true })
+  await resumed.send('@all first')
   await resumed.waitForIdle()
-  const updated = (await resumed.getState(room.id)).messages.at(-1)!.text
-  assert.match(updated, /Updated room rule: .*\/delegate @handle task/)
-  assert.match(updated, /Single round only/)
-  assert.equal(next.adapters.get(id).sessionId, session)
-  await next.dispose()
-
-  const again = start()
-  const fresh = again.rooms.open(room.id)
-  assert.equal((await fresh.getState(room.id)).messages[2]?.singleRound, true)
-  await fresh.send('@a after')
-  await fresh.waitForIdle()
-  const input = (await fresh.getState(room.id)).messages.at(-1)!.text
-  assert.doesNotMatch(input, /Updated room rule|Single round only/)
-  assert.equal(again.adapters.get(id).sessionId, session)
+  const { messages } = await resumed.getState(room.id)
+  const reply = (handle: string) => messages.find(m => m.from.kind === 'member' && m.from.handle === handle)!.text
+  assert.match(reply('review'), /Updated room rules/)
+  assert.match(reply('review'), /Peers: @dev/)
+  assert.doesNotMatch(reply('dev'), /Updated room rules|# Delegation protocol/)
+  assert.match(reply('dev'), /Peers: @review/)
 })

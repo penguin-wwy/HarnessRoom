@@ -13,7 +13,9 @@ export interface StoredMember {
   permissions?: MemberPermissions
   lastSeq: number
   peerIds?: string[]
-  /** The saved conversation has already received the explicit delegation rule. */
+  /** Last shared instruction revision supplied to the bound conversation. */
+  instructionVersion?: number
+  /** Legacy v1 flag, read when restoring a record written before instruction versioning. */
   explicitDelegation?: true
   paused: boolean
   binding?: AdapterBinding & { roomId: string; owner: string }

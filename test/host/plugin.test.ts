@@ -163,6 +163,47 @@ test('an unavailable backend keeps the member, says so, and never leaks the raw 
   assert.doesNotMatch(JSON.stringify(state), /agent registry|no agent registry/)
 })
 
+test('DSH injects one identity and one current roster on the first turn, refreshes peers and resets cleanly', async t => {
+  const dir = workspace(t)
+  const fake = fakeContext()
+  const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir } })
+  t.after(() => plugin.dispose())
+  await plugin.runtime.ready
+  const room = plugin.runtime.rooms.create({ name: 'Review', cwd: dir })
+  const dev = room.addMember({ handle: 'dev', name: 'Dev', kind: 'dsh', role: 'developer',
+    brief: 'Own the patch.\nRun the build.', provider: 'p', model: 'm' })
+  const reviewer = room.addMember({ handle: 'review', kind: 'dsh', role: 'reviewer', brief: 'PRIVATE_REVIEW' })
+  const send = async (body: string, singleRound = false) => {
+    await room.send('@dev ' + body, { singleRound })
+    await room.waitForIdle()
+    const input = fake.dsh.inputs.at(-1)!
+    assert.ok(input.endsWith('Current request from human:\n' + body))
+    assert.equal(input.match(/Context policy \(group\)/g)?.length, 1)
+    assert.doesNotMatch(input, /PRIVATE_REVIEW/)
+    return input
+  }
+  const first = await send('introduce yourself', true)
+  assert.equal(first.match(/# Identity/g)?.length, 1)
+  assert.equal(first.match(/You are @dev \(Dev\)/g)?.length, 1)
+  assert.match(first, /Role: developer\nResponsibilities:\n  Own the patch.\n  Run the build./)
+  assert.equal(first.match(/# Delegation protocol/g)?.length, 1)
+  assert.deepEqual(first.match(/^.*peers:.*$/gim), ['Peers: @review (reviewer)'])
+  assert.match(first, /Single round only for this request/)
+  const second = await send('continue')
+  assert.doesNotMatch(second, /# Identity|# Delegation protocol|Single round only|[Pp]eers:|Own the patch/)
+  await room.removeMember(reviewer.id)
+  room.addMember({ handle: 'tester', kind: 'dsh', role: 'QA' })
+  const update = await send('check peers')
+  assert.match(update, /Updated peers: @tester \(QA\)/)
+  assert.doesNotMatch(update, /@review|# Identity|# Delegation protocol/)
+  await room.control(dev.id, 'reset')
+  const reset = await send('fresh session')
+  assert.equal(reset.match(/# Identity/g)?.length, 1)
+  assert.equal(reset.match(/# Delegation protocol/g)?.length, 1)
+  assert.deepEqual(reset.match(/^.*peers:.*$/gim)?.map(row => row.split(': ')[1]), ['@tester (QA)'])
+  assert.doesNotMatch(reset, /@review|Room history \(JSONL\)|Updated room rules/)
+})
+
 test('a DSH Native member in a v2 room resumes its saved binding after a reload', async t => {
   const dir = workspace(t)
   const fake = fakeContext()
@@ -189,6 +230,9 @@ test('a DSH Native member in a v2 room resumes its saved binding after a reload'
   assert.equal(reloaded.runtime.adapters.get(memberId).sessionId, sessionId)
   assert.equal(again.dsh.creates, 0, 'a reload resumes the saved conversation')
   assert.equal(again.dsh.resumes, 1)
+  assert.equal(again.dsh.inputs.length, 1)
+  assert.doesNotMatch(again.dsh.inputs[0]!, /# Identity|# Delegation protocol|[Pp]eers:|Updated room rules/)
+  assert.match(again.dsh.inputs[0]!, /Context policy \(group\)/)
 })
 
 test('an unsupported saved Native permission blocks only that member and preserves its binding', async t => {

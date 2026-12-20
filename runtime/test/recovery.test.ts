@@ -109,6 +109,51 @@ test('archiving an unopened room retires its unstarted deliveries without activa
   assert.equal(calls.length, 0)
 })
 
+test('a restored v1 conversation keeps its rule update pending across failures until a reply commits', bounds, async t => {
+  const { rt, room, a, dataDir, start, calls, finish } = await sqlRoom(t)
+  await room.send('@a old session')
+  await until(() => calls.length === 1)
+  finish(a, { status: 'completed', text: 'ok' })
+  await room.waitForIdle()
+  const session = rt.adapters.get(a).sessionId
+  await rt.dispose()
+  const db = new DatabaseSync(join(dataDir, databaseName))
+  try {
+    db.prepare("UPDATE members SET settings=json_set(json_remove(settings,'$.instructionVersion'),'$.explicitDelegation',json('true')) WHERE member=?").run(a)
+  } finally { db.close() }
+
+  const first = await start()
+  const resumed = first.rooms.open(room.id)
+  assert.equal(first.adapters.get(a).sessionId, session)
+  await resumed.send('@a status')
+  await until(() => calls.length === 2)
+  assert.match(calls[1]!.input, /Updated room rules/)
+  assert.match(calls[1]!.input, /Updated peers: @b, @c/)
+  finish(a, { status: 'failed', code: 'backend_failure' })
+  await resumed.waitForIdle()
+  await first.dispose()
+
+  const second = await start()
+  const later = second.rooms.open(room.id)
+  await later.send('@a second try')
+  await until(() => calls.length === 3)
+  assert.match(calls[2]!.input, /# Delegation protocol/)
+  assert.doesNotMatch(calls[2]!.input, /# Identity/)
+  finish(a, { status: 'completed', text: 'ok' })
+  await later.waitForIdle()
+  await second.dispose()
+
+  const third = await start()
+  const current = third.rooms.open(room.id)
+  assert.equal(third.adapters.get(a).sessionId, session)
+  await current.send('@a final')
+  await until(() => calls.length === 4)
+  assert.doesNotMatch(calls[3]!.input, /# Identity|# Delegation protocol|Updated room rules|[Pp]eers:/)
+  assert.match(calls[3]!.input, /Context policy \(group\)/)
+  finish(a, { status: 'completed', text: 'ok' })
+  await current.waitForIdle()
+})
+
 test('a mismatched stored task cannot be routed to a replacement member', bounds, async t => {
   const { rt, room, a, dataDir, start, calls } = await sqlRoom(t)
   await room.control(a, 'disconnect')

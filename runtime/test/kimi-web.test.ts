@@ -85,6 +85,8 @@ test('an opted-in room shares exactly one fresh ACP session before the first pro
   const prompts = acp().filter(r => r.method === 'session/prompt')
   assert.equal(prompts.length, 3)
   assert.equal(prompts.filter(r => r.params!.prompt![0]!.text.includes('You are @dev')).length, 1)
+  assert.equal(prompts.map(r => r.params!.prompt![0]!.text).join('\n').match(/# Delegation protocol/g)?.length, 1)
+  assert.ok(prompts.every(r => r.params!.prompt![0]!.text.includes('Context policy (group)')))
   assert(!visible.join('').includes(sessionId))
   assert.doesNotMatch(visible.join(''), /Bearer |127\.0\.0\.1|PRIVATE|replayed history/)
   await room.control(id, 'reset')

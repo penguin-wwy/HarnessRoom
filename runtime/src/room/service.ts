@@ -25,7 +25,7 @@ import type { PostCommitAck } from './acknowledgements.js'
 import { readable, RoomWaiters, validateRange } from './reads.js'
 import { memberOptions } from '../storage/records.js'
 import { MemberLane as Lane, type Job, type RoomAdapters } from './lane.js'
-import { buildInput, delegationRule, instructions, peers } from './context.js'
+import { buildInput, instructions, peers, roomRules, ROOM_INSTRUCTION_VERSION } from './context.js'
 import { invalid, parseDelegations, parseMentions, planSegments } from './segments.js'
 
 interface RoomLifecycle {
@@ -174,7 +174,7 @@ export class RoomService {
 
   private attach(member: Member, config: MemberOptions, prior?: StoredMember): void {
     const lane = new Lane({
-      room: this.room, roster: this.roster, member, config, prior, identityRef: this.lifecycle.identityRef,
+      room: this.room, member, config, prior, identityRef: this.lifecycle.identityRef,
       shareKimiWithWeb: this.lifecycle.shareKimiWithWeb,
       adapters: this.adapters, current: target => !this.stopped && this.lanes.get(member.id) === target,
       preview: event => this.preview(event), model: target => this.displayModel(target),
@@ -890,8 +890,8 @@ export class RoomService {
           await lane.adapter.reset()
           lane.priorSession = lane.adapter.sessionId
           lane.firstTurnPending = true
-          lane.needsDelegationUpdate = false
-          lane.peerIds = lane.instructionPeers
+          lane.instructionVersion = ROOM_INSTRUCTION_VERSION
+          lane.peerIds = undefined
           // A new conversation starts at the reset boundary. Keep queued
           // requests, but drop any cached, never-admitted history prefix.
           lane.after = boundary
@@ -1274,11 +1274,12 @@ export class RoomService {
     member.lastError = null
     if (job.input === undefined) {
       const current = this.roster.filter(m => m !== member).map(m => m.id)
-      const changed = job.needsPeers ?? (current.length !== lane.peerIds.length || current.some((id, i) => lane.peerIds[i] !== id))
+      const prior = lane.peerIds
+      const changed = !prior || (job.needsPeers ?? (current.length !== prior.length || current.some((id, i) => prior[i] !== id)))
       job.peerIds = current
       job.after ??= lane.after
       job.needsPeers = changed
-      const update = changed ? 'Updated peers: ' + (peers(member, this.roster) || '(none)') + '\n\n' : ''
+      const update = changed ? (job.after ? 'Updated peers: ' : 'Peers: ') + peers(member, this.roster) + '\n\n' : ''
       job.historyPolicy ??= this.room.historyPolicy
       delete d.historyTruncated
       job.input = update + buildInput(this.room.contextMode, member.id, job.after, this.messages, trigger, d.groupId,
@@ -1300,8 +1301,9 @@ export class RoomService {
     let requiresAck = false
     try {
       const prefix = member.adapter.kind === 'dsh' && !adapter.usesSessionInstructions && lane.firstTurnPending
-        ? instructions(this.room.name, member, this.roster) + '\n\n'
-        : lane.needsDelegationUpdate ? 'Updated room rule: ' + delegationRule + '\n\n' : ''
+        ? instructions(this.room.name, member) + '\n\n'
+        : lane.instructionVersion < ROOM_INSTRUCTION_VERSION
+          ? 'Updated room rules (replace earlier collaboration and delegation rules):\n' + roomRules + '\n\n' : ''
       const verified = member.adapter.kind !== 'dsh' || !lane.priorSession || await lane.verifyNative()
       if (this.stopped || lane.retired || this.storageFailed) return
       if (job.cancelling) outcome = { status: 'cancelled' }
@@ -1390,7 +1392,7 @@ export class RoomService {
       d.state = 'cancelled'
     } else {
       d.state = 'replied'
-      lane.needsDelegationUpdate = false
+      lane.instructionVersion = Math.max(lane.instructionVersion, ROOM_INSTRUCTION_VERSION)
       if (job.peerIds) lane.peerIds = job.peerIds
       lane.after = Math.max(lane.after, job.trigger.seq)
       const reply = result.status === 'completed' ? parseDelegations(result.text, this.roster, member.id)

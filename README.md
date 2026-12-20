@@ -61,6 +61,19 @@ resets after a successful send. A failed send keeps the choice with its
 room draft. Queued tasks and retries retain the original setting across
 restarts.
 
+### What members receive
+
+A new conversation gets the member's identity, role, brief, collaboration
+rules and delegation examples. Each task describes the room's context mode
+and what a delegate can see. Full rooms flag actual omissions from history.
+The first task and subsequent roster changes include other members' handles
+and roles. Briefs stay with their owners.
+
+Codex App Server receives developer instructions on thread creation. The
+ACP, CLI and DSH Native adapters prefix the first input of each conversation.
+Existing conversations receive revised rules on their next task without
+replaying past requests.
+
 ### Environment checks
 
 Run `npm run doctor` in a built checkout or `dsh-harness-room-doctor`

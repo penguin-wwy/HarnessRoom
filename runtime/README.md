@@ -422,6 +422,31 @@ user message can delegate again by default. A changed flag requires a new
 send ID. Suppressed assignments have no addressed segments or follow-up
 tasks. The reply carries `delegationBlocked: true` in the feed and timeline.
 
+### Room instructions and turn input
+
+The room builds `spec.instructions` from the room name, the member's own
+identity and brief, and the shared collaboration and delegation rules.
+Examples have labels so quoting the full template cannot assign work.
+
+| Adapter | Delivery of fixed instructions |
+| --- | --- |
+| Codex App Server | `developerInstructions` on `thread/start` |
+| Kimi and MiniMax ACP | Prefix of the first `session/prompt` |
+| Codex, Kimi and MiniMax CLI | Prefix of the first prompt for the logical conversation |
+| DSH Native | Prefix of the first user followup, owned by the adapter |
+
+Each admitted turn carries a short context policy, visible incremental
+history when available, any single-round restriction and the current task.
+The initial roster and later changes include handles and roles only. The
+roster is selected when preparing input so members added before the first
+task appear exactly once. A full-room limit adds a notice only if it
+actually removes visible text.
+
+For a saved conversation with older rules, the next task includes a
+one-time update to the collaboration and delegation sections. The room
+records the revision after a reply settles. A failed attempt leaves the
+update pending. Resetting a conversation starts a fresh set of instructions.
+
 ### Context and routing
 
 Full mode adds public room messages. Group mode (default) includes
@@ -714,8 +739,8 @@ no automatic substitution of an external product.
 
 The native adapter implements the same `AgentAdapter` contract in the
 host process. It never creates an IPC worker. Set `usesSessionInstructions`
-if the host applies `spec.instructions` at session setup. Otherwise the
-room prefixes the first native turn. Preserve prior session references,
+if the host applies `spec.instructions` at session setup or prefixes the first
+prompt itself. Otherwise the room prefixes the first native turn. Preserve prior session references,
 notify binding changes, report the active model and return one terminal
 result. A thrown error after dispatch is treated as uncertain. The room
 confirms results through `ack` after settlement. Direct adapter callers

@@ -163,7 +163,7 @@ export interface AgentAdapter {
   stageModel?(selection: ModelSelection): void
   applyPermissions?(change: PermissionChange): Promise<PermissionReceipt>
   readonly unavailable?: FailureCode
-  /** A native adapter that sets its own system instructions can opt out of the first-turn prefix. */
+  /** A native adapter that delivers spec.instructions itself opts out of the room's first-turn prefix. */
   readonly usesSessionInstructions?: boolean
   readonly status: AdapterStatus
   readonly connectionState?: ConnectionState

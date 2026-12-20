@@ -404,6 +404,8 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
 
   const adapter: AgentAdapter = {
     memberId,
+    // This adapter adds the session instructions to the first accepted followup.
+    usesSessionInstructions: true,
     get status() { return status },
     get sessionId() { return sessionId },
     get firstPromptPending() { return firstPrompt },

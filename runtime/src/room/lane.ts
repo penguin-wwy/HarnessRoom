@@ -9,7 +9,7 @@ import { MemberPolicy } from './permissions.js'
 import { Acknowledgements } from './acknowledgements.js'
 import type { Phase } from '../contracts/journal.js'
 import type { Grant, Capacity, Workload } from './scheduler.js'
-import { instructions } from './context.js'
+import { instructions, ROOM_INSTRUCTION_VERSION } from './context.js'
 import { invalid } from './segments.js'
 
 export interface RoomAdapters {
@@ -54,7 +54,6 @@ export interface Job {
 
 interface LaneOptions {
   room: Room
-  roster: readonly Member[]
   member: Member
   config: MemberOptions
   prior?: StoredMember
@@ -82,7 +81,6 @@ export class MemberLane {
   applying?: Promise<void>
   readonly adapter: AgentAdapter
   readonly options: MemberOptions
-  readonly instructionPeers: string[]
   configured?: ModelInfo
   modelRevision: number
   readonly acks: Acknowledgements
@@ -95,8 +93,8 @@ export class MemberLane {
   selected?: ModelInfo
   priorSession?: string
   firstTurnPending: boolean
-  needsDelegationUpdate: boolean
-  peerIds: string[]
+  instructionVersion: number
+  peerIds?: string[]
   after: number
   running?: Job
   blocked?: Job
@@ -108,7 +106,7 @@ export class MemberLane {
   wake?: NodeJS.Timeout
 
   constructor(hooks: LaneOptions) {
-    const { member, config, prior, room, roster, adapters } = hooks
+    const { member, config, prior, room, adapters } = hooks
     this.member = member
     this.options = config
     this.modelRevision = prior?.modelRevision ?? 0
@@ -118,17 +116,20 @@ export class MemberLane {
     if (prior?.binding && (prior.binding.owner !== this.owner || prior.binding.roomId !== room.id)) {
       invalid('binding-owner-mismatch')
     }
-    this.instructionPeers = roster.filter(m => m.id !== member.id).map(m => m.id)
-    this.peerIds = prior?.peerIds ?? this.instructionPeers
     this.after = prior?.lastSeq ?? 0
     this.paused = prior?.paused ?? false
     this.priorSession = prior?.binding?.sessionId
     this.firstTurnPending = prior?.binding?.firstTurnPending ?? true
-    // Existing persistent conversations can still contain the old mention rule.
-    this.needsDelegationUpdate = !!this.priorSession && !prior?.explicitDelegation
+    // Codex binds developer instructions at thread/start, even before the first task.
+    // Other adapters still get the complete current template on a pending first prompt.
+    const initialized = !!this.priorSession && (!this.firstTurnPending ||
+      (config.kind === 'codex' && config.transport !== 'cli'))
+    this.instructionVersion = initialized
+      ? prior?.instructionVersion ?? (prior?.explicitDelegation ? 1 : 0) : ROOM_INSTRUCTION_VERSION
+    this.peerIds = initialized && this.instructionVersion >= ROOM_INSTRUCTION_VERSION ? prior?.peerIds : undefined
     const common = { memberId: member.id, cwd: this.cwd, model: config.model || undefined,
       ...(config.reasoningEffort && { reasoningEffort: config.reasoningEffort }),
-      instructions: instructions(room.name, member, roster) }
+      instructions: instructions(room.name, member) }
     const spec: AgentSpec = config.kind === 'dsh'
       ? { ...common, kind: config.kind, roomId: room.id, provider: config.provider,
           preset: config.preset, permission: config.permission }
@@ -205,7 +206,7 @@ export class MemberLane {
       interruptedExecutionId: pending?.executionId ?? undefined,
     }
     return { id: this.member.id, createdAt: this.member.createdAt, ...(this.modelRevision && { modelRevision: this.modelRevision }), options: { ...this.options }, lastSeq: this.after,
-      ...(!this.needsDelegationUpdate && { explicitDelegation: true as const }),
+      instructionVersion: this.instructionVersion,
       permissions: this.member.permissions, peerIds: this.peerIds, paused: this.paused || this.stopping, binding, pending: pending && { ...pending, partial: '' } }
   }
 

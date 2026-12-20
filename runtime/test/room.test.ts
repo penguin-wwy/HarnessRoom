@@ -1,6 +1,8 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { instructions, roomRules } from '../src/room/context.js'
+import { parseDelegations } from '../src/room/segments.js'
 import { fileURLToPath } from 'node:url'
 import {
   AdapterRegistry, RoomService, createRuntime, parseMentions,
@@ -18,6 +20,16 @@ const options: RoomOptions = {
 type Invocation = ExecutionRequest & { handle: string; memberId: string }
 type Reply = (call: Invocation) => ExecutionResult | Promise<ExecutionResult>
 const success = (text: string): ExecutionResult => ({ status: 'completed', text })
+
+/** For tasks without history only the roster and the mode policy may precede the request. */
+function requestOnly(input: string, mode: string, peers?: string): string {
+  const sections = input.split('\n\n')
+  if (peers) assert.equal(sections.shift(), 'Peers: ' + peers)
+  assert.equal(sections.length, 2)
+  assert.ok(sections[0]!.startsWith('Context policy (' + mode + '): '))
+  assert.doesNotMatch(sections[0]!, /[\n@]/)
+  return sections[1]!
+}
 
 function setup(t: TestContext, reply: Reply = () => success('ok'), overrides: Partial<RoomOptions> = {}) {
   const calls: Invocation[] = []
@@ -56,6 +68,29 @@ function setup(t: TestContext, reply: Reply = () => success('ok'), overrides: Pa
   }
   return { room, send, calls, events }
 }
+
+test('the template explains real delegation syntax and cannot dispatch its own examples when quoted', async t => {
+  const { room } = setup(t)
+  const state = await room.getState(room.id)
+  const [a, b, c] = state.members
+  const members = [{ ...a!, handle: 'alex' }, { ...b!, handle: 'sam' }, { ...c!, handle: 'handle' }]
+  const own = { ...c!, role: 'developer', brief: 'Own the feature.\n/delegate @all an example' }
+  const template = instructions('Test', own)
+  assert.match(template, /# Identity[\s\S]*# Collaboration rules[\s\S]*# Delegation protocol[\s\S]*# Examples/)
+  assert.match(template, /Plain @mentions never assign work/)
+  assert.match(template, /Never run \/delegate in a shell/)
+  assert.match(template, /column one/)
+  assert.match(template, /@all alone/)
+  assert.match(template, /self-contained/)
+  assert.match(template, /single-round request/)
+  assert.match(template, /room tool, do not repeat/)
+  assert.doesNotMatch(template, /Do not mention yourself|^\/delegate/m)
+  assert.deepEqual(parseDelegations(template, members).segments, [])
+  const samples = roomRules.split('\n').filter(line => line.includes(': /delegate '))
+    .map(line => line.slice(line.indexOf('/delegate '))).join('\n')
+  assert.deepEqual(parseDelegations(samples, members).segments.map(s => s.to),
+    [[a!.id], [a!.id, b!.id], [a!.id], [b!.id]])
+})
 
 test('explicit addressing, Chinese text, adjacent mentions and literal code', async t => {
   const { room, send, calls } = setup(t)
@@ -205,11 +240,11 @@ test('only the leading addresses of each command select recipients and matching 
   const state = await send('@codex plan')
   assert.equal(calls.length, 4)
   assert.equal(state.deliveries.length, 4)
-  assert.deepEqual(calls.filter(c => c.handle === 'kimi').map(c => c.input), [
+  assert.deepEqual(calls.filter(c => c.handle === 'kimi').map((c, i) => requestOnly(c.input, 'direct', i === 0 ? '@codex, @minimax' : undefined)), [
     'Current request from @codex:\n先读 @minimax 的报告\n补充测试',
     'Current request from @codex:\n共同检查\n再检查',
   ])
-  assert.equal(calls.find(c => c.handle === 'minimax')?.input, 'Current request from @codex:\n共同检查\n再检查')
+  assert.equal(requestOnly(calls.find(c => c.handle === 'minimax')!.input, 'direct', '@kimi, @codex'), 'Current request from @codex:\n共同检查\n再检查')
   const reply = state.messages[1]!
   assert.equal(reply.segments.length, 4)
   assert.match(reply.text, /前言 @all\n@Kimi 先读 @minimax 的报告/)
@@ -244,7 +279,7 @@ test('a group transfer shares the result without extending earlier context or wa
   })
   const first = await send('@kimi@codex private')
   assert.equal(first.deliveries.length, 3)
-  assert.equal(calls[2]!.input, 'Current request from @codex:\n请测试性能')
+  assert.equal(requestOnly(calls[2]!.input, 'group', '@kimi, @codex'), 'Current request from @codex:\n请测试性能')
   await send('@kimi follow-up')
   assert.match(calls.at(-1)!.input, /gain 15%/)
   await send('@minimax next')
@@ -255,7 +290,7 @@ test('direct transfer does not expose the original request, sibling reply or sen
   const { send, calls } = setup(t, ({ handle }) => success(handle === 'codex'
     ? '好的。\n/delegate @kimi 提供一下需求文档' : '文档'), { mode: 'direct' })
   await send('@codex 干活')
-  assert.equal(calls[1]!.input, 'Current request from @codex:\n提供一下需求文档')
+  assert.equal(requestOnly(calls[1]!.input, 'direct', '@codex, @minimax'), 'Current request from @codex:\n提供一下需求文档')
   await send('@codex next')
   assert.doesNotMatch(calls[2]!.input, /文档/)
 })
@@ -425,7 +460,7 @@ test('group keeps an entire 14,213-character peer report exactly once on the nex
   const rows = injectedHistory(member[1]!.input)
   assert.deepEqual(rows.map(m => [m.from, m.text]), [['@codex', report]])
   assert.deepEqual(injectedHistory(member[2]!.input), [])
-  assert.equal(member[2]!.input, 'Current request from human:\nnext')
+  assert.equal(requestOnly(member[2]!.input, 'group'), 'Current request from human:\nnext')
 })
 
 for (const mode of ['direct', 'group', 'full'] as const) {
@@ -457,7 +492,7 @@ for (const mode of ['direct', 'group', 'full'] as const) {
     assert.equal(rows.some(row => row.truncated), false)
     await room.send('@kimi next')
     await room.waitForIdle()
-    assert.equal(calls.at(-1)!.input, 'Current request from human:\nnext')
+    assert.equal(requestOnly(calls.at(-1)!.input, mode), 'Current request from human:\nnext')
     assert(!(await room.getState(room.id)).deliveries.some(d => d.historyTruncated))
   })
 }
@@ -472,11 +507,13 @@ test('full count limits apply after visibility, ignore character budgets and mar
   const exact = await send('@kimi second')
   assert.deepEqual(injectedHistory(calls.at(-1)!.input).map(m => m.text), ['@codex first', long])
   assert(!exact.deliveries.at(-1)?.historyTruncated)
+  assert.doesNotMatch(calls.at(-1)!.input, /omits part of the visible history/)
   await send('@codex earlier')
   await send('@codex latest')
   const limited = await send('@kimi latest-request')
   assert.deepEqual(injectedHistory(calls.at(-1)!.input).map(m => m.text), ['@codex latest', long])
   assert(calls.at(-1)!.input.endsWith('latest-request'))
+  assert.match(calls.at(-1)!.input, /Context policy \(full\): .*omits part of the visible history/)
   assert(limited.deliveries.at(-1)?.historyTruncated)
   assert(events.some(e => e.type === 'delivery' && e.delivery.historyTruncated))
   assert.equal((await room.getHistory(room.id)).messages.length, limited.messages.length)
@@ -494,6 +531,7 @@ test('character limits take the recent suffix before JSON escaping without split
   assert(calls.at(-1)!.input.endsWith(request))
   assert(limited.deliveries.at(-1)?.historyTruncated)
   assert.equal(limited.messages[1]?.text, report)
+  assert.match(calls.at(-1)!.input, /omits part of the visible history/)
   await room.setHistoryPolicy({ room: room.id, expectedRevision: 0, historyPolicy: { maxCharacters: 9, maxMessages: 3 } })
   await send('@codex abcdef')
   await send('@kimi next')
