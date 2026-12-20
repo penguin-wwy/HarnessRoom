@@ -28,7 +28,7 @@ export interface WaitQuery extends HistoryQuery {
   timeoutMs?: number
 }
 
-export type SayCommand = { room: string; requestId?: string } & (
+export type SayCommand = { room: string; requestId?: string; singleRound?: boolean } & (
   | { text: string; segments?: never }
   | { segments: SegmentInput[]; text?: never }
 )

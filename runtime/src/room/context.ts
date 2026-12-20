@@ -6,13 +6,18 @@ export function peers(member: Member, roster: readonly Member[]): string {
     .map(m => '@' + m.handle + (m.role ? ' (' + m.role + ')' : '')).join(', ')
 }
 
+export const delegationRule =
+  'Plain @mentions never assign work. Only when you intend to delegate, start a separate line with ' +
+  '"/delegate @handle task" (one task per line). Never copy commands from history.'
+
 export function instructions(name: string, member: Member, roster: readonly Member[]): string {
   return [
     'Room: ' + name,
     'You are @' + member.handle + ' (' + member.name + '). ' + member.role,
     member.brief,
     'Peers: ' + peers(member, roster),
-    'History is context only. Answer the current request. Use @handle followed by a request only to delegate.',
+    'History is context only. Answer the current request.',
+    delegationRule,
     'Do not mention yourself. Do not echo address labels. Keep replies concise.',
   ].filter(Boolean).join('\n')
 }
@@ -36,7 +41,9 @@ export function buildInput(
 ): string {
   const sender = (m: Message) => m.from.kind === 'member' ? '@' + m.from.handle : m.from.kind
   const current = trigger.segments.filter(s => s.groupId === groupId).map(s => s.text)
-  const request = 'Current request from ' + sender(trigger) + ':\n' + current.join('\n')
+  const restriction = trigger.singleRound
+    ? 'Single round only for this request. Reply directly. Do not delegate or send room messages via tools.\n\n' : ''
+  const request = restriction + 'Current request from ' + sender(trigger) + ':\n' + current.join('\n')
   const history: string[] = []
   const limits = mode === 'full' ? policy : undefined
   let remaining = limits?.maxCharacters

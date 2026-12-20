@@ -36,7 +36,8 @@ export interface V2Room {
   getState(): Promise<unknown>
   getHistory(since: number): Promise<unknown>
   readonly supportsReceipts?: boolean
-  say(segments: SegmentInput[], requestId?: string): Promise<unknown>
+  readonly supportsSingleRound?: boolean
+  say(segments: SegmentInput[], requestId?: string, singleRound?: boolean): Promise<unknown>
   sendReceipt?(requestId: string): Promise<{known:boolean;messageId?:string;seq?:number}>
   subscribe(listener: (event: unknown) => void): () => void
 }
@@ -194,6 +195,8 @@ export function messageView(raw: unknown): Record<string, unknown> {
     kind: message.kind === 'system' ? 'system' : 'chat',
     from: fromView(message.from),
     text: str(message.text),
+    ...(message.singleRound === true && { singleRound: true }),
+    ...(message.delegationBlocked === true && { delegationBlocked: true }),
     segments: Array.isArray(message.segments) ? message.segments.map(segmentView) : [],
     source: sourceView(message.source),
     hop: typeof message.hop === 'number' ? message.hop : 0,
@@ -356,7 +359,7 @@ function refuseFromRoom(res: ResponseLike, cause: unknown, logger?: HttpOptions[
 }
 
 type Parsed =
-  | { ok: true; room: string; segments: SegmentInput[]; requestId?: string }
+  | { ok: true; room: string; segments: SegmentInput[]; requestId?: string; singleRound?: boolean }
   | { ok: false; code: string; message: string }
 
 /** Only the send ID is client-generated. Identity, grouping and visibility are host-owned. */
@@ -365,8 +368,9 @@ function parseSay(body: unknown): Parsed {
   const keys = Object.keys(input)
   const id = input.requestId
   if ((id !== undefined && (typeof id !== 'string' || !id.trim() || id.length > 256)) ||
-      keys.some(key => !['room','segments','requestId'].includes(key)) || typeof input.room !== 'string' || input.room === '') {
-    return { ok: false, code: 'invalid-request', message: 'send only room and segments' }
+      (input.singleRound !== undefined && typeof input.singleRound !== 'boolean') ||
+      keys.some(key => !['room','segments','requestId','singleRound'].includes(key)) || typeof input.room !== 'string' || input.room === '') {
+    return { ok: false, code: 'invalid-request', message: 'send room and segments with an optional requestId and boolean singleRound' }
   }
   if (!Array.isArray(input.segments) || input.segments.length === 0) {
     return { ok: false, code: 'missing-address', message: 'the message addresses no member' }
@@ -385,7 +389,8 @@ function parseSay(body: unknown): Parsed {
     }
     segments.push({ to: segment.to as string[], text: segment.text })
   }
-  return { ok: true, room: input.room, segments, ...(typeof id === 'string' && {requestId:id}) }
+  return { ok: true, room: input.room, segments, ...(typeof id === 'string' && { requestId: id }),
+    ...(input.singleRound && { singleRound: true }) }
 }
 
 /** Identity comes only from DSH's authenticated WebRoute third argument. */
@@ -571,7 +576,8 @@ export function createRoomHttp(options: HttpOptions): {
         const room = resolveRoom(res, parsed.room)
         if (!room) return
         if (parsed.requestId && !room.supportsReceipts) return refuse(res,400,'invalid-request','send receipts unavailable')
-        const result = fields(await room.say(parsed.segments, parsed.requestId))
+        if (parsed.singleRound && !room.supportsSingleRound) return refuse(res,400,'unsupported-action','single-round replies unavailable')
+        const result = fields(await room.say(parsed.segments, parsed.requestId, parsed.singleRound))
         return write(res, 200, { ok: true, message: messageView(result.message),
           ...(parsed.requestId && {requestId:parsed.requestId}) })
       }

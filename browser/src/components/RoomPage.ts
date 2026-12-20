@@ -29,6 +29,14 @@ import { CSS } from '../styles.js'
 
 const httpSources = defaultSources(createHttpHostV2())
 
+interface Draft {
+  tokens: EditorToken[]
+  singleRound: boolean
+  clearSignal: number
+}
+
+const emptyDraft: Draft = { tokens: [], singleRound: false, clearSignal: 0 }
+
 export interface RoomPageProps {
   sources?: PanelSources
 }
@@ -55,8 +63,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const [capabilitiesLoading, setCapabilitiesLoading] = useState(false)
   const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
-  const [drafts, setDrafts] = useState<Record<string, EditorToken[]>>({})
-  const [clearSignals, setClearSignals] = useState<Record<string, number>>({})
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [pendingTasks, setPendingTasks] = useState<Record<string, PendingTask>>({})
   const [pendingMembers, setPendingMembers] = useState<Record<string, 'recover' | 'reset'>>({})
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -90,7 +97,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const saveLimits = hasLimits ? admin?.setHistoryPolicy?.bind(admin) : undefined
   const state = feed.state
   const editingMember = state.members.find(member => member.id === editing && member.roomId === selectedId)
-  const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? []
+  const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? emptyDraft
 
   const refreshDirectory = useCallback(async (prefer?: string): Promise<void> => {
     const request = ++directoryRequest.current
@@ -274,8 +281,10 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     admin?.removeMember({ room: selected.id, member: member.id }).then(() => feed.reload()).catch(fail)
   }
 
-  const setDraft = (tokens: EditorToken[]): void => {
-    if (selectedId !== null) setDrafts(current => ({ ...current, [selectedId]: tokens }))
+  const updateDraft = (change: Partial<Pick<Draft, 'tokens' | 'singleRound'>>): void => {
+    if (selectedId !== null) setDrafts(current => ({ ...current,
+      [selectedId]: { ...(current[selectedId] ?? emptyDraft), ...change },
+    }))
   }
 
   const send = async (segments: SegmentInput[]): Promise<void> => {
@@ -283,7 +292,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     sending.current = true
     setBusy(true)
     const room = selected.id
-    const value = JSON.stringify(segments)
+    const { singleRound } = draft
+    const value = JSON.stringify([segments, singleRound])
     const previous = sendIds.current.get(room)
     const key = state.sendReceipts && resolved.stream.getSendReceipt
       ? previous?.value === value ? previous : { value, requestId: window.crypto.randomUUID() }
@@ -291,11 +301,16 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     if (key) sendIds.current.set(room,key)
     const clear = () => {
       sendIds.current.delete(room)
-      setDrafts(current => ({ ...current, [room]: [] }))
-      setClearSignals(current => ({ ...current, [room]: (current[room] ?? 0) + 1 }))
+      // A receipt may arrive after switching rooms or editing a newer draft.
+      setDrafts(current => {
+        const latest = current[room]
+        if (!latest || latest.singleRound !== singleRound || JSON.stringify(latest.tokens) !== JSON.stringify(draft.tokens)) return current
+        return { ...current, [room]: { ...emptyDraft, clearSignal: latest.clearSignal + 1 } }
+      })
     }
     try {
-      const reply = await resolved.stream.say({ room, segments, ...(key && {requestId:key.requestId}) })
+      const reply = await resolved.stream.say({ room, segments, ...(singleRound && { singleRound }),
+        ...(key && { requestId: key.requestId }) })
       if (key && reply.requestId !== key.requestId) throw new Error('Missing message receipt')
       clear()
     } catch (cause) {
@@ -568,11 +583,14 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               h(SegmentEditor, {
                 key: selectedId ?? 'none',
                 members: state.members,
-                initialTokens: draft,
-                clearSignal: clearSignals[room.id] ?? 0,
+                initialTokens: draft.tokens,
+                clearSignal: draft.clearSignal,
+                singleRound: draft.singleRound,
+                supportsSingleRound: state.singleRound === true,
+                onSingleRoundChange: singleRound => updateDraft({ singleRound }),
                 busy,
                 controller: editor,
-                onChange: setDraft,
+                onChange: tokens => updateDraft({ tokens }),
                 onSubmit: segments => { void send(segments) },
               }),
             ),

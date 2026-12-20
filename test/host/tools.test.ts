@@ -40,7 +40,7 @@ async function v2(t: { after(fn: () => void): void }, options: { say?: string } 
 }
 
 test('a v2 member speaks as itself, bound to its own execution, and its result returns to the group', async t => {
-  const w = await v2(t, { say: '@beta please check' })
+  const w = await v2(t, { say: '/delegate @beta please check' })
   await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@native hi' })
   await w.idle()
   const results = await Promise.all(w.memberSays)
@@ -59,12 +59,26 @@ test('a v2 member speaks as itself, bound to its own execution, and its result r
   assert.ok(state.messages.some(message => message.text === 'native reply'))
 })
 
+test('a single-round human tool message blocks member tool delegations before publication', async t => {
+  const w = await v2(t, { say: '/delegate @beta forbidden' })
+  const tool = w.fake.tool('harness_room_say')
+  const body = { room: w.roomId, text: '@native introduce' }
+  assert.equal((await tool.execute({ ...body, singleRound: 'true' }) as Result).code, 'invalid-message')
+  assert.equal((await tool.execute({ ...body, singleRound: true }) as Result).ok, true)
+  await w.idle()
+  assert.equal((await w.memberSays[0])?.code, 'delegation-disabled')
+  const state = await w.state()
+  assert.equal(state.messages[0]?.singleRound, true)
+  assert.equal(state.messages.length, 2)
+  assert.equal(state.deliveries.length, 1)
+})
+
 test('an unaddressed v2 member message is refused and adds nothing', async t => {
   const w = await v2(t, { say: 'thinking out loud' })
   await w.fake.tool('harness_room_say').execute({ room: w.roomId, text: '@native hi' })
   await w.idle()
   const results = await Promise.all(w.memberSays)
-  assert.equal(results[0]?.code, 'missing-address')
+  assert.equal(results[0]?.code, 'missing-delegation')
   const state = await w.state()
   assert.equal(state.deliveries.length, 1, 'only the original task exists')
   assert.equal(state.messages.some(message => message.text === 'thinking out loud'), false)

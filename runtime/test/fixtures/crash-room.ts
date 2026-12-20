@@ -65,7 +65,7 @@ const host = await openRuntime({
           publish({ ...d, sequence: 1, name: 'interaction.changed', interaction: card })
           await wait(6000)
         } else if (checkpoint === 'execution.cancelling') await wait(6000)
-        return { status: 'completed', text: '@a follow up' }
+        return { status: 'completed', text: '/delegate @a follow up' }
       },
     }
   },

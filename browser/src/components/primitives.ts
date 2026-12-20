@@ -1,7 +1,14 @@
 /** Small shared pieces. Every component takes state and actions through props. */
 import { el, type ReactElement, type ReactNode } from '../react.js'
 import { t } from '../locale.js'
-import type { ModelInfo } from '../types.js'
+import type { FeedMessage, ModelInfo } from '../types.js'
+
+export function RoundBadge({ message }: { message: Pick<FeedMessage, 'singleRound' | 'delegationBlocked'> }): ReactElement | null {
+  if (message.singleRound) return el('span', { className: 'sqr-badge' }, t('composer.singleRound'))
+  if (message.delegationBlocked) return el('span', { className: 'sqr-badge', title: t('chat.delegationBlockedHint') },
+    t('chat.delegationBlocked'))
+  return null
+}
 
 export function Field({ label, children }: { label: string; children?: ReactNode }): ReactElement {
   return el('label', { className: 'sqr-field' },

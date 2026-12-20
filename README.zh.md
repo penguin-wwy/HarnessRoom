@@ -19,7 +19,20 @@ dsh plugin --profile web add <path-to-this-repository>
 
 例如，先选择 `@kimi` 和 `@codex`，输入“评审这次修改”，再选择一次 `@codex`，输入“运行测试”。这条消息会生成两组任务、三张回执。Codex 按顺序执行自己的两个任务，不同成员可以并行。
 
-面板只识别已确认的收件人标签。首个标签之前的文字不会发送，粘贴的 handle 按普通文本处理。`@all` 仅将当前片段的收件人扩展到发送时的全体成员。同一条消息中收件人集合相同的片段会合并，每名收件人执行一次。成员可以在完整回复中点名转交。草稿、失败、取消、中断和截断结果不会触发转交。
+面板只识别已确认的收件人标签。首个标签之前的文字不会发送，粘贴的 handle 按普通文本处理。`@all` 仅将当前片段的收件人扩展到发送时的全体成员。同一条消息中收件人集合相同的片段会合并，每名收件人执行一次。
+
+### 成员转交与仅本轮回复
+
+成员回复中的普通 `@` 只表示提及。“没有替 @codex 和 @kimi 发言”不会唤醒任何人。需要协作时，成员可以在完整回复中另起一行，写出明确的转交指令。
+
+```text
+/delegate @codex 评审 @kimi 的方案
+/delegate @kimi 补充回归测试
+```
+
+每条指令从行首开始，只转交本行的任务。第一行只派给 Codex，正文里的 `@kimi` 不会追加收件人。可以连续点名多人，也可以用 `@all` 指定除自己外的全体成员。未知收件人、空任务、引用行和代码块里的指令不执行。草稿、失败、取消、中断、拒绝和截断结果不会触发转交。
+
+自我介绍、状态汇报等场景，可以在发送前勾选**仅本轮回复**。本条消息的各组收件人照常回复，不能通过指令或群聊工具继续派发任务。被拦截的转交会在回复上标记**未转交**。开关默认关闭，每个房间单独保存草稿。发送成功后自动关闭，发送失败时保留勾选。已发送任务排队、重试和恢复后仍遵守原设置。
 
 ### 环境检查
 
@@ -168,11 +181,13 @@ agent-room --restore NEW-BACKUP --data-dir NEW-DIR
 | `say` | 使用当前调用者身份发送带点名的文本 |
 | `history`、`wait` | 读取可见消息或等待新消息 |
 
-房间管理需要可信的人类调用身份。成员通过工具发送的消息绑定到它当前的执行。归档入口位于面板中。
+房间管理需要可信的人类调用身份。成员调用 `harness_room_say` 时绑定到当前执行，文本同样使用 `/delegate @成员 任务`。人类调用者可通过 `singleRound: true` 限制本次回复。归档入口位于面板中。
 
 工具添加成员时，`kind` 可选 `dsh`、`codex`、`kimi` 或 `mcode`。DSH 省略 `transport`。Codex 长连接使用 `app-server`，Kimi 和 MiniMax 长连接使用 `acp`，单次执行使用 `cli`。
 
 [RoomHost v2 契约](contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/backends?room=…`、`/state`、`/history` 和 `/events`（SSE），通过 GET 查询 `/task` 的受控详情，通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove`、`/member/permissions`、`/task/cancel`、`/task/retry`、`/member/recover`、`/member/reset`、`/interaction/respond` 和 `/say`。宿主声明能力后，可通过 GET 读取 `/archives` 和 `/timeline`，通过 POST `/member/continue` 继续确认过的队列。发送消息时提交房间 ID 和带收件人 ID 的结构化片段。支持发送回执时可附带 `requestId`，丢失响应后使用 GET `/send-receipt` 核对。修改权限时提交成员的 `expectedRevision`，通过快照或成员事件确认生效结果。
+
+房间的 `GET /state` 返回 `capabilities.singleRound: true` 后，`POST /say` 可以携带布尔字段 `singleRound`。省略或传 `false` 时允许显式转交。改变开关需要使用新的 `requestId`。正式消息和时间线可携带 `singleRound: true`（用户请求）或 `delegationBlocked: true`（成员回复）。
 
 宿主声明 `capabilities.historyPolicy` 后，全量房间可在创建时设置 `historyPolicy`，并通过 `POST /room/history-policy` 修改。提交 `room`、从快照 `room.historyRevision` 取得的 `expectedRevision` 和完整的 `historyPolicy`。`maxMessages` 和 `maxCharacters` 均为可选正整数，空对象表示不截断。
 

@@ -148,6 +148,10 @@ export interface Message {
     | {kind: 'member'; id: string; handle: string; name: string; role: string; modelInfo?: ModelInfo}
   text: string
   segments: Segment[]
+  /** Only the addressed members may reply to this user message. */
+  singleRound?: true
+  /** This reply requested a transfer but the user's single-round setting prevented it. */
+  delegationBlocked?: true
   source: Source | null
   hop: number
   createdAt: string
@@ -193,7 +197,7 @@ export type RoomEvent = FeedUpdate & { version: 2; roomId: string; cursor: numbe
 export interface Snapshot {
   serverTime: number
   streamId: string
-  capabilities: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true }
+  capabilities: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true; singleRound?: true }
   version: 2
   ok: true
   room: Room

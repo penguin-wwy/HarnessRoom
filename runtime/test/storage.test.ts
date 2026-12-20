@@ -278,3 +278,38 @@ test('direct room disposal and directory close retire precisely the same instanc
   await reopened.waitForIdle()
   assert.deepEqual(runtime.rooms.history(room.id).map(m => m.seq), [1, 2, 3, 4])
 })
+
+test('legacy sessions receive the new delegation rule once without losing their binding or replaying a send', bounds, async t => {
+  const { dataDir, start, file } = directory(t)
+  const host = start()
+  const room = host.rooms.create({ name: 'v2', cwd: dataDir, members: [{ kind: 'kimi', handle: 'a' }] })
+  await room.send('@a before')
+  await room.waitForIdle()
+  const id = room.getSessions()[0]!.memberId
+  const session = host.adapters.get(id).sessionId
+  assert.ok(session)
+  await host.dispose()
+
+  const data = JSON.parse(readFileSync(file, 'utf8')) as { rooms: RoomRecord[] }
+  delete data.rooms[0]!.members[0]!.explicitDelegation
+  writeFileSync(file, JSON.stringify(data))
+  const next = start()
+  const resumed = next.rooms.open(room.id)
+  assert.equal((await resumed.getState(room.id)).messages.length, 2)
+  await resumed.send('@a new rule', { singleRound: true })
+  await resumed.waitForIdle()
+  const updated = (await resumed.getState(room.id)).messages.at(-1)!.text
+  assert.match(updated, /Updated room rule: .*\/delegate @handle task/)
+  assert.match(updated, /Single round only/)
+  assert.equal(next.adapters.get(id).sessionId, session)
+  await next.dispose()
+
+  const again = start()
+  const fresh = again.rooms.open(room.id)
+  assert.equal((await fresh.getState(room.id)).messages[2]?.singleRound, true)
+  await fresh.send('@a after')
+  await fresh.waitForIdle()
+  const input = (await fresh.getState(room.id)).messages.at(-1)!.text
+  assert.doesNotMatch(input, /Updated room rule|Single round only/)
+  assert.equal(again.adapters.get(id).sessionId, session)
+})

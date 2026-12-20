@@ -103,7 +103,7 @@ test('acknowledging cancellation freezes output until the actual outcome, and a 
   assert.equal(active.control?.phase,'cancelling')
   assert.deepEqual(active.control?.allowedActions,[])
   assert.ok(s.events.some(e=>e.type==='delivery'&&e.delivery.control?.phase==='cancelling'))
-  await s.finish({status:'completed',text:'@a never'})
+  await s.finish({status:'completed',text:'/delegate @a never'})
   assert.equal((await s.state()).messages.length,1)
   assert.equal((await s.state()).deliveries[0]?.state,'cancelled')
   await s.app.retry(human,await s.target())

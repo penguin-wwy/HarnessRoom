@@ -7,10 +7,12 @@ import type { Message, SegmentInput } from '../contracts/room.js'
 import type { Job } from './lane.js'
 import { invalid } from './segments.js'
 
-export function operationKey(actor: string, request: string, inputs: SegmentInput[]) {
+export function operationKey(actor: string, request: string, inputs: SegmentInput[], singleRound = false) {
   if (typeof request !== 'string' || !request.trim() || request.length > 256) invalid('invalid-request')
   if (!Array.isArray(inputs)) invalid('invalid-message')
-  const digest = createHash('sha256').update(JSON.stringify(inputs.map(s => [s?.to, s?.text]))).digest('hex')
+  // Preserve the digest of existing sends when the option is off.
+  const body = inputs.map(s => [s?.to, s?.text])
+  const digest = createHash('sha256').update(JSON.stringify(singleRound ? { singleRound, body } : body)).digest('hex')
   return { actor, request, digest }
 }
 

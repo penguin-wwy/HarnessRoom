@@ -426,7 +426,7 @@ test('offline room uses two real workers: Kimi stdio hands off only its addresse
   await room.waitForIdle()
   const state = await room.getState(room.id)
   assert.deepEqual(state.messages.map(m => m.text), [
-    '@kimi delegate', 'Private notes. @codex verify the handoff', 'done',
+    '@kimi delegate', 'Private notes.\n@codex verify the handoff', 'done',
   ])
   assert.deepEqual(prompts, ['Current request from @kimi:\nverify the handoff'])
   assert.equal(new Set(rt.servers().map(s => s.pid)).size, 2)

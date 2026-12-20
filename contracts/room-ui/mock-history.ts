@@ -26,7 +26,9 @@ export class MockHistory implements HistoryHost {
         const sender=message.from.kind==='member'?'@'+message.from.handle:(message.from.name??'User')
         enter(source?'message.final':'message.user',{
           rootMessageId,messageId:message.id,taskId:source?.taskId,executionId:source?.executionId,
-          message:{text:message.text,seq:message.seq,sender,createdAt:message.createdAt,replyTo:source?.messageId},
+          message:{text:message.text,seq:message.seq,sender,createdAt:message.createdAt,replyTo:source?.messageId,
+            ...(message.singleRound && {singleRound:true as const}),
+            ...(message.delegationBlocked && {delegationBlocked:true as const})},
         })
       }
       if(event.type==='delivery'){

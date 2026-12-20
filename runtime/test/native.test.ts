@@ -47,7 +47,7 @@ function fixture() {
           listener({ ...run, sequence: 3, name: 'text.delta', text: 'duplicate' })
           listener({ ...run, executionId: 'old', sequence: 4, name: 'text.delta', text: 'stale' })
         }
-        return { status: 'completed', text: input.endsWith('pass') ? '@b inspect' : 'finished' }
+        return { status: 'completed', text: input.endsWith('pass') ? '/delegate @b inspect' : 'finished' }
       },
     }
     return adapter
@@ -93,6 +93,8 @@ test('a native factory receives private bindings and configuration, with one rem
   await restored.send('@review second')
   await restored.waitForIdle()
   assert.match(inputs[0]!, /You are @review/)
+  assert.match(inputs[0]!, /\/delegate @handle task/)
+  assert.doesNotMatch(inputs[1]!, /\/delegate/)
   assert.doesNotMatch(inputs[1]!, /You are @review|actual|reasoningEffort/)
   await restored.control(from.id, 'reset')
   await restored.send('@review fresh')

@@ -175,7 +175,7 @@ export function cliDriver(kind: RemoteKind, manager: ProcessManager): OneShotDri
       const output = await collect(manager, spec, driver.command(spec, resumeId, prompt), signal)
       if (output === undefined) return { result: { status: 'interrupted' } }
       const answer = driver.parse(output, resumeId)
-      const text = answer.text.trim()
+      const text = answer.text.trimEnd()
       if (!text) invalid()
       if (text.length > 256_000) {
         return { result: { status: 'truncated', text: text.slice(0, 256_000), reason: 'max_tokens' } }

@@ -348,8 +348,9 @@ Prompts and room context go to the selected agents, which may use paid
 model quota. The runtime does not forward interactive approvals.
 
 ```text
-@kimi@codex Give a short status report without mentioning anyone.
-@codex Draft a plan, then delegate its review to Kimi using its handle.
+/once @all Introduce yourselves.
+@kimi@codex Give a short status report.
+@codex Draft a plan, then delegate its review to Kimi.
 /status
 /servers
 /sessions
@@ -392,6 +393,34 @@ model quota. The runtime does not forward interactive approvals.
 - `npm run smoke:room` from this directory uses both **real** accounts in
   a temporary directory. It asks Codex to delegate to Kimi, then checks
   that Codex can read the returned marker from the shared context.
+
+### Delegation
+
+Human terminal input uses `@handle` or `@all`. Ordinary mentions in member
+replies are literal. A completed reply can request a handoff with an explicit
+line starting in the first column.
+
+```text
+/delegate @codex Review the design from @kimi
+/delegate @kimi @tester Verify the result
+```
+
+Each line needs a space after the command and between the recipient list and
+the task. Only leading handles select recipients. Use `@all` alone to select
+the other members. The runtime ignores a line with an unknown recipient,
+mixed `@all` and individual targets, or no task. It skips Markdown fences,
+block quotes and indented commands. Valid assignments appear as ordinary
+addresses in the transcript. Task receipts show the actual deliveries.
+A reply may combine multiple commands, with the usual grouping and budget.
+
+Use `/once @all Introduce yourselves` to limit a single user message to
+direct replies. The corresponding API calls are
+`room.send('@all Introduce yourselves', { singleRound: true })` and
+`room.say({ room: room.id, segments, singleRound: true })`. The flag applies
+to every addressed group and survives queue recovery and retries. The next
+user message can delegate again by default. A changed flag requires a new
+send ID. Suppressed assignments have no addressed segments or follow-up
+tasks. The reply carries `delegationBlocked: true` in the feed and timeline.
 
 ### Context and routing
 
@@ -705,10 +734,13 @@ limited to one room, one member's visible view and the listed operations.
 
 - `createRoom`, `addMember`, `removeMember` and `archive` require host
   management authority. The host supplies an absolute working directory.
-- `say` accepts exactly one of `text` and `segments`. Text uses the shared
-  mention parser. Structured bodies are literal. A member needs its live
-  execution binding. Its transfers share the root message's hop and
-  delivery budget, including any subsequent final reply.
+- `say` accepts exactly one of `text` and `segments`. Human text uses the
+  terminal mention parser. Member text requires `/delegate` lines. Structured
+  segments always have explicit recipients and literal bodies. A member
+  needs its live execution binding. Its transfers share the root message's
+  hop and delivery budget, including any subsequent final reply. Only human
+  senders may set `singleRound`. The runtime refuses member writes during
+  such a turn with `delegation-disabled`. Reads remain available.
 - `roster`, `history` and `wait` select a view using the caller's identity.
   Member history is filtered before the limit. The current trigger is
   further limited to that task's segments. The result omits raw segments,

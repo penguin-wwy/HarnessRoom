@@ -95,6 +95,7 @@ export class MemberLane {
   selected?: ModelInfo
   priorSession?: string
   firstTurnPending: boolean
+  needsDelegationUpdate: boolean
   peerIds: string[]
   after: number
   running?: Job
@@ -123,6 +124,8 @@ export class MemberLane {
     this.paused = prior?.paused ?? false
     this.priorSession = prior?.binding?.sessionId
     this.firstTurnPending = prior?.binding?.firstTurnPending ?? true
+    // Existing persistent conversations can still contain the old mention rule.
+    this.needsDelegationUpdate = !!this.priorSession && !prior?.explicitDelegation
     const common = { memberId: member.id, cwd: this.cwd, model: config.model || undefined,
       ...(config.reasoningEffort && { reasoningEffort: config.reasoningEffort }),
       instructions: instructions(room.name, member, roster) }
@@ -202,6 +205,7 @@ export class MemberLane {
       interruptedExecutionId: pending?.executionId ?? undefined,
     }
     return { id: this.member.id, createdAt: this.member.createdAt, ...(this.modelRevision && { modelRevision: this.modelRevision }), options: { ...this.options }, lastSeq: this.after,
+      ...(!this.needsDelegationUpdate && { explicitDelegation: true as const }),
       permissions: this.member.permissions, peerIds: this.peerIds, paused: this.paused || this.stopping, binding, pending: pending && { ...pending, partial: '' } }
   }
 

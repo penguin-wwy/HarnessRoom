@@ -19,8 +19,8 @@ async function run() {
   const resume = option('--session') ?? option('resume')
   const sessionId = flag === 'mismatch' ? 'other' : resume ?? randomUUID()
   appendFileSync('calls', JSON.stringify({ kind, args, input, resume, sessionId, pid: process.pid }) + '\n')
-  const text = flag === 'delegate' ? '@peer ok' : flag === 'nonzero' || flag === 'hang'
-    ? 'PRIVATE_PARTIAL @peer run' : 'final-' + kind
+  const text = flag === 'delegate' ? '/delegate @peer ok' : flag === 'nonzero' || flag === 'hang'
+    ? 'PRIVATE_PARTIAL\n/delegate @peer run' : 'final-' + kind
   if (flag === 'garbage') { process.stdout.write('PRIVATE_RAW'); return }
   if (flag === 'overflow') { process.stdout.write('x'.repeat(9 * 1024 * 1024)); return }
   if (kind === 'codex') {

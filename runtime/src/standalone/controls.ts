@@ -12,7 +12,7 @@ export function formatMessage(message: Message): string {
   const info = message.from.kind === 'member' ? message.from.modelInfo : undefined
   const label = info ? ' [' + [info.model, info.reasoningEffort, info.source === 'configured' ? 'unconfirmed' : '']
     .filter(Boolean).join(' · ') + ']' : ''
-  return '#' + message.seq + ' ' + message.from.name + label + ' > ' + message.text
+  return '#' + message.seq + ' ' + message.from.name + label + (message.singleRound ? ' [one round]' : '') + ' > ' + message.text
 }
 
 export function parseHistoryPolicy(arg: string): HistoryPolicy {

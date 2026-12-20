@@ -37,6 +37,7 @@ async function open() {
     active: () => container.querySelector('.sqr-option[aria-selected="true"] .sqr-option-handle')?.textContent,
     tokens: () => Array.from(editor().querySelectorAll<HTMLElement>('.sqr-token')).map(node => node.dataset.memberId),
     send: () => container.querySelector<HTMLButtonElement>('.sqr-composer .sqr-button')!,
+    once: () => container.querySelector<HTMLInputElement>('.sqr-single-round input')!,
     hint: () => container.querySelector('.sqr-hint')?.textContent,
     // The receipt label is its first text node; the execution ID follows in its own element.
     receipts: () => Array.from(container.querySelectorAll('.sqr-receipt')).map(node => node.childNodes[0]?.textContent),
@@ -295,4 +296,119 @@ test('a lost durable send looks up the receipt and preserves the request identit
   assert.equal(ids[0],ids[1])
   assert.deepEqual(reads,ids)
   assert.equal(editor().textContent?.includes('review'),false)
+})
+
+test('one round belongs to one room draft, survives rejection and resets after an accepted send', async t => {
+  const ui = await open()
+  t.after(() => ui.page.unmount())
+  const { editor, control, page, once } = ui
+  assert.equal(once().checked, false)
+  await typeInto(editor(), '@codex')
+  await keyDown(editor(), 'Enter')
+  await typeInto(editor(), '讨论缓存优化')
+  await click(once())
+  assert.match(ui.hint()!, /不能转交/)
+  const rooms = page.container.querySelectorAll('.sqr-room')
+  await click(rooms[1]!)
+  assert.equal(once().checked, false)
+  await click(rooms[0]!)
+  assert.equal(once().checked, true)
+  control.failSay(coded('unknown-recipient'))
+  await click(ui.send())
+  assert.equal(once().checked, true)
+  assert.deepEqual(ui.tokens(), ['m2'])
+  control.failSay(null)
+  await keyDown(editor(), 'Enter')
+  const expected = { room: 'room-1', segments: [{ to: ['m2'], text: '讨论缓存优化' }], singleRound: true }
+  assert.deepEqual(control.sent, [expected, expected])
+  assert.equal(once().checked, false)
+  assert.deepEqual(ui.tokens(), [])
+  await run(() => { while (ui.mock.advance()) { /* complete the direct reply */ } })
+  assert.deepEqual(ui.receipts(), ['@codex 已回复'])
+  assert.deepEqual(Array.from(page.container.querySelectorAll('.sqr-message-meta .sqr-badge'), node => node.textContent),
+    ['仅本轮回复', '未转交'])
+
+  await typeInto(editor(), '@codex')
+  await keyDown(editor(), 'Enter')
+  await typeInto(editor(), '讨论缓存优化')
+  await click(ui.send())
+  assert.equal(Object.hasOwn(control.sent[2]!, 'singleRound'), false)
+  await run(() => { while (ui.mock.advance()) { /* normal delegation resumes */ } })
+  assert.deepEqual(ui.receipts(), ['@codex 已回复', '@codex 已回复', '@tester 已回复'])
+})
+
+test('a stale checked draft cannot silently downgrade on a host with no singleRound capability', async t => {
+  const ui = await open()
+  t.after(() => ui.page.unmount())
+  const { editor, control, page, once } = ui
+  await typeInto(editor(), '@kimi')
+  await keyDown(editor(), 'Enter')
+  await typeInto(editor(), '查日志')
+  await click(once())
+  control.replaceRoster((await ui.mock.getState(ui.mock.roomId)).members)
+  const rooms = page.container.querySelectorAll('.sqr-room')
+  await click(rooms[1]!)
+  await click(rooms[0]!)
+  assert.equal(once().checked, true)
+  assert.match(ui.hint()!, /不支持仅本轮回复/)
+  assert.equal(ui.send().disabled, true)
+  await keyDown(editor(), 'Enter')
+  assert.equal(control.sent.length, 0)
+  await click(once())
+  assert.equal(once(), null)
+  await click(ui.send())
+  assert.deepEqual(control.sent, [{ room: 'room-1', segments: [{ to: ['m1'], text: '查日志' }] }])
+})
+
+test('changing the round setting changes the request ID and a confirmed receipt clears only the exact draft', async t => {
+  const mock = createMockRoomHostV2() as MockV2
+  const ids: string[] = []
+  let confirm: (() => void) | undefined
+  const { page } = await mount({
+    directory: createStaticDirectory([{ id: mock.roomId, name: 'Review', protocol: 2, contextMode: 'group' }]),
+    stream: {
+      ...mock,
+      async getState(room) {
+        return { ...await mock.getState(room), capabilities: { actions: [], sendReceipts: true, singleRound: true } }
+      },
+      async say(input) {
+        assert(input.requestId)
+        ids.push(input.requestId)
+        throw new Error('lost')
+      },
+      async getSendReceipt({ requestId }) {
+        if (ids.length < 3) return { version: 2, ok: true, requestId, known: false }
+        if (ids.length === 4) await new Promise<void>(resolve => { confirm = resolve })
+        return { version: 2, ok: true, requestId, known: true, seq: 1, messageId: 'one' }
+      },
+    },
+  })
+  t.after(() => page.unmount())
+  const editor = () => page.container.querySelector<HTMLElement>('.sqr-editor')!
+  const once = () => page.container.querySelector<HTMLInputElement>('.sqr-single-round input')!
+  const submit = () => page.container.querySelector<HTMLButtonElement>('.sqr-composer .sqr-button')!
+  const fill = async () => {
+    await typeInto(editor(), '@kimi')
+    await keyDown(editor(), 'Enter')
+    await typeInto(editor(), 'test')
+  }
+  await fill()
+  await click(submit())
+  await click(once())
+  await click(submit())
+  assert.notEqual(ids[0], ids[1])
+  assert.equal(once().checked, true)
+  await click(submit())
+  assert.equal(ids[1], ids[2])
+  assert.equal(once().checked, false)
+  assert.equal(editor().textContent, '')
+  await fill()
+  await click(once())
+  await click(submit())
+  assert.equal(once().disabled, true)
+  await typeInto(editor(), ' continue')
+  assert.ok(confirm)
+  await run(confirm)
+  assert.match(editor().textContent!, /continue/)
+  assert.equal(once().checked, true)
 })

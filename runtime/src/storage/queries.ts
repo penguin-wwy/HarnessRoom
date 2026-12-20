@@ -44,6 +44,8 @@ function project(r: Row): HistoryEntry {
     const m = JSON.parse(r.body) as Message
     const sender = m.from.kind === 'member' ? '@' + m.from.handle : m.from.name
     item.message = { seq: m.seq, createdAt: m.createdAt, sender, text: m.text }
+    if (m.singleRound === true) item.message.singleRound = true
+    if (m.delegationBlocked === true) item.message.delegationBlocked = true
     if (r.parent) item.message.replyTo = r.parent
     if (r.parent_seq) item.message.replySeq = r.parent_seq
     if (m.from.kind === 'member') {

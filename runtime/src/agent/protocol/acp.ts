@@ -206,7 +206,7 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
             needsInstructions = false
             const usage = tokenUsage(response.usage,'execution')
             if (usage) emit({ name: 'usage.updated', usage })
-            const outcome = classify(response.stopReason, draft.trim())
+            const outcome = classify(response.stopReason, draft.trimEnd())
             if (abort.aborted || outcome.status === 'cancelled' || outcome.status === 'failed') {
               // ACP session/update identifies only the session, not the turn.
               await lease.invalidate()

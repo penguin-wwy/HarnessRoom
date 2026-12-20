@@ -170,7 +170,7 @@ lines.on('line', raw => {
         break
       }
       if (command === 'delegate') {
-        chunk('Private notes. @codex ')
+        chunk('Private notes.\n/delegate @codex ')
         chunk('verify the handoff')
         reply({ stopReason: 'end_turn' })
         break

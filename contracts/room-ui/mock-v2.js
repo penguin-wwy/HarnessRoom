@@ -137,6 +137,7 @@ export function createMockRoomHostV2({ mode = 'group', historyPolicy, roomId = '
       history: history.reverse(),
       request: {
         from: trigger.from.kind === 'member' ? trigger.from.handle : trigger.from.kind,
+        ...(trigger.singleRound && { singleRound: /** @type {const} */ (true) }),
         texts: trigger.segments.filter(s => s.groupId === task.groupId).map(s => s.text),
       },
     }
@@ -199,8 +200,8 @@ export function createMockRoomHostV2({ mode = 'group', historyPolicy, roomId = '
           const source = { taskId: task.id, executionId: String(task.executionId), messageId: message.id,
             groupId: task.groupId, segmentIds: task.segmentIds, returnAudienceIds: task.returnAudienceIds }
           const { id, handle, name, role, modelInfo } = member
-          const result = append({ kind: 'member', id, handle, name, role, modelInfo: modelInfo ?? undefined }, answer.segments ?? [],
-            answer.text, source, message.hop + 1, budget)
+          const result = append({ kind: 'member', id, handle, name, role, modelInfo: modelInfo ?? undefined },
+            answer.segments ?? [], answer.text, source, message.hop + 1, budget, message.singleRound)
           task.replyMessageId = result.id
         }
       }
@@ -213,16 +214,21 @@ export function createMockRoomHostV2({ mode = 'group', historyPolicy, roomId = '
    * @param {string} prefix @param {Message['source']} source @param {number} hop
    * @returns {Message}
    */
-  function append(from, addressed, prefix, source, hop, budget = { remaining: 24 }) {
+  function append(from, addressed, prefix, source, hop, budget = { remaining: 24 }, singleRound = false) {
     const id = 'msg-' + room.nextSeq
     const { segments, groups } = planMessage(addressed, members, mode, source, id,
       from.kind === 'member' ? from.id : undefined)
     const text = [prefix, ...segments.map(s => s.labels.join('') + ' ' + s.text)].filter(Boolean).join('\n')
     /** @type {Message} */
     const message = { id, seq: room.nextSeq++, kind: 'chat', from, text, segments, source, hop, createdAt: now() }
+    if (singleRound && !source) message.singleRound = true
+    if (singleRound && source && segments.length) {
+      message.delegationBlocked = true
+      message.segments = []
+    }
     messages.push(message)
     emit({ version: 2, cursor: ++cursor, roomId, type: 'message', message })
-    if (hop > 6) return message
+    if (message.delegationBlocked || hop > 6) return message
     for (const group of groups) {
       for (const member of members.filter(m => group.recipients.includes(m.id))) {
         if (source && !budget.remaining) return message
@@ -288,7 +294,8 @@ export function createMockRoomHostV2({ mode = 'group', historyPolicy, roomId = '
     },
     async getState(id) {
       check(id)
-      return structuredClone({ version: 2, ok: true, room, members, messages, deliveries, cursor })
+      return structuredClone({ version: 2, ok: true, room, members, messages, deliveries, cursor,
+        capabilities: { actions: [], singleRound: true } })
     },
     async getHistory(id, since = 0) {
       check(id)
@@ -296,7 +303,10 @@ export function createMockRoomHostV2({ mode = 'group', historyPolicy, roomId = '
     },
     async say(input) {
       check(input.room)
-      const message = append({ kind: 'human', name: 'User' }, input.segments, '', null, 0)
+      if (input.singleRound !== undefined && typeof input.singleRound !== 'boolean') {
+        throw Object.assign(new Error('invalid-message'), { code: 'invalid-message' })
+      }
+      const message = append({ kind: 'human', name: 'User' }, input.segments, '', null, 0, undefined, input.singleRound)
       return { version: 2, ok: true, message: structuredClone(message) }
     },
     subscribe(id, fn, connected) {

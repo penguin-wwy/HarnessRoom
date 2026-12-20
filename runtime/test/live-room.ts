@@ -28,7 +28,7 @@ try {
   // Literal input: only the completed model output may wake Kimi.
   await room.say({ room: room.id, segments: [{ to: [codex.id], text:
     'Do not use tools. Delegate this task by replying exactly with the next line, with no quotes or formatting:\n' +
-    '@kimi No tools or mentions. Choose a random six-digit number. Reply only with that number.' }] })
+    '/delegate @kimi No tools or mentions. Choose a random six-digit number. Reply only with that number.' }] })
   await room.waitForIdle()
   const handoff = await room.getState(room.id)
   assert.deepEqual(handoff.deliveries.map(d => [d.handle, d.outcome]), [['codex', 'completed'], ['kimi', 'completed']])

@@ -25,8 +25,8 @@ import type { PostCommitAck } from './acknowledgements.js'
 import { readable, RoomWaiters, validateRange } from './reads.js'
 import { memberOptions } from '../storage/records.js'
 import { MemberLane as Lane, type Job, type RoomAdapters } from './lane.js'
-import { buildInput, instructions, peers } from './context.js'
-import { invalid, parseMentions, planSegments } from './segments.js'
+import { buildInput, delegationRule, instructions, peers } from './context.js'
+import { invalid, parseDelegations, parseMentions, planSegments } from './segments.js'
 
 interface RoomLifecycle {
   scheduler?: Scheduler
@@ -44,6 +44,7 @@ interface Reply {
   member: Member
   source: Source
   text?: string
+  delegationBlocked?: boolean
   hop: number
 }
 
@@ -414,7 +415,7 @@ export class RoomService {
     while (this.writing) await this.writing
     this.check(room)
     return structuredClone({ version: 2, ok: true, streamId: this.events.streamId, serverTime: Date.now(),
-      capabilities: { actions: ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'],
+      capabilities: { singleRound: true, actions: ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'],
         ...(this.journal && { sendReceipts: true as const, continueQueue: true as const }) },
       cursor: this.events.cursor, room: this.room, members: this.roster.map(member => this.memberView(member)),
       messages: this.messages, deliveries: [...this.jobs.values()].map(j => this.deliveryView(j)) })
@@ -456,7 +457,7 @@ export class RoomService {
         job.delivery.state !== 'running' || !job.delivery.executionId) return
     return {
       taskId: job.delivery.id, executionId: job.delivery.executionId,
-      remaining: job.trigger.hop >= 6 ? 0 : job.budget.remaining, hop: job.trigger.hop,
+      remaining: job.trigger.singleRound || job.trigger.hop >= 6 ? 0 : job.budget.remaining, hop: job.trigger.hop,
       rootMessageId: job.budget.rootMessageId ?? job.trigger.id,
     }
   }
@@ -889,6 +890,7 @@ export class RoomService {
           await lane.adapter.reset()
           lane.priorSession = lane.adapter.sessionId
           lane.firstTurnPending = true
+          lane.needsDelegationUpdate = false
           lane.peerIds = lane.instructionPeers
           // A new conversation starts at the reset boundary. Keep queued
           // requests, but drop any cached, never-admitted history prefix.
@@ -937,10 +939,10 @@ export class RoomService {
     }
   }
 
-  send(text: string) {
+  send(text: string, options: { singleRound?: boolean } = {}) {
     // Keep syntax errors synchronous. Room/storage failures belong to the
     // asynchronous submission, just like a structured say() request.
-    return this.say({ room: this.id, segments: parseMentions(text, this.roster) })
+    return this.say({ room: this.id, segments: parseMentions(text, this.roster), singleRound: options.singleRound })
   }
 
   /** Idempotent sends are negotiated only for a persistent journal. */
@@ -957,24 +959,28 @@ export class RoomService {
       : { known: false as const, requestId }
   }
 
-  async say(input: { room: string; segments: SegmentInput[]; requestId?: string }, actor = 'owner') {
+  async say(input: { room: string; segments: SegmentInput[]; requestId?: string; singleRound?: boolean }, actor = 'owner') {
     this.check(input?.room)
     if (this.archiving) invalid('room-closing')
-    if (Object.keys(input).some(key => !['room', 'segments', 'requestId'].includes(key))) invalid('invalid-message')
+    if (Object.keys(input).some(key => !['room', 'segments', 'requestId', 'singleRound'].includes(key)) ||
+        (input.singleRound !== undefined && typeof input.singleRound !== 'boolean')) invalid('invalid-message')
     if (input.requestId !== undefined && !this.journal) invalid('unsupported-action')
-    const key = input.requestId === undefined ? undefined : operationKey(actor, input.requestId, input.segments)
-    const message = this.append(input.segments, null, { remaining: 24 }, key)
+    const key = input.requestId === undefined ? undefined : operationKey(actor, input.requestId, input.segments, input.singleRound)
+    const message = this.append(input.segments, null, { remaining: input.singleRound ? 0 : 24 }, key, input.singleRound)
     if (this.writing) await this.flush()
     return { version: 2, ok: true, message: structuredClone(message), ...(key && { requestId: key.request }) } as const
   }
 
-  async sayAs(memberId: string, segments: SegmentInput[], binding: ExecutionRef, callId?: string) {
+  async sayAs(memberId: string, input: SegmentInput[] | string, binding: ExecutionRef, callId?: string) {
     const lane = this.memberLane(memberId)
     const active = this.active(memberId)
     const job = lane.running
     if (!active || !job || active.taskId !== binding?.taskId || active.executionId !== binding.executionId) {
       invalid('stale-execution')
     }
+    if (job.trigger.singleRound) invalid('delegation-disabled')
+    const segments = typeof input === 'string' ? parseDelegations(input, this.roster).segments : input
+    if (typeof input === 'string' && !segments.length) invalid('missing-delegation')
     const d = job.delivery
     const source: Source = { taskId: d.id, executionId: active.executionId, messageId: d.messageId,
       groupId: d.groupId, segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
@@ -984,7 +990,8 @@ export class RoomService {
     return { message: { id: message.id, seq: message.seq } }
   }
 
-  private append(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'], key?: Omit<Receipt, 'msg'>): Message {
+  private append(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'],
+    key?: Omit<Receipt, 'msg'>, singleRound = false): Message {
     if (key) {
       const id = this.journal?.receipt(key.actor, key.request, key.digest)
       if (id) {
@@ -996,7 +1003,7 @@ export class RoomService {
     if (reply && (!budget.remaining || reply.hop > 6)) invalid('budget-exhausted')
     return this.events.batch(() => {
       const work = new Set<Lane>()
-      const message = this.recordMessage(inputs, reply, budget, work, key)
+      const message = this.recordMessage(inputs, reply, budget, work, key, singleRound)
       this.checkpoint()
       this.releaseMessage(message, work)
       return message
@@ -1014,7 +1021,7 @@ export class RoomService {
   }
 
   private recordMessage(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'],
-    work: Set<Lane>, key?: Omit<Receipt, 'msg'>): Message {
+    work: Set<Lane>, key?: Omit<Receipt, 'msg'>, singleRound = false): Message {
     const source = reply?.source ?? null
     const { segments, groups } = planSegments(inputs, this.roster, this.room.contextMode, source, reply?.member.id)
     if (reply && reply.text === undefined) {
@@ -1027,7 +1034,8 @@ export class RoomService {
       from: reply ? { kind: 'member', id: reply.member.id, name: reply.member.name, handle: reply.member.handle,
         role: reply.member.role, ...(modelInfo && { modelInfo: { ...modelInfo } }) } : { kind: 'human', name: 'User' },
       text: reply?.text ?? segments.map(s => s.labels.join('') + ' ' + s.text).join('\n'),
-      segments, hop: reply?.hop ?? 0,
+      segments, hop: reply?.hop ?? 0, ...(singleRound && { singleRound: true as const }),
+      ...(reply?.delegationBlocked && { delegationBlocked: true as const }),
     }
     this.messages.push(message)
     budget.rootMessageId ??= message.id
@@ -1292,7 +1300,8 @@ export class RoomService {
     let requiresAck = false
     try {
       const prefix = member.adapter.kind === 'dsh' && !adapter.usesSessionInstructions && lane.firstTurnPending
-        ? instructions(this.room.name, member, this.roster) + '\n\n' : ''
+        ? instructions(this.room.name, member, this.roster) + '\n\n'
+        : lane.needsDelegationUpdate ? 'Updated room rule: ' + delegationRule + '\n\n' : ''
       const verified = member.adapter.kind !== 'dsh' || !lane.priorSession || await lane.verifyNative()
       if (this.stopped || lane.retired || this.storageFailed) return
       if (job.cancelling) outcome = { status: 'cancelled' }
@@ -1381,17 +1390,21 @@ export class RoomService {
       d.state = 'cancelled'
     } else {
       d.state = 'replied'
+      lane.needsDelegationUpdate = false
       if (job.peerIds) lane.peerIds = job.peerIds
       lane.after = Math.max(lane.after, job.trigger.seq)
-      const body = result.text.trim()
-      const routable = result.status === 'completed'
+      const reply = result.status === 'completed' ? parseDelegations(result.text, this.roster, member.id)
+        : { text: result.text, segments: [] }
+      const body = reply.text.trim()
       const note = result.status === 'truncated' ? '[truncated]' : result.status === 'refused' ? '[refused]' : ''
       const text = [body.slice(0, 16_000), note].filter(Boolean).join('\n')
       if (text) {
         const source: Source = { taskId: d.id, executionId, messageId: d.messageId, groupId: d.groupId,
           segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
-        const inputs = routable ? parseMentions(text, this.roster, false) : []
-        d.replyMessageId = this.recordMessage(inputs, { member, source, text, hop: job.trigger.hop + 1 }, job.budget, work).id
+        // Keep the answer visible, but never project a blocked command into addressed history or the queue.
+        const delegationBlocked = job.trigger.singleRound && reply.segments.length > 0
+        d.replyMessageId = this.recordMessage(delegationBlocked ? [] : reply.segments,
+          { member, source, text, delegationBlocked, hop: job.trigger.hop + 1 }, job.budget, work).id
       }
     }
     // Replied jobs cannot be retried. Avoid retaining a second copy of potentially large history.

@@ -273,6 +273,10 @@ export interface Message {
     | {kind: 'member', id: string, handle: string, name: string, role: string, modelInfo?: ModelInfo }
   text: string
   segments: MessageSegment[]
+  /** True only on a human message whose direct recipients cannot delegate. */
+  singleRound?: true
+  /** The reply contained a valid command suppressed by the single-round request. */
+  delegationBlocked?: true
   source: ReplySource | null
   hop: number
   createdAt: string
@@ -337,7 +341,7 @@ export interface ReplySource {
 export interface Snapshot {
   streamId?: string
   serverTime?: number
-  capabilities?: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true }
+  capabilities?: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true; singleRound?: true }
   room: Room
   members: Member[]
   messages: Message[]
@@ -364,7 +368,8 @@ export type ListBackends = Success<{ backends: readonly Backend[] }>
 export interface RoomHost {
   getState(room: string): Promise<Success<Snapshot>>
   getHistory(room: string, since?: number): Promise<Success<{ messages: Message[] }>>
-  say(input: { room: string, segments: SegmentInput[], requestId?: string }): Promise<Success<{ message: Message; requestId?: string }>>
+  /** Send singleRound only when the active room advertises the option. It applies to every group in this send. */
+  say(input: { room: string, segments: SegmentInput[], requestId?: string, singleRound?: boolean }): Promise<Success<{ message: Message; requestId?: string }>>
   getSendReceipt?(input: { room: string; requestId: string }): Promise<Success<{ requestId: string } &
     ({ known: false } | { known: true; messageId: string; seq: number })>>
   subscribe(room: string, onEvent: (event: RoomEvent) => void,
@@ -413,7 +418,8 @@ export interface HistoryEntry {
   segmentIds?: string[]
   trigger?: { seq: number; text: string }
   interactionId?: string
-  message?: { seq: number; createdAt: string; sender: string; text: string; replyTo?: string; replySeq?: number;
+  message?: { seq: number; createdAt: string; sender: string; text: string; singleRound?: true; delegationBlocked?: true;
+    replyTo?: string; replySeq?: number;
     role?: string; model?: string; reasoningEffort?: string;
     legacySource?: { taskId: string; executionId: string } }
   detail?: 'legacy' | 'session_only' | 'turn_mapped' | 'unavailable'
@@ -549,6 +555,6 @@ export interface MockInput {
   memberId: string
   sessionKey: string
   history: { seq: number, from: string, text: string, truncated?: true }[]
-  request: { from: string, texts: string[] }
+  request: { from: string, texts: string[], singleRound?: true }
 }
 export type MockReply = { text: string, segments?: SegmentInput[], state?: 'failed' | 'cancelled' }

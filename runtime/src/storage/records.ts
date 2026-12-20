@@ -43,7 +43,7 @@ const message = z.object({
   source: z.object({
     messageId: id, groupId: id, taskId: id, executionId: id, segmentIds: z.array(id), returnAudienceIds: z.array(id),
   }).nullable(),
-  hop: seq, createdAt: stamp,
+  hop: seq, createdAt: stamp, singleRound: z.literal(true).optional(), delegationBlocked: z.literal(true).optional(),
 }) satisfies z.ZodType<Message>
 
 const pending = z.object({
@@ -87,7 +87,8 @@ const record = z.strictObject({
     historyPolicy: historyPolicy.optional(), historyRevision: seq.optional(),
   }).refine(room => room.contextMode === 'full' || (room.historyPolicy === undefined && room.historyRevision === undefined)),
   members: z.array(z.strictObject({
-    id, createdAt: stamp, options: memberOptions, modelRevision: seq.optional(), lastSeq: seq, peerIds: z.array(id).optional(), paused: z.boolean(),
+    id, createdAt: stamp, options: memberOptions, modelRevision: seq.optional(), lastSeq: seq, peerIds: z.array(id).optional(),
+    explicitDelegation: z.literal(true).optional(), paused: z.boolean(),
     binding: binding.optional(), pending: pending.optional(), permissions: permissionState.optional(),
   })),
   messages: z.array(message), cursor: seq, queueLimit: seq.positive(), archivedAt: stamp.optional(),

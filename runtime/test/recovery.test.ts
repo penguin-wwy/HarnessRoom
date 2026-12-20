@@ -181,7 +181,7 @@ test('an exhausted root budget is shared across groups, persisted and respected 
     assert.deepEqual(await room.sayAs(a, split, calls[0]!, 'transfer-' + i), sent)
   }
   await assert.rejects(room.sayAs(a, split, calls[0]!, 'another'), /budget-exhausted/)
-  finish(a, { status: 'completed', text: '@b no more' })
+  finish(a, { status: 'completed', text: '/delegate @b no more' })
   await room.waitForIdle()
   assert.equal(num('SELECT count(*) FROM deliveries WHERE root=?', root), 25)
   assert.equal(num('SELECT remaining FROM budgets WHERE root=?', root), 0)
@@ -192,7 +192,7 @@ test('an exhausted root budget is shared across groups, persisted and respected 
   await host.application.continueQueue(user, await confirmation(next, b, 'first', 1))
   await until(() => calls.length === 2)
   await assert.rejects(next.sayAs(b, [{ to: [a], text: 'stop' }], calls[1]!, 'more'), /budget-exhausted/)
-  finish(b, { status: 'completed', text: '@all no more' })
+  finish(b, { status: 'completed', text: '/delegate @all no more' })
   await next.waitForIdle()
   assert.equal(calls.length, 2)
   assert.equal(num('SELECT count(*) FROM deliveries WHERE root=?', root), 25)
@@ -205,7 +205,7 @@ test('a six-hop chain stops at the original depth even after cold recovery', bou
   await room.control(b, 'disconnect')
   const root = (await room.send('@a first')).message.id
   await until(() => calls.length === 1)
-  finish(a, { status: 'completed', text: '@b hop 1' })
+  finish(a, { status: 'completed', text: '/delegate @b hop 1' })
   await room.waitForIdle()
   await rt.dispose()
   const host = await start()
@@ -216,7 +216,7 @@ test('a six-hop chain stops at the original depth even after cold recovery', bou
     const current = i % 2 ? b : a
     assert.equal(calls[i]?.member, current)
     if (i === 6) await assert.rejects(next.sayAs(a, [{ to: [b], text: 'hop 7' }], calls[i]!, 'deep'), /budget-exhausted/)
-    finish(current, { status: 'completed', text: (i % 2 ? '@a' : '@b') + ' next' })
+    finish(current, { status: 'completed', text: '/delegate ' + (i % 2 ? '@a' : '@b') + ' next' })
   }
   await next.waitForIdle()
   assert.equal(calls.length, 7)
@@ -237,4 +237,37 @@ test('a saved @all expands once and duplicate submissions after roster changes r
   assert.equal(num('SELECT count(*) FROM deliveries'), 3)
   assert.equal(num('SELECT count(*) FROM deliveries WHERE member=?', late.id), 0)
   assert.equal(calls.length, 0)
+})
+
+test('queued single-round requests keep their receipt and block text and tools across restart and retry', bounds, async t => {
+  const { room, rt, a, b, start, calls, finish, num } = await sqlRoom(t)
+  await room.control(a, 'disconnect')
+  const request = { room: room.id, segments: [{ to: [a], text: 'introduce' }], requestId: 'once', singleRound: true }
+  const sent = await room.say(request)
+  assert.equal(sent.message.singleRound, true)
+  assert.equal(num('SELECT remaining FROM budgets WHERE root=?', sent.message.id), 0)
+  await rt.dispose()
+
+  const host = await start()
+  const restored = host.rooms.open(room.id)
+  assert.deepEqual(await restored.say(request), sent)
+  await assert.rejects(restored.say({ ...request, singleRound: false }), /request-conflict/)
+  assert.equal((await restored.getState(room.id)).messages[0]?.singleRound, true)
+  assert.equal(calls.length, 0)
+  await host.application.continueQueue(user, await confirmation(restored, a, 'go'))
+  await until(() => calls.length === 1)
+  assert.match(calls[0]!.input, /Single round only/)
+  finish(a, { status: 'failed', code: 'backend_failure' })
+  await restored.waitForIdle()
+  restored.retry(calls[0]!.taskId)
+  await until(() => calls.length === 2)
+  assert.equal(calls[0]!.input, calls[1]!.input)
+  await assert.rejects(restored.sayAs(a, [{ to: [b], text: 'join' }], calls[1]!), /delegation-disabled/)
+  finish(a, { status: 'completed', text: 'answer\n/delegate @b join' })
+  await restored.waitForIdle()
+  assert.equal(num('SELECT count(*) FROM deliveries'), 1)
+  const timeline = await host.application.getTimeline({ kind: 'human', principalId: 'user', permissions: ['read', 'history'] },
+    { room: room.id, view: 'messages' })
+  assert.deepEqual(timeline.items.map(i => i.message?.singleRound), [true, undefined])
+  assert.deepEqual(timeline.items.map(i => i.message?.delegationBlocked), [undefined, true])
 })

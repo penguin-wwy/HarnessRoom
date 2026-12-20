@@ -237,7 +237,7 @@ export function createMockPanelHost(options: {
     },
     async getState(id) {
       const { feed, streamId } = find(id)
-      return { ...await feed.getState(id), streamId, capabilities: { actions: ['cancel', 'retry', 'reset', 'respond'] as const } }
+      return { ...await feed.getState(id), streamId, capabilities: { singleRound: true as const, actions: ['cancel', 'retry', 'reset', 'respond'] as const } }
     },
     async respond(input) {
       const room = find(input.room)

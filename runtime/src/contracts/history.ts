@@ -35,7 +35,8 @@ export interface HistoryEntry {
   /** Original addressed segments only. Never includes the generated model input or answer to a question. */
   trigger?: { seq: number; text: string }
   interactionId?: string
-  message?: { seq: number; createdAt: string; sender: string; text: string; replyTo?: string; replySeq?: number;
+  message?: { seq: number; createdAt: string; sender: string; text: string; singleRound?: true; delegationBlocked?: true;
+    replyTo?: string; replySeq?: number;
     role?: string; model?: string; reasoningEffort?: string;
     legacySource?: { taskId: string; executionId: string } }
   detail?: 'legacy' | 'session_only' | 'turn_mapped' | 'unavailable'

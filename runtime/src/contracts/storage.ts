@@ -13,6 +13,8 @@ export interface StoredMember {
   permissions?: MemberPermissions
   lastSeq: number
   peerIds?: string[]
+  /** The saved conversation has already received the explicit delegation rule. */
+  explicitDelegation?: true
   paused: boolean
   binding?: AdapterBinding & { roomId: string; owner: string }
   /** An in-flight marker is a fence, never a replay request. */

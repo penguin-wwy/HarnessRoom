@@ -31,6 +31,7 @@ export function applySnapshot(previous: FeedState, snapshot: FeedSnapshot): Feed
     ...(snapshot.capabilities && { allowed: snapshot.capabilities.actions }),
     ...(snapshot.capabilities?.continueQueue && {continueQueue:true as const}),
     ...(snapshot.capabilities?.sendReceipts && {sendReceipts:true as const}),
+    ...(snapshot.capabilities?.singleRound === true && { singleRound: true as const }),
     room: snapshot.room,
     members: [...snapshot.members],
     messages: [...snapshot.messages].sort(bySeq),

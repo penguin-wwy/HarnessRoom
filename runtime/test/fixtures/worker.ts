@@ -17,7 +17,7 @@ serve(kind.parse(process.argv[2]), process.argv[3]!, () => async (spec, resume, 
         emit({ name: 'text.delta', text: 'turn-' + turn })
         return { status: 'completed', text: 'turn-' + turn + ' ' + token }
       }
-      if (spec.model === 'delegate') return { status: 'completed', text: '@b task' }
+      if (spec.model === 'delegate') return { status: 'completed', text: '/delegate @b task' }
       if (spec.model === 'receiver') return { status: 'completed', text: 'received' }
       if (input === 'crash') process.exit(23)
       if (input === 'gap') {

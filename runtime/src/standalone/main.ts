@@ -32,6 +32,8 @@ Use a trusted workspace. Server processes start lazily.
   @kimi@codex compare approaches     one question for both
   @kimi review @codex implement     two distinct groups
   @all introduce yourselves         address this room's roster
+  /once @all introduce yourselves   only direct replies, no delegation
+  Members can delegate with /delegate @handle task on a separate line.
   /status   /servers   /sessions    inspect queues, worker health and member sessions
   /models @HANDLE [JSON]           list models and effort levels (ACP opens a temporary session)
   /model @HANDLE [JSON|reset]       read or replace model settings for future tasks
@@ -246,6 +248,10 @@ async function main() {
       return
     }
     const [verb = '', arg = '', extra] = line.split(/\s+/)
+    if (verb === '/once') {
+      await room.send(line.slice(verb.length).trim(), { singleRound: true })
+      return
+    }
     if (['/history-limit', '/model', '/models', '/permissions', '/respond', '/continue'].includes(verb)) {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return

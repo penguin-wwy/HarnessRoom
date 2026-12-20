@@ -114,7 +114,7 @@ function lastAssistantText(events: readonly unknown[], fromIndex: number, afterT
     const turn = Number(data.turn)
     if (Number.isFinite(turn) && turn <= afterTurn) continue
     if (targetTurn !== undefined && Number.isFinite(turn) && turn !== targetTurn) continue
-    const text = textOf(fields(data.message).content).trim()
+    const text = textOf(fields(data.message).content).trimEnd()
     if (text !== '') return text
   }
   return ''
@@ -273,7 +273,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
       result = { status: 'failed', code: 'backend_failure' }
     } else {
       const events = agent === undefined ? [] : sessionEvents(agent.session)
-      const text = (task.committed.trim() !== '' ? task.committed : lastAssistantText(events, task.eventStart, task.afterTurn, task.turn)).trim()
+      const text = (task.committed.trim() !== '' ? task.committed : lastAssistantText(events, task.eventStart, task.afterTurn, task.turn)).trimEnd()
       if (text === '') result = { status: 'failed', code: 'backend_failure' }
       else result = { status: 'completed', text, ...(reported === undefined ? {} : { modelInfo: reported }) }
     }

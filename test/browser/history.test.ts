@@ -11,7 +11,7 @@ async function fixture() {
   const host = createMockPanelHost()
   const id = (await host.listRooms()).rooms[0]!.id
   const member = (await host.getState(id)).members[0]!
-  await host.say({ room: id, segments: [{ to: [member.id], text: '@all literal' }] })
+  await host.say({ room: id, segments: [{ to: [member.id], text: '@all literal' }], singleRound: true })
   while (host.advance()) { /* flush */ }
   return { host, id }
 }
@@ -36,6 +36,7 @@ test('history replaces the live session, supports task and root filters, and nev
   await click(button('room-history'))
   assert.equal(streams, 0)
   assert.equal(root.querySelectorAll('.sqr-history-message').length, 2)
+  assert.match(root.querySelector('[data-kind="message.user"]')!.textContent!, /仅本轮回复/)
   assert(!root.querySelector('.sqr-editor,.sqr-interaction,[data-action=cancel]'))
   await click(button('filter-task'))
   assert.ok(root.querySelector('[data-kind="execution.accepted"]'))

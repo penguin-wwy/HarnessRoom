@@ -84,7 +84,7 @@ test('lost ACKs retry independently of execution, publication and downstream rou
   const attempts = new Map<string, number>()
   const room = withRoom(t, async req => {
     calls.push(req)
-    return { status: 'completed', text: calls.length === 1 ? '@beta go' : 'done' }
+    return { status: 'completed', text: calls.length === 1 ? '/delegate @beta go' : 'done' }
   }, async id => {
     const n = (attempts.get(id) ?? 0) + 1
     attempts.set(id, n)

@@ -125,10 +125,11 @@ export function createRoomTools(options: {
       schema({ room: { type: 'string', required: true, description: 'Room id.' } }),
       (exec, input) => app.roster(exec, String(input.room ?? ''))),
     tool('harness_room_say',
-      'Send one message to a room as the caller. A member speaks as itself, bound to its own reply tree; a tool never speaks for the user. Only addressed members are woken.',
+      'Send as the caller. Members can delegate only within their active turn. Do not use this tool for single-round requests or repeat a tool delegation in the final reply.',
       schema({
         room: { type: 'string', required: true, description: 'Room id.' },
-        text: { type: 'string', required: true, description: 'Message text; @handle addresses a member.' },
+        text: { type: 'string', required: true, description: 'Humans address @handle. Members must write /delegate @handle task on its own line for each assignment.' },
+        singleRound: { type: 'boolean', description: 'Human senders only. Allow direct replies and block all further delegation for this message.' },
       }),
       (exec, input) => app.say(exec, input)),
     tool('harness_room_history',

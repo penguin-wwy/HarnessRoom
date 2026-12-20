@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { interaction, progress, detailFields, taskQuery } from '../../../vendor/agent-room-runtime/index.js'
 export { progress }
-import type { SessionControl, TaskControl, RoomAction } from '../../../contracts/room-ui/v2.js'
+import type { SessionControl, TaskControl, Snapshot } from '../../../contracts/room-ui/v2.js'
 
 const id = z.string().min(1).max(256)
 const revision = z.int().nonnegative()
@@ -21,7 +21,12 @@ export const taskControl = z.object({ revision, phase, recoveryClosed: z.literal
   waitReason: waitReason.optional(), retryWarning: z.literal('check-side-effects').optional(),
 }) satisfies z.ZodType<TaskControl>
 export const interactions = z.array(interaction).max(8)
-export const capabilities = z.object({ actions: z.array(z.union([memberAction, taskAction, z.literal('inspect'), z.literal('respond')])), sendReceipts: z.literal(true).optional(), continueQueue: z.literal(true).optional() }) satisfies z.ZodType<{ actions: RoomAction[]; sendReceipts?: true }>
+export const capabilities = z.object({
+  actions: z.array(z.union([memberAction, taskAction, z.literal('inspect'), z.literal('respond')])),
+  sendReceipts: z.literal(true).optional(),
+  continueQueue: z.literal(true).optional(),
+  singleRound: z.literal(true).optional(),
+}) satisfies z.ZodType<NonNullable<Snapshot['capabilities']>>
 
 /** Strip unknown fields. Older or malformed feeds must not enable buttons. */
 export function optionalView<T>(schema: z.ZodType<T>, value: unknown): T | undefined {

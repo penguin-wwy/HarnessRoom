@@ -80,6 +80,11 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
     const mix = cli('@all end_turn\n', '--member', 'quick=kimi:cli', '--member', 'review=mcode:acp')
     assert.match(mix, /final-kimi/)
     assert.match(mix, /hello world/)
+    const roster = ['--member', 'dev=kimi:cli', '--member', 'peer=mcode:cli']
+    const once = cli('/once @dev delegate\n', ...roster)
+    assert.match(once, /\[one round\]/)
+    assert.doesNotMatch(once, /final-mcode/)
+    assert.match(cli('@dev delegate\n', ...roster), /final-mcode/)
     const listing = JSON.parse(cli('', '--data-dir', 'saved', '--list'))
     assert.equal(listing.length, 1)
     assert.equal(listing[0].id, id)

@@ -321,6 +321,11 @@
     "backend.mode.oneshot": "单次执行",
     "backend.streaming": "流式",
     "backend.resultOnly": "仅最终结果",
+    "composer.singleRound": "仅本轮回复",
+    "composer.singleRoundHint": "本条消息不能转交，发送后自动关闭。",
+    "chat.delegationBlocked": "未转交",
+    "chat.delegationBlockedHint": "用户选择了仅本轮回复，这次转交没有创建任务。",
+    "composer.singleRoundUnsupported": "当前宿主不支持仅本轮回复。请升级宿主或取消勾选。",
     "composer.send": "发送",
     "composer.sending": "发送中…",
     "composer.segmentsPlaceholder": "输入 @ 选择收件人，再写正文；只有蓝色标签可以寻址。",
@@ -686,6 +691,11 @@
     "backend.mode.oneshot": "One-shot",
     "backend.streaming": "Streaming",
     "backend.resultOnly": "Final result only",
+    "composer.singleRound": "One round only",
+    "composer.singleRoundHint": "No delegation for this message. Resets after sending.",
+    "chat.delegationBlocked": "Delegation blocked",
+    "chat.delegationBlockedHint": "The sender requested one round only. No follow-up task was created.",
+    "composer.singleRoundUnsupported": "This host cannot limit replies to one round. Update the host or uncheck the option.",
     "composer.send": "Send",
     "composer.sending": "Sending…",
     "composer.segmentsPlaceholder": "Type @ to pick recipients, then write; only blue tags address.",
@@ -852,6 +862,15 @@
   }
 
   // browser/src/components/primitives.ts
+  function RoundBadge({ message }) {
+    if (message.singleRound) return el("span", { className: "sqr-badge" }, t("composer.singleRound"));
+    if (message.delegationBlocked) return el(
+      "span",
+      { className: "sqr-badge", title: t("chat.delegationBlockedHint") },
+      t("chat.delegationBlocked")
+    );
+    return null;
+  }
   function Field({ label, children }) {
     return el(
       "label",
@@ -1079,6 +1098,7 @@
       ...snapshot.capabilities && { allowed: snapshot.capabilities.actions },
       ...snapshot.capabilities?.continueQueue && { continueQueue: true },
       ...snapshot.capabilities?.sendReceipts && { sendReceipts: true },
+      ...snapshot.capabilities?.singleRound === true && { singleRound: true },
       room: snapshot.room,
       members: [...snapshot.members],
       messages: [...snapshot.messages].sort(bySeq),
@@ -1637,6 +1657,7 @@
         el("span", { className: "sqr-history-kind" }, t("timeline." + row.kind)),
         !messages && m ? el("span", { className: "sqr-badge" }, t("history.messageId") + " #" + m.seq) : null,
         m?.replySeq ? el("span", { className: "sqr-badge" }, t("history.trigger") + " #" + m.replySeq) : null,
+        m ? h(RoundBadge, { message: m }) : null,
         m?.model ? el("span", { className: "sqr-badge" }, [m.model, m.reasoningEffort].filter(Boolean).join(" · ")) : null,
         el("time", { dateTime: at }, new Date(at).toLocaleString())
       ),
@@ -3364,6 +3385,7 @@
         { className: "sqr-message-meta" },
         el("span", { className: "sqr-message-from" }, label),
         // Historical labels come from the message itself, so a removed member still shows its own.
+        h(RoundBadge, { message }),
         message.from.kind === "member" ? h(ModelTags, { info: message.from.modelInfo }) : null,
         message.from.kind === "member" && message.from.role ? el("span", { className: "sqr-message-role" }, message.from.role) : null,
         h(ReplyLink, { message, messages, deliveries }),
@@ -3664,9 +3686,10 @@
       closeList();
       refresh();
     };
+    const unsupported = props.singleRound && !props.supportsSingleRound;
     const submit = () => {
       const element = root.current;
-      if (element === null || busy) return;
+      if (element === null || busy || unsupported) return;
       const tokens = readTokens(element);
       if (hasStaleRecipient(tokens, ids)) {
         setNotice(t("composer.staleRecipient"));
@@ -3689,7 +3712,7 @@
     const ignored = ignoredPrefix(draft);
     const segments = toSegments(draft);
     const stale = hasStaleRecipient(draft, ids);
-    const hint = notice ?? (stale ? t("composer.staleRecipient") : ignored === "" ? t("composer.segmentsHint") : `${t("composer.ignoredPrefix")}「${ignored.slice(0, 40)}」`);
+    const hint = unsupported ? t("composer.singleRoundUnsupported") : notice ?? (stale ? t("composer.staleRecipient") : ignored === "" ? t(props.singleRound ? "composer.singleRoundHint" : "composer.segmentsHint") : `${t("composer.ignoredPrefix")}「${ignored.slice(0, 40)}」`);
     const current2 = options[active];
     return el(
       "div",
@@ -3797,13 +3820,28 @@
       el(
         "div",
         { className: "sqr-composer-actions" },
-        el("span", { className: "sqr-hint" + (notice === null && !stale && ignored === "" ? "" : " sqr-warn") }, hint),
-        el("button", {
-          type: "button",
-          className: "sqr-button",
-          disabled: busy || segments.length === 0,
-          onClick: submit
-        }, busy ? t("composer.sending") : t("composer.send"))
+        el("span", { className: "sqr-hint" + (notice === null && !stale && ignored === "" && !unsupported ? "" : " sqr-warn") }, hint),
+        el(
+          "div",
+          { className: "sqr-send-actions" },
+          props.supportsSingleRound || props.singleRound ? el(
+            "label",
+            { className: "sqr-single-round", title: t("composer.singleRoundHint") },
+            el("input", {
+              type: "checkbox",
+              checked: props.singleRound,
+              disabled: busy,
+              onChange: (event) => props.onSingleRoundChange(event.currentTarget.checked)
+            }),
+            t("composer.singleRound")
+          ) : null,
+          el("button", {
+            type: "button",
+            className: "sqr-button",
+            disabled: busy || unsupported || segments.length === 0,
+            onClick: submit
+          }, busy ? t("composer.sending") : t("composer.send"))
+        )
       )
     );
   }
@@ -3951,7 +3989,12 @@
 .sqr-option-active { background: var(--dsw-alias-bg-layer-2); }
 .sqr-option-handle { font-weight: 600; color: var(--dsw-alias-brand-primary); }
 .sqr-option-name, .sqr-option-role { color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.sqr-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sqr-composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.sqr-composer-actions .sqr-hint { flex: 1 1 200px; overflow-wrap: anywhere; }
+.sqr-send-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.sqr-single-round { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; color: var(--dsw-alias-label-primary); font-size: 12px; cursor: pointer; }
+.sqr-single-round input { margin: 0; width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); cursor: inherit; }
+.sqr-message-meta .sqr-badge { margin-top: 0; }
 .sqr-composer-actions .sqr-button { flex: none; }
 .sqr-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-warn { color: var(--dsw-alias-state-error-primary); }
@@ -4029,6 +4072,7 @@
 
   // browser/src/components/RoomPage.ts
   var httpSources = defaultSources(createHttpHostV2());
+  var emptyDraft = { tokens: [], singleRound: false, clearSignal: 0 };
   function RoomPage({ sources: resolved = httpSources } = {}) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
     const [reading, setReading] = useState(null);
@@ -4052,7 +4096,6 @@
     const [capabilitiesError, setCapabilitiesError] = useState(null);
     const [confirmRemove, setConfirmRemove] = useState(false);
     const [drafts, setDrafts] = useState({});
-    const [clearSignals, setClearSignals] = useState({});
     const [pendingTasks, setPendingTasks] = useState({});
     const [pendingMembers, setPendingMembers] = useState({});
     const listRef = useRef(null);
@@ -4083,7 +4126,7 @@
     const saveLimits = hasLimits ? admin?.setHistoryPolicy?.bind(admin) : void 0;
     const state = feed.state;
     const editingMember = state.members.find((member) => member.id === editing && member.roomId === selectedId);
-    const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? [];
+    const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? emptyDraft;
     const refreshDirectory = useCallback(async (prefer) => {
       const request = ++directoryRequest.current;
       const list = await resolved.directory.list();
@@ -4245,25 +4288,37 @@
       if (selected === null) return;
       admin?.removeMember({ room: selected.id, member: member.id }).then(() => feed.reload()).catch(fail);
     };
-    const setDraft = (tokens) => {
-      if (selectedId !== null) setDrafts((current2) => ({ ...current2, [selectedId]: tokens }));
+    const updateDraft = (change) => {
+      if (selectedId !== null) setDrafts((current2) => ({
+        ...current2,
+        [selectedId]: { ...current2[selectedId] ?? emptyDraft, ...change }
+      }));
     };
     const send = async (segments) => {
       if (selected === null || sending.current) return;
       sending.current = true;
       setBusy(true);
       const room2 = selected.id;
-      const value = JSON.stringify(segments);
+      const { singleRound } = draft;
+      const value = JSON.stringify([segments, singleRound]);
       const previous = sendIds.current.get(room2);
       const key = state.sendReceipts && resolved.stream.getSendReceipt ? previous?.value === value ? previous : { value, requestId: window.crypto.randomUUID() } : void 0;
       if (key) sendIds.current.set(room2, key);
       const clear = () => {
         sendIds.current.delete(room2);
-        setDrafts((current2) => ({ ...current2, [room2]: [] }));
-        setClearSignals((current2) => ({ ...current2, [room2]: (current2[room2] ?? 0) + 1 }));
+        setDrafts((current2) => {
+          const latest = current2[room2];
+          if (!latest || latest.singleRound !== singleRound || JSON.stringify(latest.tokens) !== JSON.stringify(draft.tokens)) return current2;
+          return { ...current2, [room2]: { ...emptyDraft, clearSignal: latest.clearSignal + 1 } };
+        });
       };
       try {
-        const reply = await resolved.stream.say({ room: room2, segments, ...key && { requestId: key.requestId } });
+        const reply = await resolved.stream.say({
+          room: room2,
+          segments,
+          ...singleRound && { singleRound },
+          ...key && { requestId: key.requestId }
+        });
         if (key && reply.requestId !== key.requestId) throw new Error("Missing message receipt");
         clear();
       } catch (cause) {
@@ -4600,11 +4655,14 @@
             h(SegmentEditor, {
               key: selectedId ?? "none",
               members: state.members,
-              initialTokens: draft,
-              clearSignal: clearSignals[room.id] ?? 0,
+              initialTokens: draft.tokens,
+              clearSignal: draft.clearSignal,
+              singleRound: draft.singleRound,
+              supportsSingleRound: state.singleRound === true,
+              onSingleRoundChange: (singleRound) => updateDraft({ singleRound }),
               busy,
               controller: editor,
-              onChange: setDraft,
+              onChange: (tokens) => updateDraft({ tokens }),
               onSubmit: (segments) => {
                 void send(segments);
               }

@@ -4,7 +4,7 @@ import { t } from '../locale.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
 import { InteractionCard } from './InteractionCard.js'
 import { Inspection, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
-import { memberLabel, ModelTags } from './primitives.js'
+import { memberLabel, ModelTags, RoundBadge } from './primitives.js'
 
 /** A task control the user has requested and the host has not yet reflected in an event. */
 export interface PendingTask {
@@ -216,6 +216,7 @@ function MessageItem({ message, messages, deliveries, pending, display, canCance
   el('div', { className: 'sqr-message-meta' },
     el('span', { className: 'sqr-message-from' }, label),
     // Historical labels come from the message itself, so a removed member still shows its own.
+    h(RoundBadge, { message }),
     message.from.kind === 'member' ? h(ModelTags, { info: message.from.modelInfo }) : null,
     message.from.kind === 'member' && message.from.role
       ? el('span', { className: 'sqr-message-role' }, message.from.role)

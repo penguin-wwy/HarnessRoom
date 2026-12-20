@@ -23,6 +23,8 @@ const SAFE: Record<string, string> = {
   'unsupported-protocol': 'this room does not speak v2',
   'unsupported-backend': 'this backend is not available in a v2 room',
   'queue-full': 'the member queue is full',
+  'delegation-disabled': 'this request allows direct replies only',
+  'missing-delegation': 'use /delegate @handle task on its own line with a known recipient',
   'budget-exhausted': 'this reply tree may not trigger more work',
   'stale-execution': 'the execution this call belonged to has ended',
   'stale-page': 'History changed. Refresh the first page.',

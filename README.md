@@ -35,9 +35,31 @@ can work in parallel.
 Only confirmed recipient tags address a request. The panel omits text before
 the first tag and treats pasted handles as literal text. `@all` expands to
 the current roster for that segment. Segments with the same recipient set
-within one message form a single task per recipient. A completed answer can
-hand work to another member by mentioning it. Drafts and failed, cancelled,
-interrupted or truncated results never trigger handoffs.
+within one message form a single task per recipient.
+
+### Delegation and one-round replies
+
+Ordinary `@` mentions in member replies never start work. To delegate,
+a member starts a separate line in its completed answer with `/delegate`.
+
+```text
+/delegate @codex Review the proposal by @kimi
+/delegate @kimi Add regression tests
+```
+
+Each command covers one line. The first line assigns work only to Codex.
+A leading list of handles can address multiple members. `@all` addresses
+everyone except the sender. Unknown recipients, empty tasks, quoted lines
+and fenced code never trigger work. Drafts and failed, cancelled, interrupted,
+refused or truncated results cannot delegate.
+
+For introductions or status reports, check **One round only** before
+sending. Each addressed group can reply directly. The runtime blocks
+further assignments via commands and room tools. Suppressed commands
+show **Delegation blocked** on the reply. The checkbox starts off and
+resets after a successful send. A failed send keeps the choice with its
+room draft. Queued tasks and retries retain the original setting across
+restarts.
 
 ### Environment checks
 
@@ -315,7 +337,8 @@ The panel and the seven `harness_room_*` tools use the same Runtime.
 | `history`, `wait` | Read visible messages or wait for a new one |
 
 Room management requires a trusted human caller. A member's tool messages
-are bound to its active execution. Archiving is available in the panel.
+are bound to its active execution. Member calls to `harness_room_say` use
+the same `/delegate @handle task` syntax. A human caller can set `singleRound: true` for one message. Archiving is available in the panel.
 When adding members through a tool, use `kind` of `dsh`, `codex`, `kimi` or
 `mcode`. Omit `transport` for DSH. Use `app-server` for persistent Codex,
 `acp` for persistent Kimi or MiniMax, and `cli` for one-shot commands.
@@ -332,6 +355,12 @@ advertises the corresponding capabilities, `/archives` and `/timeline`
 are owner-only GET routes. Use `/send-receipt` to check a send ID after
 a lost reply. `/member/continue` requires a new confirmation for an
 ordered prefix of the current queue.
+
+When `GET /state` advertises `capabilities.singleRound: true`, `POST /say`
+accepts the optional boolean `singleRound`. Omitting it or passing `false`
+allows explicit delegation. Use a new `requestId` when changing this choice.
+The feed and timeline carry `singleRound: true` on a limited user message
+and `delegationBlocked: true` on a reply with a suppressed command.
 
 With `capabilities.historyPolicy`, Full rooms accept `historyPolicy` at
 creation. To edit it, post `room`, `expectedRevision` from the snapshot's

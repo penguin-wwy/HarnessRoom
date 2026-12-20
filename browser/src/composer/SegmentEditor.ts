@@ -19,6 +19,9 @@ export interface SegmentEditorProps {
   /** Bumped by the parent after a committed send; the editor then empties. */
   clearSignal: number
   busy: boolean
+  singleRound: boolean
+  supportsSingleRound: boolean
+  onSingleRoundChange(checked: boolean): void
   controller: RefObject<SegmentEditorHandle | null>
   onChange(tokens: EditorToken[]): void
   onSubmit(segments: SegmentInput[]): void
@@ -149,9 +152,11 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
     refresh()
   }
 
+  // Never silently downgrade a checked draft after a host change.
+  const unsupported = props.singleRound && !props.supportsSingleRound
   const submit = (): void => {
     const element = root.current
-    if (element === null || busy) return
+    if (element === null || busy || unsupported) return
     const tokens = readTokens(element)
     // A stale recipient rejects the whole message here; the host validates again.
     if (hasStaleRecipient(tokens, ids)) {
@@ -178,9 +183,9 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
   const segments = toSegments(draft)
   const stale = hasStaleRecipient(draft, ids)
   // A stale token and an ignored prefix are both visible before the user tries to send.
-  const hint = notice ?? (stale
+  const hint = unsupported ? t('composer.singleRoundUnsupported') : notice ?? (stale
     ? t('composer.staleRecipient')
-    : ignored === '' ? t('composer.segmentsHint') : `${t('composer.ignoredPrefix')}「${ignored.slice(0, 40)}」`)
+    : ignored === '' ? t(props.singleRound ? 'composer.singleRoundHint' : 'composer.segmentsHint') : `${t('composer.ignoredPrefix')}「${ignored.slice(0, 40)}」`)
   const current = options[active]
   return el('div', { className: 'sqr-editor-wrap' },
     options.length === 0 ? null : el('ul', {
@@ -272,13 +277,21 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
       onDrop: event => event.preventDefault(),
     }),
     el('div', { className: 'sqr-composer-actions' },
-      el('span', { className: 'sqr-hint' + (notice === null && !stale && ignored === '' ? '' : ' sqr-warn') }, hint),
-      el('button', {
-        type: 'button',
-        className: 'sqr-button',
-        disabled: busy || segments.length === 0,
-        onClick: submit,
-      }, busy ? t('composer.sending') : t('composer.send')),
+      el('span', { className: 'sqr-hint' + (notice === null && !stale && ignored === '' && !unsupported ? '' : ' sqr-warn') }, hint),
+      el('div', { className: 'sqr-send-actions' },
+        props.supportsSingleRound || props.singleRound
+          ? el('label', { className: 'sqr-single-round', title: t('composer.singleRoundHint') },
+              el('input', { type: 'checkbox', checked: props.singleRound, disabled: busy,
+                onChange: event => props.onSingleRoundChange(event.currentTarget.checked) }),
+              t('composer.singleRound'))
+          : null,
+        el('button', {
+          type: 'button',
+          className: 'sqr-button',
+          disabled: busy || unsupported || segments.length === 0,
+          onClick: submit,
+        }, busy ? t('composer.sending') : t('composer.send')),
+      ),
     ),
   )
 }

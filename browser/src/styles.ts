@@ -141,7 +141,12 @@ export const CSS = `
 .sqr-option-active { background: var(--dsw-alias-bg-layer-2); }
 .sqr-option-handle { font-weight: 600; color: var(--dsw-alias-brand-primary); }
 .sqr-option-name, .sqr-option-role { color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.sqr-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sqr-composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.sqr-composer-actions .sqr-hint { flex: 1 1 200px; overflow-wrap: anywhere; }
+.sqr-send-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.sqr-single-round { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; color: var(--dsw-alias-label-primary); font-size: 12px; cursor: pointer; }
+.sqr-single-round input { margin: 0; width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); cursor: inherit; }
+.sqr-message-meta .sqr-badge { margin-top: 0; }
 .sqr-composer-actions .sqr-button { flex: none; }
 .sqr-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-warn { color: var(--dsw-alias-state-error-primary); }

@@ -35,7 +35,7 @@ function setup(t: TestContext, reply: Reply = () => success('ok'), overrides: Pa
         const call = { ...request, handle, memberId }
         calls.push(call)
         const { taskId, executionId } = request
-        listener?.({ name: 'text.delta', memberId, taskId, executionId, sequence: 1, text: 'draft @minimax' })
+        listener?.({ name: 'text.delta', memberId, taskId, executionId, sequence: 1, text: '/delegate @minimax draft' })
         return reply(call)
       },
       async cancel() { return true },
@@ -142,9 +142,103 @@ for (const mode of ['full', 'group', 'direct'] as const) {
   })
 }
 
+for (const mode of ['full', 'group', 'direct'] as const) {
+  test(mode + ' introductions mentioning other members never create follow-up tasks', async t => {
+    const intro = '只介绍了自己，没有替 @codex 和 @kimi 发言——他们的角色由他们各自回复说明。'
+    const { calls, send } = setup(t, c => success(c.handle === 'minimax' ? intro : '你好'), { mode })
+    const state = await send('@codex@minimax@kimi 分别介绍一下你们是谁')
+    assert.equal(calls.length, 3)
+    assert.equal(state.deliveries.length, 3)
+    assert.equal(state.messages.length, 4)
+    assert.deepEqual(state.messages.find(m => m.text === intro)?.segments, [])
+    assert.ok(state.deliveries.every(d => d.messageId === state.messages[0]!.id))
+  })
+}
+
+test('blocked transfers give no group or direct history to an outside member', async t => {
+  for (const mode of ['full', 'group', 'direct'] as const) {
+    const { room, calls } = setup(t, c => success(c.handle === 'codex'
+      ? 'result\n/delegate @minimax hidden-assignment' : 'ok'), { mode })
+    await room.send('@codex@kimi private', { singleRound: true })
+    await room.waitForIdle()
+    const state = await room.getState(room.id)
+    assert.equal(state.deliveries.length, 2)
+    const outsider = state.members.find(m => m.handle === 'minimax')!
+    const inside = state.members.find(m => m.handle === 'kimi')!
+    assert.equal(room.read(outsider.id).some(m => m.text.includes('hidden-assignment')), mode === 'full')
+    assert.equal(room.read(inside.id).some(m => m.text.includes('hidden-assignment')), mode !== 'direct')
+    assert.equal(state.messages.filter(m => m.delegationBlocked).length, 1)
+    await room.send('@minimax next')
+    await room.waitForIdle()
+    assert.equal(calls[2]!.input.includes('hidden-assignment'), mode === 'full')
+    assert.doesNotMatch(calls[2]!.input, /\/delegate|Single round only/)
+  }
+})
+
+test('commands are standalone, outside code, complete and addressed to known handles', async t => {
+  const lines = [
+    '    /delegate @kimi indented code',
+    '@all ordinary mention', '@kimi please do this', '系统示例 /delegate @kimi inline',
+    '`/delegate @kimi inline code`', '> /delegate @kimi quoted', '- /delegate @kimi list',
+    '\\/delegate @kimi escaped', '/delegated @kimi typo', '/delegate@kimi typo',
+    '/delegate @kimi', '/delegate @kimi    ', '/delegate @kimi请检查', '/delegate @kimi, quoted',
+    '/delegate @kimi.com email', '/delegate @kimi @absent unknown', '/delegate @all @kimi mixed',
+    '/delegate @codex self', '/delegate @unknown fail', '/delegate @kimi@unknown fail',
+    '````md', '/delegate @kimi code', '```', '/delegate @minimax still code', '````',
+    '  ~~~text', '/delegate @kimi tildes', '  ~~~',
+    'ordinary @all', '```', '/delegate @kimi unclosed',
+  ]
+  const { calls, send } = setup(t, c => success(c.handle === 'codex' ? lines.join('\r\n') : 'unexpected'))
+  const state = await send('@codex describe delegation')
+  assert.equal(calls.length, 1)
+  assert.equal(state.messages.length, 2)
+  assert.deepEqual(state.messages[1]!.segments, [])
+  assert.match(state.messages[1]!.text, /@all ordinary mention/)
+})
+
+test('only the leading addresses of each command select recipients and matching groups merge', async t => {
+  const { calls, send } = setup(t, c => success(c.handle === 'codex' ? [
+    '前言 @all', '/delegate @Kimi 先读 @minimax 的报告', '这段不属于任务',
+    '/delegate @absent invalid', '/delegate @kimi@minimax 共同检查', '/delegate @kimi 补充测试',
+    '/delegate @minimax @kimi 再检查', '```md', '/delegate @all code', '```',
+  ].join('\r\n') : 'ok'), { mode: 'direct' })
+  const state = await send('@codex plan')
+  assert.equal(calls.length, 4)
+  assert.equal(state.deliveries.length, 4)
+  assert.deepEqual(calls.filter(c => c.handle === 'kimi').map(c => c.input), [
+    'Current request from @codex:\n先读 @minimax 的报告\n补充测试',
+    'Current request from @codex:\n共同检查\n再检查',
+  ])
+  assert.equal(calls.find(c => c.handle === 'minimax')?.input, 'Current request from @codex:\n共同检查\n再检查')
+  const reply = state.messages[1]!
+  assert.equal(reply.segments.length, 4)
+  assert.match(reply.text, /前言 @all\n@Kimi 先读 @minimax 的报告/)
+  assert.match(reply.text, /\/delegate @all code/)
+  assert.match(reply.text, /\/delegate @absent invalid/)
+})
+
+test('single round covers every original group, leaves replies readable and expires on the next send', async t => {
+  const { room, calls } = setup(t, c => success(c.handle === 'minimax'
+    ? 'verified' : 'my reply\n/delegate @minimax verify'))
+  const { message } = await room.send('@kimi@codex shared @codex separate', { singleRound: true })
+  await room.waitForIdle()
+  assert.equal(message.singleRound, true)
+  const initial = await room.getState(room.id)
+  assert.equal(initial.capabilities.singleRound, true)
+  assert.equal(calls.length, 3)
+  assert.ok(calls.every(c => c.input.includes('Single round only for this request.')))
+  assert.equal(initial.messages.length, 4)
+  assert.ok(initial.messages.slice(1).every(m => !m.segments.length && m.delegationBlocked && m.text === 'my reply\n@minimax verify'))
+  await room.send('@codex next')
+  await room.waitForIdle()
+  assert.deepEqual(calls.slice(3).map(c => c.handle), ['codex', 'minimax'])
+  assert.doesNotMatch(calls[3]!.input, /Single round only/)
+  assert.equal((await room.getState(room.id)).messages[4]?.singleRound, undefined)
+})
+
 test('a group transfer shares the result without extending earlier context or waking the parent again', async t => {
   const { calls, send } = setup(t, c => {
-    if (c.input.endsWith('private') && c.handle === 'codex') return success('prefix @minimax请测试性能')
+    if (c.input.endsWith('private') && c.handle === 'codex') return success('prefix\n/delegate @minimax 请测试性能')
     if (c.handle === 'minimax') return success('gain 15%')
     return success('ok')
   })
@@ -159,7 +253,7 @@ test('a group transfer shares the result without extending earlier context or wa
 
 test('direct transfer does not expose the original request, sibling reply or sender prefix', async t => {
   const { send, calls } = setup(t, ({ handle }) => success(handle === 'codex'
-    ? '好的，麻烦@kimi提供一下需求文档' : '文档'), { mode: 'direct' })
+    ? '好的。\n/delegate @kimi 提供一下需求文档' : '文档'), { mode: 'direct' })
   await send('@codex 干活')
   assert.equal(calls[1]!.input, 'Current request from @codex:\n提供一下需求文档')
   await send('@codex next')
@@ -181,8 +275,8 @@ test('@all expands only the current segment and does not change group visibility
 test('failure, cancellation, refusal, clipping and preview text never dispatch mentions', async t => {
   const outcomes: ExecutionResult[] = [
     { status: 'failed', code: 'backend_failure' }, { status: 'cancelled' },
-    { status: 'refused', text: '@kimi hi' }, { status: 'truncated', reason: 'max_tokens', text: '@kimi hi' },
-    success('@kimi ' + 'x'.repeat(17_000)),
+    { status: 'refused', text: '/delegate @kimi hi' }, { status: 'truncated', reason: 'max_tokens', text: '/delegate @kimi hi' },
+    success('/delegate @kimi ' + 'x'.repeat(17_000)),
   ]
   const { room, send, calls } = setup(t, () => outcomes.shift()!)
   while (outcomes.length) await send('@codex t')
@@ -208,7 +302,7 @@ test('a queued task excludes later input and cancellation wins over a late backe
   const [a,,c] = (await room.getState(room.id)).deliveries
   assert.equal(await room.cancel(c!.id), true)
   assert.equal(await room.cancel(a!.id), true)
-  release(success('@kimi late'))
+  release(success('/delegate @kimi late'))
   await room.waitForIdle()
   assert.equal(calls.length, 2)
   assert.doesNotMatch(calls[1]!.input, /three|late/)
@@ -229,8 +323,8 @@ test('manual retry keeps task and input, replacing execution identity', async t 
   assert.throws(() => room.retry(id))
 })
 
-test('fanout shares one additional budget and terminates despite repeated mentions', async t => {
-  const { send, calls } = setup(t, () => success('@all repeat'))
+test('fanout shares one additional budget and terminates despite repeated explicit delegations', async t => {
+  const { send, calls } = setup(t, () => success('/delegate @all repeat'))
   const state = await send('@all start')
   assert.equal(calls.length, 27)
   assert.equal(state.deliveries.length, 27)

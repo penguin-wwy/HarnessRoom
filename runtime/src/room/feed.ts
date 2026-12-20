@@ -14,9 +14,12 @@ export class RoomFeed {
 
   getState() { return this.room.getState(this.id) }
   getHistory(since = 0) { return this.room.getHistory(this.id, since) }
+  readonly supportsSingleRound = true
   get supportsReceipts() { return this.room.supportsReceipts }
   sendReceipt(requestId: string) { return this.room.sendReceipt('owner', requestId) }
-  say(segments: SegmentInput[], requestId?: string) { return this.room.say({ room: this.id, segments, requestId }) }
+  say(segments: SegmentInput[], requestId?: string, singleRound?: boolean) {
+    return this.room.say({ room: this.id, segments, requestId, singleRound })
+  }
   subscribe(listener: (event: RoomEvent) => void, connection?: (connected: boolean) => void) {
     return this.room.subscribe(this.id, listener, connection)
   }

@@ -35,6 +35,8 @@ export function historyResponse(page: ArchivePage | HistoryPage) {
         ...(r.trigger && { trigger: { seq: r.trigger.seq, text: r.trigger.text } }),
         groupId: r.groupId, segmentIds: r.segmentIds, interactionId: r.interactionId, detail: r.detail,
         ...(m && { message: { seq: m.seq, createdAt: m.createdAt, sender: m.sender, text: m.text,
+          ...(m.singleRound === true && { singleRound: true }),
+          ...(m.delegationBlocked === true && { delegationBlocked: true }),
           replyTo: m.replyTo, replySeq: m.replySeq, role: m.role, model: m.model, reasoningEffort: m.reasoningEffort,
           ...(m.legacySource && { legacySource: { taskId: m.legacySource.taskId, executionId: m.legacySource.executionId } }) } }) }
     }),

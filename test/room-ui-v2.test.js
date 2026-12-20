@@ -169,3 +169,23 @@ test('mock history respects full-room Unicode limits and passes complete peer re
     assert.deepEqual(requests[2].history, [])
   }
 })
+
+test('single round exposes the per-message flag and blocks mocked assignments without blocking future sends', async () => {
+  const host = createMockRoomHostV2({ reply: input => input.memberId === 'm1'
+    ? { text: '只介绍自己，没有替 @codex 发言', segments: [{ to: ['m2'], text: 'verify' }] }
+    : { text: 'verified' } })
+  const command = { room: host.roomId, segments: [{ to: ['m1'], text: 'intro' }] }
+  await assert.rejects(host.say({ ...command, singleRound: 'false' }), /invalid-message/)
+  await host.say({ ...command, singleRound: true })
+  while (host.advance()) { /* consume */ }
+  const state = await host.getState(host.roomId)
+  assert.equal(state.capabilities.singleRound, true)
+  assert.equal(state.messages[0].singleRound, true)
+  assert.equal(state.messages[1].delegationBlocked, true)
+  assert.deepEqual(state.messages[1].segments, [])
+  assert.equal(host.inspect()[0].request.singleRound, true)
+  assert.equal(state.deliveries.length, 1)
+  await host.say(command)
+  while (host.advance()) { /* consume */ }
+  assert.deepEqual(host.inspect().map(i => i.memberId), ['m1', 'm1', 'm2'])
+})

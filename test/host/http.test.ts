@@ -62,7 +62,7 @@ function fakeRoom() {
     async getHistory(since: number) {
       return { messages: messages.filter(message => Number(message.seq) > since) }
     },
-    async say(segments) {
+    async say(segments, _requestId, singleRound) {
       // The room service validates the whole message before anything runs.
       for (const segment of segments) {
         if (segment.to.length === 0 || segment.text.trim() === '') throw coded('invalid-segment')
@@ -78,6 +78,7 @@ function fakeRoom() {
           id: `msg-${seq}-s${index + 1}`, groupId: `msg-${seq}-g1`, to: segment.to, recipients: segment.to,
           labels: segment.to.map(id => '@' + id), text: segment.text,
         })),
+        ...(singleRound && { singleRound }),
         source: null, hop: 0, createdAt: '2026-01-01T00:00:01.000Z', prompt: 'PRIVATE_PROMPT',
       }
       messages.push(message)
@@ -177,6 +178,37 @@ test('v2 accepts valid segments and answers with public fields only', async () =
   const history = await call('GET', '/v2/history?room=room-1&since=0').result()
   assert.equal((history.payload as { messages: unknown[] }).messages.length, 1)
   assert.doesNotMatch(JSON.stringify(history.payload), PRIVATE)
+})
+
+test('singleRound is strictly negotiated, validated and retained on every public message view', async () => {
+  const fake = fakeRoom()
+  const body = { room: 'room-1', segments: [{ to: ['m1'], text: '介绍自己' }] }
+  const legacy = open(fake.room)
+  const refused = await legacy.call('POST', '/v2/say', { ...body, singleRound: true }).result()
+  assert.equal(refused.payload?.code, 'unsupported-action')
+  const { call, http } = open({ ...fake.room, supportsSingleRound: true,
+    async getState() {
+      return { ...await fake.room.getState() as object, capabilities: { actions: [], singleRound: true } }
+    } })
+  for (const singleRound of ['false', 1, null, {}]) {
+    const res = await call('POST', '/v2/say', { ...body, singleRound }).result()
+    assert.equal(res.payload?.code, 'invalid-request')
+  }
+  assert.equal(fake.counters().messages, 0)
+  const stream = call('GET', '/v2/events?room=room-1')
+  await stream.result()
+  const result = await call('POST', '/v2/say', { ...body, singleRound: true }).result()
+  assert.equal(result.status, 200)
+  assert.equal((result.payload?.message as {singleRound?: true}).singleRound, true)
+  assert.equal((stream.events()[0]?.message as {singleRound?: true}).singleRound, true)
+  for (const path of ['state', 'history']) {
+    const { payload } = await call('GET', '/v2/' + path + '?room=room-1').result()
+    assert.equal((payload?.messages as {singleRound?: true}[])[0]?.singleRound, true)
+    if (path === 'state') assert.equal((payload?.capabilities as {singleRound?: true}).singleRound, true)
+  }
+  const normal = await call('POST', '/v2/say', { ...body, singleRound: false }).result()
+  assert.equal(Object.hasOwn(normal.payload?.message as object, 'singleRound'), false)
+  http.close()
 })
 
 test('text only, stale ids, another room and forged sources are refused as a whole', async () => {

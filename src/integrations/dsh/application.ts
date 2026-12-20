@@ -194,8 +194,10 @@ export class RoomApplication {
 
   async say(exec: ToolExec | undefined, input: Input) {
     const caller = resolveCaller(exec, this.runtime)
-    if (typeof input.text !== 'string' || !input.text.trim()) reject('invalid-message')
+    if (typeof input.text !== 'string' || !input.text.trim() ||
+        (input.singleRound !== undefined && typeof input.singleRound !== 'boolean')) reject('invalid-message')
     return this.runtime.application.say(caller, { room: roomId(input), text: input.text,
+      ...(input.singleRound !== undefined && { singleRound: input.singleRound }),
       ...(exec?.callId && { requestId:exec.callId }) })
   }
 

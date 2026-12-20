@@ -1,5 +1,6 @@
 import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
+import { RoundBadge } from './primitives.js'
 import { errorCode, type HistoryEntry, type HistoryHost, type HistoryRoom, type TimelineQuery } from '../types.js'
 
 export type HistorySelection = { kind: 'archives' } |
@@ -39,6 +40,7 @@ function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages:
       el('span', { className: 'sqr-history-kind' }, t('timeline.' + row.kind)),
       !messages && m ? el('span', { className: 'sqr-badge' }, t('history.messageId') + ' #' + m.seq) : null,
       m?.replySeq ? el('span', { className: 'sqr-badge' }, t('history.trigger') + ' #' + m.replySeq) : null,
+      m ? h(RoundBadge, { message: m }) : null,
       m?.model ? el('span', { className: 'sqr-badge' }, [m.model, m.reasoningEffort].filter(Boolean).join(' · ')) : null,
       el('time', { dateTime: at }, new Date(at).toLocaleString())),
     row.trigger ? el('div', { className: 'sqr-history-trigger', dir: 'auto' },

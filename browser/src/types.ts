@@ -76,6 +76,7 @@ export interface FeedState {
   serverTime?: number
   allowed?: readonly RoomAction[]
   sendReceipts?: true
+  singleRound?: true
   continueQueue?: true
   roomId: string | null
   room: RoomV2 | null
