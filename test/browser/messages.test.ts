@@ -88,6 +88,32 @@ test('one member in two groups keeps two receipts with their own task and execut
   assert.deepEqual(ui.drafts(), [])
 })
 
+test('system messages and streaming drafts stay literal until the member reply arrives', async t => {
+  const script = scripted()
+  const ui = await open(script)
+  t.after(() => ui.page.unmount())
+  const text = '**确认** @codex'
+  await run(() => {
+    script.emit({ type: 'message', message: message('notice', 1, { kind: 'system', from: { kind: 'system' }, text }) })
+    script.emit({ type: 'message', message: message('msg-1', 2) })
+    script.emit({ type: 'delivery', delivery: delivery('d1', { state: 'running', executionId: 'exec-1' }) })
+    script.emit({ type: 'delta', deliveryId: 'd1', executionId: 'exec-1', text })
+  })
+  const root = ui.page.container
+  assert.equal(root.querySelector('.sqr-system .sqr-message-text')?.textContent, text)
+  assert.deepEqual(ui.drafts(), [text])
+  assert.equal(root.querySelector('.sqr-markdown'), null)
+  await run(() => {
+    script.emit({ type: 'delivery', delivery: delivery('d1', { state: 'replied', executionId: 'exec-1', replyMessageId: 'msg-2' }) })
+    script.emit({ type: 'message', message: message('msg-2', 3, {
+      from: from('m1', 'kimi', 'Kimi', '评审员'), text, hop: 1, source: source('d1', 'exec-1'),
+    }) })
+  })
+  assert.deepEqual(ui.drafts(), [])
+  assert.equal(root.querySelector('[data-message="msg-2"] strong')?.textContent, '确认')
+  assert.deepEqual(script.sent, [])
+})
+
 test('a retry keeps the task id, changes the execution, and old text never enters the new draft', async t => {
   const script = scripted()
   const controls = recordingControls(['retry'])

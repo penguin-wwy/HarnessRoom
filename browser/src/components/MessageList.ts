@@ -3,6 +3,7 @@ import { el, h, hooks, type ReactElement, type RefObject } from '../react.js'
 import { t } from '../locale.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
 import { InteractionCard } from './InteractionCard.js'
+import { useMessageBody } from './ReplyMarkdown.js'
 import { Inspection, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
 import { memberLabel, ModelTags, RoundBadge } from './primitives.js'
 
@@ -208,6 +209,7 @@ interface MessageItemProps {
 function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }: MessageItemProps): ReactElement {
   const system = message.from.kind === 'system'
   const mine = message.from.kind === 'human'
+  const body = useMessageBody(message.text, message.from.kind === 'member')
   const label = mine ? t('chat.you') : system ? t('chat.system') : memberLabel(message.from)
   return el('div', {
     className: `sqr-message ${mine ? 'sqr-mine' : ''} ${system ? 'sqr-system' : ''}`,
@@ -223,8 +225,9 @@ function MessageItem({ message, messages, deliveries, pending, display, canCance
       : null,
     h(ReplyLink, { message, messages, deliveries }),
     el('span', { className: 'sqr-message-time' }, time(message.createdAt)),
+    body.toggle,
   ),
-  el('div', { className: 'sqr-message-text' }, message.text),
+  el('div', { className: 'sqr-message-text' }, body.content),
   h(Receipts, { message, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }),
   )
 }

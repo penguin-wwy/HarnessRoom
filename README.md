@@ -27,6 +27,11 @@ dsh plugin --profile web add <path-to-this-repository>
 4. Press Enter to send or Shift+Enter for a line break. Check each task's
    receipt. Persistent members can stream drafts. CLI members return a final result only.
 
+Completed member replies render as Markdown in rooms, history and archives.
+Choose **View source** to inspect or copy the original Markdown. Your
+messages and streaming drafts stay in plain text. HTML tags appear as
+text and external images never load automatically.
+
 For example, select `@kimi` and `@codex`, type “Review this change”, then
 select `@codex` again and type “Run the tests”. This produces two groups
 and three receipts. Codex runs its two tasks in order. Different members

@@ -1,6 +1,7 @@
 import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
 import { RoundBadge } from './primitives.js'
+import { useMessageBody } from './ReplyMarkdown.js'
 import { errorCode, type HistoryEntry, type HistoryHost, type HistoryRoom, type TimelineQuery } from '../types.js'
 
 export type HistorySelection = { kind: 'archives' } |
@@ -20,6 +21,9 @@ const short = (id: string) => id.slice(0, 8)
 
 function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages: boolean; filter: Filter; choose(next: Filter): void }): ReactElement {
   const m = row.message
+  const memberMessage = row.kind === 'message.final' || row.kind === 'message.transfer' ||
+    (row.kind === 'message.legacy' && !!row.memberId)
+  const body = useMessageBody(m?.text, memberMessage)
   const task = row.taskId
   const root = row.rootMessageId
   const execution = row.executionId
@@ -42,10 +46,11 @@ function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages:
       m?.replySeq ? el('span', { className: 'sqr-badge' }, t('history.trigger') + ' #' + m.replySeq) : null,
       m ? h(RoundBadge, { message: m }) : null,
       m?.model ? el('span', { className: 'sqr-badge' }, [m.model, m.reasoningEffort].filter(Boolean).join(' · ')) : null,
-      el('time', { dateTime: at }, new Date(at).toLocaleString())),
+      el('time', { dateTime: at }, new Date(at).toLocaleString()),
+      body.toggle),
     row.trigger ? el('div', { className: 'sqr-history-trigger', dir: 'auto' },
       el('strong', null, '#' + row.trigger.seq + ' '), row.trigger.text) : null,
-    m ? el('div', { className: 'sqr-history-body', dir: 'auto' }, m.text) : null,
+    m ? el('div', { className: 'sqr-history-body', dir: 'auto' }, body.content) : null,
     el('div', { className: 'sqr-history-line sqr-history-actions' },
       execution ? el('code', { title: execution }, t('history.runId') + ' ' + short(execution)) : null,
       link && task && filter.taskId !== task ? el('button', { type: 'button', className: 'sqr-action', 'data-action': 'filter-task',
