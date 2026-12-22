@@ -1,3 +1,4 @@
+import { createRequestId } from '../request-id.js'
 import { el, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
 import type { Member, FeedState, PanelSources } from '../types.js'
@@ -42,7 +43,7 @@ export function QueueReview({ state, member, submit, reload, fail }: QueueReview
     setBusy(true)
     try {
       await submit({ room: member.roomId, memberId: member.id, streamId, expectedRevision: control.revision,
-        requestId: window.crypto.randomUUID(), taskIds: ids.slice(0, count) })
+        requestId: createRequestId(), taskIds: ids.slice(0, count) })
     } catch (error) {
       if (alive.current) fail(error)
     } finally {

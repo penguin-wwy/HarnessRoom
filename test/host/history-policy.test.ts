@@ -19,7 +19,7 @@ test('full room settings are owner-only, versioned and shared by the room snapsh
   const update = { room: room.id, expectedRevision: 0, historyPolicy: { maxMessages: 10 } }
   const admin = new RoomApplication(plugin.runtime)
   await assert.rejects(admin.setHistoryPolicy({ agent: {} }, update), /forbidden/)
-  assert.equal((await request('POST', endpoint, update, '10.0.0.1')).status, 403)
+  assert.equal((await request('POST', endpoint, update, '203.0.113.1')).status, 403)
   assert.equal((await request('POST', endpoint, update, '127.0.0.1', {})).status, 401)
   assert.equal((await request('POST', endpoint + '?room=x', update)).status, 400)
   assert.equal((await request('POST', endpoint, { ...update, room: 'unknown' })).status, 404)

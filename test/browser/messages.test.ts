@@ -1,6 +1,7 @@
 /** F3.3: grouped receipts, drafts, per-reply labels and declared task controls. */
 import { click, doubleClick, run } from './harness.js'
 import test from 'node:test'
+import { uuidV4, withoutRandomUUID } from './request-id.js'
 import assert from 'node:assert/strict'
 import { createStaticDirectory } from '../../browser/src/host/sources.js'
 import type { TaskControls } from '../../browser/src/types.js'
@@ -10,7 +11,7 @@ import { mount } from './mount.js'
 
 function command(call: { input: unknown } | undefined) {
   const requestId = (call?.input as { requestId: string }).requestId
-  assert.match(requestId, /^[0-9a-f-]{36}$/)
+  assert.match(requestId, uuidV4)
   return { requestId, streamId: 's1', expectedRevision: 1 }
 }
 
@@ -241,6 +242,7 @@ test('task controls appear only when the host declares them and allows them', as
 })
 
 test('a repeated click submits once, an accepted cancel waits for the event, and a refusal keeps the real state', async t => {
+  withoutRandomUUID(t)
   const script = scripted()
   const controls = recordingControls(['cancel', 'retry'])
   const ui = await open(script, controls.controls)
@@ -282,6 +284,7 @@ test('a repeated click submits once, an accepted cancel waits for the event, and
 })
 
 test('reset explains the abandoned binding and asks first; recover is offered for an interrupted member', async t => {
+  withoutRandomUUID(t)
   const script = scripted()
   const controls = recordingControls(['recover', 'reset'])
   const ui = await open(script, controls.controls)

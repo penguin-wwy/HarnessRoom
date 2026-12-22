@@ -1,6 +1,7 @@
 /** F3.2: explicit addressing. Only confirmed tokens address; everything else stays literal. */
 import { backspace, click, composition, doubleClick, keyDown, pasteInto, run, setCaret, typeInto } from './harness.js'
 import test from 'node:test'
+import { uuidV4, withoutRandomUUID } from './request-id.js'
 import assert from 'node:assert/strict'
 import { createMockRoomHostV2 } from '../../contracts/room-ui/mock-v2.js'
 import { scriptedReply } from '../../contracts/room-ui/scenarios-v2.js'
@@ -253,6 +254,46 @@ test('a pending send ignores repeated clicks and a lost response is reconciled b
 
   await click(ui.send())
   assert.equal(control.sent.length, 2, 'only the user retries')
+})
+
+test('HTTP send recovers from ID generation failure and retries the draft with a UUID v4', async t => {
+  withoutRandomUUID(t)
+  t.mock.method(window.crypto, 'getRandomValues', () => { throw new Error('Random source unavailable') }, { times: 1 })
+  const mock = createMockRoomHostV2() as MockV2
+  const ids: string[] = []
+  const { page } = await mount({
+    directory: createStaticDirectory([{ id: mock.roomId, name: 'Review', protocol: 2, contextMode: 'group' }]),
+    stream: {
+      ...mock,
+      async getState(room) {
+        return { ...await mock.getState(room), capabilities: { actions: [], sendReceipts: true } }
+      },
+      async say(input) {
+        ids.push(input.requestId ?? '')
+        return { ...await mock.say(input), requestId: input.requestId }
+      },
+      async getSendReceipt({ requestId }) {
+        return { version: 2, ok: true, requestId, known: false }
+      },
+    },
+  })
+  t.after(() => page.unmount())
+  const editor = () => page.container.querySelector<HTMLElement>('.sqr-editor')!
+  const submit = () => page.container.querySelector<HTMLButtonElement>('.sqr-composer .sqr-button')!
+  await typeInto(editor(), '@kimi')
+  await keyDown(editor(), 'Enter')
+  await typeInto(editor(), 'review')
+  const label = submit().textContent
+  await click(submit())
+  assert.match(page.container.textContent!, /Random source unavailable/)
+  assert.equal(ids.length, 0)
+  assert.equal(submit().disabled, false)
+  await click(submit())
+  await page.settle()
+  assert.equal(ids.length, 1)
+  assert.match(ids[0]!, uuidV4)
+  assert.equal(editor().textContent, '')
+  assert.equal(submit().textContent, label)
 })
 
 test('a lost durable send looks up the receipt and preserves the request identity until confirmed',async t=>{

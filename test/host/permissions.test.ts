@@ -71,7 +71,7 @@ test('permissions refuse forged callers, invalid values, other rooms and unsuppo
   const update = { room, memberId: member.id, action: 'set', expectedRevision: 0, values: { permission: 'allow' } }
   const app = new RoomApplication(plugin.runtime)
   await assert.rejects(app.setPermissions({ agent: { session: { id: 'outside' } } }, update), { code: 'forbidden' })
-  assert.equal((await request('POST', endpoint, update, '10.0.0.1')).status, 403)
+  assert.equal((await request('POST', endpoint, update, '203.0.113.1')).status, 403)
   for (const [patch, code] of [
     [{ room: other }, 'unknown-member'], [{ room: 'not-a-room' }, 'unknown-room'],
     [{ expectedRevision: -1 }, 'invalid-request'], [{ expectedRevision: 0.1 }, 'invalid-request'],

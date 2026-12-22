@@ -20,7 +20,8 @@ export async function mountHost(t: { after(fn: () => void): void }, shareKimiWit
 
 export function clientFor(fake: ReturnType<typeof fakeContext>) {
   return async (method: string, path: string, body?: unknown, remote = '127.0.0.1', peer: unknown = owner()) => {
-    const req = Object.assign(new EventEmitter(), { url: API_PREFIX + path, method, headers: {}, socket: { remoteAddress: remote } })
+    const headers = { host: 'room.test', origin: 'http://room.test' }
+    const req = Object.assign(new EventEmitter(), { url: API_PREFIX + path, method, headers, socket: { remoteAddress: remote } })
     let status = 0
     let payload: Record<string, unknown> | undefined
     const events: RoomEvent[] = []

@@ -84,7 +84,7 @@ unavailable optional backend does not block the others.
 
 Choose **Environment** in the room sidebar to check the actual Web host.
 Its PATH can differ from the terminal's. The check also displays the
-active store and Native service registration. Only a signed-in local
+active store and Native service registration. Only a signed-in
 owner can request it. No session, thread or model turn is created.
 
 Codex CLI and App Server report their default account status separately.
@@ -205,7 +205,16 @@ work without resending input. An interrupted CLI invocation or a historical
 interruption restored from disk cannot be retried directly. Reset abandons
 the binding and keeps unstarted work. External work may still be running.
 
-The DSH Web API requires an authenticated local owner session. Control
+The DSH Web API requires a signed-in owner. For LAN access, bind DSH Web
+to the server's LAN address (for example, `dsh web --host 192.168.31.236 --port 3080`)
+and sign in at that address. The plugin accepts loopback, private IPv4
+(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) and unique local IPv6
+(`fc00::/7`) connections. LAN POST requests must include an `Origin` matching
+the DSH host and port. The plugin checks the direct socket peer, so reverse
+proxies must restrict client access themselves. Use plain HTTP only on a
+trusted network.
+
+Control
 requests use POST to `/task/cancel`, `/task/retry`, `/member/recover` and
 `/member/reset`. Use the current stream ID, object revision and available
 actions from the room feed.

@@ -60,7 +60,7 @@ test('owner sees a scoped native catalog without starting an agent or exposing p
   const app = new RoomApplication(plugin.runtime)
   await assert.rejects(app.listModels({ agent: {} }, query), /forbidden/)
   for (const url of ['/v2/models', '/v2/member/model']) {
-    assert.equal((await request('POST', url, query, '10.0.0.1')).status, 403)
+    assert.equal((await request('POST', url, query, '203.0.113.1')).status, 403)
     assert.equal((await request('POST', url, { ...query, profileRef: 'PRIVATE' })).status, 403)
     assert.equal((await request('POST', url + '?room=' + room, query)).status, 400)
   }

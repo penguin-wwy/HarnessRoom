@@ -34,7 +34,7 @@ test('the host lists Native plus the Runtime catalog without starting work or ex
   const unknown = await request('GET', '/v2/backends?room=absent')
   assert.equal(unknown.status, 404)
   assert.equal(unknown.payload.code, 'unknown-room')
-  const denied = await request('GET', '/v2/backends?room=' + room, undefined, '10.0.0.1')
+  const denied = await request('GET', '/v2/backends?room=' + room, undefined, '203.0.113.1')
   assert.equal(denied.status, 403)
   assert.doesNotMatch(JSON.stringify(denied.payload), /Catalog|backends/)
 

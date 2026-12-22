@@ -16,7 +16,11 @@ test('DSH requires an authenticated owner and stops event streams on revocation'
   const outside = { ...peer, principal: {kind:'member'} }
   assert.equal((await request('GET', path, undefined, undefined, outside)).status,403)
   assert.equal((await request('POST','/v2/member/reset',{role:'owner'},undefined,outside)).status,403)
-  const stream = await request('GET','/v2/events?room='+room.id,undefined,undefined,peer)
+  const lan = '192.168.31.20'
+  assert.equal((await request('GET', path, undefined, lan, null)).status, 401)
+  assert.equal((await request('GET', path, undefined, lan, outside)).status, 403)
+  assert.equal((await request('GET', path, undefined, lan, peer)).status, 200)
+  const stream = await request('GET','/v2/events?room='+room.id,undefined,lan,peer)
   assert.equal(stream.status,200)
   controller.abort()
   assert.equal((await request('GET',path,undefined,undefined,peer)).status,401)

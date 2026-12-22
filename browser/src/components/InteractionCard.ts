@@ -1,3 +1,4 @@
+import { createRequestId } from '../request-id.js'
 import { el, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
 import { errorCode, type Answer, type Interaction, type ResponseInput } from '../types.js'
@@ -23,7 +24,7 @@ export function InteractionCard({ room, card, display }: {
   }, [allowed])
   const submit = async (decision?: 'allow_once' | 'deny'): Promise<void> => {
     if (!allowed || !respond || !streamId || submitting.current) return
-    const input = { room, streamId, requestId:window.crypto.randomUUID(), expectedRevision:card.revision,
+    const input = { room, streamId, requestId:createRequestId(), expectedRevision:card.revision,
       memberId:card.memberId, taskId:card.taskId, executionId:card.executionId, interactionId:card.interactionId }
     let request:ResponseInput
     if (card.kind === 'approval') {

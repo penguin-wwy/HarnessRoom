@@ -1,4 +1,5 @@
 /* One room protocol for the directory, administration, snapshots and events. */
+import { BlockList, isIP } from 'node:net'
 import { historyPolicy, modelCatalog, modelSettings } from '../../../vendor/agent-room-runtime/index.js'
 import type { EnvironmentReport } from '../../../contracts/room-ui/v2.js'
 import type { RoomApplication } from './application.js'
@@ -292,24 +293,27 @@ export function eventView(raw: unknown): Record<string, unknown> {
   return view
 }
 
-function isLoopback(address: unknown): boolean {
-  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
-}
+// Match the socket peer, never client-supplied forwarding headers. BlockList also
+// matches IPv4-mapped IPv6 peers against the IPv4 subnets on dual-stack hosts.
+const lan = new BlockList()
+lan.addSubnet('10.0.0.0', 8)
+lan.addSubnet('172.16.0.0', 12)
+lan.addSubnet('192.168.0.0', 16)
+lan.addSubnet('fc00::', 7, 'ipv6')
 
-/** The route fence: loopback socket, no cross-site marker, same host. */
 function isTrusted(req: RequestLike): boolean {
-  if (req.headers['sec-fetch-site'] === 'cross-site') return false
-  if (!isLoopback(req.socket?.remoteAddress)) return false
-  const origin = req.headers.origin
-  const host = req.headers.host
-  if (typeof origin === 'string' && typeof host === 'string') {
-    try {
-      return new URL(origin).host === host
-    } catch {
-      return false
-    }
+  const address = req.socket?.remoteAddress
+  if (!address || req.headers['sec-fetch-site'] === 'cross-site') return false
+  const { origin, host } = req.headers
+  const local = address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+  if (!local) {
+    const family = isIP(address)
+    if (!host || !family || !lan.check(address, family === 6 ? 'ipv6' : 'ipv4')) return false
+    // Browser GETs (including EventSource) can omit Origin. LAN writes must include it.
+    if (req.method === 'POST' && !origin) return false
   }
-  return true
+  if (origin === undefined) return true
+  return !!host && (origin === 'http://' + host || origin === 'https://' + host)
 }
 
 function readBody(req: RequestLike): Promise<Buffer> {
@@ -473,7 +477,7 @@ export function createRoomHttp(options: HttpOptions): {
     if (!peer?.principal || !peer.signal || peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
     if (peer.principal.kind !== 'owner') return refuse(res, 403, 'forbidden', 'the DSH owner is required')
     if (!isTrusted(req)) {
-      refuse(res, 403, 'forbidden', 'this endpoint serves the local browser only')
+      refuse(res, 403, 'forbidden', 'room access requires a local or private network connection and a matching browser origin')
       return
     }
     const url = new URL(req.url ?? '/', 'http://localhost')

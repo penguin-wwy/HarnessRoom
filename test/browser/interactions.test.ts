@@ -1,12 +1,14 @@
 import { click, doubleClick, run, setValue } from './harness.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { uuidV4, withoutRandomUUID } from './request-id.js'
 import { mount } from './mount.js'
 import { createStaticDirectory } from '../../browser/src/host/sources.js'
 import type { Interaction, ResponseInput } from '../../contracts/room-ui/v2.js'
 import { delivery, message, scripted } from './fakes.js'
 
 test('the mounted client responds once to the right card, leaves chat alone and clears a superseded answer',async t=>{
+  withoutRandomUUID(t)
   const script=scripted()
   const state=script.host.getState.bind(script.host)
   script.host.getState=async room=>{
@@ -41,6 +43,7 @@ test('the mounted client responds once to the right card, leaves chat alone and 
   assert.equal(root.querySelectorAll('.sqr-interaction').length,2)
   await doubleClick(root.querySelector('[data-action="allow_once"]')!)
   assert.equal(log.length,1)
+  assert.match(log[0]!.requestId, uuidV4)
   assert.equal(log[0]?.interactionId,'approve')
   assert.equal(log[0]?.executionId,'e1')
   assert.equal(root.querySelector('[data-action=deny]'),null)

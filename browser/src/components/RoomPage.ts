@@ -1,4 +1,5 @@
 /** The room page. It owns the selected room and its data sources; every child takes props. */
+import { createRequestId } from '../request-id.js'
 import { el, Fragment, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
 import { createHttpHostV2 } from '../host/http.js'
@@ -289,16 +290,9 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
 
   const send = async (segments: SegmentInput[]): Promise<void> => {
     if (selected === null || sending.current) return
-    sending.current = true
-    setBusy(true)
     const room = selected.id
     const { singleRound } = draft
-    const value = JSON.stringify([segments, singleRound])
-    const previous = sendIds.current.get(room)
-    const key = state.sendReceipts && resolved.stream.getSendReceipt
-      ? previous?.value === value ? previous : { value, requestId: window.crypto.randomUUID() }
-      : undefined
-    if (key) sendIds.current.set(room,key)
+    let requestId: string | undefined
     const clear = () => {
       sendIds.current.delete(room)
       // A receipt may arrive after switching rooms or editing a newer draft.
@@ -308,15 +302,23 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
         return { ...current, [room]: { ...emptyDraft, clearSignal: latest.clearSignal + 1 } }
       })
     }
+    sending.current = true
+    setBusy(true)
     try {
+      if (state.sendReceipts && resolved.stream.getSendReceipt) {
+        const value = JSON.stringify([segments, singleRound])
+        const previous = sendIds.current.get(room)
+        requestId = previous?.value === value ? previous.requestId : createRequestId()
+        sendIds.current.set(room, { value, requestId })
+      }
       const reply = await resolved.stream.say({ room, segments, ...(singleRound && { singleRound }),
-        ...(key && { requestId: key.requestId }) })
-      if (key && reply.requestId !== key.requestId) throw new Error('Missing message receipt')
+        ...(requestId && { requestId }) })
+      if (requestId && reply.requestId !== requestId) throw new Error('Missing message receipt')
       clear()
     } catch (cause) {
-      if (key && resolved.stream.getSendReceipt && !errorCode(cause)) {
-        const receipt = await resolved.stream.getSendReceipt({room,requestId:key.requestId}).catch(() => undefined)
-        if (receipt?.known && receipt.requestId === key.requestId) {
+      if (requestId && resolved.stream.getSendReceipt && !errorCode(cause)) {
+        const receipt = await resolved.stream.getSendReceipt({ room, requestId }).catch(() => undefined)
+        if (receipt?.known && receipt.requestId === requestId) {
           clear()
           return
         }
@@ -345,7 +347,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     const key = 'task:' + delivery.id
     if (!streamId || selected?.id !== delivery.roomId || !method || !actions.includes(action) ||
         !target?.allowedActions.includes(action) || inFlight.current.has(key)) return
-    const requestId = window.crypto.randomUUID()
+    const requestId = createRequestId()
     inFlight.current.set(key, requestId)
     setPendingTasks(current => ({ ...current, [delivery.id]: { requestId, revision: target.revision,
       action, state: delivery.state, executionId: delivery.executionId } }))
@@ -375,7 +377,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     const key = 'member:' + member.id
     if (!streamId || selected?.id !== member.roomId || !method || !actions.includes(action) ||
         !target?.allowedActions.includes(action) || inFlight.current.has(key)) return
-    const requestId = window.crypto.randomUUID()
+    const requestId = createRequestId()
     inFlight.current.set(key, requestId)
     setPendingMembers(current => ({ ...current, [member.id]: action }))
     try {

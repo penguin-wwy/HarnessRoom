@@ -929,6 +929,17 @@
     );
   }
 
+  // browser/src/request-id.ts
+  function createRequestId() {
+    const crypto = window.crypto;
+    if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = bytes[6] & 15 | 64;
+    bytes[8] = bytes[8] & 63 | 128;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  }
+
   // browser/src/host/http.ts
   var API = "dsh-harness-room/api";
   function createHttpHostV2(options = {}) {
@@ -1884,7 +1895,7 @@
           memberId: member.id,
           streamId,
           expectedRevision: control.revision,
-          requestId: window.crypto.randomUUID(),
+          requestId: createRequestId(),
           taskIds: ids.slice(0, count)
         });
       } catch (error) {
@@ -3023,7 +3034,7 @@
       const input = {
         room,
         streamId,
-        requestId: window.crypto.randomUUID(),
+        requestId: createRequestId(),
         expectedRevision: card.revision,
         memberId: card.memberId,
         taskId: card.taskId,
@@ -4296,14 +4307,9 @@
     };
     const send = async (segments) => {
       if (selected === null || sending.current) return;
-      sending.current = true;
-      setBusy(true);
       const room2 = selected.id;
       const { singleRound } = draft;
-      const value = JSON.stringify([segments, singleRound]);
-      const previous = sendIds.current.get(room2);
-      const key = state.sendReceipts && resolved.stream.getSendReceipt ? previous?.value === value ? previous : { value, requestId: window.crypto.randomUUID() } : void 0;
-      if (key) sendIds.current.set(room2, key);
+      let requestId;
       const clear = () => {
         sendIds.current.delete(room2);
         setDrafts((current2) => {
@@ -4312,19 +4318,27 @@
           return { ...current2, [room2]: { ...emptyDraft, clearSignal: latest.clearSignal + 1 } };
         });
       };
+      sending.current = true;
+      setBusy(true);
       try {
+        if (state.sendReceipts && resolved.stream.getSendReceipt) {
+          const value = JSON.stringify([segments, singleRound]);
+          const previous = sendIds.current.get(room2);
+          requestId = previous?.value === value ? previous.requestId : createRequestId();
+          sendIds.current.set(room2, { value, requestId });
+        }
         const reply = await resolved.stream.say({
           room: room2,
           segments,
           ...singleRound && { singleRound },
-          ...key && { requestId: key.requestId }
+          ...requestId && { requestId }
         });
-        if (key && reply.requestId !== key.requestId) throw new Error("Missing message receipt");
+        if (requestId && reply.requestId !== requestId) throw new Error("Missing message receipt");
         clear();
       } catch (cause) {
-        if (key && resolved.stream.getSendReceipt && !errorCode(cause)) {
-          const receipt = await resolved.stream.getSendReceipt({ room: room2, requestId: key.requestId }).catch(() => void 0);
-          if (receipt?.known && receipt.requestId === key.requestId) {
+        if (requestId && resolved.stream.getSendReceipt && !errorCode(cause)) {
+          const receipt = await resolved.stream.getSendReceipt({ room: room2, requestId }).catch(() => void 0);
+          if (receipt?.known && receipt.requestId === requestId) {
             clear();
             return;
           }
@@ -4349,7 +4363,7 @@
       const target = delivery.control;
       const key = "task:" + delivery.id;
       if (!streamId || selected?.id !== delivery.roomId || !method || !actions.includes(action) || !target?.allowedActions.includes(action) || inFlight.current.has(key)) return;
-      const requestId = window.crypto.randomUUID();
+      const requestId = createRequestId();
       inFlight.current.set(key, requestId);
       setPendingTasks((current2) => ({ ...current2, [delivery.id]: {
         requestId,
@@ -4388,7 +4402,7 @@
       const target = member.control;
       const key = "member:" + member.id;
       if (!streamId || selected?.id !== member.roomId || !method || !actions.includes(action) || !target?.allowedActions.includes(action) || inFlight.current.has(key)) return;
-      const requestId = window.crypto.randomUUID();
+      const requestId = createRequestId();
       inFlight.current.set(key, requestId);
       setPendingMembers((current2) => ({ ...current2, [member.id]: action }));
       try {

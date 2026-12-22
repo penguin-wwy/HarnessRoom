@@ -266,11 +266,51 @@ test('Runtime configuration failures keep their stable code and repair guidance'
   }
 })
 
+test('LAN owners can read, subscribe and send from the DSH Web origin', async () => {
+  const fake = fakeRoom()
+  const { call } = open(fake.room)
+  const host = '192.168.31.236:3080'
+  for (const remote of ['10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.31.20',
+    '::ffff:192.168.31.20', '::ffff:c0a8:1f14', 'fd12::2']) {
+    const state = await call('GET', '/v2/state?room=room-1', undefined, { host }, remote).result()
+    assert.equal(state.status, 200, remote)
+  }
+  const remote = '::ffff:192.168.31.20'
+  const stream = call('GET', '/v2/events?room=room-1', undefined, { host }, remote)
+  assert.equal((await stream.result()).status, 200)
+  const body = { room: 'room-1', segments: [{ to: ['m1'], text: 'LAN' }] }
+  const sent = await call('POST', '/v2/say', body, { host, origin: 'http://' + host }, remote).result()
+  assert.equal(sent.status, 200)
+  assert.equal(fake.counters().messages, 1)
+  assert.ok(stream.events().some(event => event.type === 'message'))
+  stream.req.emit('close')
+})
+
+test('LAN writes require a matching Origin even without Fetch Metadata', async () => {
+  const fake = fakeRoom()
+  const { call } = open(fake.room)
+  const host = '192.168.31.236:3080'
+  const body = { room: 'room-1', segments: [{ to: ['m1'], text: 'blocked' }] }
+  const invalid: Record<string, string>[] = [{ host }, { host, origin: 'null' }, { host, origin: 'http://192.168.31.236:3081' },
+    { host, origin: 'http://other.example' }, { host, origin: 'http://' + host, 'sec-fetch-site': 'cross-site' }]
+  for (const headers of invalid) {
+    const result = await call('POST', '/v2/say', body, headers, '192.168.31.20').result()
+    assert.equal(result.status, 403)
+  }
+  assert.equal(fake.counters().messages, 0)
+})
+
 test('an untrusted caller receives no room content', async () => {
   const fake = fakeRoom()
   const { call } = open(fake.room)
   for (const [headers, remote] of [
     [{}, '10.0.0.1'],
+    [{ host: 'room.test', 'x-forwarded-for': '192.168.31.20' }, '203.0.113.1'],
+    [{ host: 'room.test' }, '172.15.255.255'],
+    [{ host: 'room.test' }, '172.32.0.1'],
+    [{ host: 'room.test' }, '::ffff:203.0.113.1'],
+    [{ host: 'room.test' }, '2001:db8::1'],
+    [{ host: 'room.test' }, '192.168.invalid'],
     [{ 'sec-fetch-site': 'cross-site' }, '127.0.0.1'],
     [{ origin: 'https://evil.example', host: '127.0.0.1:3080' }, '127.0.0.1'],
   ] as Array<[Record<string, string>, string]>) {

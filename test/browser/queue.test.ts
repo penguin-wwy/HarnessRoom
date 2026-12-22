@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { uuidV4, withoutRandomUUID } from './request-id.js'
 import assert from 'node:assert/strict'
 import type { ContinueQueue, Member } from '../../contracts/room-ui/v2.js'
 import { click, doubleClick, run } from './harness.js'
@@ -7,6 +8,7 @@ import { createStaticDirectory } from '../../browser/src/host/sources.js'
 import { delivery, message, member, scripted } from './fakes.js'
 
 test('queue review is explicit, scoped to the displayed revision, and can release only the head',async t=>{
+  withoutRandomUUID(t)
   const host=scripted()
   const saved=host.host.getState.bind(host.host)
   host.host.getState=async room=>{
@@ -58,6 +60,7 @@ test('queue review is explicit, scoped to the displayed revision, and can releas
   await click(btn('review-queue')!)
   await doubleClick(btn('continue-first')!)
   assert.equal(sent.length,1)
+  assert.match(sent[0]!.requestId, uuidV4)
   assert.deepEqual(sent[0]?.taskIds,['d1'])
   assert.equal(sent[0]?.expectedRevision,3)
   assert.equal(sent[0]?.streamId,'s1')
