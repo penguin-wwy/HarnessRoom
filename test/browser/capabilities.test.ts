@@ -33,7 +33,7 @@ test('the public catalog and its JSON sample agree on transports, modes and prod
   assert.equal(todayBackends.find(backend => backend.kind === 'kimi')?.permissionFields[0]?.source, 'local-policy')
   assert.equal(todayBackends.find(backend => backend.kind === 'codex')?.permissionFields[0]?.source, 'native')
   assert.deepEqual(todayBackends.find(backend => backend.kind === 'codex')?.permissionFields[0]?.options,
-    [{ value: 'read-only' }, { value: 'workspace-write' }])
+    [{ value: 'read-only' }, { value: 'workspace-write' }, { value: 'danger-full-access' }])
 })
 
 test('the Mock catalog is room-scoped, read-only and rejects undeclared selections', async () => {

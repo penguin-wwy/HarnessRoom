@@ -530,7 +530,10 @@ export class RoomService {
   private deliveryView(job: Job): Delivery {
     const lane = this.lanes.get(job.delivery.memberId)
     const active = job.delivery.state === 'running'
-    return { ...job.delivery, control: taskControl(job, lane, this.limit),
+    const control = taskControl(job, lane, this.limit)
+    const conflict = control.waitReason === 'permission-blocked' && lane?.member.permissions?.mismatch
+    return { ...job.delivery, control,
+      ...(conflict && { permissionMismatch: conflict }),
       ...(active && job.workload?.shared && { workload: job.workload }),
       ...(active && !job.cancelling && job.observation?.interactions && { interactions: job.observation.interactions }),
       ...(active && job.observation && { progress: progressOf(job.observation, this.connection(lane), true) }) }
@@ -642,7 +645,8 @@ export class RoomService {
   private transition(job: Job, force = true): void {
     const lane = this.lanes.get(job.delivery.memberId)
     const view = taskControl(job, lane, this.limit)
-    const signature = JSON.stringify({ ...view, revision: undefined })
+    const signature = JSON.stringify({ ...view, revision: undefined,
+      ...(view.waitReason === 'permission-blocked' && { mismatch: lane?.member.permissions?.mismatch }) })
     if (!force && signature === job.lastControl) return
     job.lastControl = signature
     job.revision++
@@ -1386,6 +1390,7 @@ export class RoomService {
     if (result.status === 'failed' || result.status === 'interrupted') {
       d.state = 'failed'
       d.error = result.status === 'failed' ? result.code : 'interrupted'
+      if (result.status === 'failed' && result.permissionMismatch) d.permissionMismatch = result.permissionMismatch
       member.status = 'error'
       member.lastError = d.error
     } else if (result.status === 'cancelled') {
@@ -1487,6 +1492,7 @@ export class RoomService {
     d.state = 'accepted'
     d.startedAt = d.completedAt = null
     d.executionId = d.error = null
+    delete d.permissionMismatch
     delete d.outcome
     if (lane.queue.some(other => other.awaitingReview)) job.awaitingReview = true
     lane.queue.push(job)

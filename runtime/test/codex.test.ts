@@ -37,7 +37,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   }
   const http = createServer()
   const daemon = new WebSocketServer({ server: http, path: '/rpc' })
-  const rt = createRuntime({ entry, ...(interactive && { dataDir:cwd, storage:'sqlite' as const }) })
+  const rt = createRuntime({ entry, ...((interactive || testPermissions) && { dataDir:cwd, storage:'sqlite' as const }) })
   await rt.ready
   const conversations = new Map<string, WebSocket>()
   const trace: Array<{ method: string; threadId?: string; turnId?: string }> = []
@@ -54,6 +54,9 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   let loadedModel: string | undefined
   let lastTurn: object | undefined
   const sandboxes: string[] = []
+  const policies: string[] = []
+  const readbacks: string[] = []
+  let reported: { sandbox?: unknown; approvalPolicy?: unknown } | undefined
   const approvals: string[] = []
   const replies = new Map<string,unknown>()
   let delayed: (() => void) | undefined
@@ -62,6 +65,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
   let resumeStatus = 'idle'
   daemon.on('connection', socket => {
     let detached: string | undefined
+    let loaded: object | undefined
     const send = (message: object) => socket.send(JSON.stringify(message))
     const complete = (threadId: string, id: string, status: string) =>
       send({ method: 'turn/completed', params: { threadId, turn: { status, id, error: { message: 'PRIVATE_ERROR' } } } })
@@ -104,11 +108,19 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
         return reply({ data: lastTurn ? [lastTurn] : [] })
       }
       if (method === 'thread/start' || method === 'thread/resume') {
+        if (method === 'thread/resume' && params.sandbox === undefined) {
+          assert.deepEqual(params, { threadId: params.threadId, excludeTurns: true })
+          assert.equal(conversations.get(params.threadId), socket)
+          assert.ok(loaded)
+          readbacks.push(params.threadId)
+          return reply({ ...loaded, ...reported })
+        }
         if (method === 'thread/resume') assert.equal(params.developerInstructions, undefined)
         else if (params.developerInstructions) developerInstructions.push(params.developerInstructions)
         if (!testPermissions) assert.equal(params.sandbox, 'read-only')
         sandboxes.push(params.sandbox)
-        if (!interactive) assert.equal(params.approvalPolicy, 'never')
+        policies.push(params.approvalPolicy)
+        if (!interactive && !testPermissions) assert.equal(params.approvalPolicy, 'never')
         assert.deepEqual(params.config, interactive ? { 'features.default_mode_request_user_input': true } : undefined)
         if (rejectResume && method === 'thread/resume') {
           return send({ id, error: { code: -1, message: 'PRIVATE' } })
@@ -118,18 +130,22 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
         modelParams.push('model' in params ? { model: params.model } : {})
         conversations.set(threadId, socket)
         const type = method === 'thread/resume' ? resumeStatus : 'idle'
+        const types: Record<string, string> = {
+          'read-only': 'readOnly', 'workspace-write': 'workspaceWrite', 'danger-full-access': 'dangerFullAccess',
+        }
+        const settings = reported ?? { sandbox: { type: types[params.sandbox] }, approvalPolicy: params.approvalPolicy }
+        const opened = { thread: { id: threadId, status: { type } }, modelProvider: params.modelProvider, ...settings }
+        loaded = opened
         if (detached) {
           assert.equal(method, 'thread/resume')
           assert.equal(threadId, detached)
           detached = undefined
-          return reply({ thread: { id: threadId, status: { type } }, modelProvider: params.modelProvider,
-            sandbox: { type: 'readOnly' }, approvalPolicy: 'never', model: params.model, reasoningEffort: staleEffort ?? null })
+          return reply({ ...opened, model: params.model, reasoningEffort: staleEffort ?? null })
         }
-        if (params.model) return reply({ thread: { id: threadId, status: { type } }, modelProvider: params.modelProvider,
+        if (params.model) return reply({ ...opened,
           model: loadedModel ?? (method === 'thread/resume' ? 'restored' : 'selected'),
           reasoningEffort: 'high', token: 'PRIVATE' })
-        const sandbox = params.sandbox === 'workspace-write' ? 'workspaceWrite' : 'readOnly'
-        return reply({ modelProvider: params.modelProvider, ...(interactive && { approvalPolicy: params.approvalPolicy }), thread: { id: threadId, status: { type } }, sandbox: { type: sandbox } })
+        return reply(opened)
       }
       const threadId = params.threadId
       assert.equal(conversations.get(threadId), socket)
@@ -173,7 +189,7 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
         }
         return
       }
-      if (input === 'disconnect') return socket.close()
+      if (input === 'disconnect' || input.endsWith('simulate-drop')) return socket.close()
       if (input === 'failed') return complete(threadId, turnId, 'failed')
       if (input === 'missing-model') {
         lastTurn = { id: turnId, status: 'failed', error: { codexErrorInfo: 'modelNotFound', message: 'PRIVATE_ERROR' } }
@@ -207,7 +223,8 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
     return rt.adapters.register({ kind: 'codex', memberId, cwd, instructions: 'review' })
   }
   return { member, rt, conversations, trace, prompts, developerInstructions, modelParams, approvals, replies, http, cwd, sandboxes,
-    turnModels, turnEfforts, providers, queries,
+    turnModels, turnEfforts, providers, queries, policies, readbacks,
+    reportPermissions(value: typeof reported) { reported = value },
     setCatalog(value: typeof catalog) { catalog = value },
     setProject(value: object) { project = value },
     keepEffort(value: string) { staleEffort = value },
@@ -450,7 +467,7 @@ test('offline room uses two real workers: Kimi stdio hands off only its addresse
 })
 
 test('Codex validates permissions on start and resume and rejects unverified overrides before a turn', bounds, async t => {
-  const { rt, cwd, prompts, trace, sandboxes } = await setup(t, true)
+  const { rt, cwd, prompts, trace, sandboxes, reportPermissions } = await setup(t, true)
   const input = { memberId: 'a', kind: 'codex', transport: 'app-server', cwd, permission: 'workspace-write' } as const
   for (const override of [{ permission: 'unsupported' }, { env: { PRIVATE: 'token' } }, { home: '/other' }]) {
     assert.throws(() => rt.prepareRemoteMember({ ...input, ...override }))
@@ -465,9 +482,260 @@ test('Codex validates permissions on start and resume and rejects unverified ove
   await writer.reconnect()
   await reader.reconnect()
   assert.deepEqual(sandboxes, ['workspace-write', 'read-only', 'workspace-write', 'read-only'])
-  const mismatch = rt.adapters.register({ ...spec, memberId: 'c', model: 'wrong-sandbox' })
-  assert.deepEqual(await run(mismatch, 'must not run'), { status: 'failed', code: 'unsupported' })
+  const mismatch = rt.adapters.register({ ...spec, memberId: 'c' })
+  reportPermissions({ approvalPolicy: 'never' })
+  assert.deepEqual(await run(mismatch, 'must not run'), { status: 'failed', code: 'permission_mismatch',
+    permissionMismatch: { expected: { sandbox: 'workspace-write', approvalPolicy: 'never' },
+      actual: { sandbox: null, approvalPolicy: 'never' } } })
   assert.deepEqual(prompts, [])
+})
+
+test('full access is explicit, confirmed on start and resume, and isolated to one Codex member', bounds, async t => {
+  const { rt, cwd, policies, sandboxes, prompts, trace, http } = await setup(t, true)
+  const room = rt.rooms.create({ name: 'Isolation', cwd, members: [
+    { kind: 'codex', transport: 'app-server', handle: 'dev', permission: 'danger-full-access', approvalPolicy: 'never' },
+    { kind: 'codex', handle: 'reader' },
+  ] })
+  const state = () => room.getState(room.id)
+  const memberId = room.getSessions()[0]!.memberId
+  const full = { sandbox: 'danger-full-access', approvalPolicy: 'never' }
+  assert.deepEqual((await state()).members[0]!.permissions?.desired, full)
+  assert.equal((await state()).members[0]!.permissions?.effective, null)
+  assert.equal(trace.length, 0)
+  await room.send('@dev first')
+  await room.waitForIdle()
+  const id = rt.adapters.get(memberId).sessionId
+  assert.ok(id)
+  assert.deepEqual((await state()).members[0]!.permissions?.effective, full)
+  await room.send('@reader normal')
+  await room.waitForIdle()
+  const reader = (await state()).members[1]!.permissions
+  assert.deepEqual(reader?.desired, {})
+  assert.deepEqual(reader?.effective, { sandbox: 'read-only', approvalPolicy: 'never' })
+  await rt.rooms.close(room.id)
+  const restored = rt.rooms.open(room.id)
+  await restored.send('@dev resume')
+  await restored.waitForIdle()
+  const after = await restored.getState(room.id)
+  assert.equal(after.deliveries.at(-1)?.state, 'replied')
+  assert.deepEqual(after.members[0]!.permissions?.effective, full)
+  assert.deepEqual(after.members[1]!.permissions, reader)
+  assert.equal(rt.adapters.get(memberId).sessionId, id)
+  assert.deepEqual(trace.filter(e => e.method === 'thread/resume').map(e => e.threadId), [id])
+  assert.deepEqual(sandboxes, ['danger-full-access', 'read-only', 'danger-full-access'])
+  assert.deepEqual(policies, ['never', 'never', 'never'])
+  assert.equal(prompts.length, 3)
+  assert.ok(http.listening)
+})
+
+test('a loaded thread cannot silently elevate a member, and a matching edit resumes the same thread', bounds, async t => {
+  const { rt, cwd, reportPermissions, trace, prompts, policies, sandboxes } = await setup(t, true)
+  const requested = { sandbox: 'workspace-write', approvalPolicy: 'on-request' } as const
+  const actual = { sandbox: 'dangerFullAccess', approvalPolicy: 'never' }
+  const room = rt.rooms.create({ name: 'Conflict', cwd, members: [
+    { kind: 'codex', handle: 'dev', permission: requested.sandbox, approvalPolicy: requested.approvalPolicy, model: 'example' },
+  ] })
+  const memberId = room.getSessions()[0]!.memberId
+  await room.send('@dev before')
+  await room.waitForIdle()
+  const id = rt.adapters.get(memberId).sessionId
+  const key = rt.adapters.get(memberId).bindingKey
+  assert.ok(id)
+  await rt.rooms.close(room.id)
+  reportPermissions({ approvalPolicy: actual.approvalPolicy, sandbox: { type: actual.sandbox, roots: ['PRIVATE'] } })
+  const restored = rt.rooms.open(room.id)
+  await restored.send('@dev blocked')
+  await restored.waitForIdle()
+  const failed = await restored.getState(room.id)
+  const last = failed.deliveries.at(-1)!
+  assert.equal(last.error, 'permission_mismatch')
+  assert.deepEqual(last.permissionMismatch, { expected: requested, actual })
+  assert.deepEqual(failed.members[0]!.permissions?.mismatch, last.permissionMismatch)
+  assert.deepEqual(failed.members[0]!.permissions?.effective, requested)
+  assert.equal(failed.members[0]!.permissions?.applyState, 'unknown')
+  assert.equal(rt.adapters.get(memberId).bindingKey, key)
+  assert.equal(prompts.length, 1)
+  assert.doesNotMatch(JSON.stringify(failed), /PRIVATE|threadId|sessionId/)
+  const full = { sandbox: 'danger-full-access', approvalPolicy: 'never' }
+  const edit = await restored.setPermissions({ room: room.id, memberId, expectedRevision: 0, action: 'set', values: full })
+  assert.equal(edit.applyState, 'pending')
+  assert.deepEqual(edit.effective, requested)
+  restored.retry(last.id)
+  await restored.waitForIdle()
+  const verified = await restored.getState(room.id)
+  assert.equal(verified.deliveries.at(-1)?.state, 'replied')
+  assert.equal(verified.deliveries.at(-1)?.permissionMismatch, undefined)
+  assert.deepEqual(verified.members[0]!.permissions?.effective, full)
+  assert.equal(verified.members[0]!.permissions?.mismatch, undefined)
+  assert.equal(rt.adapters.get(memberId).sessionId, id)
+  assert.notEqual(rt.adapters.get(memberId).bindingKey, key)
+  assert.deepEqual(policies, ['on-request', 'on-request', 'never'])
+  assert.deepEqual(sandboxes, ['workspace-write', 'workspace-write', 'danger-full-access'])
+  assert.deepEqual(trace.filter(e => e.method === 'thread/resume').map(e => e.threadId), [id, id, id])
+  assert.equal(prompts.length, 2)
+})
+
+test('mismatched permission edits block the queue, persist safely and can be reapplied', bounds, async t => {
+  const { rt, cwd, reportPermissions, prompts, trace } = await setup(t, true)
+  const room = rt.rooms.create({ name: 'Pending', cwd, members: [{ kind: 'codex', handle: 'dev' }] })
+  const memberId = room.getSessions()[0]!.memberId
+  await room.send('@dev first')
+  await room.waitForIdle()
+  const original = rt.adapters.get(memberId).sessionId
+  const values = { sandbox: 'danger-full-access', approvalPolicy: 'never' }
+  const input = { room: room.id, memberId, action: 'set' as const, values }
+  reportPermissions({ sandbox: { type: 'workspaceWrite', writableRoots: ['PRIVATE'] }, approvalPolicy: 'never' })
+  await room.setPermissions({ ...input, expectedRevision: 0 })
+  await room.send('@dev queued')
+  await room.waitForIdle()
+  const state = await room.getState(room.id)
+  const blocked = state.members[0]!.permissions!
+  assert.equal(blocked.error, 'permission-mismatch')
+  assert.equal(blocked.applyState, 'rejected')
+  assert.deepEqual(blocked.effective, { sandbox: 'read-only', approvalPolicy: 'never' })
+  assert.deepEqual(blocked.mismatch, { expected: values, actual: { sandbox: 'workspaceWrite', approvalPolicy: 'never' } })
+  assert.deepEqual(state.deliveries.at(-1)?.permissionMismatch, blocked.mismatch)
+  assert.equal(state.deliveries.at(-1)?.control?.waitReason, 'permission-blocked')
+  assert.equal(prompts.length, 1)
+  assert.doesNotMatch(JSON.stringify(state), /PRIVATE/)
+  reportPermissions(undefined)
+  await room.setPermissions({ ...input, expectedRevision: 1 })
+  await room.waitForIdle()
+  assert.equal(prompts.length, 2)
+  assert.equal(rt.adapters.get(memberId).sessionId, original)
+  assert.equal(trace.filter(r => r.method === 'thread/start').length, 1)
+  await rt.rooms.close(room.id)
+  const fresh = await rt.rooms.open(room.id).getState(room.id)
+  assert.equal(fresh.members[0]!.permissions?.mismatch, undefined)
+  assert.deepEqual(fresh.members[0]!.permissions?.effective, values)
+  assert.equal(fresh.deliveries.at(-1)?.state, 'replied')
+})
+
+test('missing, unknown or different settings fail closed without exposing backend data', bounds, async t => {
+  const { rt, cwd, prompts, reportPermissions } = await setup(t, true)
+  const adapter = rt.adapters.register({ memberId: 'dev', kind: 'codex', cwd, permission: 'danger-full-access' })
+  for (const reported of [
+    { sandbox: { type: 'dangerFullAccess' } },
+    { approvalPolicy: 'never' },
+    { sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'on-request' },
+    { sandbox: { type: 'PRIVATE' }, approvalPolicy: { granular: { PRIVATE: true } } },
+    { sandbox: { type: 'externalSandbox' }, approvalPolicy: 'PRIVATE' },
+  ]) {
+    reportPermissions(reported)
+    const result = await run(adapter, 'blocked')
+    assert(result.status === 'failed')
+    assert.equal(result.code, 'permission_mismatch')
+    assert.deepEqual(result.permissionMismatch?.expected, { sandbox: 'danger-full-access', approvalPolicy: 'never' })
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
+    assert.equal(adapter.sessionId, undefined)
+    assert.equal(adapter.confirmedPermission, undefined)
+  }
+  assert.equal(prompts.length, 0)
+})
+
+test('editing full access before the first turn uses the verified new thread without resuming empty history', bounds, async t => {
+  const { rt, cwd, readbacks, prompts } = await setup(t, true)
+  const room = rt.rooms.create({ name: 'Before first turn', cwd, members: [{ kind: 'codex', handle: 'dev' }] })
+  const memberId = room.getSessions()[0]!.memberId
+  const values = { sandbox: 'danger-full-access', approvalPolicy: 'never' }
+  await room.setPermissions({ room: room.id, memberId, expectedRevision: 0, action: 'set', values })
+  await room.send('@dev first')
+  await room.waitForIdle()
+  const state = await room.getState(room.id)
+  assert.equal(state.deliveries[0]?.state, 'replied')
+  assert.deepEqual(state.members[0]?.permissions?.effective, values)
+  assert.equal(prompts.length, 1)
+  assert.deepEqual(readbacks, [])
+})
+
+test('a reset cannot silently keep full access while a subscriber holds the old thread', bounds, async t => {
+  const { rt, cwd, reportPermissions, prompts } = await setup(t, true)
+  const room = rt.rooms.create({ name: 'Reset', cwd, members: [
+    { kind: 'codex', handle: 'dev', permission: 'danger-full-access', approvalPolicy: 'never' },
+  ] })
+  const memberId = room.getSessions()[0]!.memberId
+  await room.send('@dev first')
+  await room.waitForIdle()
+  const reset = { room: room.id, memberId, action: 'reset' as const }
+  await room.setPermissions({ ...reset, expectedRevision: 0 })
+  reportPermissions({ approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } })
+  await room.send('@dev must be read-only')
+  await room.waitForIdle()
+  const blocked = (await room.getState(room.id)).members[0]!.permissions!
+  assert.deepEqual(blocked.desired, {})
+  assert.deepEqual(blocked.mismatch?.expected, { sandbox: 'read-only', approvalPolicy: 'never' })
+  assert.equal(blocked.effective?.sandbox, 'danger-full-access')
+  assert.equal(prompts.length, 1)
+  reportPermissions(undefined)
+  await room.setPermissions({ ...reset, expectedRevision: 1 })
+  await room.waitForIdle()
+  assert.deepEqual((await room.getState(room.id)).members[0]!.permissions?.effective,
+    { sandbox: 'read-only', approvalPolicy: 'never' })
+  assert.equal(prompts.length, 2)
+})
+
+test('a cached Codex connection rechecks settings without overrides even when the server sent no notification', bounds, async t => {
+  const { rt, cwd, reportPermissions, readbacks, prompts, sandboxes } = await setup(t, true)
+  const adapter = rt.adapters.register({ kind: 'codex', memberId: 'reader', cwd })
+  assert.equal((await run(adapter, 'first')).status, 'completed')
+  const id = adapter.sessionId!
+  assert.equal((await run(adapter, 'second')).status, 'completed')
+  reportPermissions({ sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+  assert.deepEqual(await run(adapter, 'permission drift'), { status: 'failed', code: 'permission_mismatch',
+    permissionMismatch: { expected: { sandbox: 'read-only', approvalPolicy: 'never' },
+      actual: { sandbox: 'dangerFullAccess', approvalPolicy: 'never' } } })
+  assert.deepEqual(readbacks, [id, id])
+  assert.deepEqual(sandboxes, ['read-only'])
+  assert.deepEqual(prompts, ['first', 'second'])
+})
+
+test('a reported change to a live thread prevents the next prompt and a fresh match clears the conflict', bounds, async t => {
+  const { rt, cwd, conversations, prompts, trace } = await setup(t, true)
+  const room = rt.rooms.create({ name: 'Drift', cwd, members: [{ kind: 'codex', handle: 'reader' }] })
+  const adapter = rt.adapters.get(room.getSessions()[0]!.memberId)
+  await room.send('@reader initial')
+  await room.waitForIdle()
+  const id = adapter.sessionId!
+  const socket = conversations.get(id)!
+  socket.send(JSON.stringify({ method: 'thread/settings/updated', params: { threadId: id,
+    threadSettings: { model: 'changed', approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } } } }))
+  await until(() => adapter.modelInfo?.model === 'changed')
+  await room.send('@reader stop')
+  await room.waitForIdle()
+  const failed = (await room.getState(room.id)).deliveries.at(-1)!
+  assert.equal(failed.error, 'permission_mismatch')
+  assert.equal(failed.permissionMismatch?.expected.sandbox, 'read-only')
+  assert.equal(failed.permissionMismatch?.actual.sandbox, 'dangerFullAccess')
+  assert.equal(prompts.length, 1)
+  room.retry(failed.id)
+  await room.waitForIdle()
+  const after = await room.getState(room.id)
+  assert.equal(after.members[0]!.permissions?.mismatch, undefined)
+  assert.equal(after.members[0]!.permissions?.applyState, 'applied')
+  assert.equal(after.deliveries.at(-1)?.state, 'replied')
+  assert.equal(adapter.sessionId, id)
+  assert.equal(trace.filter(row => row.method === 'thread/resume').length, 1)
+  assert.equal(prompts.length, 2)
+})
+
+test('a mismatched recovery cannot lift the interruption fence or resend a prompt', bounds, async t => {
+  const { rt, cwd, reportPermissions, prompts } = await setup(t, true)
+  const room = rt.rooms.create({ name: 'Interrupted', cwd, members: [{ kind: 'codex', handle: 'dev' }] })
+  const id = room.getSessions()[0]!.memberId
+  await room.send('@dev simulate-drop')
+  await room.waitForIdle()
+  reportPermissions({ sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })
+  await assert.rejects(room.control(id, 'recover'), /recovery-unconfirmed/)
+  const failed = (await room.getState(room.id)).members[0]!
+  assert.ok(failed.control?.interruptedTaskId)
+  assert.equal(failed.permissions?.mismatch?.actual.sandbox, 'dangerFullAccess')
+  assert.equal(failed.permissions?.effective?.sandbox, 'read-only')
+  reportPermissions(undefined)
+  await room.control(id, 'recover')
+  const recovered = (await room.getState(room.id)).members[0]!
+  assert.equal(recovered.control?.interruptedTaskId, null)
+  assert.equal(recovered.permissions?.mismatch, undefined)
+  assert.equal(prompts.length, 1)
 })
 
 test('three persistent products share a room and isolate a MiniMax worker failure', { timeout: 20_000 }, async t => {
@@ -513,7 +781,7 @@ test('sandbox updates wait for the current turn, resume only this thread, and fe
   const pending = await room.setPermissions({ room: room.id, memberId, expectedRevision: 0,
     action: 'set', values: { sandbox: 'workspace-write' } })
   assert.equal(pending.applyState, 'pending')
-  assert.deepEqual(pending.effective, { sandbox: 'read-only' })
+  assert.deepEqual(pending.effective, { sandbox: 'read-only', approvalPolicy: 'never' })
   assert.equal(current().bindingKey, key)
   await room.send('@dev after-change')
   assert.deepEqual(sandboxes, ['read-only'])
@@ -522,7 +790,7 @@ test('sandbox updates wait for the current turn, resume only this thread, and fe
   await room.waitForIdle()
   const after = await room.getState(room.id)
   assert.deepEqual(sandboxes, ['read-only', 'workspace-write'])
-  assert.deepEqual(after.members[0]?.permissions?.effective, { sandbox: 'workspace-write' })
+  assert.deepEqual(after.members[0]?.permissions?.effective, { sandbox: 'workspace-write', approvalPolicy: 'never' })
   assert.equal(after.members[0]?.permissions?.applyState, 'applied')
   assert.equal(current().sessionId, id)
   assert.notEqual(current().bindingKey, key)

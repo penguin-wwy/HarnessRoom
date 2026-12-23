@@ -7,7 +7,7 @@ import { effortId } from '../contracts/models.js'
 import type { StoredTask } from '../contracts/journal.js'
 import type { MemberOptions, Message } from '../contracts/room.js'
 import type { RoomRecord } from '../contracts/storage.js'
-import { acceptsValues, permissionState } from '../contracts/permissions.js'
+import { acceptsValues, permissionMismatch, permissionState } from '../contracts/permissions.js'
 import { resolveRemoteBackend, supportedSelection } from '../contracts/configuration.js'
 import { profileRef, transport } from '../contracts/ipc.js'
 
@@ -55,11 +55,12 @@ const pending = z.object({
 })
 const outcome = z.enum(['completed','cancelled','failed','interrupted','truncated','refused'])
 const failure = z.enum(['unavailable','invalid_request','input_too_large','authentication_required','resume_failed','rejected',
-  'backend_failure','unsupported','busy','disposed','interrupted','workspace_unavailable','member_removing','queue_full'])
+  'backend_failure','unsupported','permission_mismatch','busy','disposed','interrupted','workspace_unavailable','member_removing','queue_full'])
 const storedTask = z.strictObject({
   delivery: pending.extend({
     executionId: id.nullable(), state: z.enum(['accepted','running','replied','cancelled','failed']),
     outcome: outcome.optional(), error: failure.nullable(), replyMessageId: id.nullable(),
+    permissionMismatch: permissionMismatch.optional(),
   }).strict(),
   root: id.optional(), ticket: seq, revision: seq,
   attempts: z.array(z.strictObject({

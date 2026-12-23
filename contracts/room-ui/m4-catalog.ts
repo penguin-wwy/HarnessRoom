@@ -10,7 +10,7 @@ const kimiPermission: PermissionField = {
 
 const codexPermission: PermissionField = {
   name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-session', defaultValue: 'read-only',
-  options: [{ value: 'read-only' }, { value: 'workspace-write' }],
+  options: [{ value: 'read-only' }, { value: 'workspace-write' }, { value: 'danger-full-access' }],
 }
 
 const codexApproval: PermissionField = {
@@ -83,7 +83,7 @@ export const sampleRejects: readonly RejectedSelection[] = [
   { kind: 'mcode', transport: 'cli', permission: 'auto', code: 'unsupported-permission' },
   { kind: 'codex', transport: 'cli', permission: 'allow', code: 'unsupported-permission' },
   { kind: 'kimi', transport: 'cli', permission: 'reject', code: 'unsupported-permission' },
-  { kind: 'codex', transport: 'app-server', permission: 'danger-full-access', code: 'unsupported-permission' },
+  { kind: 'codex', transport: 'app-server', permission: 'dangerFullAccess', code: 'unsupported-permission' },
   { kind: 'kimi', transport: 'app-server', code: 'unsupported-transport' },
   { kind: 'codex', transport: 'acp', code: 'unsupported-transport' },
   { kind: 'dsh', transport: 'cli', code: 'unsupported-transport' },

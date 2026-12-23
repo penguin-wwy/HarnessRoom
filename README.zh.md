@@ -55,7 +55,7 @@ Codex CLI 和 App Server 分别报告默认账号状态。自定义 Provider 可
 | 成员 | 连接方式 | 准备工作与权限 |
 | --- | --- | --- |
 | DSH Native | 宿主管理的 Agent 会话 | 使用部署默认模型，或配置 Provider、模型和可选预设。权限由宿主管理，省略 `permission` |
-| Codex | 连接已有 App Server，每名成员独立使用一条 Thread | 确保宿主可访问 `CODEX_HOME` 或 `~/.codex` 下的服务。沙箱默认 `read-only`，可选 `workspace-write` |
+| Codex | 连接已有 App Server，每名成员独立使用一条 Thread | 确保宿主可访问 `CODEX_HOME` 或 `~/.codex` 下的服务。沙箱默认 `read-only`，可选 `workspace-write` 或 `danger-full-access` |
 | Kimi Code | 每名成员独占一个 `kimi acp` 进程 | 确保宿主能找到 `kimi` 并已使用对应账号登录。工具请求默认 `reject`，选择 `read-only` 或 `allow` 时只对符合条件的请求单次授权 |
 | MiniMax Code | 每名成员独占一个 `mcode acp` 进程 | `permissionMode` 可选 `default`、`auto` 或 `bypassPermissions`。留空沿用后端配置 |
 | Codex | CLI | `sandbox` 可选 `read-only`、`workspace-write` 或 `danger-full-access` |
@@ -98,6 +98,12 @@ Kimi Code 2.10.1 默认仅向 ACP 客户端列出 ACP 会话。需要在 Kimi We
 ### 修改成员权限
 
 点击成员旁的**权限**可修改设置或恢复默认。对照**期望设置**和**上次确认生效**，可以查看后端是否已经应用变更。Kimi ACP 的本地审批策略立即生效。Codex App Server 会在下一轮开始前重新连接该成员的会话并应用设置。MiniMax ACP 和可改权的 CLI 从下一轮开始应用。当前任务会继续执行。
+
+**Codex 完整访问有风险。** 新建或编辑 App Server 成员时，可以一起选择沙箱和审批策略。默认组合为 `read-only` 和 `never`。选择 `danger-full-access` 会移除 Codex 的沙箱限制，成员可访问网络并修改工作区外的文件。搭配 `never` 时不会请求审批。仅在信任该成员及其接收的任务时勾选确认。此设置只针对该成员的线程，不修改共享服务的全局配置。
+
+创建或恢复线程时，Codex 必须确认两项设置。后续轮次复用连接时，插件也会在发送前重新核对。若仍有其他客户端连接同一线程，恢复时可能保留原权限。发生冲突时不会发送模型输入。回执和权限面板会列出期望值与本次返回值，缺失的值显示为“尚未确认”。
+
+如果本次返回值就是你希望使用的权限，请在该成员的**权限**面板中明确选择两项设置并保存。若要让线程使用不同的设置，请先断开其他客户端对该线程的连接，等待线程卸载。失败的任务可以手动重试。若改权时队列已暂停，请先核对排队任务，再重新选择并保存权限。确认生效后队列会继续。重置成员会放弃原会话绑定。
 
 如果后端拒绝设置或无法确认结果，该成员的后续任务会暂停。请重新选择权限或恢复默认。若其他管理者同时修改了同一成员，请核对最新版本后重新提交。
 

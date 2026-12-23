@@ -38,6 +38,7 @@ Use a trusted workspace. Server processes start lazily.
   /models @HANDLE [JSON]           list models and effort levels (ACP opens a temporary session)
   /model @HANDLE [JSON|reset]       read or replace model settings for future tasks
   /permissions @HANDLE [JSON|reset] inspect or change native permission settings
+    Codex danger-full-access removes sandbox restrictions. With never, commands can run without approval.
   /continue @HANDLE [N]             resume the first N reviewed tasks (default all held)
   /requests                         list open approvals and questions
   /respond ID allow_once|deny|JSON  answer one request with a decision or answer list

@@ -43,7 +43,7 @@ function memberFields(backends: readonly Backend[]): Record<string, Field> {
     },
     permission: {
       type: 'string',
-      description: `Optional. Omit for unlisted routes. ${permissions.join('. ')}.`,
+      description: `Optional. Omit for unlisted routes. ${permissions.join('. ')}. Only select danger-full-access with explicit consent for this member. It removes sandbox restrictions and Codex App Server defaults to never asking for approval.`,
     },
   }
 }

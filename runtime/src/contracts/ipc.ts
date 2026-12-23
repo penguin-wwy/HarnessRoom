@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { effortId, modelId, modelCatalog, selection } from './models.js'
 import { interaction, decision } from './interactions.js'
-import { permissionValues } from './permissions.js'
+import { permissionMismatch, permissionValues } from './permissions.js'
 import { supportedSelection } from './configuration.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, ModelInfo, WorkerStats } from './agent.js'
 
@@ -29,10 +29,10 @@ export const request = z.strictObject({
   taskId: id, executionId: id, input: z.string().min(1), selection: selection.optional(),
 }) satisfies z.ZodType<ExecutionRequest>
 const code = z.enum(['unavailable', 'invalid_request', 'input_too_large', 'authentication_required', 'resume_failed',
-  'rejected', 'backend_failure', 'unsupported', 'busy', 'disposed']) satisfies z.ZodType<FailureCode>
+  'rejected', 'backend_failure', 'unsupported', 'permission_mismatch', 'busy', 'disposed']) satisfies z.ZodType<FailureCode>
 export const result = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('completed'), text, modelInfo: modelInfo.optional() }),
-  z.strictObject({ status: z.literal('failed'), code }),
+  z.strictObject({ status: z.literal('failed'), code, permissionMismatch: permissionMismatch.optional() }),
   z.strictObject({ status: z.literal('cancelled') }),
   z.strictObject({ status: z.literal('interrupted') }),
   z.strictObject({ status: z.literal('truncated'), text, reason: z.enum(['max_tokens', 'max_turn_requests']), modelInfo: modelInfo.optional() }),
@@ -90,7 +90,7 @@ const response = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('interaction'), state: z.enum(['submitted','unknown','expired']) }),
   z.strictObject({ status: z.literal('accepted') }),
   z.strictObject({ status: z.literal('busy') }),
-  z.strictObject({ status: z.literal('rejected'), code }),
+  z.strictObject({ status: z.literal('rejected'), code, permissionMismatch: permissionMismatch.optional() }),
   z.strictObject({ status: z.literal('snapshot'), snapshot: snapshot.nullable() }),
 ])
 const header = { version: z.literal(version), serverGeneration: id }

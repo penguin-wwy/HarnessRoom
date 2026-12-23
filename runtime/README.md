@@ -204,6 +204,23 @@ command to opt into scoped approvals with a read-only sandbox.
 /permissions @dev {"sandbox":"read-only","approvalPolicy":"on-request"}
 ```
 
+For a trusted Codex App Server member, explicitly setting
+`{"sandbox":"danger-full-access","approvalPolicy":"never"}` removes
+Codex sandbox restrictions and disables approval prompts. This includes
+network access and changes outside the workspace. Require informed
+consent for that member before submitting these values. The default
+remains `read-only` with `never`.
+
+On start and resume the driver compares both native fields before
+sending a turn. Before reusing an open thread for subsequent turns,
+it reads the current settings with `thread/resume`, excluding history
+and omitting overrides. An unconfirmed or mismatched pair yields
+`permission_mismatch` with a bounded `permissionMismatch` observation.
+A deferred edit instead leaves the last confirmed binding intact and
+sets `member.permissions.mismatch` while the queue is blocked. Detach
+other clients and allow the thread to unload before retrying or saving
+the edit again. The driver never changes the shared daemon's settings.
+
 An embedding host must authorize the human for both `read` and `respond`.
 The trusted host must keep account credentials and native request IDs
 private. The public response targets the current stream, interaction,
@@ -831,7 +848,7 @@ for supported transport and permission values. Native members use the host-provi
 | --- | --- | --- |
 | MiniMax ACP | inherited | `default`, `auto` or `bypassPermissions`, checked against the session options |
 | Kimi ACP | `reject` | `read-only` grants read, search and think once. `allow` permits a one-time grant for other tools as well. `ask` offers a choice on supported requests. A persistent-only offer is declined. |
-| Codex app-server | `read-only`, `never` | Choose `read-only` or `workspace-write` for `sandbox`, and `never` or `on-request` for `approvalPolicy`. The server must confirm explicit settings before a turn. |
+| Codex app-server | `read-only`, `never` | Choose `read-only`, `workspace-write` or `danger-full-access` for `sandbox`, and `never` or `on-request` for `approvalPolicy`. The server must confirm both settings before a turn. |
 
 An operator can configure a private, immutable catalog when constructing
 the runtime. Use absolute paths. A trusted host can select a profile with

@@ -89,6 +89,101 @@ test('only editable routes have controls and the local Kimi policy is distinct f
   assert.equal(readOnly.page.container.querySelector('[data-action="permissions"]'), null)
 })
 
+test('Codex edits both fields atomically and shows the last confirmed pair until the next connection', async t => {
+  const host = createMockPanelHost({ empty: true })
+  const room = (await host.createRoom({ name: 'App Server' })).room.id
+  const initial = { approvalPolicy: 'on-request', sandbox: 'workspace-write' }
+  const memberId = (await host.addMember({ room, name: 'Dev', kind: 'codex', transport: 'app-server',
+    permissionValues: initial })).member.id
+  const send = async () => {
+    await host.say({ room, segments: [{ to: [memberId], text: 'normal' }] })
+    while (host.advance()) { /* complete */ }
+  }
+  await send()
+  const updates: Update[] = []
+  const ui = await open(t, { ...host, async setPermissions(input) {
+    updates.push(structuredClone(input))
+    return host.setPermissions(input)
+  } })
+  await click(ui.entry(memberId))
+  const consent = () => ui.panel().querySelector<HTMLInputElement>('[data-action=confirm-full-access]')!
+  const approval = () => ui.panel().querySelector<HTMLSelectElement>('[data-permission=approvalPolicy]')!
+  assert.match(ui.value('effective'), /workspace-write.*on-request/)
+  await ui.choose('danger-full-access')
+  assert.match(ui.alert(), /on-request/)
+  assert.equal(ui.button('save').disabled, true)
+  await click(consent())
+  assert.equal(ui.button('save').disabled, false)
+  await setValue(approval(), '0')
+  assert.equal(consent().checked, false, 'changing the policy invalidates consent')
+  assert.match(ui.alert(), /never.*禁用审批/)
+  await click(ui.button('save'))
+  assert.equal(updates.length, 0)
+  await click(consent())
+  await doubleClick(ui.button('save'))
+  assert.deepEqual(updates, [{ room, memberId, action: 'set', expectedRevision: 0,
+    values: { sandbox: 'danger-full-access', approvalPolicy: 'never' } }])
+  assert.equal(ui.status(), 'pending')
+  assert.match(ui.value('desired'), /danger-full-access.*never/)
+  assert.match(ui.value('effective'), /workspace-write.*on-request/)
+  await run(() => { void send() })
+  assert.match(ui.value('effective'), /danger-full-access.*never/)
+  await ui.choose('read-only')
+  assert.equal(consent(), null)
+  await click(ui.button('reset'))
+  assert.match(ui.value('desired'), /read-only.*never/)
+  assert.doesNotMatch(ui.value('desired'), /danger-full-access/)
+})
+
+test('a loaded Codex thread conflict reports both settings and how to detach it', async t => {
+  const host = createMockPanelHost()
+  const mismatch = {
+    expected: { sandbox: 'workspace-write', approvalPolicy: 'on-request' },
+    actual: { sandbox: 'dangerFullAccess', approvalPolicy: 'never' },
+  } as const
+  await host.say({ room: 'room-1', segments: [{ to: ['m2'], text: 'test' }] })
+  const ui = await open(t, { ...host, async getState(id) {
+    const state = await host.getState(id)
+    const member = state.members[1]!
+    member.permissions = { ...member.permissions!, desired: mismatch.expected, error: 'permission-mismatch',
+      applyState: 'rejected', mismatch }
+    Object.assign(state.deliveries[0]!, { state: 'failed', error: 'permission_mismatch', permissionMismatch: mismatch })
+    return state
+  } })
+  const receipt = ui.root.querySelector('.sqr-receipt')!.textContent!
+  assert.match(receipt, /on-request.*workspace-write.*never.*dangerFullAccess/)
+  assert.match(receipt, /断开.*卸载.*重试/)
+  assert.doesNotMatch(receipt, /模型 ID/)
+  await click(ui.entry('m2'))
+  assert.match(ui.alert(), /on-request.*workspace-write.*never.*dangerFullAccess/)
+  assert.match(ui.alert(), /队列已暂停/)
+  assert.match(ui.value('effective'), /尚未确认/)
+})
+
+test('full access consent is scoped to the current member and configuration revision', async t => {
+  const host = createMockPanelHost()
+  const room = 'room-1'
+  const other = (await host.addMember({ room, name: 'Other', kind: 'codex', transport: 'app-server' })).member
+  const ui = await open(t, host)
+  const consent = () => ui.panel().querySelector<HTMLInputElement>('[data-action=confirm-full-access]')
+  await click(ui.entry('m2'))
+  await ui.choose('danger-full-access')
+  await click(consent()!)
+  assert.equal(ui.button('save').disabled, false)
+  await run(() => { void host.setPermissions({ room, memberId: 'm2', expectedRevision: 0,
+    action: 'set', values: { sandbox: 'read-only' } }) })
+  assert.equal(ui.button('save').disabled, true)
+  assert.equal(consent(), null)
+  await ui.choose('danger-full-access')
+  assert.equal(consent()!.checked, false)
+  await click(consent()!)
+  await click(ui.entry(other.id))
+  await ui.choose('danger-full-access')
+  assert.equal(consent()!.checked, false)
+  assert.equal(ui.button('save').disabled, true)
+  assert.deepEqual((await host.getState(room)).members.at(-1)?.permissions?.desired, {})
+})
+
 test('an edit during a CLI turn cannot be confirmed by that turn or published as chat', async t => {
   const host = createMockPanelHost({ empty: true })
   const room = (await host.createRoom({ name: 'CLI' })).room.id

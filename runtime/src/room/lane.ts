@@ -172,13 +172,13 @@ export class MemberLane {
         this.selected = projectModel(info)
         if (!this.running?.selection) hooks.model(this)
       }))
-      if (adapter.subscribeBinding) this.stops.push(adapter.subscribeBinding(() => {
+      if (adapter.subscribeBinding) this.stops.push(adapter.subscribeBinding(mismatch => {
         if (!hooks.current(this)) return
         if (!this.priorSession || this.control === 'reset') this.priorSession = adapter.sessionId
         const changed = member.kimiWebShared !== adapter.kimiWebShared
         if (adapter.kimiWebShared === undefined) delete member.kimiWebShared
         else member.kimiWebShared = adapter.kimiWebShared
-        if (this.policy.observe() || changed) hooks.policy(this)
+        if (this.policy.observe(mismatch) || changed) hooks.policy(this)
         hooks.checkpoint()
         // A request made during first connect can now target this exact live session.
         if (this.policy.immediate && this.policy.pending) hooks.wake(this)

@@ -469,7 +469,7 @@ test('the panel manages rooms only through the v2 directory and Runtime', async 
     [{ kind: 'mcode' }, 'unsupported-transport'],
     [{ kind: 'mcode', transport: 'cli', permission: 'auto' }, 'unsupported-permission'],
     [{ kind: 'unknown', transport: 'acp' }, 'unsupported-backend'],
-    [{ kind: 'codex', permission: 'danger-full-access' }, 'unsupported-permission'],
+    [{ kind: 'codex', permission: 'dangerFullAccess' }, 'unsupported-permission'],
   ] as const) {
     const input = { ...member, ...patch }
     const refused = await request('POST', '/v2/member', input)

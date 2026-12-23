@@ -3,10 +3,58 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Member, MemberPermissions, Snapshot } from '../../contracts/room-ui/v2.js'
 import { RoomApplication } from '../../src/integrations/dsh/application.js'
-import { eventView, memberView } from '../../src/integrations/dsh/http.js'
+import { deliveryView, eventView, memberView } from '../../src/integrations/dsh/http.js'
 import { mountHost } from './mount.js'
 
 const endpoint = '/v2/member/permissions'
+
+test('only an explicit Codex App Server selection stages full access for that member', async t => {
+  const { dir, plugin, request } = await mountHost(t)
+  const room = (await plugin.runtime.application.createRoom({ kind: 'human' }, { name: 'Access', cwd: dir })).room.id
+  const route = { room, kind: 'codex', transport: 'app-server' }
+  const full = { sandbox: 'danger-full-access', approvalPolicy: 'never' }
+  const add = await request('POST', '/v2/member', { ...route, name: 'Dev', permissionValues: full })
+  assert.equal(add.status, 200)
+  const dev = add.payload.member as Member
+  assert.deepEqual(dev.permissions?.desired, full)
+  assert.equal(dev.permissions?.effective, null)
+  const reader = (await request('POST', '/v2/member', { ...route, name: 'Reader' })).payload.member as Member
+  assert.deepEqual(reader.permissions?.desired, {})
+  const edit = { room, memberId: dev.id, expectedRevision: 0, action: 'set' }
+  assert.equal((await request('POST', endpoint, { ...edit, values: { ...full, sandbox: 'dangerFullAccess' } })).status, 400)
+  assert.equal((await request('POST', endpoint, { ...edit, values: full }, undefined,
+    { principal: { kind: 'member' }, signal: new AbortController().signal })).status, 403)
+  const tightened = { sandbox: 'workspace-write', approvalPolicy: 'on-request' }
+  assert.equal((await request('POST', endpoint, { ...edit, values: tightened })).status, 200)
+  const updated = await request('POST', endpoint, { ...edit, expectedRevision: 1, values: full })
+  assert.equal(updated.status, 200)
+  assert.deepEqual((updated.payload.permissions as MemberPermissions).desired, full)
+  await plugin.runtime.rooms.close(room)
+  const saved = (await request('GET', '/v2/state?room=' + room)).payload as unknown as Snapshot
+  assert.deepEqual(saved.members[0]!.permissions, updated.payload.permissions)
+  assert.deepEqual(saved.members[1]!.permissions, reader.permissions)
+  assert.deepEqual(plugin.runtime.servers(), [])
+})
+
+test('permission conflicts expose only typed request and observation values on both feed paths', () => {
+  const mismatch = {
+    expected: { approvalPolicy: 'on-request', sandbox: 'workspace-write' },
+    actual: { approvalPolicy: 'never', sandbox: 'dangerFullAccess' },
+  }
+  const permissions = { memberId: 'one', configRevision: 1, desired: mismatch.expected, effective: null,
+    effectiveRevision: null, applyState: 'rejected', error: 'permission-mismatch', mismatch }
+  const member = { id: 'one', adapter: { kind: 'codex', transport: 'app-server' }, permissions }
+  const delivery = { state: 'failed', error: 'permission_mismatch', permissionMismatch: mismatch }
+  assert.deepEqual(memberView(member).permissions, permissions)
+  assert.deepEqual(deliveryView(delivery).permissionMismatch, mismatch)
+  assert.deepEqual(eventView({ type: 'delivery', delivery }).delivery, deliveryView(delivery))
+  for (const actual of [{ ...mismatch.actual, sandbox: 'PRIVATE' }, { ...mismatch.actual, roots: ['/PRIVATE'] }]) {
+    const conflict = { ...mismatch, actual }
+    const event = eventView({ type: 'member', member: { ...member, permissions: { ...permissions, mismatch: conflict } } })
+    assert.doesNotMatch(JSON.stringify(event), /PRIVATE/)
+    assert.equal(deliveryView({ ...delivery, permissionMismatch: conflict }).permissionMismatch, undefined)
+  }
+})
 
 test('an authorized edit is versioned and its pending and confirmed member events match the snapshot', async t => {
   const { dir, fake, plugin, request } = await mountHost(t)
@@ -103,7 +151,7 @@ test('permission projections only include declared fields, options and safe stat
   assert.deepEqual(memberView(raw).permissions, state)
   assert.doesNotMatch(JSON.stringify(eventView({ type: 'member', member: raw })), /PRIVATE/)
   for (const patch of [{ memberId: 'another' }, { error: 'PRIVATE' }, { desired: { env: 'PRIVATE' } },
-    { desired: { sandbox: 'danger-full-access' } }, { effective: { sandbox: { env: 'PRIVATE' } } }]) {
+    { desired: { sandbox: 'dangerFullAccess' } }, { effective: { sandbox: { env: 'PRIVATE' } } }]) {
     assert.equal(memberView({ ...raw, permissions: { ...state, ...patch } }).permissions, undefined)
   }
   assert.equal(memberView({ ...raw, adapter: { kind: 'dsh' } }).permissions, undefined)

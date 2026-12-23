@@ -16,6 +16,7 @@ function confirm(member: Member, field: PermissionField): void {
   const state = member.permissions!
   const effective = { ...state.desired }
   if (!Object.hasOwn(effective, field.name) && field.defaultValue !== undefined) effective[field.name] = field.defaultValue
+  if (member.adapter.transport === 'app-server') effective.approvalPolicy ??= 'never'
   member.permissions = { ...state, effective, effectiveRevision: state.configRevision, applyState: 'applied', error: null }
   const value = state.desired[field.name]
   if (typeof value === 'string') member.adapter.permission = value

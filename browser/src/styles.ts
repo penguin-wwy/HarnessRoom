@@ -58,6 +58,10 @@ export const CSS = `
 .sqr-permission-actions .sqr-field { flex: 1 1 180px; }
 .sqr-permissions button:disabled { cursor: default; opacity: .55; }
 .sqr-permissions .sqr-field-label { font-size: 12px; }
+.sqr-full-access, .sqr-permission-conflict { display: grid; gap: 5px; padding: 9px 11px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.sqr-full-access strong, .sqr-permission-conflict strong { color: var(--dsw-alias-state-error-primary); }
+.sqr-full-access .sqr-check { cursor: pointer; }
+.sqr-receipt .sqr-permission-conflict { flex: 1 0 100%; box-sizing: border-box; min-width: 0; }
 .sqr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); display: inline-block; }
 .sqr-dot-running { background: var(--dsw-alias-brand-primary); }
 .sqr-dot-error { background: var(--dsw-alias-state-error-primary); }
@@ -81,7 +85,7 @@ export const CSS = `
 .sqr-input:focus, .sqr-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
 .sqr-textarea { resize: none; min-height: 38px; max-height: 160px; }
 .sqr-brief { min-height: 54px; }
-.sqr-button { border: 1px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: #fff; border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
+.sqr-button { border: 1px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary-foreground, #fff); border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
 .sqr-button:disabled { opacity: .5; cursor: default; }
 .sqr-ghost-button { border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .sqr-ghost-button:hover { background: var(--dsw-alias-bg-layer-2); }

@@ -4,7 +4,7 @@ import { Interactions } from './interactions.js'
 import { observe } from '../observation.js'
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { scalarPermission, approvalPolicy } from '../../contracts/permissions.js'
+import { scalarPermission, approvalPolicy, PermissionMismatchError } from '../../contracts/permissions.js'
 import { resolveRemoteBackend } from '../../contracts/configuration.js'
 import type { Mode, RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
 import { result, version, type Command, type Notice, type Response } from '../../contracts/ipc.js'
@@ -41,8 +41,9 @@ type Run = {
   done?: Promise<void>
 }
 
-function failure(error: unknown): ExecutionResult {
-  return { status: 'failed', code: error instanceof SessionError ? error.code : 'backend_failure' }
+function failure(error: unknown): Omit<Extract<ExecutionResult, { status: 'failed' }>, 'status'> {
+  if (error instanceof PermissionMismatchError) return { code: error.code, permissionMismatch: error.mismatch }
+  return { code: error instanceof SessionError ? error.code : 'backend_failure' }
 }
 
 /** One server per kind. Capacity is admission control, never a second task queue. */
@@ -157,7 +158,7 @@ export class AgentServer {
     }
     let value: string | undefined
     try { value = scalarPermission(permissionFields, values) } catch { throw new SessionError('unsupported') }
-    const { permission: _prior, approvalPolicy: oldPolicy, ...base } = slot.spec
+    const { permission: _prior, approvalPolicy: _oldPolicy, ...base } = slot.spec
     const policy = approvalPolicy(values)
     const next = { ...base, ...(value !== undefined && { permission: value }), ...(policy && { approvalPolicy: policy }) }
     const receipt = { status: 'configured' as const, memberId, sessionGeneration: slot.generation, configRevision }
@@ -193,7 +194,7 @@ export class AgentServer {
       if (slot.resumeId && slot.resumeId !== session.id) throw new SessionError('resume_failed')
       if (session.closed || !session.permission || (value !== undefined && value !== session.permission) ||
           !field.options.some(o => o.value === session.permission)) throw new SessionError('unsupported')
-      if ((oldPolicy || policy) && session.approvalPolicy !== (policy ?? 'never')) throw new SessionError('unsupported')
+      if (kind === 'codex' && session.approvalPolicy !== (policy ?? 'never')) throw new SessionError('unsupported')
       slot.spec = next
       slot.configRevision = configRevision
       this.attach(slot, session, false)
@@ -289,7 +290,7 @@ export class AgentServer {
       const selection = run.snapshot.modelInfo
       outcome = result.parse(selection && 'text' in reply ? { ...reply, modelInfo: selection } : reply)
     } catch (error) {
-      outcome = failure(error)
+      outcome = { status: 'failed', ...failure(error) }
     }
     if (signal.aborted && outcome.status !== 'interrupted') outcome = { status: 'cancelled' }
     if (outcome.status === 'interrupted') {
@@ -488,7 +489,7 @@ export class AgentServer {
           return { status: 'ok' }
       }
     } catch (error) {
-      return { status: 'rejected', code: error instanceof SessionError ? error.code : 'backend_failure' }
+      return { status: 'rejected', ...failure(error) }
     }
   }
 

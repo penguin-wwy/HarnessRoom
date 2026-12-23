@@ -1,6 +1,25 @@
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { RemoteConfigurationError, type PermissionField, type PermissionValues } from './configuration.js'
+import { codexSandboxes, RemoteConfigurationError, type PermissionField, type PermissionValues } from './configuration.js'
+
+export const codexPermissions = z.strictObject({ sandbox: z.enum(codexSandboxes), approvalPolicy: z.enum(['never', 'on-request']) })
+
+/** Only these public enum values may leave a failed Codex handshake. Never expose roots or raw settings. */
+export const permissionMismatch = z.strictObject({
+  expected: codexPermissions,
+  actual: z.strictObject({
+    sandbox: z.enum(['readOnly', 'workspaceWrite', 'dangerFullAccess', 'externalSandbox']).nullable(),
+    approvalPolicy: z.enum(['never', 'on-request', 'untrusted', 'on-failure', 'granular']).nullable(),
+  }),
+})
+export type PermissionMismatch = z.infer<typeof permissionMismatch>
+
+export class PermissionMismatchError extends Error {
+  readonly code = 'permission_mismatch'
+  constructor(readonly mismatch: PermissionMismatch) {
+    super('permission_mismatch')
+  }
+}
 
 export interface MemberPermissions {
   readonly memberId: string
@@ -10,6 +29,7 @@ export interface MemberPermissions {
   readonly effectiveRevision: number | null
   readonly applyState: 'pending' | 'applied' | 'rejected' | 'unknown'
   readonly error: string | null
+  readonly mismatch?: PermissionMismatch
 }
 
 export type PermissionUpdate = {
@@ -46,7 +66,8 @@ export const permissionState = z.strictObject({
   memberId: id, configRevision: revision, desired: permissionValues,
   effective: permissionValues.nullable(), effectiveRevision: revision.nullable(),
   applyState: z.enum(['pending', 'applied', 'rejected', 'unknown']),
-  error: z.enum(['unsupported-permission', 'confirmation-unavailable']).nullable(),
+  error: z.enum(['unsupported-permission', 'confirmation-unavailable', 'permission-mismatch']).nullable(),
+  mismatch: permissionMismatch.optional(),
 }).refine(s => (s.effective === null) === (s.effectiveRevision === null)
   && (s.effectiveRevision === null || s.effectiveRevision <= s.configRevision)
   && (s.applyState !== 'applied' || (s.effectiveRevision === s.configRevision && !s.error))

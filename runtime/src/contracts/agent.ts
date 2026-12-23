@@ -2,7 +2,7 @@ import type { ModelSelection } from './models.js'
 import type { Interaction, InteractionRef, Decision } from './interactions.js'
 import type { Activity, BackendRetry, ConnectionState, FileSummary, ToolSummary, Usage, Telemetry } from './observation.js'
 export type { Activity } from './observation.js'
-import type { PermissionChange, PermissionReceipt } from './permissions.js'
+import type { PermissionChange, PermissionMismatch, PermissionReceipt } from './permissions.js'
 
 /** Public contracts. A member owns one logical conversation across executions. */
 export type RemoteKind = 'kimi' | 'codex' | 'mcode'
@@ -89,13 +89,13 @@ export interface ExecutionRequest {
 }
 
 export type FailureCode = 'unavailable' | 'invalid_request' | 'input_too_large' | 'authentication_required'
-  | 'resume_failed' | 'rejected' | 'backend_failure' | 'unsupported' | 'busy' | 'disposed'
+  | 'resume_failed' | 'rejected' | 'backend_failure' | 'unsupported' | 'permission_mismatch' | 'busy' | 'disposed'
 
 export type ExecutionResult =
   | { status: 'completed'; text: string; modelInfo?: ModelInfo }
   | { status: 'cancelled' }
   | { status: 'interrupted' }
-  | { status: 'failed'; code: FailureCode }
+  | { status: 'failed'; code: FailureCode; permissionMismatch?: PermissionMismatch }
   | { status: 'truncated'; text: string; reason: 'max_tokens' | 'max_turn_requests'; modelInfo?: ModelInfo }
   | { status: 'refused'; text: string; modelInfo?: ModelInfo }
 
@@ -171,7 +171,8 @@ export interface AgentAdapter {
   /** Private resume reference. Never use an arbitrary user thread as input. */
   readonly sessionId?: string
   readonly firstPromptPending?: boolean
-  subscribeBinding?(listener: () => void): () => void
+  /** A rejected control handshake reports the mismatch without installing a new binding. */
+  subscribeBinding?(listener: (mismatch?: PermissionMismatch) => void): () => void
   subscribeEvidence?(listener: (event: ExecutionEvidence) => void): () => void
   /** Current session selection. A per-turn reroute never changes this default. */
   readonly modelInfo?: ModelInfo

@@ -37,6 +37,6 @@ export const taskDetail = taskQuery.extend({
   attempts: z.array(z.object({ executionId: id, startedAt: z.int(), completedAt: z.int(),
     outcome: z.enum(['completed','failed','interrupted','cancelled','truncated','refused']),
     error: z.enum(['unavailable','invalid_request','input_too_large','authentication_required','resume_failed','rejected',
-      'backend_failure','unsupported','busy','disposed','interrupted']).nullable(),
+      'backend_failure','unsupported','permission_mismatch','busy','disposed','interrupted']).nullable(),
   })).max(20),
 })

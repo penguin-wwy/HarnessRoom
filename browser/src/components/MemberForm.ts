@@ -7,6 +7,7 @@ import {
 } from '../types.js'
 import { ModelPicker, type LoadModels, type WatchModels } from './ModelPicker.js'
 import { Field } from './primitives.js'
+import { FullAccessWarning } from './CodexPermissions.js'
 
 export type MemberKind = BackendKind
 
@@ -18,6 +19,7 @@ export interface MemberFormState {
   transport: BackendTransport | ''
   permission: string
   additional?: Record<string, string>
+  confirmedFullAccess?: boolean
   allowQuestions?: boolean
   cwd: string
   model: string
@@ -34,6 +36,7 @@ export const EMPTY_FORM: MemberFormState = {
 const PERMISSION_LABELS: Record<string, string> = {
   reject: 'permission.reject', 'read-only': 'permission.readOnly', allow: 'permission.allow',
   'workspace-write': 'permission.workspaceWrite', ask: 'permission.ask', never: 'permission.never',
+  'danger-full-access': 'permission.fullAccess',
   'on-request': 'permission.onRequest',
 }
 
@@ -106,7 +109,7 @@ export function selectKind(form: MemberFormState, kind: BackendKind, backends: r
   if (routes.length === 0) return form
   return {
     ...form, kind, transport: routes.length === 1 ? routes[0]!.transport ?? '' : '',
-    permission: '', additional: {}, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '',
+    permission: '', additional: {}, confirmedFullAccess: false, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '',
   }
 }
 
@@ -114,7 +117,11 @@ export function selectTransport(
   form: MemberFormState, transport: BackendTransport, backends: readonly Backend[],
 ): MemberFormState {
   if (!routesForKind(backends, form.kind).some(route => route.transport === transport)) return form
-  return { ...form, transport, permission: '', additional: {}, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '' }
+  return { ...form, transport, permission: '', additional: {}, confirmedFullAccess: false, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '' }
+}
+
+function fullAccess(form: MemberFormState): boolean {
+  return form.kind === 'codex' && form.transport === 'app-server' && form.permission === 'danger-full-access'
 }
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -131,6 +138,7 @@ export function validateMember(form: MemberFormState, members: readonly Member[]
   if (handle === 'all') return 'members.error.reserved'
   if (!HANDLE.test(handle)) return 'members.error.handle'
   if (members.some(member => member.handle === handle)) return 'members.error.duplicate'
+  if (fullAccess(form) && !form.confirmedFullAccess) return 'permission.confirmFull'
   if (form.kind === 'dsh' && !!form.provider.trim() !== !!form.model.trim()) return 'model.pair'
   return null
 }
@@ -185,6 +193,7 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
   if (form.kind === 'codex') {
     if (form.transport !== 'app-server' && form.transport !== 'cli') throw new Error('codex requires a connection')
     const options = Object.fromEntries(Object.entries(form.additional ?? {}).filter(([, value]) => value !== ''))
+    if (fullAccess(form)) options.approvalPolicy ??= 'never'
     return { ...common, kind: 'codex', transport: form.transport,
       ...(form.provider.trim() && { provider: form.provider.trim() }),
       ...(form.transport === 'app-server' && form.allowQuestions && { interactions: { input: true } }),
@@ -284,7 +293,8 @@ export function MemberForm({
   const route = selectedRoute(form, backends)
   const transports = transportsForKind(backends, form.kind)
   const permissionFields = route?.permissionFields.filter(field => field.onCreate) ?? []
-  const canSubmit = route !== undefined
+  const danger = fullAccess(form)
+  const canSubmit = route !== undefined && (!danger || form.confirmedFullAccess === true)
   const routeNote = route === undefined ? null : [
     route.transport === undefined ? null : transportLabel(route.transport),
     t(`backend.mode.${route.mode}`),
@@ -299,7 +309,7 @@ export function MemberForm({
         className: 'sqr-input',
         value: form.name,
         placeholder: t('members.placeholderName'),
-        onChange: event => set({ name: event.target.value }),
+        onChange: event => set({ name: event.target.value, confirmedFullAccess: false }),
       })),
       h(Field, { label: t('members.fieldKind') },
         el('select', {
@@ -319,9 +329,9 @@ export function MemberForm({
       el('option', { value: '' }, t('members.connectionPlaceholder')),
       transports.map(transport => el('option', { key: transport, value: transport }, transportLabel(transport))))) : null,
       permissionFields.map((field,index) => index === 0
-        ? createPermissionField(field, form.permission, value => set({ permission: value }))
+        ? createPermissionField(field, form.permission, value => set({ permission: value, confirmedFullAccess: false }))
         : createPermissionField(field, form.additional?.[field.name] ?? '',
-          value => set({ additional: { ...form.additional, [field.name]: value } }),
+          value => set({ additional: { ...form.additional, [field.name]: value }, confirmedFullAccess: false }),
           field.name === 'approvalPolicy' ? t('permission.approval') : field.name)),
       route?.interactions?.input ? el('label', { className: 'sqr-check' },
         el('input', { type: 'checkbox', checked: form.allowQuestions ?? false,
@@ -330,7 +340,7 @@ export function MemberForm({
         className: 'sqr-input',
         value: form.handle,
         placeholder: t('members.placeholderHandle'),
-        onChange: event => set({ handle: event.target.value }),
+        onChange: event => set({ handle: event.target.value, confirmedFullAccess: false }),
       })),
       h(Field, { label: t('members.fieldRole') }, el('input', {
         className: 'sqr-input',
@@ -342,7 +352,7 @@ export function MemberForm({
         className: 'sqr-input',
         value: form.cwd,
         placeholder: roomCwd === undefined ? t('members.placeholderCwd') : `${t('members.cwdHint')}${roomCwd}`,
-        onChange: event => set({ cwd: event.target.value }),
+        onChange: event => set({ cwd: event.target.value, confirmedFullAccess: false }),
       })),
       loadModels && !route ? h(Field, { label: t('members.fieldModel') },
         el('select', { className: 'sqr-input', disabled: true },
@@ -377,6 +387,10 @@ export function MemberForm({
       placeholder: t('members.placeholderBrief'),
       onChange: event => set({ brief: event.target.value }),
     }),
+    danger ? h(FullAccessWarning, {
+      policy: form.additional?.approvalPolicy || 'never', checked: !!form.confirmedFullAccess,
+      onChange: confirmedFullAccess => set({ confirmedFullAccess }),
+    }) : null,
     error === undefined || error === null
       ? null
       : el('div', { className: 'sqr-form-error', role: 'alert' }, error),

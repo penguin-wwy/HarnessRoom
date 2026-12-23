@@ -313,6 +313,19 @@
     "permission.readOnly": "只读",
     "permission.reject": "拒绝工具",
     "permission.workspaceWrite": "工作区写入",
+    "permission.fullAccess": "完整访问（高风险）",
+    "permission.fullRisk": "此成员将不受 Codex 沙箱限制，可访问网络、运行命令并修改工作区外的文件。",
+    "permission.neverRisk": "never 会禁用审批提示，操作前不会再询问你。",
+    "permission.requestRisk": "on-request 只处理后端发出的审批请求，不能限制完整访问。",
+    "permission.confirmFull": "我了解风险，确认授予此成员完整访问权限",
+    "permission.mismatch": "Codex 线程权限不一致或未确认",
+    "permission.observed": "本次线程返回",
+    "permission.noTurn": "本轮未发送。",
+    "permission.noReplay": "恢复未完成，原任务没有重发。",
+    "permission.detach": "请核对成员权限。如果其他客户端仍在使用此线程，请先断开这些连接并等待线程卸载。",
+    "permission.resave": "队列已暂停。请先核对排队任务，再重新选择并保存权限。确认生效后队列会继续。重置成员会放弃原会话。",
+    "permission.retryTurn": "权限一致后可重试。重置成员会放弃原会话。",
+    "permission.retryRecovery": "确认权限一致后再恢复中断的会话。重置成员会放弃原会话。",
     "transport.acp": "ACP",
     "transport.app-server": "App Server",
     "transport.cli": "CLI",
@@ -685,6 +698,19 @@
     "permission.readOnly": "Read-only",
     "permission.reject": "Reject tools",
     "permission.workspaceWrite": "Workspace write",
+    "permission.fullAccess": "Full access (high risk)",
+    "permission.fullRisk": "This member can use the network, run commands and modify files outside the workspace without Codex sandbox restrictions.",
+    "permission.neverRisk": "The never policy disables approval prompts. Actions can run without asking you.",
+    "permission.requestRisk": "The on-request policy only handles prompts from Codex. It does not restrict full access.",
+    "permission.confirmFull": "I understand the risk and grant this member full access",
+    "permission.mismatch": "Codex thread permission mismatch",
+    "permission.observed": "Thread reported",
+    "permission.noTurn": "No turn was sent.",
+    "permission.noReplay": "Recovery is incomplete. The original task was not replayed.",
+    "permission.detach": "Check the member settings. If other clients are using this thread, detach them and wait for it to unload.",
+    "permission.resave": "The queue is paused. Review queued tasks before selecting and saving permissions again. The queue resumes after confirmation. Resetting the member abandons the original conversation.",
+    "permission.retryTurn": "Retry when the settings match. Resetting the member abandons the original conversation.",
+    "permission.retryRecovery": "Recover the interrupted session once the settings match. Resetting the member abandons the original conversation.",
     "transport.acp": "ACP",
     "transport.app-server": "App Server",
     "transport.cli": "CLI",
@@ -4764,6 +4790,63 @@ Please report this to https://github.com/markedjs/marked.`;
     );
   }
 
+  // browser/src/components/CodexPermissions.ts
+  function FullAccessWarning({ policy, checked, disabled, onChange }) {
+    return el(
+      "div",
+      { className: "sqr-full-access" },
+      el("strong", null, t("permission.fullAccess") + " · danger-full-access"),
+      el(
+        "div",
+        { role: "alert" },
+        t("permission.fullRisk"),
+        " ",
+        policy === "never" ? t("permission.neverRisk") : t("permission.requestRisk")
+      ),
+      el(
+        "label",
+        { className: "sqr-check" },
+        el("input", {
+          type: "checkbox",
+          checked,
+          disabled,
+          "data-action": "confirm-full-access",
+          onChange: (event) => onChange(event.target.checked)
+        }),
+        t("permission.confirmFull"),
+        " (approvalPolicy = " + policy + ")"
+      )
+    );
+  }
+  function PermissionConflict({ mismatch, blocked, interrupted }) {
+    const { expected, actual } = mismatch;
+    const unknown = t("permission.unconfirmed");
+    return el(
+      "span",
+      { className: "sqr-permission-conflict", role: "alert" },
+      el("strong", null, t("permission.mismatch")),
+      el("span", null, t("permission.desired"), " · approvalPolicy = ", expected.approvalPolicy, " · sandbox = ", expected.sandbox),
+      el(
+        "span",
+        null,
+        t("permission.observed"),
+        " · approvalPolicy = ",
+        actual.approvalPolicy ?? unknown,
+        " · sandbox.type = ",
+        actual.sandbox ?? unknown
+      ),
+      el(
+        "span",
+        null,
+        t(interrupted ? "permission.noReplay" : "permission.noTurn"),
+        " ",
+        t("permission.detach"),
+        " ",
+        t(interrupted ? "permission.retryRecovery" : blocked ? "permission.resave" : "permission.retryTurn")
+      )
+    );
+  }
+
   // browser/src/components/MemberForm.ts
   var EMPTY_FORM = {
     name: "",
@@ -4785,6 +4868,7 @@ Please report this to https://github.com/markedjs/marked.`;
     "workspace-write": "permission.workspaceWrite",
     ask: "permission.ask",
     never: "permission.never",
+    "danger-full-access": "permission.fullAccess",
     "on-request": "permission.onRequest"
   };
   function kindLabel(kind) {
@@ -4848,6 +4932,7 @@ Please report this to https://github.com/markedjs/marked.`;
       transport: routes.length === 1 ? routes[0].transport ?? "" : "",
       permission: "",
       additional: {},
+      confirmedFullAccess: false,
       allowQuestions: false,
       model: "",
       reasoningEffort: "",
@@ -4857,7 +4942,10 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   function selectTransport(form, transport, backends) {
     if (!routesForKind(backends, form.kind).some((route) => route.transport === transport)) return form;
-    return { ...form, transport, permission: "", additional: {}, allowQuestions: false, model: "", reasoningEffort: "", preset: "", provider: "" };
+    return { ...form, transport, permission: "", additional: {}, confirmedFullAccess: false, allowQuestions: false, model: "", reasoningEffort: "", preset: "", provider: "" };
+  }
+  function fullAccess(form) {
+    return form.kind === "codex" && form.transport === "app-server" && form.permission === "danger-full-access";
   }
   var HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   function effectiveHandle(form) {
@@ -4869,6 +4957,7 @@ Please report this to https://github.com/markedjs/marked.`;
     if (handle === "all") return "members.error.reserved";
     if (!HANDLE.test(handle)) return "members.error.handle";
     if (members.some((member) => member.handle === handle)) return "members.error.duplicate";
+    if (fullAccess(form) && !form.confirmedFullAccess) return "permission.confirmFull";
     if (form.kind === "dsh" && !!form.provider.trim() !== !!form.model.trim()) return "model.pair";
     return null;
   }
@@ -4919,6 +5008,7 @@ Please report this to https://github.com/markedjs/marked.`;
     if (form.kind === "codex") {
       if (form.transport !== "app-server" && form.transport !== "cli") throw new Error("codex requires a connection");
       const options = Object.fromEntries(Object.entries(form.additional ?? {}).filter(([, value]) => value !== ""));
+      if (fullAccess(form)) options.approvalPolicy ??= "never";
       return {
         ...common,
         kind: "codex",
@@ -5015,7 +5105,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const route = selectedRoute(form, backends);
     const transports = transportsForKind(backends, form.kind);
     const permissionFields = route?.permissionFields.filter((field) => field.onCreate) ?? [];
-    const canSubmit = route !== void 0;
+    const danger = fullAccess(form);
+    const canSubmit = route !== void 0 && (!danger || form.confirmedFullAccess === true);
     const routeNote = route === void 0 ? null : [
       route.transport === void 0 ? null : transportLabel(route.transport),
       t(`backend.mode.${route.mode}`),
@@ -5034,7 +5125,7 @@ Please report this to https://github.com/markedjs/marked.`;
           className: "sqr-input",
           value: form.name,
           placeholder: t("members.placeholderName"),
-          onChange: (event) => set({ name: event.target.value })
+          onChange: (event) => set({ name: event.target.value, confirmedFullAccess: false })
         })),
         h(
           Field,
@@ -5057,10 +5148,10 @@ Please report this to https://github.com/markedjs/marked.`;
           el("option", { value: "" }, t("members.connectionPlaceholder")),
           transports.map((transport) => el("option", { key: transport, value: transport }, transportLabel(transport)))
         )) : null,
-        permissionFields.map((field, index) => index === 0 ? createPermissionField(field, form.permission, (value) => set({ permission: value })) : createPermissionField(
+        permissionFields.map((field, index) => index === 0 ? createPermissionField(field, form.permission, (value) => set({ permission: value, confirmedFullAccess: false })) : createPermissionField(
           field,
           form.additional?.[field.name] ?? "",
-          (value) => set({ additional: { ...form.additional, [field.name]: value } }),
+          (value) => set({ additional: { ...form.additional, [field.name]: value }, confirmedFullAccess: false }),
           field.name === "approvalPolicy" ? t("permission.approval") : field.name
         )),
         route?.interactions?.input ? el(
@@ -5077,7 +5168,7 @@ Please report this to https://github.com/markedjs/marked.`;
           className: "sqr-input",
           value: form.handle,
           placeholder: t("members.placeholderHandle"),
-          onChange: (event) => set({ handle: event.target.value })
+          onChange: (event) => set({ handle: event.target.value, confirmedFullAccess: false })
         })),
         h(Field, { label: t("members.fieldRole") }, el("input", {
           className: "sqr-input",
@@ -5089,7 +5180,7 @@ Please report this to https://github.com/markedjs/marked.`;
           className: "sqr-input",
           value: form.cwd,
           placeholder: roomCwd === void 0 ? t("members.placeholderCwd") : `${t("members.cwdHint")}${roomCwd}`,
-          onChange: (event) => set({ cwd: event.target.value })
+          onChange: (event) => set({ cwd: event.target.value, confirmedFullAccess: false })
         })),
         loadModels && !route ? h(
           Field,
@@ -5136,6 +5227,11 @@ Please report this to https://github.com/markedjs/marked.`;
         placeholder: t("members.placeholderBrief"),
         onChange: (event) => set({ brief: event.target.value })
       }),
+      danger ? h(FullAccessWarning, {
+        policy: form.additional?.approvalPolicy || "never",
+        checked: !!form.confirmedFullAccess,
+        onChange: (confirmedFullAccess) => set({ confirmedFullAccess })
+      }) : null,
       error === void 0 || error === null ? null : el("div", { className: "sqr-form-error", role: "alert" }, error),
       el(
         "div",
@@ -5148,6 +5244,7 @@ Please report this to https://github.com/markedjs/marked.`;
 
   // browser/src/components/PermissionPanel.ts
   function permissionStatus(state) {
+    if (state.mismatch) return t("permission.mismatch");
     if (state.applyState === "unknown" && !state.error && state.configRevision === 0) return t("permission.unconfirmed");
     return t("permission." + state.applyState);
   }
@@ -5155,12 +5252,13 @@ Please report this to https://github.com/markedjs/marked.`;
     const display = permissionLabel(value, label);
     return typeof value === "string" && display !== value ? `${display} (${value})` : display;
   }
-  function describe(field, values) {
+  function describe(field, values, desired) {
     if (values === null) return t("permission.unconfirmed");
-    const value = values[field.name];
-    if (value === void 0) return t("permission.inherited");
+    const value = Object.hasOwn(values, field.name) ? values[field.name] : desired ? field.defaultValue : void 0;
+    if (value === void 0) return t(desired ? "permission.inherited" : "permission.unconfirmed");
     const option2 = field.options.find((row) => JSON.stringify(row.value) === JSON.stringify(value));
-    return optionText(value, option2?.label);
+    const label = optionText(value, option2?.label);
+    return desired && !Object.hasOwn(values, field.name) ? t("permission.inherited") + " · " + label : label;
   }
   function refusal(cause) {
     switch (errorCode(cause)) {
@@ -5196,11 +5294,12 @@ Please report this to https://github.com/markedjs/marked.`;
       };
     }, []);
     const route = backends?.find((row) => row.kind === member.adapter.kind && row.transport === member.adapter.transport);
-    const fields = route?.permissionFields.filter((field2) => field2.updateAt !== null);
-    const [fieldName, setFieldName] = useState(null);
-    const field = fields?.find((row) => row.name === fieldName) ?? fields?.[0];
+    const fields = route?.permissionFields.filter((field) => field.updateAt !== null);
     const changed = choice !== null && choice.revision !== state.configRevision;
-    const selected = changed || choice === null ? void 0 : field?.options[choice.index];
+    const draft = changed ? null : choice;
+    const values = { ...state.desired, ...draft?.values };
+    const danger = route?.transport === "app-server" && values.sandbox === "danger-full-access";
+    const canSave = draft !== null && (!danger || draft.confirmed === true);
     const syncing = submitted !== null && state.configRevision < submitted;
     const disabled = saving || syncing;
     const title = [
@@ -5208,14 +5307,22 @@ Please report this to https://github.com/markedjs/marked.`;
       kindLabel(member.adapter.kind),
       member.adapter.transport && transportLabel(member.adapter.transport)
     ].filter(Boolean).join(" · ");
+    function select(field, index) {
+      setError(null);
+      const next = { ...draft?.values };
+      const option2 = index === "" ? void 0 : field.options[Number(index)];
+      if (option2) next[field.name] = option2.value;
+      else delete next[field.name];
+      setChoice(Object.keys(next).length ? { revision: state.configRevision, values: next } : null);
+    }
     const submit = async (action) => {
-      if (!field || inFlight.current || disabled || state.memberId !== member.id) return;
+      if (!fields?.length || inFlight.current || disabled || state.memberId !== member.id) return;
       const target = { room: member.roomId, memberId: member.id, expectedRevision: state.configRevision };
       let update;
       if (action === "reset") update = { ...target, action };
       else {
-        if (!selected) return;
-        update = { ...target, action, values: { ...state.desired, [field.name]: selected.value } };
+        if (!canSave) return;
+        update = { ...target, action, values: danger ? { approvalPolicy: "never", ...values } : values };
       }
       inFlight.current = true;
       setSaving(true);
@@ -5251,7 +5358,7 @@ Please report this to https://github.com/markedjs/marked.`;
         el("span", { role: "status", "data-state": state.applyState, className: "sqr-permission-status" }, permissionStatus(state)),
         el("button", { type: "button", className: "sqr-ghost-button", onClick: props.onClose, "data-action": "close-permissions" }, t("permission.close"))
       ),
-      !field ? el(
+      !fields?.length ? el(
         "div",
         { className: "sqr-permission-actions" },
         el("span", { role: props.capabilitiesError ? "alert" : "status" }, fallback),
@@ -5259,22 +5366,6 @@ Please report this to https://github.com/markedjs/marked.`;
       ) : el(
         "div",
         { className: "sqr-permission-body" },
-        fields && fields.length > 1 ? el(
-          "div",
-          { className: "sqr-actions" },
-          fields.map((item) => el("button", {
-            type: "button",
-            key: item.name,
-            className: "sqr-ghost-button",
-            "aria-pressed": item === field,
-            disabled,
-            onClick: () => {
-              setFieldName(item.name);
-              setChoice(null);
-              setError(null);
-            }
-          }, item.name))
-        ) : null,
         el(
           "div",
           { className: "sqr-permission-values" },
@@ -5282,7 +5373,12 @@ Please report this to https://github.com/markedjs/marked.`;
             "div",
             { "data-value": "desired" },
             el("span", { className: "sqr-field-label" }, t("permission.desired") + " · v" + state.configRevision),
-            el("strong", null, describe(field, state.desired))
+            fields.map((field) => el(
+              "strong",
+              { key: field.name },
+              fields.length > 1 ? field.name + " · " : "",
+              describe(field, state.desired, true)
+            ))
           ),
           el(
             "div",
@@ -5293,42 +5389,61 @@ Please report this to https://github.com/markedjs/marked.`;
               t("permission.effective"),
               state.effectiveRevision === null ? null : " · v" + state.effectiveRevision
             ),
-            el("strong", null, describe(field, state.effective))
+            fields.map((field) => el(
+              "strong",
+              { key: field.name },
+              fields.length > 1 ? field.name + " · " : "",
+              describe(field, state.effective, false)
+            ))
           )
         ),
-        state.error ? el(
+        state.mismatch ? h(PermissionConflict, {
+          mismatch: state.mismatch,
+          blocked: !!state.error,
+          interrupted: !!member.control?.interruptedTaskId
+        }) : state.error ? el(
           "div",
           { className: "sqr-form-error", role: "alert" },
           t(state.applyState === "rejected" ? "permission.refusedHint" : "permission.unknownHint")
         ) : null,
+        danger && draft ? h(FullAccessWarning, {
+          policy: String(values.approvalPolicy ?? "never"),
+          checked: !!draft.confirmed,
+          disabled,
+          onChange: (confirmed) => setChoice({ ...draft, confirmed })
+        }) : null,
         el(
           "div",
           { className: "sqr-permission-actions" },
-          h(
-            Field,
-            { label: field.name + " · " + t(field.source === "native" ? "permission.sourceNative" : "permission.sourceLocal") },
-            el(
-              "select",
+          fields.map((field) => {
+            const index = field.options.findIndex((o) => JSON.stringify(o.value) === JSON.stringify(draft?.values[field.name]));
+            return h(
+              Field,
               {
-                className: "sqr-input",
-                value: selected && choice ? String(choice.index) : "",
-                disabled,
-                onChange: (event) => {
-                  setError(null);
-                  setChoice(event.target.value === "" ? null : { revision: state.configRevision, index: Number(event.target.value) });
-                }
+                key: field.name,
+                label: field.name + " · " + t(field.source === "native" ? "permission.sourceNative" : "permission.sourceLocal")
               },
-              el("option", { value: "" }, t("permission.choose")),
-              field.options.map((option2, index) => el("option", { key: index, value: String(index) }, optionText(option2.value, option2.label)))
-            )
-          ),
+              el(
+                "select",
+                {
+                  className: "sqr-input",
+                  "data-permission": field.name,
+                  value: index < 0 ? "" : String(index),
+                  disabled,
+                  onChange: (event) => select(field, event.target.value)
+                },
+                el("option", { value: "" }, t("permission.choose")),
+                field.options.map((option2, i) => el("option", { key: i, value: String(i) }, optionText(option2.value, option2.label)))
+              )
+            );
+          }),
           el(
             "button",
             {
               type: "button",
               className: "sqr-button",
               "data-action": "save-permissions",
-              disabled: disabled || !selected,
+              disabled: disabled || !canSave,
               onClick: () => {
                 void submit("set");
               }
@@ -5343,9 +5458,9 @@ Please report this to https://github.com/markedjs/marked.`;
             onClick: () => {
               void submit("reset");
             }
-          }, t(fields && fields.length > 1 ? "permission.restoreAll" : "permission.restore"))
+          }, t(fields.length > 1 ? "permission.restoreAll" : "permission.restore"))
         ),
-        el("span", { className: "sqr-hint" }, t("permission." + field.updateAt)),
+        el("span", { className: "sqr-hint" }, t("permission." + fields[0].updateAt)),
         syncing ? el(
           "div",
           { role: "status" },
@@ -5423,7 +5538,7 @@ Please report this to https://github.com/markedjs/marked.`;
             onClick: () => props.onPermissions?.(member)
           },
           t("members.fieldPermission"),
-          member.permissions.applyState === "pending" || member.permissions.error ? ` · ${permissionStatus(member.permissions)}` : null
+          member.permissions.applyState === "pending" || member.permissions.error || member.permissions.mismatch ? ` · ${permissionStatus(member.permissions)}` : null
         ) : null,
         canRemove ? el("button", {
           type: "button",
@@ -5746,6 +5861,7 @@ Please report this to https://github.com/markedjs/marked.`;
     if (error === "authentication_required") return t("delivery.signIn");
     if (error === "resume_failed") return t("delivery.resumeFailed");
     if (error === "unsupported") return t("delivery.unsupported");
+    if (error === "permission_mismatch") return t("permission.mismatch");
     if (error === "unavailable") return t("delivery.unavailable");
     return error;
   }
@@ -5766,7 +5882,7 @@ Please report this to https://github.com/markedjs/marked.`;
         "data-task": entry.id
       },
       `@${entry.handle} ${cancelling ? t("delivery.cancelling") : t(`delivery.${entry.state}`)}`,
-      entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
+      entry.permissionMismatch ? h(PermissionConflict, { mismatch: entry.permissionMismatch, blocked: entry.control?.waitReason === "permission-blocked" }) : entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
       executionId === null ? null : el("span", { className: "sqr-receipt-exec", title: executionId }, executionId.slice(0, 8)),
       uncertain && !retryable ? entry.control?.recoveryClosed ? el("span", { className: "sqr-muted" }, t("delivery.pastInterruption")) : el("span", { className: "sqr-uncertain" }, t("delivery.uncertain")) : null,
       !cancelling && entry.control ? el("span", { className: "sqr-progress" }, progressText(entry, display.now)) : null,
@@ -6387,6 +6503,10 @@ Please report this to https://github.com/markedjs/marked.`;
 .sqr-permission-actions .sqr-field { flex: 1 1 180px; }
 .sqr-permissions button:disabled { cursor: default; opacity: .55; }
 .sqr-permissions .sqr-field-label { font-size: 12px; }
+.sqr-full-access, .sqr-permission-conflict { display: grid; gap: 5px; padding: 9px 11px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.sqr-full-access strong, .sqr-permission-conflict strong { color: var(--dsw-alias-state-error-primary); }
+.sqr-full-access .sqr-check { cursor: pointer; }
+.sqr-receipt .sqr-permission-conflict { flex: 1 0 100%; box-sizing: border-box; min-width: 0; }
 .sqr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); display: inline-block; }
 .sqr-dot-running { background: var(--dsw-alias-brand-primary); }
 .sqr-dot-error { background: var(--dsw-alias-state-error-primary); }
@@ -6410,7 +6530,7 @@ Please report this to https://github.com/markedjs/marked.`;
 .sqr-input:focus, .sqr-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
 .sqr-textarea { resize: none; min-height: 38px; max-height: 160px; }
 .sqr-brief { min-height: 54px; }
-.sqr-button { border: 1px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: #fff; border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
+.sqr-button { border: 1px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary-foreground, #fff); border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
 .sqr-button:disabled { opacity: .5; cursor: default; }
 .sqr-ghost-button { border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .sqr-ghost-button:hover { background: var(--dsw-alias-bg-layer-2); }

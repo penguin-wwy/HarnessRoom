@@ -16,18 +16,29 @@ const sockets = new WebSocketServer({ server: http, path: '/rpc' })
 const methods: string[] = []
 let prompts = 0
 sockets.on('connection', socket => {
+  let loaded: object | undefined
   socket.on('message', payload => {
     const { id, method, params } = JSON.parse(payload.toString())
     const send = (message: object) => socket.send(JSON.stringify(message))
     const reply = (result: object) => send({ id, result })
+    if (method === 'thread/resume' && params.sandbox === undefined) {
+      assert.deepEqual(params, { threadId: 'fixture-thread', excludeTurns: true })
+      assert.ok(loaded)
+      return reply(loaded)
+    }
     methods.push(method)
     if (method === 'initialize') return reply({})
     if (method === 'initialized') return
     if (method === 'thread/start' || method === 'thread/resume') {
       if (method === 'thread/resume') assert.equal(params.threadId, 'fixture-thread')
       assert.equal(params.model, 'custom/alias')
-      return reply({ thread: { id: 'fixture-thread', status: { type: 'idle' } }, model: 'fixture-backend',
-        reasoningEffort: 'off', sandbox: { type: params.sandbox === 'workspace-write' ? 'workspaceWrite' : 'readOnly' } })
+      const modes: Record<string, string> = {
+        'read-only': 'readOnly', 'workspace-write': 'workspaceWrite', 'danger-full-access': 'dangerFullAccess',
+      }
+      loaded = { thread: { id: 'fixture-thread', status: { type: 'idle' } }, model: 'fixture-backend',
+        reasoningEffort: 'off', approvalPolicy: params.approvalPolicy,
+        sandbox: { type: modes[params.sandbox] } }
+      return reply(loaded)
     }
     assert.equal(method, 'turn/start')
     const threadId = params.threadId
@@ -64,7 +75,7 @@ try {
   const bindings = (rt: typeof initial) => state.members.map(m => rt.adapters.get(m.id).sessionId)
   const countCalls = () => readFileSync('calls', 'utf8').trim().split('\n').length
   const changes: Record<string, Record<string, string>> = {
-    kimi: { permission: 'read-only' }, codex: { sandbox: 'workspace-write' },
+    kimi: { permission: 'read-only' }, codex: { sandbox: 'danger-full-access', approvalPolicy: 'never' },
     mini: { permissionMode: 'auto' }, ccli: { sandbox: 'read-only' }, mcli: { permission: 'smart' },
   }
   await room.send('@all end_turn')

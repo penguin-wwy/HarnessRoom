@@ -95,7 +95,7 @@
     {
       "kind": "codex",
       "transport": "app-server",
-      "permission": "danger-full-access",
+      "permission": "dangerFullAccess",
       "code": "unsupported-permission"
     },
     {

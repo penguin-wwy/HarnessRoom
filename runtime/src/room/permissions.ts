@@ -1,6 +1,7 @@
 import type { AgentAdapter, ExecutionResult } from '../contracts/agent.js'
 import { resolveRemoteBackend, type PermissionField, type PermissionValues } from '../contracts/configuration.js'
-import { acceptsValues, approvalPolicy, scalarPermission, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
+import { acceptsValues, approvalPolicy, PermissionMismatchError, scalarPermission,
+  type MemberPermissions, type PermissionMismatch, type PermissionUpdate } from '../contracts/permissions.js'
 import type { Member, MemberOptions } from '../contracts/room.js'
 import { invalid } from './segments.js'
 
@@ -57,21 +58,29 @@ export class MemberPolicy {
     const desired = update.action === 'reset' ? {} : structuredClone(update.values)
     scalarPermission(this.fields, desired)
     this.prepared = undefined
-    return this.member.permissions = { ...state, desired, configRevision: state.configRevision + 1,
+    const { mismatch: _previous, ...prior } = state
+    return this.member.permissions = { ...prior, desired, configRevision: state.configRevision + 1,
       applyState: 'pending', error: null }
   }
 
-  /** A native session may report its initial selection before the first result. */
-  observe(): boolean {
+  /** Keep a failed resume separate from the last confirmed pair and any newer edit. */
+  observe(mismatch?: PermissionMismatch): boolean {
     const state = this.member.permissions
+    if (!state || this.cli || !this.field || state.error || state.applyState === 'pending') return false
+    if (mismatch && this.options.kind === 'codex') {
+      this.member.permissions = { ...state, applyState: 'unknown', mismatch }
+      return true
+    }
     const value = this.adapter.confirmedPermission
-    if (!state || state.configRevision !== 0 || this.cli || value === undefined || !this.field) return false
+    if (value === undefined || (state.configRevision !== 0 && this.options.kind !== 'codex')) return false
     const policy = this.adapter.confirmedApprovalPolicy
-    if (this.options.approvalPolicy && this.options.approvalPolicy !== policy) return false
+    if (this.options.kind === 'codex' && (value !== (this.options.permission ?? 'read-only') ||
+        policy !== (this.options.approvalPolicy ?? 'never'))) return false
     const effective = { [this.field.name]: value, ...(policy && { approvalPolicy: policy }) }
     if (!acceptsValues(this.fields, effective) ||
-        (state.effective?.[this.field.name] === value && state.effective.approvalPolicy === policy)) return false
-    this.member.permissions = { ...state, effective, effectiveRevision: 0, applyState: 'applied', error: null }
+        (!state.mismatch && state.effective?.[this.field.name] === value && state.effective.approvalPolicy === policy)) return false
+    const { mismatch: _previous, ...prior } = state
+    this.member.permissions = { ...prior, effective, effectiveRevision: state.configRevision, applyState: 'applied', error: null }
     return true
   }
 
@@ -93,20 +102,25 @@ export class MemberPolicy {
           !Object.hasOwn(reply.effective, field.name)) throw new Error('confirmation-unavailable')
       const requested = desired[field.name] ?? field.defaultValue
       if (requested !== undefined && reply.effective[field.name] !== requested) throw new Error('confirmation-unavailable')
-      if ((desired.approvalPolicy || this.options.approvalPolicy) &&
+      if (this.options.kind === 'codex' && !this.cli &&
           reply.effective.approvalPolicy !== (desired.approvalPolicy ?? 'never')) throw new Error('confirmation-unavailable')
       this.confirm(reply.effective)
     } catch (cause) {
       if (state !== this.member.permissions) return
+      if (cause instanceof PermissionMismatchError) {
+        this.member.permissions = { ...state, applyState: 'rejected', error: 'permission-mismatch', mismatch: cause.mismatch }
+        return
+      }
       const refused = (cause as { code?: string } | null)?.code === 'unsupported-permission'
       this.member.permissions = { ...state, applyState: refused ? 'rejected' : 'unknown',
         error: refused ? 'unsupported-permission' : 'confirmation-unavailable' }
     }
   }
 
-  /** Command flags have no effect before invocation. Never promote a failed command. */
+  /** A failed resume can be retried after detachment. CLI flags are confirmed only by a successful command. */
   onResult(result: ExecutionResult): void {
     const state = this.member.permissions
+    if (result.status === 'failed' && result.permissionMismatch) this.observe(result.permissionMismatch)
     if (!this.cli || !state || (this.prepared !== state.configRevision && state.configRevision !== 0)) return
     if (result.status === 'completed') this.confirm(state.desired)
     else if (this.prepared !== undefined) {

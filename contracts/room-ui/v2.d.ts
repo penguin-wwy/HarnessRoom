@@ -227,7 +227,7 @@ export type Backend = BackendRoute & {
 export type AddNow = MemberInput & (
   | { kind: 'dsh', permission?: never }
   | { kind: 'kimi', transport?: 'acp', permission?: 'reject' | 'read-only' | 'allow' | 'ask' }
-  | { kind: 'codex', transport?: 'app-server', permission?: 'read-only' | 'workspace-write' }
+  | { kind: 'codex', transport?: 'app-server', permission?: 'read-only' | 'workspace-write' | 'danger-full-access' }
   | { kind: 'mcode', transport: 'acp', permission?: 'default' | 'auto' | 'bypassPermissions' }
   | { kind: 'codex', transport: 'cli', permission?: 'read-only' | 'workspace-write' | 'danger-full-access' }
   | { kind: 'kimi', transport: 'cli', permission?: never }
@@ -283,6 +283,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  permissionMismatch?: PermissionMismatch
   historyTruncated?: true
   workload?: { shared: boolean; otherVisible?: number }
   interactions?: Interaction[]
@@ -528,7 +529,16 @@ export interface RoomAdmin {
 export type PanelHost = RoomHost & RoomAdmin & Partial<RoomControls & HistoryHost>
 
 /** A change may be pending or refused while an older setting is still in effect. */
+/** The request uses sandbox mode names. The observation uses native policy types. */
+export interface PermissionMismatch {
+  expected: { sandbox: 'read-only' | 'workspace-write' | 'danger-full-access'; approvalPolicy: 'never' | 'on-request' }
+  actual: {
+    sandbox: 'readOnly' | 'workspaceWrite' | 'dangerFullAccess' | 'externalSandbox' | null
+    approvalPolicy: 'never' | 'on-request' | 'untrusted' | 'on-failure' | 'granular' | null
+  }
+}
 export interface MemberPermissions {
+  readonly mismatch?: PermissionMismatch
   readonly memberId: string
   readonly configRevision: number
   readonly desired: PermissionValues

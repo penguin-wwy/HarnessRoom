@@ -8,6 +8,7 @@ import { unixWebSocket } from '../transport/unix-websocket.js'
 import { codexCatalog, type CodexOptions } from './codex-catalog.js'
 import { codexModelId, lastTurnRejectedModel, missingModel } from './codex-model.js'
 import { supportedSelection } from '../../contracts/configuration.js'
+import { codexPermissions, permissionMismatch, PermissionMismatchError, type PermissionMismatch } from '../../contracts/permissions.js'
 import { codexApproval, codexQuestion } from './prompts.js'
 import type { Interactions } from '../server/interactions.js'
 import { fields, RpcPeer, DEFERRED, type IncomingRequest, type Fields } from '../transport/json-rpc.js'
@@ -38,6 +39,28 @@ function decline(method: string): unknown {
   }
 }
 
+const sandboxTypes = {
+  'read-only': 'readOnly',
+  'workspace-write': 'workspaceWrite',
+  'danger-full-access': 'dangerFullAccess',
+} as const
+
+/** A loaded thread may ignore resume overrides. Only a matching native pair authorizes a turn. */
+function mismatch(expected: PermissionMismatch['expected'], policy: unknown, sandbox: unknown): PermissionMismatch | undefined {
+  const type = fields(sandbox).type
+  if (policy === expected.approvalPolicy && type === sandboxTypes[expected.sandbox]) return
+  const allowed = permissionMismatch.shape.actual.shape
+  return { expected, actual: {
+    sandbox: allowed.sandbox.safeParse(type).data ?? null,
+    approvalPolicy: Object.hasOwn(fields(policy), 'granular') ? 'granular' : allowed.approvalPolicy.safeParse(policy).data ?? null,
+  } }
+}
+
+function verifyPermissions(expected: PermissionMismatch['expected'], response: Fields): void {
+  const conflict = mismatch(expected, response.approvalPolicy, response.sandbox)
+  if (conflict) throw new PermissionMismatchError(conflict)
+}
+
 /** There is no public thread selector. Only a binding returned to this adapter is resumed. */
 export function codexProvider(path = defaultCodexSocket()): OpenSession {
   const provider = new ExternalProvider(path)
@@ -51,21 +74,22 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
       await initializeCodex(rpc, signal)
       const model = await codexModelId(rpc, spec.model, signal, spec.modelProvider)
       const corrected = model !== spec.model
-      const sandbox = spec.permission ?? 'read-only'
+      const expected = codexPermissions.parse({
+        sandbox: spec.permission ?? 'read-only', approvalPolicy: spec.approvalPolicy ?? 'never',
+      })
       // Enable questions only on this opted-in thread. Never alter the shared daemon's config.
       const settings = { cwd: spec.cwd, model, ...(spec.modelProvider && { modelProvider: spec.modelProvider }),
-        approvalPolicy: spec.approvalPolicy ?? 'never', sandbox,
+        ...expected,
         ...(spec.interactions?.input && { config: { 'features.default_mode_request_user_input': true } }) }
       const opened = resumeId
         ? await rpc.request('thread/resume', { ...settings, threadId: resumeId, excludeTurns: true }, setup)
         : await rpc.request('thread/start', { ...settings, developerInstructions: spec.instructions }, setup)
-      if ((opened.approvalPolicy !== undefined || spec.approvalPolicy !== undefined) &&
-          opened.approvalPolicy !== settings.approvalPolicy) throw new SessionError('unsupported')
       const thread = fields(opened.thread)
       const id = thread.id
       if (typeof id !== 'string' || !id || id.length > 256 || (resumeId && id !== resumeId)) {
         throw new SessionError(resumeId ? 'resume_failed' : 'backend_failure')
       }
+      verifyPermissions(expected, opened)
       if (spec.modelProvider && (opened.modelProvider ?? thread.modelProvider) !== spec.modelProvider) {
         throw new SessionError('unsupported')
       }
@@ -77,9 +101,11 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
       }
       // A loaded thread can ignore thread/resume overrides. Apply the corrected ID on its next explicit turn.
       let nextModel = corrected && opened.model !== model ? model : undefined
-      const expected = sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite'
-      if ((opened.sandbox || spec.permission || spec.approvalPolicy || spec.interactions?.input) && fields(opened.sandbox).type !== expected) throw new SessionError('unsupported')
       const boundProvider = opened.modelProvider ?? thread.modelProvider
+      let changedPermissions: PermissionMismatch | undefined
+      // A newly started thread has no persisted turn to resume yet, even if
+      // it was opened by a deferred permission edit. Its start verified both fields.
+      let needsReadback = !!resumeId && purpose === 'control'
       let options: CodexOptions | undefined
       let effortOverridden = false
       let lastChoice: string | undefined
@@ -88,10 +114,33 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
       rpc.onNotification = (method, params) => {
         if (method !== 'thread/settings/updated' || params.threadId !== id) return
         const settings = fields(params.threadSettings)
+        if (settings.approvalPolicy !== undefined || settings.sandboxPolicy !== undefined) {
+          changedPermissions = mismatch(expected, settings.approvalPolicy, settings.sandboxPolicy)
+        }
         const next = reportedModel(settings.model, settings.effort)
         if (next) {
           if (next.model === nextModel) nextModel = undefined
           models.set(next)
+        }
+      }
+      // The stable API does not guarantee settings notifications. For a cached
+      // subscription, read the live pair without overrides or history. Sending
+      // overrides here could overwrite another client's change before we see it.
+      async function checkBeforeTurn(signal: AbortSignal) {
+        try {
+          if (needsReadback && !changedPermissions) {
+            const current = await rpc.request('thread/resume', { threadId: id, excludeTurns: true }, { signal, timeoutMs: 30_000 })
+            const live = fields(current.thread)
+            if (live.id !== id) throw new SessionError('resume_failed')
+            verifyPermissions(expected, current)
+            if (fields(live.status).type === 'active') throw new SessionError('busy')
+            if (boundProvider && (current.modelProvider ?? live.modelProvider) !== boundProvider) throw new SessionError('unsupported')
+          }
+          if (changedPermissions) throw new PermissionMismatchError(changedPermissions)
+          if (resumeId) needsReadback = true
+        } catch (error) {
+          await lease.invalidate()
+          throw error
         }
       }
       async function clearEffort(target: string, signal: AbortSignal) {
@@ -106,11 +155,12 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
           }, setup)
           const thread = fields(restored.thread)
           if (thread.id !== id || fields(thread.status).type !== 'idle') throw new SessionError('resume_failed')
-          if (restored.model !== target || restored.approvalPolicy !== settings.approvalPolicy ||
-              fields(restored.sandbox).type !== expected || (restored.modelProvider ?? thread.modelProvider) !== boundProvider ||
+          verifyPermissions(expected, restored)
+          if (restored.model !== target || (restored.modelProvider ?? thread.modelProvider) !== boundProvider ||
               (restored.reasoningEffort ?? undefined) !== options?.projectEffort) throw new SessionError('unsupported')
           models.set(reportedModel(restored.model, restored.reasoningEffort))
           effortOverridden = false
+          needsReadback = false
         } catch (error) {
           await lease.invalidate()
           throw error
@@ -118,8 +168,8 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
       }
       return {
         id, models,
-        approvalPolicy: opened.approvalPolicy === settings.approvalPolicy ? settings.approvalPolicy : undefined,
-        permission: fields(opened.sandbox).type === expected ? sandbox : undefined,
+        approvalPolicy: expected.approvalPolicy,
+        permission: expected.sandbox,
         get closed() { return lease.closed },
         async execute(request, abort, emit, interactions, located) {
           const change = request.selection
@@ -149,9 +199,13 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
             // Await a settings notification before calling a requested value backend-confirmed.
             models.set(undefined)
           }
+          await checkBeforeTurn(abort)
           if (effort) effortOverridden = true
           const outcome = await turn(rpc, id, request.input, abort, emit, spec.cwd, interactions,
-            spec.approvalPolicy === 'on-request', spec.interactions?.input === true, located, target, effort)
+            spec.approvalPolicy === 'on-request', spec.interactions?.input === true, turnId => {
+              needsReadback = true
+              located?.(turnId)
+            }, target, effort)
           if (outcome.status === 'completed') nextModel = undefined
           if (outcome.status === 'interrupted') await lease.invalidate()
           return outcome

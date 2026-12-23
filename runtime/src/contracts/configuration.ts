@@ -73,6 +73,8 @@ function choice(name: string, source: PermissionField['source'], updateAt: Apply
     options: [defaultValue, ...others].map(value => ({ value })) }
 }
 
+export const codexSandboxes = ['read-only', 'workspace-write', 'danger-full-access'] as const
+
 // One entry per installed driver. Listing or resolving a route never contacts a backend.
 const drivers: readonly RemoteBackend[] = [
   { kind: 'kimi', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
@@ -80,14 +82,14 @@ const drivers: readonly RemoteBackend[] = [
     permissionFields: [choice('permission', 'local-policy', 'immediate', 'reject', 'read-only', 'allow', 'ask')] },
   { kind: 'codex', mode: 'persistent', transport: 'app-server', ownership: 'external', streaming: true,
     interactions: { approval: true, input: true },
-    permissionFields: [choice('sandbox', 'native', 'next-session', 'read-only', 'workspace-write'),
+    permissionFields: [choice('sandbox', 'native', 'next-session', ...codexSandboxes),
       choice('approvalPolicy', 'native', 'next-session', 'never', 'on-request')] },
   { kind: 'mcode', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
     permissionFields: [{ name: 'permissionMode', source: 'native', onCreate: true, updateAt: 'next-turn',
       options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }] }] },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [{ name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-turn',
-      options: [{ value: 'read-only' }, { value: 'workspace-write' }, { value: 'danger-full-access' }] }] },
+      options: codexSandboxes.map(value => ({ value })) }] },
   { kind: 'kimi', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [] },
   { kind: 'mcode', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,

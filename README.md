@@ -102,7 +102,7 @@ Neither check copies credentials or starts a sign-in flow.
 | Member | Connection | Requirements and permissions |
 | --- | --- | --- |
 | DSH Native | Host agent session | Use the deployment default or choose a provider, model and optional preset. Omit `permission`. DSH manages permissions. |
-| Codex | Existing App Server, one thread per member | Run an accessible server under `CODEX_HOME` or `~/.codex`. The default sandbox is `read-only`. You may select `workspace-write`. |
+| Codex | Existing App Server, one thread per member | Run an accessible server under `CODEX_HOME` or `~/.codex`. The default sandbox is `read-only`. You may select `workspace-write` or `danger-full-access`. |
 | Kimi Code | Dedicated `kimi acp` process per member | Make `kimi` available on the host path and sign in under the host account. Tool requests default to `reject`. `read-only` and `allow` grant eligible requests once. |
 | MiniMax Code | Dedicated `mcode acp` process per member | Choose `default`, `auto` or `bypassPermissions` for `permissionMode`. Leave it unset to inherit the backend configuration. |
 | Codex | CLI | `sandbox` accepts `read-only`, `workspace-write` or `danger-full-access`. |
@@ -194,6 +194,25 @@ to check whether a change took effect. Kimi ACP applies its local approval
 policy immediately. Codex App Server applies the change when the member
 reopens its session before the next turn. MiniMax ACP and editable CLI
 members apply changes on their next turn. Existing tasks keep running.
+
+**Codex full access is high risk.** Choose the sandbox and approval
+policy together when creating or editing an App Server member. The
+defaults are `read-only` and `never`. Selecting `danger-full-access`
+removes Codex sandbox restrictions, including on network access and
+writes outside the workspace. With `never`, actions run without approval
+prompts. Confirm only for a trusted member and trusted tasks. Settings
+apply to the member's thread and leave the shared daemon config alone.
+
+Codex must confirm both settings when starting or resuming a thread.
+The plugin rechecks them before sending later turns on a reused connection.
+A loaded thread with other subscribers can retain its previous settings.
+On a mismatch the panel shows the requested and reported values and
+withholds the prompt. If the reported values are what you want, explicitly
+select and save them for that member. To change the thread's settings,
+detach other clients and let the thread unload. Retry failed tasks
+manually. If a pending change blocked the queue, check the queued tasks
+before saving the permissions again. The queue continues after confirmation.
+Resetting a member abandons its original conversation binding.
 
 If a backend rejects a change or cannot confirm it, new work for that
 member pauses. Choose another setting or restore defaults. If another

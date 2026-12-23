@@ -71,7 +71,7 @@ export function MemberBar(props: MemberBarProps): ReactElement {
           'aria-label': `${t('members.fieldPermission')} @${member.handle} · ${permissionStatus(member.permissions)}`,
           onClick: () => props.onPermissions?.(member),
         }, t('members.fieldPermission'),
-        member.permissions.applyState === 'pending' || member.permissions.error
+        member.permissions.applyState === 'pending' || member.permissions.error || member.permissions.mismatch
           ? ` · ${permissionStatus(member.permissions)}` : null)
         : null,
       canRemove

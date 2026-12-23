@@ -10,7 +10,8 @@ import { request as requestSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
 import type { Supervisor } from './supervisor.js'
-import { acceptsValues, approvalPolicy, scalarPermission, type PermissionChange, type PermissionReceipt } from '../../contracts/permissions.js'
+import { acceptsValues, approvalPolicy, PermissionMismatchError, scalarPermission,
+  type PermissionChange, type PermissionMismatch, type PermissionReceipt } from '../../contracts/permissions.js'
 import { resolveRemoteBackend, RemoteConfigurationError } from '../../contracts/configuration.js'
 import { RemoteConfiguration } from './configuration.js'
 
@@ -50,7 +51,7 @@ export class RemoteAdapter implements AgentAdapter {
   private readonly listeners = new Set<(event: AgentEvent) => void>()
   private readonly modelListeners = new Set<(model: ModelInfo | undefined) => void>()
   private readonly evidence = new Set<(event: ExecutionEvidence) => void>()
-  private readonly bindingListeners = new Set<() => void>()
+  private readonly bindingListeners = new Set<(mismatch?: PermissionMismatch) => void>()
   private selected?: ModelInfo
   private readonly unacked = new Map<string, PendingResult>()
   private readonly ackResets = new Set<() => void>()
@@ -116,14 +117,14 @@ export class RemoteAdapter implements AgentAdapter {
     for (const listener of this.evidence) listener(event)
   }
 
-  subscribeBinding(listener: () => void): () => void {
+  subscribeBinding(listener: (mismatch?: PermissionMismatch) => void): () => void {
     this.bindingListeners.add(listener)
     return () => this.bindingListeners.delete(listener)
   }
 
-  private bindingChanged(): void {
+  private bindingChanged(mismatch?: PermissionMismatch): void {
     for (const listener of this.bindingListeners) {
-      try { listener() } catch { /* Observers cannot disrupt shared worker IPC. */ }
+      try { listener(mismatch) } catch { /* Observers cannot disrupt shared worker IPC. */ }
     }
   }
   get lastSnapshot(): ExecutionSnapshot | undefined { return this.latest && structuredClone(this.latest) }
@@ -328,6 +329,9 @@ export class RemoteAdapter implements AgentAdapter {
         this.checkAlive()
         if (!connection.connected || this.connection !== connection || this.generation !== generation ||
             !this.configuration.current(kind)) throw new Error('confirmation-unavailable')
+        if (reply.status === 'rejected' && reply.code === 'permission_mismatch' && reply.permissionMismatch) {
+          throw new PermissionMismatchError(reply.permissionMismatch)
+        }
         if (reply.status === 'rejected' && ['unsupported', 'rejected', 'invalid_request'].includes(reply.code)) {
           throw new RemoteConfigurationError('unsupported-permission')
         }
@@ -341,7 +345,7 @@ export class RemoteAdapter implements AgentAdapter {
         if (this.mode === 'oneshot' ? effective !== null :
           !effective || !acceptsValues(fields, effective) || typeof effective[field.name] !== 'string' ||
             (expected !== undefined && effective[field.name] !== expected) ||
-            ((this.spec.approvalPolicy || policy) && effective.approvalPolicy !== (policy ?? 'never'))) {
+            (kind === 'codex' && effective.approvalPolicy !== (policy ?? 'never'))) {
           throw new Error('confirmation-unavailable')
         }
         this.resumeId ??= reply.sessionId
@@ -395,6 +399,8 @@ export class RemoteAdapter implements AgentAdapter {
       if (operation === 'reset') {
         this.resumeId = undefined
         this.shared = undefined
+        this.observed = undefined
+        this.observedPolicy = undefined
         this.firstTurnPending = true
         this.uncertain = undefined
         this.latest = undefined
@@ -409,6 +415,10 @@ export class RemoteAdapter implements AgentAdapter {
       const connection = await this.acquire()
       this.checkAlive()
       const response = await connection.call({ method: 'session.ensure', ...this.binding }, 60_000)
+      if (response.status === 'rejected' && response.code === 'permission_mismatch' && response.permissionMismatch) {
+        this.bindingChanged(response.permissionMismatch)
+        throw new PermissionMismatchError(response.permissionMismatch)
+      }
       if (response.status !== 'ok') throw new Error(response.status === 'rejected' ? response.code : 'unavailable')
       if (!connection.connected || this.status === 'disposed' || (this.mode === 'persistent' && !this.resumeId)) throw new Error('Disconnected')
       this.phase = 'ready'
@@ -426,8 +436,12 @@ export class RemoteAdapter implements AgentAdapter {
     this.recovering = this.acquire().then(async connection => {
       if (this.status !== 'interrupted') return false
       const response = await connection.call({ method: 'session.recover', ...this.binding, resumeId, executionId }, 60_000)
-      if (response.status !== 'ok' || !connection.connected || this.phase !== 'interrupted' ||
+      if (!connection.connected || this.phase !== 'interrupted' ||
           this.uncertain !== executionId || this.resumeId !== resumeId) return false
+      if (response.status === 'rejected' && response.code === 'permission_mismatch' && response.permissionMismatch) {
+        this.bindingChanged(response.permissionMismatch)
+      }
+      if (response.status !== 'ok') return false
       this.phase = 'ready'
       this.uncertain = undefined
       this.latest = undefined
@@ -465,7 +479,7 @@ export class RemoteAdapter implements AgentAdapter {
       if (this.active !== active) return
       if (response.status === 'accepted') this.report({ kind:'accepted', taskId, executionId })
       else if (response.status === 'busy') this.finish(active, { status: 'busy' })
-      else if (response.status === 'rejected') this.finish(active, { status: 'failed', code: response.code })
+      else if (response.status === 'rejected') this.finish(active, { ...response, status: 'failed' })
       else this.finish(active, { status: 'interrupted' })
     } catch {
       if (this.active !== active) return

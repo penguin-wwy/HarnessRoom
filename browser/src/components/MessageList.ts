@@ -3,6 +3,7 @@ import { el, h, hooks, type ReactElement, type RefObject } from '../react.js'
 import { t } from '../locale.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
 import { InteractionCard } from './InteractionCard.js'
+import { PermissionConflict } from './CodexPermissions.js'
 import { useMessageBody } from './ReplyMarkdown.js'
 import { Inspection, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
 import { memberLabel, ModelTags, RoundBadge } from './primitives.js'
@@ -86,6 +87,7 @@ function failureHint(error: string): string {
   if (error === 'authentication_required') return t('delivery.signIn')
   if (error === 'resume_failed') return t('delivery.resumeFailed')
   if (error === 'unsupported') return t('delivery.unsupported')
+  if (error === 'permission_mismatch') return t('permission.mismatch')
   if (error === 'unavailable') return t('delivery.unavailable')
   return error
 }
@@ -106,7 +108,9 @@ function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRet
     'data-task': entry.id,
   },
   `@${entry.handle} ${cancelling ? t('delivery.cancelling') : t(`delivery.${entry.state}`)}`,
-  entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
+  entry.permissionMismatch
+    ? h(PermissionConflict, { mismatch: entry.permissionMismatch, blocked: entry.control?.waitReason === 'permission-blocked' })
+    : entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
   executionId === null ? null : el('span', { className: 'sqr-receipt-exec', title: executionId }, executionId.slice(0, 8)),
   uncertain && !retryable ? entry.control?.recoveryClosed
     ? el('span', { className: 'sqr-muted' }, t('delivery.pastInterruption'))

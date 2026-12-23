@@ -6,6 +6,7 @@ import {
   type PermissionField, type PermissionValues, type RoomAdmin, type Update,
 } from '../types.js'
 import { Field } from './primitives.js'
+import { FullAccessWarning, PermissionConflict } from './CodexPermissions.js'
 import { kindLabel, permissionLabel, transportLabel } from './MemberForm.js'
 
 interface Props {
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export function permissionStatus(state: MemberPermissions): string {
+  if (state.mismatch) return t('permission.mismatch')
   if (state.applyState === 'unknown' && !state.error && state.configRevision === 0) return t('permission.unconfirmed')
   return t('permission.' + state.applyState)
 }
@@ -29,12 +31,13 @@ function optionText(value: Json, label?: string): string {
   return typeof value === 'string' && display !== value ? `${display} (${value})` : display
 }
 
-function describe(field: PermissionField, values: PermissionValues | null): string {
+function describe(field: PermissionField, values: PermissionValues | null, desired: boolean): string {
   if (values === null) return t('permission.unconfirmed')
-  const value = values[field.name]
-  if (value === undefined) return t('permission.inherited')
+  const value = Object.hasOwn(values, field.name) ? values[field.name] : desired ? field.defaultValue : undefined
+  if (value === undefined) return t(desired ? 'permission.inherited' : 'permission.unconfirmed')
   const option = field.options.find(row => JSON.stringify(row.value) === JSON.stringify(value))
-  return optionText(value, option?.label)
+  const label = optionText(value, option?.label)
+  return desired && !Object.hasOwn(values, field.name) ? t('permission.inherited') + ' · ' + label : label
 }
 
 function refusal(cause: unknown): string {
@@ -52,7 +55,7 @@ function refusal(cause: unknown): string {
 export function PermissionPanel(props: Props): ReactElement {
   const { member, state, backends, onRefresh, onUpdate } = props
   const { useRef, useState, useEffect } = hooks
-  const [choice, setChoice] = useState<{ revision: number; index: number } | null>(null)
+  const [choice, setChoice] = useState<{ revision: number; values: PermissionValues; confirmed?: boolean } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState<number | null>(null)
@@ -65,24 +68,33 @@ export function PermissionPanel(props: Props): ReactElement {
 
   const route = backends?.find(row => row.kind === member.adapter.kind && row.transport === member.adapter.transport)
   const fields = route?.permissionFields.filter(field => field.updateAt !== null)
-  const [fieldName,setFieldName] = useState<string | null>(null)
-  const field = fields?.find(row => row.name === fieldName) ?? fields?.[0]
   const changed = choice !== null && choice.revision !== state.configRevision
-  const selected = changed || choice === null ? undefined : field?.options[choice.index]
+  const draft = changed ? null : choice
+  const values = { ...state.desired, ...draft?.values }
+  const danger = route?.transport === 'app-server' && values.sandbox === 'danger-full-access'
+  const canSave = draft !== null && (!danger || draft.confirmed === true)
   const syncing = submitted !== null && state.configRevision < submitted
   const disabled = saving || syncing
   const title = [`@${member.handle}`, kindLabel(member.adapter.kind),
     member.adapter.transport && transportLabel(member.adapter.transport)].filter(Boolean).join(' · ')
 
+  function select(field: PermissionField, index: string) {
+    setError(null)
+    const next = { ...draft?.values }
+    const option = index === '' ? undefined : field.options[Number(index)]
+    if (option) next[field.name] = option.value
+    else delete next[field.name]
+    setChoice(Object.keys(next).length ? { revision: state.configRevision, values: next } : null)
+  }
+
   const submit = async (action: Update['action']): Promise<void> => {
-    if (!field || inFlight.current || disabled || state.memberId !== member.id) return
+    if (!fields?.length || inFlight.current || disabled || state.memberId !== member.id) return
     const target = { room: member.roomId, memberId: member.id, expectedRevision: state.configRevision }
     let update: Update
     if (action === 'reset') update = { ...target, action }
     else {
-      if (!selected) return
-      // The option index stays in the DOM. The wire receives the exact native JSON value.
-      update = { ...target, action, values: { ...state.desired, [field.name]: selected.value } }
+      if (!canSave) return
+      update = { ...target, action, values: danger ? { approvalPolicy: 'never', ...values } : values }
     }
     inFlight.current = true
     setSaving(true)
@@ -116,44 +128,49 @@ export function PermissionPanel(props: Props): ReactElement {
       el('span', { role: 'status', 'data-state': state.applyState, className: 'sqr-permission-status' }, permissionStatus(state)),
       el('button', { type: 'button', className: 'sqr-ghost-button', onClick: props.onClose, 'data-action': 'close-permissions' }, t('permission.close')),
     ),
-    !field ? el('div', { className: 'sqr-permission-actions' },
+    !fields?.length ? el('div', { className: 'sqr-permission-actions' },
       el('span', { role: props.capabilitiesError ? 'alert' : 'status' }, fallback),
       props.capabilitiesError === null ? null
         : el('button', { type: 'button', className: 'sqr-ghost-button', onClick: props.onRetry }, t('members.capabilitiesRetry')))
       : el('div', { className: 'sqr-permission-body' },
-        fields && fields.length > 1 ? el('div',{className:'sqr-actions'},
-          fields.map(item=>el('button',{type:'button', key:item.name,
-            className:'sqr-ghost-button', 'aria-pressed':item===field, disabled,
-            onClick:()=>{ setFieldName(item.name); setChoice(null); setError(null) } },item.name))) : null,
         el('div', { className: 'sqr-permission-values' },
           el('div', { 'data-value': 'desired' },
             el('span', { className: 'sqr-field-label' }, t('permission.desired') + ' · v' + state.configRevision),
-            el('strong', null, describe(field, state.desired))),
+            fields.map(field => el('strong', { key: field.name }, fields.length > 1 ? field.name + ' · ' : '',
+              describe(field, state.desired, true)))),
           el('div', { 'data-value': 'effective' },
             el('span', { className: 'sqr-field-label' }, t('permission.effective'),
               state.effectiveRevision === null ? null : ' · v' + state.effectiveRevision),
-            el('strong', null, describe(field, state.effective))),
+            fields.map(field => el('strong', { key: field.name }, fields.length > 1 ? field.name + ' · ' : '',
+              describe(field, state.effective, false)))),
         ),
-        state.error ? el('div', { className: 'sqr-form-error', role: 'alert' },
+        state.mismatch ? h(PermissionConflict, { mismatch: state.mismatch, blocked: !!state.error,
+          interrupted: !!member.control?.interruptedTaskId })
+          : state.error ? el('div', { className: 'sqr-form-error', role: 'alert' },
           t(state.applyState === 'rejected' ? 'permission.refusedHint' : 'permission.unknownHint')) : null,
+        danger && draft ? h(FullAccessWarning, {
+          policy: String(values.approvalPolicy ?? 'never'), checked: !!draft.confirmed, disabled,
+          onChange: confirmed => setChoice({ ...draft, confirmed }),
+        }) : null,
         el('div', { className: 'sqr-permission-actions' },
-          h(Field, { label: field.name + ' · ' + t(field.source === 'native' ? 'permission.sourceNative' : 'permission.sourceLocal') },
-            el('select', {
-              className: 'sqr-input', value: selected && choice ? String(choice.index) : '', disabled,
-              onChange: event => {
-                setError(null)
-                setChoice(event.target.value === '' ? null : { revision: state.configRevision, index: Number(event.target.value) })
+          fields.map(field => {
+            const index = field.options.findIndex(o => JSON.stringify(o.value) === JSON.stringify(draft?.values[field.name]))
+            return h(Field, { key: field.name,
+              label: field.name + ' · ' + t(field.source === 'native' ? 'permission.sourceNative' : 'permission.sourceLocal') },
+              el('select', {
+                className: 'sqr-input', 'data-permission': field.name, value: index < 0 ? '' : String(index), disabled,
+                onChange: event => select(field, event.target.value),
               },
-            },
-            el('option', { value: '' }, t('permission.choose')),
-            field.options.map((option, index) => el('option', { key: index, value: String(index) }, optionText(option.value, option.label))))),
+              el('option', { value: '' }, t('permission.choose')),
+              field.options.map((option, i) => el('option', { key: i, value: String(i) }, optionText(option.value, option.label)))))
+          }),
           el('button', { type: 'button', className: 'sqr-button', 'data-action': 'save-permissions',
-            disabled: disabled || !selected, onClick: () => { void submit('set') } },
+            disabled: disabled || !canSave, onClick: () => { void submit('set') } },
           t(saving ? 'permission.saving' : 'permission.save')),
           el('button', { type: 'button', className: 'sqr-ghost-button', 'data-action': 'reset-permissions',
-            disabled, onClick: () => { void submit('reset') } }, t(fields && fields.length > 1 ? 'permission.restoreAll' : 'permission.restore')),
+            disabled, onClick: () => { void submit('reset') } }, t(fields.length > 1 ? 'permission.restoreAll' : 'permission.restore')),
         ),
-        el('span', { className: 'sqr-hint' }, t('permission.' + field.updateAt)),
+        el('span', { className: 'sqr-hint' }, t('permission.' + fields[0]!.updateAt)),
         syncing ? el('div', { role: 'status' }, t('permission.syncing'), ' ',
           el('button', { type: 'button', className: 'sqr-ghost-button', onClick: onRefresh }, t('members.capabilitiesRetry'))) : null,
         alert === null ? null : el('div', { className: 'sqr-form-error', role: 'alert' }, alert),

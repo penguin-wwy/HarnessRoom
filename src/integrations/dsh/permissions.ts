@@ -9,15 +9,17 @@ export function permissionView(
   raw: unknown, id: string, adapter?: Record<string, unknown>,
 ): MemberPermissions | undefined {
   if (!raw || typeof raw !== 'object') return undefined
-  const { memberId, configRevision, desired, effective, effectiveRevision, applyState, error } = raw as Record<string, unknown>
+  const { memberId, configRevision, desired, effective, effectiveRevision, applyState, error, mismatch } = raw as Record<string, unknown>
   if (memberId !== id) return undefined
   const parsed = permissionState.safeParse({
     memberId, configRevision, desired, effective, effectiveRevision, applyState, error,
+    ...(mismatch !== undefined && { mismatch }),
   })
   if (!parsed.success) return undefined
   const state = parsed.data
   const matches = editable.some(row => {
     if (adapter && (row.kind !== adapter.kind || row.transport !== adapter.transport)) return false
+    if (state.mismatch && row.transport !== 'app-server') return false
     return acceptsValues(row.permissionFields, state.desired)
       && (state.effective === null || acceptsValues(row.permissionFields, state.effective))
   })
