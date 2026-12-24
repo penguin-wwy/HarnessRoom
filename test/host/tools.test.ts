@@ -21,10 +21,10 @@ async function v2(t: { after(fn: () => void): void }, options: { say?: string } 
   let roomId = ''
   const memberSays: Array<Promise<Result>> = []
   const fake = fakeContext({
-    onFollowup: agent => {
+    onFollowup: (agent, _input, callId) => {
       if (options.say === undefined) return
       // The member calls the tool during its own turn.
-      memberSays.push(fake.tool('harness_room_say').execute({ room: roomId, text: options.say }, { agent: { session: { id: agent.session.id } } }) as Promise<Result>)
+      memberSays.push(fake.tool('harness_room_say').execute({ room: roomId, text: options.say }, { agent, callId }) as Promise<Result>)
     },
   })
   const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir }, entry: workerEntry })

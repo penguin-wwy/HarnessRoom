@@ -116,9 +116,19 @@ export interface TaskQuery {
   taskId: string
   executionId: string | null
 }
+/** Safe diagnostics for failures before handing input to a DSH Native agent. */
+export type NativeFailure =
+  | { stage: 'session-open'; reason: 'persistence-unavailable' | 'session-missing' | 'session-unreadable' | 'open-failed' | 'binding-mismatch' }
+  | { stage: 'session-write-owner'; reason: 'writer-active' | 'ownership-lost' }
+  | { stage: 'agent-register'; reason: 'registry-unavailable' | 'agent-already-registered' | 'registration-failed' }
+  | { stage: 'preset-mount'; reason: 'preset-unavailable' | 'preset-mismatch' | 'mount-failed' }
+  | { stage: 'model-resolve'; reason: 'route-incomplete' | 'resolve-failed' }
+  | { stage: 'model-select'; reason: 'select-unsupported' | 'select-failed' | 'selection-mismatch' }
+  | { stage: 'session-init'; reason: 'agent-running' | 'initialization-failed' }
+
 export interface TaskDetail extends TaskQuery, Pick<Telemetry, 'files' | 'filesOmitted' | 'usage'> {
   revision: number
-  attempts: Array<{ executionId: string; startedAt: number; completedAt: number; outcome: Outcome; error: string | null }>
+  attempts: Array<{ executionId: string; startedAt: number; completedAt: number; outcome: Outcome; error: string | null; nativeFailure?: NativeFailure }>
   attemptsOmitted: number
   progress?: Progress
 }
@@ -283,6 +293,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  nativeFailure?: NativeFailure
   permissionMismatch?: PermissionMismatch
   historyTruncated?: true
   workload?: { shared: boolean; otherVisible?: number }

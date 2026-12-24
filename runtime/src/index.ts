@@ -1,4 +1,5 @@
 export * from './contracts/agent.js'
+export { nativeFailure, type NativeFailure } from './contracts/native-failure.js'
 export * from './contracts/controls.js'
 export * from './contracts/interactions.js'
 export type { BackendRetry, ToolSummary, Progress, Usage, FileSummary, ConnectionState, TaskQuery, TaskDetail } from './contracts/observation.js'

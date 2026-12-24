@@ -29,6 +29,7 @@ export const request = z.strictObject({
   taskId: id, executionId: id, input: z.string().min(1), selection: selection.optional(),
 }) satisfies z.ZodType<ExecutionRequest>
 const code = z.enum(['unavailable', 'invalid_request', 'input_too_large', 'authentication_required', 'resume_failed',
+  'session_busy', 'native_preparation_failed',
   'rejected', 'backend_failure', 'unsupported', 'permission_mismatch', 'busy', 'disposed']) satisfies z.ZodType<FailureCode>
 export const result = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('completed'), text, modelInfo: modelInfo.optional() }),

@@ -65,6 +65,12 @@ function signalText(signal: Progress, active: boolean): string {
     last ? t('monitor.last') + ' ' + new Date(last).toLocaleTimeString() : t('monitor.noActivity')].join(' · ')
 }
 
+export function nativeHint(failure: NonNullable<FeedDelivery['nativeFailure']>): ReactElement {
+  return el('span', { className: 'sqr-native-failure', 'data-native-stage': failure.stage },
+    el('strong', null, t('native.beforeTurn')), ' · ', el('code', null, failure.stage),
+    el('span', null, t('native.' + failure.reason)))
+}
+
 export function Inspection({ entry, display }: { entry: FeedDelivery; display: Display }): ReactElement | null {
   const { useState, useEffect } = hooks
   const [detail,setDetail] = useState<TaskDetail | null>(null)
@@ -108,8 +114,13 @@ export function Inspection({ entry, display }: { entry: FeedDelivery; display: D
       t('file.'+file.change) + ' · ' + file.relativePath,
       file.added === undefined ? null : ' +' + file.added, file.removed === undefined ? null : ' −' + file.removed)),
     usage ? el('span',null,t('monitor.'+usage.scope)+' · Tokens ↑ '+(usage.input??'—')+' ↓ '+(usage.output??'—')) : null,
-    detail?.attempts.map(row => el('span',{ key:row.executionId },
-      row.executionId.slice(0,8)+' · '+t('outcome.'+row.outcome)+' · '+elapsed(row.completedAt-row.startedAt))),
+    detail?.attempts.map(row => {
+      const duration = Math.max(0, row.completedAt - row.startedAt)
+      return el('span', { key: row.executionId, title: row.executionId },
+        row.executionId.slice(0, 8) + ' · ' + t('outcome.' + row.outcome) + ' · ',
+        duration < 1000 ? duration + ' ms' : elapsed(duration),
+        row.nativeFailure ? nativeHint(row.nativeFailure) : null)
+    }),
     p?.toolsOmitted || detail?.filesOmitted || detail?.attemptsOmitted
       ? el('span',{ className:'sqr-muted' },t('monitor.omitted')) : null,
   )

@@ -1,4 +1,5 @@
 import type { ModelSelection } from './models.js'
+import type { NativeFailure } from './native-failure.js'
 import type { Interaction, InteractionRef, Decision } from './interactions.js'
 import type { Activity, BackendRetry, ConnectionState, FileSummary, ToolSummary, Usage, Telemetry } from './observation.js'
 export type { Activity } from './observation.js'
@@ -89,13 +90,14 @@ export interface ExecutionRequest {
 }
 
 export type FailureCode = 'unavailable' | 'invalid_request' | 'input_too_large' | 'authentication_required'
+  | 'session_busy' | 'native_preparation_failed'
   | 'resume_failed' | 'rejected' | 'backend_failure' | 'unsupported' | 'permission_mismatch' | 'busy' | 'disposed'
 
 export type ExecutionResult =
   | { status: 'completed'; text: string; modelInfo?: ModelInfo }
   | { status: 'cancelled' }
   | { status: 'interrupted' }
-  | { status: 'failed'; code: FailureCode; permissionMismatch?: PermissionMismatch }
+  | { status: 'failed'; code: FailureCode; permissionMismatch?: PermissionMismatch; nativeFailure?: NativeFailure }
   | { status: 'truncated'; text: string; reason: 'max_tokens' | 'max_turn_requests'; modelInfo?: ModelInfo }
   | { status: 'refused'; text: string; modelInfo?: ModelInfo }
 

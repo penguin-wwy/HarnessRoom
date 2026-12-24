@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { AgentEvent, DispatchResult, ExecutionResult } from '../contracts/agent.js'
+import { nativeFailure } from '../contracts/native-failure.js'
 import { historyPolicy, historyPolicyUpdate, type HistoryPolicyUpdate } from '../contracts/history-policy.js'
 import { permissionUpdate, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
 import { modelUpdate, modelValues, type ModelSettings, type ModelUpdate } from '../contracts/models.js'
@@ -1391,6 +1392,10 @@ export class RoomService {
       d.state = 'failed'
       d.error = result.status === 'failed' ? result.code : 'interrupted'
       if (result.status === 'failed' && result.permissionMismatch) d.permissionMismatch = result.permissionMismatch
+      if (result.status === 'failed' && member.adapter.kind === 'dsh' && result.nativeFailure) {
+        const detail = nativeFailure.safeParse(result.nativeFailure)
+        if (detail.success) d.nativeFailure = detail.data
+      }
       member.status = 'error'
       member.lastError = d.error
     } else if (result.status === 'cancelled') {
@@ -1420,7 +1425,7 @@ export class RoomService {
     member.modelInfo = lane.selected ?? lane.configured ?? null
     job.selection = undefined
     job.attempts.push({ executionId, startedAt: d.startedAt!, completedAt: d.completedAt,
-      outcome: result.status, error: d.error })
+      outcome: result.status, error: d.error, ...(d.nativeFailure && { nativeFailure: d.nativeFailure }) })
     this.publishMember(lane)
     this.transition(job)
     this.journal?.task(job)
@@ -1493,6 +1498,7 @@ export class RoomService {
     d.startedAt = d.completedAt = null
     d.executionId = d.error = null
     delete d.permissionMismatch
+    delete d.nativeFailure
     delete d.outcome
     if (lane.queue.some(other => other.awaitingReview)) job.awaitingReview = true
     lane.queue.push(job)

@@ -1,9 +1,12 @@
 /** Visible copy. Chinese is the fallback so a deployment without the locale seat still renders. */
 import { historyLabels } from './history-labels.js'
+import { nativeLabels } from './native-labels.js'
 export const NAMESPACE = 'dsh-harness-room'
 
 const ZH: Record<string, string> = {
   ...historyLabels('zh'),
+  ...nativeLabels('zh'),
+  'native.beforeTurn': 'DSH Native · 本轮未发送',
   'model.load': '读取模型',
   'model.refresh': '刷新目录',
   'model.next': '保存后从下一次任务生效，当前执行不受影响。',
@@ -390,6 +393,8 @@ const ZH: Record<string, string> = {
 
 const EN: Record<string, string> = {
   ...historyLabels('en'),
+  ...nativeLabels('en'),
+  'native.beforeTurn': 'DSH Native · No turn sent',
   'model.load': 'Load models',
   'model.refresh': 'Refresh catalog',
   'model.next': 'New settings apply to the next task. The active turn continues unchanged.',

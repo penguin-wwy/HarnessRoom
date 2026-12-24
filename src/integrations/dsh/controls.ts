@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { interaction, progress, detailFields, taskQuery } from '../../../vendor/agent-room-runtime/index.js'
+import { interaction, nativeFailure, progress, detailFields, taskQuery } from '../../../vendor/agent-room-runtime/index.js'
 export { progress }
 import type { SessionControl, TaskControl, Snapshot } from '../../../contracts/room-ui/v2.js'
 
@@ -36,7 +36,9 @@ export const taskDetail = taskQuery.extend({
   revision, ...detailFields, progress: progress.optional(), attemptsOmitted: z.int().nonnegative(),
   attempts: z.array(z.object({ executionId: id, startedAt: z.int(), completedAt: z.int(),
     outcome: z.enum(['completed','failed','interrupted','cancelled','truncated','refused']),
+    nativeFailure: nativeFailure.optional(),
     error: z.enum(['unavailable','invalid_request','input_too_large','authentication_required','resume_failed','rejected',
+      'session_busy','native_preparation_failed',
       'backend_failure','unsupported','permission_mismatch','busy','disposed','interrupted']).nullable(),
   })).max(20),
 })

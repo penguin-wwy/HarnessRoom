@@ -5,22 +5,41 @@ import type { AdapterBinding, AgentAdapter, AgentEvent, DispatchResult, NativeAg
 import { createNativeAdapter, type NativeClock } from '../../src/integrations/dsh/native-adapter.js'
 
 interface FakeAgent {
-  session: { id: string; events: unknown[]; snapshotEvents(): unknown[] }
+  id: string
+  session: { id: string; header: { id: string; cwd: string }; events: unknown[]; snapshotEvents(): unknown[] }
+  status?: 'idle' | 'running'
+  inbox: { remove(id: string): boolean }
+  whenIdle(): Promise<void>
   followup(message: unknown): void
   cancel(): void
-  model: { current(): unknown }
+  model: { current(): unknown; select?(value: unknown): unknown }
   messages: unknown[]
 }
 
-function fakeHost(options: { createGate?: Promise<void>; resumeGate?: Promise<void>; persisted?: boolean } = {}) {
+function fakeHost(options: { createGate?: Promise<void>; resumeGate?: Promise<void>; persisted?: boolean; manualClaim?: boolean } = {}) {
   const handlers = new Map<string, Set<(...args: unknown[]) => void>>()
   const state = { creates: 0, resumes: 0, followups: 0, cancels: 0, disposes: 0, created: [] as unknown[], resumed: [] as unknown[] }
   const live: FakeAgent[] = []
   const make = (id: string): FakeAgent => {
+    let turn = 0
     const agent: FakeAgent = {
-      session: { id, events: [], snapshotEvents() { return this.events } },
-      followup(message) { state.followups += 1; agent.messages.push(message) },
-      cancel() { state.cancels += 1 },
+      id, status: 'idle',
+      session: { id, header: { id, cwd: '/tmp' }, events: [], snapshotEvents() { return this.events } },
+      inbox: { remove() { return false } },
+      whenIdle: () => new Promise(() => {}),
+      followup(message) {
+        state.followups += 1
+        agent.messages.push(message)
+        if (options.manualClaim) return
+        for (const event of agent.session.events as Array<{ type: string; data: { turn: number } }>) {
+          if (event.type === 'turn/end') turn = Math.max(turn, event.data.turn)
+        }
+        emit('agent/inbox/claimed', { agent, message, turn: ++turn })
+      },
+      cancel(_cause?: unknown, options?: unknown) {
+        assert.deepEqual(options, { keepInbox: true })
+        state.cancels += 1
+      },
       model: { current: () => ({ model: 'reported-model', reasoningEffort: 'high', secret: 'PRIVATE' }) },
       messages: [],
     }
@@ -33,16 +52,18 @@ function fakeHost(options: { createGate?: Promise<void>; resumeGate?: Promise<vo
     dispose: async () => { state.disposes += 1; emit('agent/disposed', { agent }) },
   })
   const agents = {
-    async create(opts: { sessionId: string }) {
+    async create(opts: { sessionId: string; setup?(ctx: unknown): Promise<void> }) {
       state.creates += 1
       state.created.push(opts)
       if (options.createGate !== undefined) await options.createGate
+      await opts.setup?.({})
       return handle(make(opts.sessionId))
     },
-    async resume(opts: { resumeSessionId: string }) {
+    async resume(opts: { resumeSessionId: string; setup?(ctx: unknown): Promise<void> }) {
       state.resumes += 1
       state.resumed.push(opts)
       if (options.resumeGate !== undefined) await options.resumeGate
+      await opts.setup?.({})
       return handle(make(opts.resumeSessionId))
     },
     async withoutInitiator<T>(callback: () => Promise<T>): Promise<T> { return callback() },
@@ -57,11 +78,11 @@ function fakeHost(options: { createGate?: Promise<void>; resumeGate?: Promise<vo
     get(name: string): unknown {
       if (name === 'agents') return agents
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'default-provider', model: 'default-model', reasoningEffort: 'medium' }) }
-      if (name === 'sessionPersistence' && options.persisted === true) return { stat: async () => true }
+      if (name === 'sessionPersistence' && options.persisted !== undefined) return { stat: async () => options.persisted }
       return undefined
     },
   }
-  return { ctx, emit, state, last: (): FakeAgent => live[live.length - 1]! }
+  return { ctx, agents, emit, make, state, last: (): FakeAgent => live[live.length - 1]! }
 }
 
 function manualClock() {
@@ -124,6 +145,452 @@ function collect(adapter: AgentAdapter): AgentEvent[] {
 /** Resolve after the microtasks that follow a synchronous fake call. */
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
+function services(host: ReturnType<typeof fakeHost>, overrides: Record<string, unknown> = {}) {
+  const warnings: string[] = []
+  return {
+    ctx: { ...host.ctx, get: (key: string) => Object.hasOwn(overrides, key) ? overrides[key] : host.ctx.get(key) },
+    logger: { warn(...args: unknown[]) { warnings.push(args.join(' ')) } }, warnings,
+  }
+}
+
+function liveSession() {
+  const host = fakeHost({ manualClaim: true, persisted: true })
+  const agent = host.make(savedBinding.sessionId!)
+  // Version 0.1.0 did not put the member id on its persisted relays.
+  const source = { kind: 'harness-room', form: 'relay', roomId: member.roomId }
+  agent.session.events.push(
+    { type: 'user/message', data: { source } },
+    { type: 'turn/end', data: { turn: 1 } },
+    { type: 'session/title', data: { title: 'PRIVATE rename' } },
+  )
+  const agents = { ...host.agents, get: (_id: string): FakeAgent | undefined => agent }
+  const sessionController = { resolveAgent: async (_id: string) => ({ agent }) }
+  const svc = services(host, { agents, sessionController })
+  return { host, agent, agents, sessionController, source, svc }
+}
+
+test('shared DSH replies belong to the claimed room message, including a private steer in its turn', async () => {
+  const { host, agent, svc } = liveSession()
+  const adapter = createNativeAdapter(svc, member, savedBinding)
+  const events = collect(adapter)
+  const turns: string[] = []
+  adapter.subscribeEvidence?.(e => { if (e.kind === 'located') turns.push(e.turn) })
+  const frames = stream(host.emit, agent)
+  const claim = (message: unknown, turn: number) => host.emit('agent/inbox/claimed', { agent, message, turn })
+  const record = (turn: number | undefined, text: string) => agent.session.events.push({
+    type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text }] } },
+  })
+  agent.status = 'running'
+  assert.deepEqual(await adapter.execute(request('A')), { status: 'busy' })
+  assert.equal(host.state.followups, 0)
+  agent.status = 'idle'
+  const result = adapter.execute(request('A'))
+  await tick()
+  const message = agent.messages[0] as { id: string }
+  assert.ok(message.id)
+  assert.equal(host.state.creates + host.state.resumes, 0)
+
+  // Neither an earlier private request nor a lookalike Agent can claim the room delivery.
+  claim({ id: 'private' }, 2)
+  host.emit('agent/inbox/claimed', { agent: { ...agent }, message, turn: 2 })
+  frames.start({ turn: 2, attemptId: 'direct' })
+  frames.chunk('direct', 'PRIVATE draft')
+  frames.end('direct')
+  record(2, '/delegate @other PRIVATE reply')
+  endTurn(host.emit, agent, 2)
+  assert.equal((await adapter.snapshot())?.preview, '')
+  assert.deepEqual(turns, [])
+  assert.equal(adapter.ownsToolCall?.('A', agent, 'private-call'), false)
+
+  claim(message, 3)
+  frames.start({ turn: 3, attemptId: 'before' })
+  frames.chunk('before', 'working')
+  frames.end('before')
+  claim({ id: 'B', content: [{ type: 'text', text: 'PRIVATE steer' }] }, 3)
+  host.emit('session/event', agent.session, { type: 'tool/call', data: { turn: 3, callId: 'ok' } })
+  host.emit('session/event', agent.session, { type: 'tool/call', data: { turn: 4, callId: 'private-call' } })
+  assert.equal(adapter.ownsToolCall?.('A', agent, 'ok'), true)
+  assert.equal(adapter.ownsToolCall?.('A', { ...agent }, 'ok'), false)
+  assert.equal(adapter.ownsToolCall?.('A', agent, 'private-call'), false)
+  assert.equal(adapter.ownsToolCall?.('X', agent, 'ok'), false)
+  host.emit('session/event', agent.session, { type: 'tool/result', data: { turn: 3, message: { toolCallId: 'ok' } } })
+  assert.equal(adapter.ownsToolCall?.('A', agent, 'ok'), false)
+
+  // A missed final stream is recovered only from the exact assistant turn.
+  record(3, 'C')
+  record(undefined, 'PRIVATE no turn')
+  record(4, 'PRIVATE later')
+  frames.start({ turn: 4, attemptId: 'later' })
+  frames.chunk('later', 'PRIVATE')
+  endTurn(host.emit, agent, 4)
+  host.emit('session/event', agent.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.equal((await adapter.snapshot())?.preview, 'working')
+  endTurn(host.emit, agent, 3)
+  assert.deepEqual(await result, { status: 'completed', text: 'C', modelInfo: adapter.modelInfo })
+  assert.deepEqual(turns, ['3'])
+  assert.doesNotMatch(JSON.stringify([events, svc.warnings, agent.messages]), /PRIVATE/)
+  assert.equal(host.state.followups, 1)
+  await adapter.disconnect()
+  await adapter.reconnect()
+  await adapter.reset()
+  await adapter.dispose()
+  assert.equal(host.state.disposes + host.state.cancels, 0)
+})
+
+test('the registry, ordinary session controller and prior relay must agree before sharing a live Agent', async () => {
+  for (const conflict of ['room', 'member', 'cwd', 'missing', 'controller', 'replacement', 'fork'] as const) {
+    const { host, agent, agents, sessionController, source, svc } = liveSession()
+    if (conflict === 'room') source.roomId = 'other'
+    if (conflict === 'member') Object.assign(source, { memberId: 'other' })
+    if (conflict === 'cwd') agent.session.header.cwd = '/other'
+    if (conflict === 'missing') agent.session.events = [{ type: 'user/message', data: { source: { kind: 'user' } } }]
+    if (conflict === 'controller') sessionController.resolveAgent = async () => ({ agent: { ...agent } })
+    if (conflict === 'replacement') sessionController.resolveAgent = async () => {
+      agents.get = () => ({ ...agent })
+      return { agent }
+    }
+    if (conflict === 'fork') Object.assign(agent.session.header, { isSeeded: true })
+    const adapter = createNativeAdapter(svc, member, savedBinding)
+    assert.deepEqual(await adapter.execute(request(conflict)), { status: 'failed', code: 'resume_failed',
+      nativeFailure: { stage: 'session-open', reason: 'binding-mismatch' } }, conflict)
+    await adapter.dispose()
+    assert.equal(host.state.creates + host.state.resumes + host.state.followups + host.state.disposes, 0)
+    assert.doesNotMatch(svc.warnings.join(' '), /PRIVATE/)
+  }
+})
+
+test('a live preset change cannot silently alter room tools or remount a private Agent', async () => {
+  const { host, agent, agents, sessionController } = liveSession()
+  const ctx = {}
+  Object.assign(agent, { ctx })
+  let preset = 'room-tools'
+  const svc = services(host, { agents, sessionController, agentPresets: {
+    mount: () => assert.fail('a borrowed Agent has its own setup'),
+    composedPreset(actual: unknown) { assert.equal(actual, ctx); return preset },
+    presetForSession: () => 'room-tools',
+  } })
+  const adapter = createNativeAdapter(svc, { ...member, preset }, savedBinding)
+  await adapter.connect()
+  preset = 'other-tools'
+  assert.deepEqual(await adapter.execute(request('preset')), { status: 'failed', code: 'resume_failed',
+    nativeFailure: { stage: 'preset-mount', reason: 'preset-mismatch' } })
+  assert.equal(host.state.followups, 0)
+  preset = 'room-tools'
+  await adapter.connect()
+  await adapter.dispose()
+  assert.equal(host.state.disposes, 0)
+})
+
+test('an unclaimed room message never uses the next private reply and cancellation only removes that message', async () => {
+  const { host, agent, svc } = liveSession()
+  const adapter = createNativeAdapter(svc, member, savedBinding)
+  const removed: string[] = []
+  agent.inbox.remove = id => { removed.push(id); return true }
+  const first = adapter.execute(request('queued'))
+  await tick()
+  assert.equal(await adapter.cancel('task-queued'), true)
+  assert.deepEqual(await first, { status: 'cancelled' })
+  assert.deepEqual(removed, [(agent.messages[0] as { id: string }).id])
+  assert.equal(host.state.cancels, 0)
+
+  const second = adapter.execute(request('discarded'))
+  await tick()
+  host.emit('agent/inbox/discarded', { agent, message: agent.messages[0] })
+  assert.equal((await adapter.snapshot())?.executionId, 'discarded')
+  host.emit('agent/inbox/discarded', { agent, message: agent.messages[1] })
+  assert.deepEqual(await second, { status: 'cancelled' })
+
+  let idle!: () => void
+  agent.whenIdle = () => new Promise(resolve => { idle = resolve })
+  const last = adapter.execute(request('uncertain'))
+  await tick()
+  endTurn(host.emit, agent, 2)
+  idle()
+  assert.deepEqual(await last, { status: 'interrupted' })
+  assert.deepEqual(await adapter.execute(request('again')), { status: 'interrupted' })
+  assert.equal(await adapter.recover(), true)
+  assert.equal(host.state.followups, 3)
+  await adapter.dispose()
+  assert.equal(host.state.disposes, 0)
+})
+
+test('a cancelled claim returned before its first step cannot be replayed by subsequent private chat', async () => {
+  const { host, agent, svc } = liveSession()
+  const adapter = createNativeAdapter(svc, member, savedBinding)
+  const pending = adapter.execute(request('cancel'))
+  await tick()
+  const message = agent.messages[0] as { id: string }
+  const removed: string[] = []
+  agent.inbox.remove = id => { removed.push(id); return true }
+  host.emit('agent/inbox/claimed', { agent, message, turn: 2 })
+  await adapter.cancel('task-cancel')
+  host.emit('agent/inbox/inserted', { agent, message: { id: 'private' } })
+  host.emit('agent/inbox/inserted', { agent, message })
+  endTurn(host.emit, agent, 2, { kind: 'aborted' })
+  assert.deepEqual(await pending, { status: 'cancelled' })
+  assert.deepEqual(removed, [message.id])
+  assert.equal(host.state.cancels, 1)
+  await adapter.dispose()
+})
+
+test('a standalone resume racing a room resume is verified once and used without a second prompt', async () => {
+  const { host, agent, agents, svc } = liveSession()
+  let published = false
+  agents.get = () => published ? agent : undefined
+  agents.resume = async () => {
+    published = true
+    throw Object.assign(new Error('writer held'), { name: 'SessionAlreadyOwnedError' })
+  }
+  const adapter = createNativeAdapter(svc, member, savedBinding)
+  const pending = adapter.execute(request('race'))
+  await tick()
+  assert.equal(host.state.followups, 1)
+  host.emit('agent/inbox/claimed', { agent, message: agent.messages[0], turn: 2 })
+  endTurn(host.emit, agent, 2, { kind: 'cancelled' })
+  assert.deepEqual(await pending, { status: 'cancelled' })
+  assert.deepEqual(svc.warnings, [])
+  await adapter.dispose()
+  assert.equal(host.state.disposes, 0)
+})
+
+test('releasing a room-created Agent lets an independent private turn finish first', async () => {
+  const host = fakeHost()
+  const adapter = createNativeAdapter({ ctx: host.ctx }, member)
+  await adapter.connect()
+  const agent = host.last()
+  agent.status = 'running'
+  let idle!: () => void
+  agent.whenIdle = () => new Promise(resolve => { idle = resolve })
+  const closing = adapter.dispose()
+  await tick()
+  assert.equal(host.state.cancels + host.state.disposes, 0)
+  agent.status = 'idle'
+  idle()
+  await closing
+  assert.equal(host.state.disposes, 1)
+})
+
+test('Native preparation classifies write ownership, registration and storage failures without leaking host errors', async () => {
+  for (const [error, code, stage, reason] of [
+    [new Error('PRIVATE wrapper', { cause: Object.assign(new Error('PRIVATE'), { name: 'SessionAlreadyOwnedError' }) }),
+      'session_busy', 'session-write-owner', 'writer-active'],
+    [new Error('session "session-1" is already owned by an active write handle'),
+      'session_busy', 'session-write-owner', 'writer-active'],
+    [new Error('agent "session-1" is already registered'), 'session_busy', 'agent-register', 'agent-already-registered'],
+    [Object.assign(new Error('PRIVATE'), { name: 'SessionOwnershipLostError' }), 'resume_failed', 'session-write-owner', 'ownership-lost'],
+    [Object.assign(new Error('PRIVATE'), { name: 'SessionAlreadyOwnedError', sessionId: 'PRIVATE-other' }),
+      'resume_failed', 'session-open', 'open-failed'],
+    [Object.assign(new Error('PRIVATE'), { name: 'SessionPersistenceCorruptionError' }), 'resume_failed', 'session-open', 'session-unreadable'],
+    [Object.assign(new Error('PRIVATE user message and password'), { code: 'EACCES' }), 'resume_failed', 'session-open', 'open-failed'],
+    [new Error('model route PRIVATE from another error'), 'resume_failed', 'session-open', 'open-failed'],
+    [new Error('session message projection "PRIVATE" is already registered'), 'resume_failed', 'session-open', 'open-failed'],
+  ] as const) {
+    const host = fakeHost({ persisted: true })
+    host.agents.resume = async () => { throw error }
+    const svc = services(host)
+    const adapter = createNativeAdapter(svc, { ...member, provider: 'kimi-coding', model: 'k3.1-pro',
+      reasoningEffort: 'max' }, savedBinding)
+    const result = await adapter.execute(request('exec-1'))
+    assert.deepEqual(result, { status: 'failed', code, nativeFailure: { stage, reason } })
+    assert.equal(host.state.creates + host.state.followups, 0)
+    assert.equal(adapter.sessionId, savedBinding.sessionId)
+    assert.equal(await adapter.snapshot(), null)
+    assert.equal(svc.warnings.length, 1)
+    assert.match(svc.warnings[0]!, /"memberId":"m1".*"taskId":"task-exec-1".*"executionId":"exec-1"/)
+    assert.ok(svc.warnings[0]!.includes(stage))
+    if (error.cause) assert.match(svc.warnings[0]!, /SessionAlreadyOwnedError/)
+    if ('code' in error) assert.match(svc.warnings[0]!, /EACCES/)
+    assert.doesNotMatch(JSON.stringify([result, svc.warnings]), /session-1|PRIVATE|hello|password|k3.1-pro/)
+    await adapter.dispose()
+  }
+})
+
+test('an unverified Agent is never adopted, disposed or sent room input, even when its session id matches', async () => {
+  const host = fakeHost({ persisted: true })
+  let foreign = true
+  const stranger = { session: { id: savedBinding.sessionId }, followup: () => assert.fail('foreign prompt') }
+  const svc = services(host, { agents: { ...host.agents, get: () => foreign ? stranger : host.last() } })
+  const adapter = createNativeAdapter(svc, member, { ...savedBinding, interruptedExecutionId: 'prior' })
+  assert.equal(await adapter.recover(), false)
+  assert.equal(adapter.status, 'interrupted')
+  assert.equal(host.state.creates + host.state.resumes + host.state.followups + host.state.disposes, 0)
+  assert.match(svc.warnings[0]!, /agent-already-registered/)
+  foreign = false
+  assert.equal(await adapter.recover(), true)
+  assert.equal(host.state.followups, 0)
+  const running = adapter.execute(request('live'))
+  await tick()
+  host.emit('session/event', stranger.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  host.emit('agent/disposed', { agent: stranger })
+  assert.equal((await adapter.snapshot())?.executionId, 'live')
+  endTurn(host.emit, host.last(), 1, { kind: 'cancelled' })
+  assert.equal((await running).status, 'cancelled')
+  assert.equal(host.state.resumes, 1)
+  assert.equal(host.state.followups, 1)
+  await adapter.dispose()
+})
+
+test('an idle renamed session with a prior direct turn resumes on its valid route without touching defaults', async () => {
+  const host = fakeHost({ persisted: true })
+  const route = { provider: 'kimi-coding', model: 'k3.1-pro', reasoningEffort: 'max' }
+  const svc = services(host, {
+    agentDefaultModel: { currentSelection() { assert.fail('the deployment default is unrelated') } },
+    llm: { resolveCallConfig() { assert.fail('the selected route already matches') } },
+  })
+  const adapter = createNativeAdapter(svc, { ...member, ...route }, savedBinding)
+  await adapter.connect()
+  const target = host.last()
+  target.model = { current: () => route, select() { assert.fail('no change needed') } }
+  target.session.events.push(
+    { type: 'user/message', data: { turn: 6 } },
+    { type: 'assistant/message', data: { turn: 6, message: { content: [{ type: 'text', text: 'PRIVATE direct reply' }] } } },
+    { type: 'turn/end', data: { turn: 6 } },
+    { type: 'session/title', data: { title: 'Renamed' } },
+  )
+  target.status = 'running'
+  assert.deepEqual(await adapter.execute(request('busy')), { status: 'busy' })
+  assert.deepEqual(svc.warnings, [])
+  assert.equal(host.state.followups, 0)
+  target.status = 'idle'
+  const next = adapter.execute(request('next'))
+  await tick()
+  endTurn(host.emit, target, 6)
+  assert.equal((await adapter.snapshot())?.executionId, 'next')
+  target.session.events.push({ type: 'assistant/message', data: {
+    turn: 7, message: { content: [{ type: 'text', text: 'current reply' }] },
+  } })
+  endTurn(host.emit, target, 7)
+  assert.deepEqual(await next, { status: 'completed', text: 'current reply',
+    modelInfo: { model: route.model, reasoningEffort: route.reasoningEffort, source: 'reported' } })
+  assert.equal(host.state.resumes, 1)
+  assert.equal(target.messages.length, 1)
+  assert.doesNotMatch(JSON.stringify([svc.warnings, target.messages]), /PRIVATE|Renamed/)
+  await adapter.dispose()
+})
+
+test('a wrong resume handle is released once and cannot replace the saved identity', async () => {
+  const host = fakeHost({ persisted: true })
+  const resume = host.agents.resume.bind(host.agents)
+  host.agents.resume = opts => resume({ ...opts, resumeSessionId: 'PRIVATE-other' })
+  const svc = services(host)
+  const adapter = createNativeAdapter(svc, member, savedBinding)
+  assert.deepEqual(await adapter.execute(request('wrong')), { status: 'failed', code: 'resume_failed',
+    nativeFailure: { stage: 'session-open', reason: 'binding-mismatch' } })
+  assert.equal(adapter.sessionId, savedBinding.sessionId)
+  assert.equal(host.state.creates + host.state.followups, 0)
+  await adapter.dispose()
+  assert.equal(host.state.disposes, 1)
+  assert.doesNotMatch(svc.warnings.join(' '), /PRIVATE|session-1/)
+})
+
+test('session snapshots before and after dispatch have different retry semantics', async () => {
+  const host = fakeHost()
+  const svc = services(host)
+  const adapter = createNativeAdapter(svc, member)
+  await adapter.connect()
+  const target = host.last()
+  const fail = () => { throw new Error('PRIVATE snapshot') }
+  target.session.snapshotEvents = fail
+  assert.deepEqual(await adapter.execute(request('before')), { status: 'failed', code: 'native_preparation_failed',
+    nativeFailure: { stage: 'session-init', reason: 'initialization-failed' } })
+  assert.equal(host.state.followups, 0)
+  target.session.snapshotEvents = () => []
+  const sent = adapter.execute(request('after'))
+  await tick()
+  target.session.snapshotEvents = fail
+  endTurn(host.emit, target, 1)
+  assert.deepEqual(await sent, { status: 'failed', code: 'backend_failure' })
+  assert.equal(host.state.followups, 1)
+  assert.match(svc.warnings.at(-1)!, /after.*result-read/)
+  assert.doesNotMatch(svc.warnings.join(' '), /PRIVATE/)
+  await adapter.dispose()
+})
+
+test('mount, session initialization and registration failures remain distinct and do not publish a binding', async () => {
+  for (const stage of ['preset-mount', 'session-init', 'agent-register'] as const) {
+    const host = fakeHost()
+    const cause = Object.assign(new TypeError('Bearer PRIVATE and hello'), { code: 'PRIVATE_TOKEN' })
+    const svc = services(host, { agentPresets: { async mount() { if (stage === 'preset-mount') throw cause } } })
+    host.agents.create = async opts => {
+      if (stage !== 'session-init') await opts.setup?.({})
+      throw cause
+    }
+    const adapter = createNativeAdapter(svc, member)
+    const result = await adapter.execute(request('e'))
+    assert(result.status === 'failed')
+    assert.equal(result.code, 'native_preparation_failed')
+    assert.equal(result.nativeFailure?.stage, stage)
+    assert.equal(adapter.sessionId, undefined)
+    assert.equal(host.state.followups, 0)
+    assert.match(svc.warnings[0]!, /TypeError/)
+    assert.doesNotMatch(JSON.stringify(svc.warnings), /PRIVATE|Bearer|hello/)
+    await adapter.dispose()
+  }
+})
+
+test('model resolution, selection and readback failures remain pre-dispatch and can retry on the same handle', async () => {
+  const host = fakeHost()
+  const desired = { provider: 'kimi-coding', model: 'k3.1-pro', reasoningEffort: 'max' }
+  let phase = 'resolve'
+  const svc = services(host, {
+    agentDefaultModel: { currentSelection() { throw new Error('an explicit route must not read the default') } },
+    llm: { async resolveCallConfig() {
+      if (phase === 'resolve') throw Object.assign(new Error('PRIVATE credential'), {
+        name: 'LlmError', code: 'UNSUPPORTED_REASONING_EFFORT', failure: { message: 'PRIVATE body' },
+      })
+    } },
+  })
+  const adapter = createNativeAdapter(svc, { ...member, ...desired })
+  await adapter.connect()
+  let applied = false
+  host.last().model = {
+    current: () => applied ? desired : { model: 'old' },
+    select() {
+      if (phase === 'write') throw Object.assign(new Error('PRIVATE write access'), {
+        name: 'SessionOwnershipLostError', sessionId: adapter.sessionId,
+      })
+      if (phase === 'select') throw new Error('PRIVATE selection failure')
+      applied = phase === 'ok'
+    },
+  }
+  for (const [step, stage, reason] of [
+    ['resolve', 'model-resolve', 'resolve-failed'],
+    ['write', 'session-write-owner', 'ownership-lost'],
+    ['select', 'model-select', 'select-failed'],
+    ['readback', 'model-select', 'selection-mismatch'],
+  ] as const) {
+    phase = step
+    const result = await adapter.execute(request(phase))
+    assert(result.status === 'failed')
+    assert.deepEqual(result.nativeFailure, { stage, reason })
+    assert.equal(host.state.followups, 0)
+    assert.equal(adapter.firstPromptPending, true)
+  }
+  assert.match(svc.warnings[0]!, /LlmError.*UNSUPPORTED_REASONING_EFFORT/)
+  assert.doesNotMatch(JSON.stringify(svc.warnings), /PRIVATE|hello|k3.1-pro/)
+  phase = 'ok'
+  const retry = adapter.execute(request('retry'))
+  await tick()
+  assert.equal(host.state.creates, 1)
+  assert.equal(host.state.followups, 1)
+  endTurn(host.emit, host.last(), 1, { kind: 'cancelled' })
+  await retry
+  await adapter.dispose()
+})
+
+test('a throwing followup is uncertain and a broken logger cannot turn it into a retryable failure', async () => {
+  const host = fakeHost()
+  const adapter = createNativeAdapter({ ctx: host.ctx, logger: { warn() { throw new Error('bad logger') } } }, member)
+  await adapter.connect()
+  const target = host.last()
+  const followup = target.followup
+  target.followup = message => { followup(message); throw new Error('PRIVATE after enqueue') }
+  assert.deepEqual(await adapter.execute(request('ambiguous')), { status: 'interrupted' })
+  assert.deepEqual(await adapter.execute(request('another')), { status: 'interrupted' })
+  assert.equal(host.state.followups, 1)
+  await adapter.dispose()
+})
+
 test('a member creates its agent on the first execution only and sends the Runtime input once', async () => {
   const host = fakeHost()
   const adapter = createNativeAdapter({ ctx: host.ctx }, member)
@@ -162,10 +629,11 @@ test('the followup keeps the room source and does not rebuild history', async ()
   void adapter.execute(request('e1'))
   await tick()
   assert.equal(host.last().messages.length, 1)
-  const message = host.last().messages[0] as { role: string; content: unknown; source: { roomId: string } }
+  const message = host.last().messages[0] as { role: string; content: Array<{ text: string }>; source: { roomId: string; memberId: string } }
   assert.equal(message.role, 'user')
-  assert.deepEqual(message.content, [{ type: 'text', text: 'Current request from human:\nhello' }])
+  assert.match(message.content[0]!.text, /Keep them private.*\n\nCurrent request from human:\nhello$/)
   assert.equal(message.source.roomId, 'room-1')
+  assert.equal(message.source.memberId, 'm1')
 })
 
 test('stream frames are checked by turn, step, attempt and revision; a tool step keeps the last text', async () => {
@@ -269,9 +737,10 @@ test('a saved binding is verified, a failed resume is never a new conversation, 
   await running
 
   // The saved conversation is gone: report it instead of quietly creating another.
-  const lost = fakeHost()
+  const lost = fakeHost({ persisted: false })
   const strict = createNativeAdapter({ ctx: lost.ctx }, member, savedBinding)
-  assert.deepEqual(await strict.execute(request('e2')), { status: 'failed', code: 'resume_failed' })
+  assert.deepEqual(await strict.execute(request('e2')), { status: 'failed', code: 'resume_failed',
+    nativeFailure: { stage: 'session-open', reason: 'session-missing' } })
   assert.equal(lost.state.creates, 0)
   assert.equal(await strict.recover(), false)
 
@@ -337,7 +806,8 @@ test('the model report projects two fields and a route is never half-guessed', a
 
   // A half route that does not match the default is refused instead of guessed.
   const half = createNativeAdapter({ ctx: host.ctx }, { ...member, memberId: 'm3', provider: 'other-provider' })
-  assert.deepEqual(await half.execute(request('e3')), { status: 'failed', code: 'invalid_request' })
+  assert.deepEqual(await half.execute(request('e3')), { status: 'failed', code: 'invalid_request',
+    nativeFailure: { stage: 'model-resolve', reason: 'route-incomplete' } })
   const matching = createNativeAdapter({ ctx: host.ctx }, { ...member, memberId: 'm4', provider: 'default-provider' })
   void matching.execute(request('e4'))
   await tick()
@@ -373,7 +843,8 @@ test('the fixed instructions are set once per session and a binding change is an
   const first = adapter.execute(request('e1'))
   await tick()
   assert.equal(host.last().messages.length, 1)
-  assert.equal((host.last().messages[0] as { content: Array<{ text: string }> }).content[0]?.text, 'ROOM RULES\n\nCurrent request from human:\nhello')
+  const firstPrompt = (host.last().messages[0] as { content: Array<{ text: string }> }).content[0]!.text
+  assert.match(firstPrompt, /^ROOM RULES\n\n.*\n\nCurrent request from human:\nhello$/)
   endTurn(host.emit, host.last(), 1)
   await first
   assert.equal(adapter.firstPromptPending, false)
@@ -381,7 +852,7 @@ test('the fixed instructions are set once per session and a binding change is an
 
   const second = adapter.execute(request('e2'))
   await tick()
-  assert.equal((host.last().messages[1] as { content: Array<{ text: string }> }).content[0]?.text, 'Current request from human:\nhello')
+  assert.equal((host.last().messages[1] as { content: Array<{ text: string }> }).content[0]?.text, firstPrompt.slice('ROOM RULES\n\n'.length))
   endTurn(host.emit, host.last(), 2)
   await second
   const models: unknown[] = []
@@ -403,7 +874,9 @@ test('an interrupted binding is fenced until the original conversation is verifi
   assert.equal(host.state.creates + host.state.resumes, 0, 'nothing is sent while fenced')
 
   assert.equal(await adapter.recover(), true)
-  assert.equal(adapter.status, 'created')
+  assert.equal(adapter.status, 'ready')
+  assert.equal(host.state.resumes, 1, 'recovery must reacquire the original write handle without sending')
+  assert.equal(host.state.followups, 0)
   const running = adapter.execute(request('e2'))
   await tick()
   assert.equal(host.state.resumes, 1, 'recovery verifies the original binding')

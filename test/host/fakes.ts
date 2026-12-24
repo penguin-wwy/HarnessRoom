@@ -11,7 +11,7 @@ export interface FakeContextOptions {
   /** Omit the agent registry, so a native member reports an unavailable backend. */
   agents?: boolean
   /** Called with the agent and the prompt of every native turn, before it ends. */
-  onFollowup?: (agent: { session: { id: string } }, input: string) => void
+  onFollowup?: (agent: { session: { id: string } }, input: string, callId: string) => void
 }
 
 export function fakeContext(options: FakeContextOptions = {}) {
@@ -23,18 +23,28 @@ export function fakeContext(options: FakeContextOptions = {}) {
   const dsh = { creates: 0, resumes: 0, followups: 0, disposes: 0, inputs: [] as string[] }
   let turn = 0
   const makeAgent = (id: string) => {
+    let idle = Promise.resolve()
     const agent = {
+      id,
+      inbox: { remove() { return false } },
+      whenIdle: () => idle,
       session: { id, events: [] as unknown[], snapshotEvents() { return this.events } },
       followup(message: { content: Array<{ text: string }> }) {
         dsh.followups += 1
         const input = message.content[0]?.text ?? ''
         dsh.inputs.push(input)
-        setImmediate(() => {
-          options.onFollowup?.(agent, input)
-          turn += 1
-          agent.session.events.push({ type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text: 'native reply' }] } } })
-          emit('session/event', agent.session, { type: 'turn/end', data: { turn, reason: { kind: 'completed' } } })
-        })
+        const current = ++turn
+        idle = new Promise(resolve => setImmediate(() => {
+          emit('agent/inbox/claimed', { agent, message, turn: current })
+          if (options.onFollowup) {
+            const callId = 'call-' + current
+            emit('session/event', agent.session, { type: 'tool/call', data: { turn: current, callId } })
+            options.onFollowup(agent, input, callId)
+          }
+          agent.session.events.push({ type: 'assistant/message', data: { turn: current, message: { content: [{ type: 'text', text: 'native reply' }] } } })
+          emit('session/event', agent.session, { type: 'turn/end', data: { turn: current, reason: { kind: 'completed' } } })
+          resolve()
+        }))
       },
       cancel() {},
       model: { current: () => ({ model: 'native-model', reasoningEffort: null }) },

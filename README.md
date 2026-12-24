@@ -79,6 +79,24 @@ ACP, CLI and DSH Native adapters prefix the first input of each conversation.
 Existing conversations receive revised rules on their next task without
 replaying past requests.
 
+### Chatting privately with a DSH Native member
+
+Open the member's original session in the same DSH instance. A private chat
+uses the context already in that session. The plugin adds no extra room
+history. Renaming the session is fine. The room verifies the binding and
+prior room messages before reusing a live Agent. If a private turn is
+running, the room waits and sends its request when the Agent is ready.
+
+- If a room message A starts a turn and you **steer** it privately with B,
+  B can influence the final answer C. Only A and C enter room history.
+- A **queued** private message starts a separate turn. Its drafts, replies
+  and delegations stay private. Existing room visibility rules still apply.
+
+The session shares memory across both conversations. The plugin forwards
+only room-turn output and asks the model to keep private exchanges private.
+The model could still mention remembered information in a new answer.
+Use a separate session for material that requires strict isolation.
+
 ### Environment checks
 
 Run `npm run doctor` in a built checkout or `dsh-harness-room-doctor`
@@ -242,6 +260,32 @@ Control
 requests use POST to `/task/cancel`, `/task/retry`, `/member/recover` and
 `/member/reset`. Use the current stream ID, object revision and available
 actions from the room feed.
+
+### Diagnosing DSH Native preparation failures
+
+When a receipt says **No turn sent**, open **Details** to check the
+execution ID, duration and stage of each attempt. SQLite retains these
+details after a successful retry.
+
+| Stage | What to check |
+|---|---|
+| `session-open` | Check the saved session, DSH storage and access permissions. Reset the member only if the original session cannot be recovered. |
+| `session-write-owner` | Retry shortly. If another DSH instance is writing to this session, let it finish and close that instance before retrying. |
+| `agent-register` | If DSH cannot verify a live Agent, check that the room and private chat use the same DSH instance and original session. |
+| `preset-mount` | Check the Agent preset and its required plugins. An explicitly configured preset must match the live Agent. |
+| `model-resolve`, `model-select` | Check the provider, model, reasoning effort and confirmed session settings. |
+| `session-init` | Wait for an active task to finish or look up the execution ID in the host log. |
+
+A prior direct conversation or rename alone does not establish an
+ownership conflict. Use **Retry** on the original receipt after a
+preparation failure. If DSH may already have received the input, the
+room marks the execution interrupted. Check its outcome before recovery.
+
+Search the host log for `DSH Native preparation failed` and the execution
+ID. Console output depends on the DSH logging configuration.
+The plugin sends member, task and execution IDs and sanitized exception
+metadata to `ctx.logger.warn`. These diagnostics exclude unknown exception
+text, message content, credentials and native session IDs.
 
 ### Progress, approvals and questions
 

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { z } from 'zod'
 import { historyPolicy } from '../contracts/history-policy.js'
+import { nativeFailure } from '../contracts/native-failure.js'
 import { effortId } from '../contracts/models.js'
 import type { StoredTask } from '../contracts/journal.js'
 import type { MemberOptions, Message } from '../contracts/room.js'
@@ -55,16 +56,19 @@ const pending = z.object({
 })
 const outcome = z.enum(['completed','cancelled','failed','interrupted','truncated','refused'])
 const failure = z.enum(['unavailable','invalid_request','input_too_large','authentication_required','resume_failed','rejected',
+  'session_busy','native_preparation_failed',
   'backend_failure','unsupported','permission_mismatch','busy','disposed','interrupted','workspace_unavailable','member_removing','queue_full'])
 const storedTask = z.strictObject({
   delivery: pending.extend({
     executionId: id.nullable(), state: z.enum(['accepted','running','replied','cancelled','failed']),
     outcome: outcome.optional(), error: failure.nullable(), replyMessageId: id.nullable(),
     permissionMismatch: permissionMismatch.optional(),
+    nativeFailure: nativeFailure.optional(),
   }).strict(),
   root: id.optional(), ticket: seq, revision: seq,
   attempts: z.array(z.strictObject({
     executionId: id, startedAt: seq, completedAt: seq, outcome, error: failure.nullable(),
+    nativeFailure: nativeFailure.optional(),
   })),
   phase: z.enum(['prepared','intent','accepted','busy','cancelling','settled','interrupted','released']).optional(),
   after: seq.optional(), historyPolicy: historyPolicy.optional(), peerIds: z.array(id).optional(), needsPeers: z.boolean().optional(),

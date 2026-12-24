@@ -5,7 +5,7 @@ import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type Tas
 import { InteractionCard } from './InteractionCard.js'
 import { PermissionConflict } from './CodexPermissions.js'
 import { useMessageBody } from './ReplyMarkdown.js'
-import { Inspection, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
+import { Inspection, nativeHint, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
 import { memberLabel, ModelTags, RoundBadge } from './primitives.js'
 
 /** A task control the user has requested and the host has not yet reflected in an event. */
@@ -110,6 +110,7 @@ function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRet
   `@${entry.handle} ${cancelling ? t('delivery.cancelling') : t(`delivery.${entry.state}`)}`,
   entry.permissionMismatch
     ? h(PermissionConflict, { mismatch: entry.permissionMismatch, blocked: entry.control?.waitReason === 'permission-blocked' })
+    : entry.nativeFailure ? nativeHint(entry.nativeFailure)
     : entry.error && !uncertain ? ` · ${failureHint(entry.error)}` : null,
   executionId === null ? null : el('span', { className: 'sqr-receipt-exec', title: executionId }, executionId.slice(0, 8)),
   uncertain && !retryable ? entry.control?.recoveryClosed

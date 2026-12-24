@@ -136,6 +136,10 @@ export const CSS = `
 .sqr-shared { padding: 2px 5px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border-radius: 5px; }
 .sqr-progress:empty { display: none; }
 .sqr-receipt:has(.sqr-inspection) { flex-basis: 100%; padding: 6px 8px; }
+.sqr-receipt:has(> .sqr-native-failure) { padding: 7px 9px; }
+.sqr-native-failure { display: block; flex-basis: 100%; min-width: 0; font-size: 12px; line-height: 1.55; }
+.sqr-native-failure code { display: inline-block; max-width: 100%; }
+.sqr-native-failure > span { display: block; color: var(--dsw-alias-label-primary); }
 .sqr-inspection { flex-basis: 100%; display: grid; gap: 5px; padding: 8px; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 12px; min-width: 0; }
 .sqr-check, .sqr-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sqr-check { font-size: 12px; }

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { Outcome } from './controls.js'
+import type { TaskAttempt } from './room.js'
 
 export type Activity = 'initializing' | 'restoring' | 'requesting_model' | 'generating' | 'executing_tool'
   | 'retrying' | 'waiting_approval' | 'waiting_input' | 'compacting' | 'unknown'
@@ -51,7 +51,7 @@ export interface TaskQuery {
 }
 export interface TaskDetail extends TaskQuery, Pick<Telemetry, 'files' | 'filesOmitted' | 'usage'> {
   revision: number
-  attempts: Array<{ executionId: string; startedAt: number; completedAt: number; outcome: Outcome; error: string | null }>
+  attempts: TaskAttempt[]
   attemptsOmitted: number
   progress?: Progress
 }

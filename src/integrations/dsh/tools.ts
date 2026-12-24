@@ -125,7 +125,7 @@ export function createRoomTools(options: {
       schema({ room: { type: 'string', required: true, description: 'Room id.' } }),
       (exec, input) => app.roster(exec, String(input.room ?? ''))),
     tool('harness_room_say',
-      'Send as the caller. Members can delegate only within their active turn. Do not use this tool for single-round requests or repeat a tool delegation in the final reply.',
+      'Send as the caller. Members can delegate only during their active room turn. Do not use this tool for private chats or single-round requests, or repeat a tool delegation in the final reply.',
       schema({
         room: { type: 'string', required: true, description: 'Room id.' },
         text: { type: 'string', required: true, description: 'Humans address @handle. Members must write /delegate @handle task on its own line for each assignment.' },

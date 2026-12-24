@@ -7,6 +7,7 @@ import { memberView } from './http.js'
 import { taskDetail } from './controls.js'
 import { permissionView } from './permissions.js'
 import { HOST_CALLER, type Runtime } from './runtime.js'
+import type { NativeAdapter } from './native-adapter.js'
 
 export interface ToolExec {
   agent?: unknown
@@ -43,7 +44,17 @@ function reject(code: string): never {
 export function resolveCaller(exec: ToolExec | undefined, runtime: Runtime): RoomCaller {
   if (exec?.agent == null) return HOST_CALLER
   const session = (exec.agent as { session?: { id?: unknown } }).session
-  return typeof session?.id === 'string' && session.id ? runtime.application.callerFor(session.id) : { kind: 'unknown' }
+  if (typeof session?.id !== 'string' || !session.id) return { kind: 'unknown' }
+  const caller = runtime.application.callerFor(session.id)
+  if (caller.kind === 'member' && caller.executionId) {
+    // A private turn can be using this same session while the room is still
+    // preparing a delivery. Only a tool from the room turn can publish.
+    const adapter: NativeAdapter = runtime.adapters.get(caller.memberId)
+    if (!adapter.ownsToolCall?.(caller.executionId, exec.agent, exec.rootCallId ?? exec.callId)) {
+      return { kind: 'member', roomId: caller.roomId, memberId: caller.memberId }
+    }
+  }
+  return caller
 }
 
 type Input = Record<string, unknown>

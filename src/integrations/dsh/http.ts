@@ -1,6 +1,6 @@
 /* One room protocol for the directory, administration, snapshots and events. */
 import { BlockList, isIP } from 'node:net'
-import { historyPolicy, modelCatalog, modelSettings, permissionMismatch } from '../../../vendor/agent-room-runtime/index.js'
+import { historyPolicy, modelCatalog, modelSettings, nativeFailure, permissionMismatch } from '../../../vendor/agent-room-runtime/index.js'
 import type { EnvironmentReport } from '../../../contracts/room-ui/v2.js'
 import type { RoomApplication } from './application.js'
 import { historyRequest, historyResponse } from './history.js'
@@ -210,11 +210,14 @@ export function deliveryView(raw: unknown): Record<string, unknown> {
   const control = optionalView(taskControl, delivery.control)
   const conflict = (delivery.error === 'permission_mismatch' || control?.waitReason === 'permission-blocked') &&
     optionalView(permissionMismatch, delivery.permissionMismatch)
+  const preparation = delivery.state === 'failed' && delivery.error !== 'interrupted' &&
+    optionalView(nativeFailure, delivery.nativeFailure)
   const overlap = optionalView(workload, delivery.workload)
   const observation = optionalView(progress, delivery.progress)
   const cards = optionalView(interactions, delivery.interactions)?.filter(card => delivery.state === 'running' &&
     card.memberId === delivery.memberId && card.taskId === delivery.id && card.executionId === delivery.executionId)
   return {
+    ...(preparation && { nativeFailure: preparation }),
     ...(conflict && { permissionMismatch: conflict }),
     ...(cards && { interactions: cards }),
     ...(overlap?.shared && { workload: overlap }),

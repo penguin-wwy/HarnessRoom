@@ -1,4 +1,5 @@
 import type { HistoryPolicy } from './history-policy.js'
+import type { NativeFailure } from './native-failure.js'
 import type { ModelSettings } from './models.js'
 import type { Workload } from '../room/scheduler.js'
 import type { Interaction } from './interactions.js'
@@ -28,6 +29,7 @@ export interface MemberSession {
 }
 
 export interface TaskAttempt {
+  nativeFailure?: NativeFailure
   executionId: string
   startedAt: number
   completedAt: number
@@ -158,6 +160,7 @@ export interface Message {
 }
 
 export interface Delivery {
+  nativeFailure?: NativeFailure
   permissionMismatch?: PermissionMismatch
   /** A configured room limit omitted some eligible history from this input. */
   historyTruncated?: true
