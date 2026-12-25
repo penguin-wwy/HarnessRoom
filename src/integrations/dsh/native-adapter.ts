@@ -69,6 +69,20 @@ interface AgentPresets {
   presetForSession?(session: SessionLike): string | null
 }
 
+/** Apply both filters to this dedicated Agent's own scope. A personal
+ * preset or an unscoped host registry must never be changed here. */
+function restrictCoordinator(agentCtx: unknown) {
+  const tools = fields(agentCtx).tools as {
+    restrict?(policy: { allow: string[] }): () => void
+    guard?(check: () => string): () => void
+  } | undefined
+  if (!tools?.restrict || !tools.guard) {
+    throw new NativeSetupError({ stage: 'preset-mount', reason: 'preset-unavailable' })
+  }
+  tools.restrict({ allow: [] })
+  tools.guard(() => 'The room coordinator may only propose a decision.')
+}
+
 /** DSH tool contexts also carry an Agent and the root model call's id. */
 export interface NativeAdapter extends AgentAdapter {
   ownsToolCall?(executionId: string, source: unknown, callId?: string): boolean
@@ -324,7 +338,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
       setup: async (agentCtx: unknown) => {
         // The Coordinator has no room tool identity. Do not mount a user preset
         // (including the host's default project tools) on its private session.
-        if (spec.coordinator) return
+        if (spec.coordinator) return restrictCoordinator(agentCtx)
         // DSH calls setup after acquiring the session and before publishing the Agent.
         prep.stage = 'preset-mount'
         const presets = ctx.get('agentPresets') as AgentPresets | undefined

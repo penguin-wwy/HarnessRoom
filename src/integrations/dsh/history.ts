@@ -31,6 +31,7 @@ export function historyResponse(page: ArchivePage | HistoryPage) {
     items: page.items.map(r => {
       const m = r.message
       return { roomEventSeq: r.roomEventSeq, recordedAt: r.recordedAt, kind: r.kind, rootMessageId: r.rootMessageId,
+        ...(r.plan && { plan: { planId: r.plan.planId, revision: r.plan.revision, nodeId: r.plan.nodeId, rounds: r.plan.rounds } }),
         messageId: r.messageId, taskId: r.taskId, executionId: r.executionId, memberId: r.memberId, memberName: r.memberName,
         ...(r.trigger && { trigger: { seq: r.trigger.seq, text: r.trigger.text } }),
         groupId: r.groupId, segmentIds: r.segmentIds, interactionId: r.interactionId, detail: r.detail,

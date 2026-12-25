@@ -22,13 +22,13 @@ export interface LoopVariant {
   test: BoundCall
 }
 
-export function cycle(node: Extract<Flow,{kind:'repeat'}>, rounds: readonly number[]) {
+export function cycle(node: Extract<Flow, { kind: 'repeat' }>, rounds: readonly number[]) {
   const at = rounds.at(-1)!
   const variants = node.variants ?? []
-  for (let i = variants.length-1; i >= 0; i--) {
+  for (let i = variants.length - 1; i >= 0; i--) {
     const v = variants[i]!
     if (v.start <= at && at <= v.end && v.parents.length === rounds.length - 1 &&
-        v.parents.every((n,j) => n===rounds[j])) return v
+      v.parents.every((n, j) => n === rounds[j])) return v
   }
   return node
 }
@@ -85,12 +85,16 @@ export function bindPlan(input: Plan, roster: ReadonlyMap<string, string>, nextI
   function bind(value: Plan): Flow {
     const id = nextId()
     if ('agent' in value) return call(value, id)
-    if ('sequence' in value) return { kind:'sequence', id, steps:value.sequence.map(bind) }
-    if ('parallel' in value) return { kind:'parallel', id, steps:value.parallel.map(bind) }
-    if ('if' in value) return { kind:'if', id, test:call(value.if, nextId()),
-      yes:value.then.map(bind), no:value.else?.map(bind) ?? [] }
-    return { kind:'repeat', id, steps:value.repeat.map(bind), test:call(value.until, nextId()),
-      maxIterations:value.maxIterations }
+    if ('sequence' in value) return { kind: 'sequence', id, steps: value.sequence.map(bind) }
+    if ('parallel' in value) return { kind: 'parallel', id, steps: value.parallel.map(bind) }
+    if ('if' in value) return {
+      kind: 'if', id, test: call(value.if, nextId()),
+      yes: value.then.map(bind), no: value.else?.map(bind) ?? []
+    }
+    return {
+      kind: 'repeat', id, steps: value.repeat.map(bind), test: call(value.until, nextId()),
+      maxIterations: value.maxIterations
+    }
   }
   return bind(planSchema.parse(input))
 }
@@ -100,20 +104,22 @@ export function calls(node: Flow): BoundCall[] {
     case 'call': return [node]
     case 'if': return [node.test, ...node.yes.flatMap(calls), ...node.no.flatMap(calls)]
     case 'repeat': return [...node.steps.flatMap(calls), node.test,
-      ...(node.variants ?? []).flatMap(v=>[...v.steps.flatMap(calls),v.test])]
+    ...(node.variants ?? []).flatMap(v => [...v.steps.flatMap(calls), v.test])]
     default: return node.steps.flatMap(calls)
   }
 }
 
 export function definition(node: Flow): Plan {
-  const plain = ({agent, prompt}: BoundCall): PlanCall => ({ agent, prompt })
+  const plain = ({ agent, prompt }: BoundCall): PlanCall => ({ agent, prompt })
   switch (node.kind) {
     case 'call': return plain(node)
     case 'sequence': return { sequence: node.steps.map(definition) }
     case 'parallel': return { parallel: node.steps.map(definition) }
-    case 'if': return { if:plain(node.test), then: node.yes.map(definition),
-      ...(node.no.length && {else:node.no.map(definition)}) }
-    case 'repeat': return { repeat:node.steps.map(definition), until:plain(node.test), maxIterations:node.maxIterations }
+    case 'if': return {
+      if: plain(node.test), then: node.yes.map(definition),
+      ...(node.no.length && { else: node.no.map(definition) })
+    }
+    case 'repeat': return { repeat: node.steps.map(definition), until: plain(node.test), maxIterations: node.maxIterations }
   }
 }
 
@@ -145,8 +151,10 @@ export function evaluate(root: Flow, facts: ReadonlyMap<string, TaskFact>): Eval
     return state
   }
   function visit(node: Flow, rounds: number[], mode: Mode, parent?: string, slot?: Slot): NodeState {
-    const view: NodeView = { id: node.id, kind: node.kind, state:'pending', rounds,
-      ...(parent && { parent }), ...(slot && { slot }) }
+    const view: NodeView = {
+      id: node.id, kind: node.kind, state: 'pending', rounds,
+      ...(parent && { parent }), ...(slot && { slot })
+    }
     nodes.push(view)
     switch (node.kind) {
       case 'call': {
@@ -158,7 +166,7 @@ export function evaluate(root: Flow, facts: ReadonlyMap<string, TaskFact>): Eval
         if (mode !== 'visit') view.state = mode
         else if (!task) {
           view.state = 'ready'
-          ready.push({call:node, rounds, judgment})
+          ready.push({ call: node, rounds, judgment })
         } else {
           view.task = task
           view.state = callState(task, judgment)
@@ -193,7 +201,7 @@ export function evaluate(root: Flow, facts: ReadonlyMap<string, TaskFact>): Eval
           nodes.length = start
           const path = [...rounds, round]
           view.rounds = path
-          const version = cycle(node,path)
+          const version = cycle(node, path)
           const body = series(version.steps, path, node.id, 'repeat', mode)
           const test = visit(version.test, path, body === 'completed' ? 'visit' :
             mode === 'skipped' ? 'skipped' : 'pending', node.id, 'until')

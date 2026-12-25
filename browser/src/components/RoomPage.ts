@@ -46,7 +46,7 @@ export interface RoomPageProps {
 export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}): ReactElement {
   const { useCallback, useEffect, useMemo, useRef, useState } = hooks
   const [reading, setReading] = useState<HistorySelection|null>(null)
-  const [planTab,setPlanTab] = useState<PlanPanelTab>(null)
+  const [planTab, setPlanTab] = useState<PlanPanelTab>(null)
   const [models, setModels] = useState<{ list: boolean; update: boolean } | undefined>()
   const [modelMember, setModelMember] = useState<string | null>(null)
   const [canCheck, setCanCheck] = useState(false)
@@ -158,7 +158,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     if (element !== null && stick.current) element.scrollTop = element.scrollHeight
   }, [state.messages, state.deliveries])
 
-  useEffect(()=>{ setPlanTab(null) },[selectedId,streamId])
+  useEffect(() => { setPlanTab(null) }, [selectedId, streamId])
 
   // A requested action stays marked until the host reflects a change for that task.
   useEffect(() => {
@@ -295,7 +295,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     }))
   }
 
-  const send = async (segments: SegmentInput[], question?:string): Promise<void> => {
+  const send = async (segments: SegmentInput[], question?: string): Promise<void> => {
     if (selected === null || sending.current) return
     if (question && (!admin?.askCoordinator || !orchestration?.enabled)) return
     const room = selected.id
@@ -320,9 +320,11 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
         sendIds.current.set(room, { value, requestId })
       }
       const reply = question && admin?.askCoordinator
-        ? await admin.askCoordinator({room,text:question,requestId:requestId ?? createRequestId(),singleRound})
-        : await resolved.stream.say({ room, segments, ...(singleRound && { singleRound }),
-          ...(requestId && { requestId }) })
+        ? await admin.askCoordinator({ room, text: question, requestId: requestId ?? createRequestId(), singleRound })
+        : await resolved.stream.say({
+          room, segments, ...(singleRound && { singleRound }),
+          ...(requestId && { requestId })
+        })
       if (requestId && reply.requestId !== requestId) throw new Error('Missing message receipt')
       clear()
     } catch (cause) {
@@ -487,16 +489,18 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               ),
               canManage || canRead
                 ? el('div', { className: 'sqr-header-actions' },
-                  orchestration ? el('button',{
-                    type:'button',className:'sqr-ghost-button sqr-plan-trigger','data-action':'toggle-plans',
-                    'aria-expanded':planTab!==null,
-                    onClick:()=>{ closeForm(); setPlanTab(planTab?null:orchestration.enabled?'plans':'settings') },
-                  }, el('svg',{viewBox:'0 0 16 16',width:15,height:15,'aria-hidden':true,stroke:'currentColor',
-                    strokeWidth:1.5,fill:'none',strokeLinecap:'round'},
-                    el('rect',{x:1.5,y:1.5,width:4,height:4,rx:1}),
-                    el('path',{d:'M3.5 6v5a1 1 0 0 0 1 1h5M6 3.5h6'}),
-                    el('rect',{x:10,y:10,width:4.5,height:4,rx:1})),
-                  t(orchestration.enabled?'coord.plans':'coord.setup')) : null,
+                    orchestration ? el('button', {
+                      type: 'button', className: 'sqr-ghost-button sqr-plan-trigger', 'data-action': 'toggle-plans',
+                      'aria-expanded': planTab !== null,
+                      onClick: () => { closeForm(); setPlanTab(planTab ? null : orchestration.enabled ? 'plans' : 'settings') },
+                    }, el('svg', {
+                      viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': true, stroke: 'currentColor',
+                      strokeWidth: 1.5, fill: 'none', strokeLinecap: 'round'
+                    },
+                      el('rect', { x: 1.5, y: 1.5, width: 4, height: 4, rx: 1 }),
+                      el('path', { d: 'M3.5 6v5a1 1 0 0 0 1 1h5M6 3.5h6' }),
+                      el('rect', { x: 10, y: 10, width: 4.5, height: 4, rx: 1 })),
+                      t(orchestration.enabled ? 'coord.plans' : 'coord.setup')) : null,
                   canManage ? el('button', {
                     type: 'button',
                     className: 'sqr-ghost-button',
@@ -579,10 +583,10 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               })
               : null,
             state.connected ? null : el('div', { className: 'sqr-offline' }, t('connection.offline')),
-            orchestration && admin && streamId ? h(OrchestrationPanel,{
-              key:room.id+'/'+streamId,room:room.id,streamId,state,view:orchestration,admin,loadModels,watchModels,
-              online:feed.synchronized,tab:planTab,select:tab=>{ closeForm();setPlanTab(tab) },reload:feed.reload,
-            }):null,
+              orchestration && admin && streamId ? h(OrchestrationPanel, {
+                key: room.id + '/' + streamId, room: room.id, streamId, state, view: orchestration, admin, loadModels, watchModels,
+                online: feed.synchronized, tab: planTab, select: tab => { closeForm(); setPlanTab(tab) }, reload: feed.reload,
+              }) : null,
             h(MessageList, {
               key: 'messages-' + (streamId ?? room.id),
               monitor: { streamId, history:canRead?(taskId:string)=>navigate({kind:'room',room:room.id,name:room.name,archived:false,taskId}):undefined,
@@ -618,7 +622,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                 controller: editor,
                 onChange: tokens => updateDraft({ tokens }),
                 onSubmit: segments => { void send(segments) },
-                onAsk: orchestration?.enabled ? text=>{void send([],text)} : undefined,
+                  onAsk: orchestration?.enabled ? text => { void send([], text) } : undefined,
               }),
             ),
           ),

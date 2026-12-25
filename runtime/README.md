@@ -411,6 +411,59 @@ model quota. The runtime does not forward interactive approvals.
   a temporary directory. It asks Codex to delegate to Kimi, then checks
   that Codex can read the returned marker from the shared context.
 
+### Room plans
+
+In a temporary room or a SQLite-backed Group or Full room, you can submit
+a fixed plan without a coordination model. This example uses two existing
+handles and can send real prompts to their backends.
+
+```text
+/plan {"sequence":[{"agent":"dev","prompt":"Fix the issue"},{"agent":"review","prompt":"Review the change"}]}
+/plans
+```
+
+A plan is a single `{agent, prompt}` call or a nested control structure.
+`sequence` and `parallel` take lists. Parallel groups require at least two
+branches. `if` takes one call and selects a `then` or optional `else` list.
+`repeat` takes a body list, one `until` call and a positive `maxIterations`.
+Only judgment calls should end their explanation with a final JSON line
+such as `{"decision":false}`. Missing judgments and exhausted loops block
+progress. Members publish final replies to the room. A later task reads
+its own visible increment through the assignment boundary.
+
+To opt into AI coordination use `/coordinator codex`, `/coordinator kimi`
+or `/coordinator mcode`. A JSON configuration can include `kind`, `model`,
+`provider` and `reasoningEffort` where supported. A native adapter requires
+a host that supplies it. The selected model receives room history since
+activation, including single-recipient messages, the current request and
+execution state. Select a trusted provider and workspace. Coordinator calls
+are separate from member calls and can consume additional quota.
+
+| Command | Effect |
+| --- | --- |
+| `/coordinator` or `/coordinator off` | Inspect settings or disable new coordination while retaining committed plans |
+| `/ask TEXT` | Ask about progress or request a change to future steps |
+| `/answer QUESTION-ID TEXT` | Answer the specified open question |
+| `/plan-pause ID`, `/plan-resume ID`, `/plan-cancel ID` | Control a plan listed by `/plans` |
+| `/coord-retry ID`, `/coord-abandon ID` | Reconsider or dismiss an unresolved coordination request |
+
+`RoomService.submitPlan(addressedText, plan)` is a trusted local entry.
+Use the authenticated `application.orchestrate` and
+`application.askCoordinator` methods in a host. Only the active coordinator's
+completed reply can submit a decision. A proposal consists of human-readable
+text and one trailing `decision` fence. The supported actions are `reply`,
+`ask_user`, `create_plan`, `update_plan` and `pause_plan`. Editable ranges
+come from the current snapshot. Earlier, active and interrupted invocations
+cannot be replaced. The Runtime rechecks the binding and plan before commit.
+
+SQLite uses schema 4 for new databases, retaining the existing storage
+filename and directory marker. The first plan or AI opt-in in a schema 3
+database creates a private `before-plans-*.sqlite` snapshot before upgrading.
+Old clients cannot write this database. Make a verified [offline backup](#offline-backups-and-recovery)
+for rollback and keep new writes separate. Legacy JSON directories retain
+rule-based delivery until explicitly migrated.
+
+
 ### Delegation
 
 Human terminal input uses `@handle` or `@all`. Ordinary mentions in member

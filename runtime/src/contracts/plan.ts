@@ -48,8 +48,10 @@ export const planSchema = z.unknown().refine(bounded, 'plan-too-large').pipe(nod
 const update = z.literal('update_plan')
 export const coordinatorDecision = z.union([
   z.strictObject({ action: z.literal('reply') }),
-  z.strictObject({ action: z.literal('ask_user'),
-    options: z.array(z.string().regex(/\S/).max(512)).min(2).max(12).optional() }),
+  z.strictObject({
+    action: z.literal('ask_user'),
+    options: z.array(z.string().regex(/\S/).max(512)).min(2).max(12).optional()
+  }),
   z.strictObject({ action: z.literal('create_plan'), plan: planSchema }),
   z.strictObject({ action: update, replace: reference, plan: planSchema }),
   z.strictObject({ action: update, remove: reference }),

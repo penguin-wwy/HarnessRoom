@@ -32,15 +32,52 @@ Choose **View source** to inspect or copy the original Markdown. Your
 messages and streaming drafts stay in plain text. HTML tags appear as
 text and external images never load automatically.
 
-For example, select `@kimi` and `@codex`, type “Review this change”, then
+With the default rules, select `@kimi` and `@codex`, type “Review this change”, then
 select `@codex` again and type “Run the tests”. This produces two groups
 and three receipts. Codex runs its two tasks in order. Different members
 can work in parallel.
 
-Only confirmed recipient tags address a request. The panel omits text before
+Only confirmed recipient tags address a member. The panel omits text before
 the first tag and treats pasted handles as literal text. `@all` expands to
 the current roster for that segment. Segments with the same recipient set
-within one message form a single task per recipient.
+within one message form a single task per recipient under the default rules.
+
+### AI orchestration
+
+Rooms use rules by default. In a **Group** or **Full** room, open **AI
+orchestration**, choose a backend, model and reasoning effort, then enable
+it. This requires a compatible host with SQLite storage or a temporary
+Runtime. Direct rooms keep their existing routing.
+
+- Address one member to send directly. Tag multiple members to request a
+  plan, for example “Have Codex fix the bug, then have Kimi review it once.”
+  Send plain text to the coordinator to ask about progress or change future steps.
+- Open **Plans** to inspect sequence, parallel, conditional and loop steps.
+  Pausing stops new dispatch while running members can finish. Cancelling
+  cannot undo file changes. Disabling coordination leaves committed plans in place.
+- Members use `/delegate @handle task` to request help. The final reply appears
+  in chat first. The coordinator checks existing assignments before scheduling.
+  Each member reads its own visible history. Sequential calls keep the original
+  group audience.
+- Choose an option or type a different answer when clarification is needed.
+  **Retry decision** reconsiders the request. Dismissing a held request may
+  allow the original plan to continue.
+
+**Data and access.** The coordinator uses a separate, on-demand session.
+The selected backend can receive room messages since activation, including
+individual requests, plans and execution status. Changing backends can share
+this context with another provider. Both planner and member calls may use
+quota. Codex uses a read-only sandbox. The ACP client declines approval
+requests from Kimi and MiniMax. Native backends may still read data or run
+tools under their own policies. The DSH Native coordinator restricts tools
+within its own session. Use trusted workspaces and avoid sending credentials.
+
+On the first opt-in, an older SQLite store saves a `before-plans-*.sqlite`
+snapshot in the same private directory before upgrading its internal schema.
+The filename stays `runtime-v3.sqlite`. Older plugins cannot open the upgraded
+schema. Make an [offline backup](#offline-backups-and-migration) before
+switching. Existing JSON directories are never migrated automatically.
+
 
 ### Delegation and one-round replies
 
@@ -432,6 +469,12 @@ the same `/delegate @handle task` syntax. A human caller can set `singleRound: t
 When adding members through a tool, use `kind` of `dsh`, `codex`, `kimi` or
 `mcode`. Omit `transport` for DSH. Use `app-server` for persistent Codex,
 `acp` for persistent Kimi or MiniMax, and `cli` for one-shot commands.
+
+When the room advertises `capabilities.orchestration`, the panel can use
+`POST /coordinator/ask` for a question or clarification and
+`POST /orchestration` for configuration and controls. The snapshot and event
+stream contain public plans and decision status. Model control blocks and
+private session bindings stay inside the Runtime.
 
 The [RoomHost v2 contract](contracts/room-ui/v2.d.ts) defines the local
 HTTP interface under `/dsh-harness-room/api/v2`. The panel reads `/rooms`,

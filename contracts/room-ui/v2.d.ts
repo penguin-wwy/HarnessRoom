@@ -421,6 +421,7 @@ export interface TimelineQuery {
   page?: string
 }
 export interface HistoryEntry {
+  plan?: { planId: string; revision: number; nodeId: string; rounds: number[] }
   roomEventSeq: number
   recordedAt: string
   kind: HistoryKind
@@ -586,8 +587,10 @@ export interface PlanView {
   paused: boolean
   holds: string[]
   nodes: NodeView[]
-  changes: { revision: number; messageId: string; added: string[]; removed: string[];
-    before?: string[]; after?: string[] }[]
+  changes: {
+    revision: number; messageId: string; added: string[]; removed: string[];
+    before?: string[]; after?: string[]
+  }[]
 }
 
 export interface CoordinationView {

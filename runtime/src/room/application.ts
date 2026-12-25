@@ -99,22 +99,25 @@ export class RoomApplication {
   async orchestrate(caller: RoomCaller, input: unknown) {
     const parsed = orchestrationCommand.safeParse(input)
     if (!parsed.success) invalid('invalid-request')
-    const command=parsed.data
-    human(caller, command.action==='configure' || command.action==='disable' ? 'manage' : 'control',command.room)
-    if (command.action==='configure') {
-      const {kind}=command.config
-      await this.checkSelection(caller,{room:command.room,kind,
-        transport:kind==='dsh' ? undefined : kind==='codex' ? 'app-server':'acp'},command.config)
+    const command = parsed.data
+    human(caller, command.action === 'configure' || command.action === 'disable' ? 'manage' : 'control', command.room)
+    if (command.action === 'configure') {
+      const { kind } = command.config
+      await this.checkSelection(caller, {
+        room: command.room, kind,
+        transport: kind === 'dsh' ? undefined : kind === 'codex' ? 'app-server' : 'acp'
+      }, command.config)
     }
-    return this.rooms.open(command.room).orchestrate(caller.principalId ?? 'owner',command)
+    return this.rooms.open(command.room).orchestrate(caller.principalId ?? 'owner', command)
   }
 
   async askCoordinator(caller: RoomCaller, input: unknown) {
     const parsed = coordinatorInput.safeParse(input)
     if (!parsed.success) invalid('invalid-request')
-    human(caller,'say',parsed.data.room)
-    if (parsed.data.questionId) human(caller,'respond',parsed.data.room)
-    return this.rooms.open(parsed.data.room).askCoordinator(parsed.data,caller.principalId ?? 'owner')
+    human(caller, 'say', parsed.data.room)
+    if (parsed.data.questionId) human(caller, 'respond', parsed.data.room)
+    return this.rooms.open(parsed.data.room).askCoordinator(parsed.data, caller.principalId ?? 'owner',
+      !caller.permissions || caller.permissions.includes('control'))
   }
 
   async listModels(caller: RoomCaller, input: unknown): Promise<ModelCatalog> {
@@ -235,9 +238,11 @@ export class RoomApplication {
     human(caller, 'say', input.room)
     const room = this.rooms.open(input.room)
     const body = messageBody(input)
-    const { message } = await room.say({ room: room.id, singleRound: input.singleRound,
-      segments: typeof body === 'string' ? room.parse(body) : body,
-      requestId: room.supportsReceipts ? input.requestId : undefined }, caller.principalId ?? 'owner')
+    const options = { singleRound: input.singleRound, requestId: room.supportsReceipts ? input.requestId : undefined }
+    const actor = caller.principalId ?? 'owner'
+    const control = !caller.permissions || caller.permissions.includes('control')
+    const { message } = typeof body === 'string' ? await room.send(body, options, actor, control)
+      : await room.say({ room: room.id, segments: body, ...options }, actor, control)
     return { message: { id: message.id, seq: message.seq } }
   }
 

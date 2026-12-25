@@ -6,35 +6,37 @@ import type { OrchestrationView } from '../../../contracts/room-ui/v2.js'
 const id = z.string().min(1).max(256)
 const revision = z.int().nonnegative()
 const config = z.object({
-  kind:z.enum(['codex','kimi','mcode','dsh']),model:id.optional(),provider:id.optional(),reasoningEffort:id.optional(),
+  kind: z.enum(['codex', 'kimi', 'mcode', 'dsh']), model: id.optional(), provider: id.optional(), reasoningEffort: id.optional(),
 })
 const task = z.object({
-  taskId:id, executionId:id.nullable(), decision:z.boolean().optional(),
-  phase:z.enum(['queued','deferred','dispatching','running','cancelling','completed',
-    'cancelled','failed','interrupted','truncated','refused']),
+  taskId: id, executionId: id.nullable(), decision: z.boolean().optional(),
+  phase: z.enum(['queued', 'deferred', 'dispatching', 'running', 'cancelling', 'completed',
+    'cancelled', 'failed', 'interrupted', 'truncated', 'refused']),
 })
 const node = z.object({
-  id, kind:z.enum(['call','sequence','parallel','if','repeat']),
-  state:z.enum(['pending','ready','queued','running','completed','skipped','blocked']),
-  rounds:z.array(z.int().positive()),parent:id.optional(),
-  slot:z.enum(['sequence','parallel','if','then','else','repeat','until']).optional(),
-  agent:id.optional(), memberId:id.optional(), prompt:z.string().max(32_000).optional(), task:task.optional(),
-  maxIterations:z.int().positive().optional(), reason:z.enum(['judgment-missing','iteration-limit','task-stopped']).optional(),
+  id, kind: z.enum(['call', 'sequence', 'parallel', 'if', 'repeat']),
+  state: z.enum(['pending', 'ready', 'queued', 'running', 'completed', 'skipped', 'blocked']),
+  rounds: z.array(z.int().positive()), parent: id.optional(),
+  slot: z.enum(['sequence', 'parallel', 'if', 'then', 'else', 'repeat', 'until']).optional(),
+  agent: id.optional(), memberId: id.optional(), prompt: z.string().max(32_000).optional(), task: task.optional(),
+  maxIterations: z.int().positive().optional(), reason: z.enum(['judgment-missing', 'iteration-limit', 'task-stopped']).optional(),
 })
 const plan = z.object({
-  id, revision, sourceMessageId:id, state:z.enum(['active','completed','blocked','cancelled','cancelling']),
-  paused:z.boolean(),holds:z.array(id),nodes:z.array(node),
-  changes:z.array(z.object({revision,messageId:id,added:z.array(id),removed:z.array(id),
-    before:z.array(z.string()).optional(),after:z.array(z.string()).optional()})),
+  id, revision, sourceMessageId: id, state: z.enum(['active', 'completed', 'blocked', 'cancelled', 'cancelling']),
+  paused: z.boolean(), holds: z.array(id), nodes: z.array(node),
+  changes: z.array(z.object({
+    revision, messageId: id, added: z.array(id), removed: z.array(id),
+    before: z.array(z.string()).optional(), after: z.array(z.string()).optional()
+  })),
 })
 const request = z.object({
-  id, messageId:id, createdAt:revision,
-  state:z.enum(['pending','running','waiting','failed','interrupted','applied','abandoned']),
-  action:z.enum(['reply','ask_user','create_plan','update_plan','pause_plan']).optional(),
-  responseId:id.optional(),planId:id.optional(),options:z.array(z.string()).optional(),error:id.optional(),
+  id, messageId: id, createdAt: revision,
+  state: z.enum(['pending', 'running', 'waiting', 'failed', 'interrupted', 'applied', 'abandoned']),
+  action: z.enum(['reply', 'ask_user', 'create_plan', 'update_plan', 'pause_plan']).optional(),
+  responseId: id.optional(), planId: id.optional(), options: z.array(z.string()).optional(), error: id.optional(),
 })
 export const orchestrationView = z.object({
-  enabled:z.boolean(),revision,config:config.optional(),activeConfig:config.optional(),
-  status:z.enum(['off','configured','running','idle','error']),preview:z.string().max(4000).optional(),
-  plans:z.array(plan),requests:z.array(request),
+  enabled: z.boolean(), revision, config: config.optional(), activeConfig: config.optional(),
+  status: z.enum(['off', 'configured', 'running', 'idle', 'error']), preview: z.string().max(4000).optional(),
+  plans: z.array(plan), requests: z.array(request),
 }) satisfies z.ZodType<OrchestrationView>

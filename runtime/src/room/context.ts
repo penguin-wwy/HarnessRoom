@@ -66,9 +66,8 @@ export function visibleText(mode: ContextMode, memberId: string, message: Messag
   return message.segments.filter(s => s.recipients.includes(memberId)).map(s => s.text).join('\n')
 }
 
-/** Only earlier room messages can enter history. A sibling group with the same
- * sequence stays out of the request, even for a member receiving both groups.
- */
+/** Direct sends exclude the trigger, including its sibling groups. Planned
+ * calls have a separate, inclusive boundary fixed when the call became ready. */
 export function buildInput(
   mode: ContextMode, memberId: string, after: number, messages: readonly Message[],
   trigger: Message, groupId: string, policy?: HistoryPolicy, onTruncated?: () => void,
@@ -79,8 +78,10 @@ export function buildInput(
   const restriction = trigger.singleRound
     ? 'Single round only for this request. Reply directly. Do not delegate or send room messages via tools.\n\n' : ''
   const request = restriction + (assignment
-    ? 'Current assignment (request #' + trigger.seq + ' from ' + sender(trigger) + '):\n' + assignment.prompt +
-      (assignment.judgment ? '\n\nExplain the result. End with exactly one final JSON line {"decision":true} or {"decision":false}. No code fence.' : '')
+    ? 'Complete only your assigned step. Report your result in the room. ' +
+    'A handoff is a request for coordination. Do not wait for a peer inside this turn.\n' +
+    'Current assignment (request #' + trigger.seq + ' from ' + sender(trigger) + '):\n' + assignment.prompt +
+    (assignment.judgment ? '\n\nExplain the result. End with exactly one final JSON line {"decision":true} or {"decision":false}. No code fence.' : '')
     : 'Current request from ' + sender(trigger) + ':\n' + current.join('\n'))
   const history: string[] = []
   let truncated = false

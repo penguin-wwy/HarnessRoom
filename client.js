@@ -189,7 +189,10 @@
     setup: ["AI 编排", "AI orchestration"],
     intro: ["先后顺序、并行和循环由协调员根据请求安排。每个房间使用独立会话。", "The coordinator plans sequences, parallel work and loops in a dedicated room session."],
     privacy: ["启用后，所选模型会收到房间新增消息（含单独点名的消息）、当前计划和执行状态。切换后端时，新会话会读取启用以来的记录。", "The model receives new room messages, including individually addressed messages, plans and execution status. A replacement session can read messages since activation."],
-    limits: ["默认限制项目操作。具体工具权限取决于后端。", "Project actions are restricted by default. Tool access depends on the backend."],
+    "access.codex": ["使用只读沙箱，不申请提权。仍可通过后端工具读取工作区。", "Uses a read-only sandbox with no escalation requests. Backend tools may still read the workspace."],
+    "access.kimi": ["拒绝 Kimi 提交给 ACP 的审批请求。后端自行允许的工具仍可能运行。", "Declines Kimi ACP approvals. Tools permitted directly by the backend may still run."],
+    "access.mcode": ["使用默认权限并拒绝 ACP 审批请求。后端自行允许的工具仍可能运行。", "Uses default permissions and declines ACP approvals. Tools permitted directly by the backend may still run."],
+    "access.dsh": ["独立会话会拒绝工具执行，需宿主支持会话级限制。", "The dedicated session denies tool execution and requires scoped host controls."],
     backend: ["协调后端", "Coordinator backend"],
     copy: ["沿用成员的模型配置", "Copy a member’s model settings"],
     custom: ["单独配置", "Configure separately"],
@@ -4321,7 +4324,7 @@ Please report this to https://github.com/markedjs/marked.`;
   var short = (id) => id.slice(0, 8);
   function Entry({ row, filter, choose, messages }) {
     const m = row.message;
-    const memberMessage = row.kind === "message.final" || row.kind === "message.transfer" || row.kind === "message.legacy" && !!row.memberId;
+    const memberMessage = row.kind === "message.final" || row.kind === "message.transfer" || row.kind === "message.coordinator" || row.kind === "message.legacy" && !!row.memberId;
     const body = useMessageBody(m?.text, memberMessage);
     const task = row.taskId;
     const root = row.rootMessageId;
@@ -4356,6 +4359,12 @@ Please report this to https://github.com/markedjs/marked.`;
         !messages && m ? el("span", { className: "sqr-badge" }, t("history.messageId") + " #" + m.seq) : null,
         m?.replySeq ? el("span", { className: "sqr-badge" }, t("history.trigger") + " #" + m.replySeq) : null,
         m ? h(RoundBadge, { message: m }) : null,
+        row.plan ? el(
+          "span",
+          { className: "sqr-badge", title: row.plan.planId + " · " + row.plan.nodeId },
+          t("coord.plan") + " " + short(row.plan.planId) + " · v" + row.plan.revision + " · " + short(row.plan.nodeId),
+          row.plan.rounds.length ? " · " + t("coord.round") + " " + row.plan.rounds.join(".") : ""
+        ) : null,
         m?.model ? el("span", { className: "sqr-badge" }, [m.model, m.reasoningEffort].filter(Boolean).join(" · ")) : null,
         el("time", { dateTime: at2 }, new Date(at2).toLocaleString()),
         body.toggle
@@ -6340,7 +6349,7 @@ Please report this to https://github.com/markedjs/marked.`;
           disabled: busy,
           change: setSettings
         }) : null,
-        el("div", { className: "sqr-plan-note" }, label("privacy"), " ", label("limits")),
+        el("div", { className: "sqr-plan-note" }, label("privacy"), " ", label("access." + kind)),
         view.status === "running" ? el(
           "label",
           { className: "sqr-plan-interrupt" },
@@ -6535,10 +6544,13 @@ Please report this to https://github.com/markedjs/marked.`;
         }, opt))),
         el(
           "form",
-          { className: "sqr-plan-answer", onSubmit: (e) => {
-            e.preventDefault();
-            if (!busy && custom.trim()) answer(custom.trim());
-          } },
+          {
+            className: "sqr-plan-answer",
+            onSubmit: (e) => {
+              e.preventDefault();
+              if (!busy && custom.trim()) answer(custom.trim());
+            }
+          },
           el("input", {
             className: "sqr-input",
             value: custom,

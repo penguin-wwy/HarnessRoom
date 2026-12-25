@@ -93,13 +93,29 @@ test('a daemon can be available without the CLI, accepts only read-only requests
 test('probe cancellation and excessive or ambiguous output fail safely', bounds, async t => {
   const { dir, install } = setup(t)
   install('codex', 'if [ "$1" = --version ]; then echo 0.1.0; else echo "PRIVATE auth failure" >&2; exit 1; fi')
-  install('kimi', 'echo "$$" > "$HOME/pid"; exec /bin/sleep 20')
   install('mcode', 'i=0; while [ "$i" -lt 1000 ]; do echo PRIVATE_SECRET; i=$((i+1)); done')
-  const check = await inspectEnvironment(AbortSignal.timeout(1000))
+  // An abort affects all three probes. Verify overflow and ambiguous output
+  // independently, so cancelling a slow process cannot mask those results.
+  const check = await inspectEnvironment()
   assert.equal(check.commands.codex.login, 'unknown')
-  assert.equal(check.commands.kimi.status, 'timeout')
   assert.equal(check.commands.mcode.status, 'failed')
-  const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
   assert.doesNotMatch(JSON.stringify(check), /PRIVATE/)
+
+  install('kimi', 'echo "$$" > "$HOME/pid"; exec /bin/sleep 20')
+  const controller = new AbortController()
+  const checking = inspectEnvironment(controller.signal)
+  // A fixed timeout can expire before the process has actually started on CI.
+  let pid = 0
+  try {
+    for (let n = 0; n < 400 && !pid; n++) {
+      await wait(10)
+      if (readdirSync(dir).includes('pid')) pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
+    }
+    assert.ok(pid > 0, 'the synthetic probe did not start')
+    assert.doesNotThrow(() => process.kill(pid, 0))
+  } finally { controller.abort() }
+  const aborted = await checking
+  assert.equal(aborted.commands.kimi.status, 'timeout')
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  assert.doesNotMatch(JSON.stringify(aborted), /PRIVATE/)
 })

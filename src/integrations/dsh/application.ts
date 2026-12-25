@@ -197,7 +197,7 @@ export class RoomApplication {
 
   async askCoordinator(input: unknown) {
     // Use the same principal as RoomFeed.say and its durable receipt lookup.
-    return this.runtime.application.askCoordinator({ ...HOST_CALLER, kind:'human', principalId:'owner' }, input)
+    return this.runtime.application.askCoordinator({ ...HOST_CALLER, kind: 'human', principalId: 'owner' }, input)
   }
 
   async removeMember(exec: ToolExec | undefined, input: Input) {

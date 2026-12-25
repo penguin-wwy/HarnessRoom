@@ -6,7 +6,7 @@ export function owner(): import('../../src/integrations/dsh/http.js').WebPeer {
 }
 
 export interface FakeContextOptions {
-  replyText?: (input:string) => string
+  replyText?: (input: string) => string
   /** Throw at this tool registration. */
   failTool?: number
   /** Omit the agent registry, so a native member reports an unavailable backend. */

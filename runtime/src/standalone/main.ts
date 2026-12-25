@@ -58,7 +58,7 @@ Use a trusted workspace. Server processes start lazily.
   /context full|group|direct         begin a NEW empty room with fresh conversations
   /history-limit [POLICY]           view or set full-room limits (same syntax as --history-limit)
   /history   /help   /quit          show messages, help or stop (also Ctrl+C)
-Plain lines without a recipient are rejected. EOF waits for runnable work.`
+Unaddressed lines require an enabled coordinator. EOF waits for runnable work.`
 
 function context(value: string): ContextMode {
   if (value === 'full' || value === 'group' || value === 'direct') return value
@@ -260,7 +260,7 @@ async function main() {
       return
     }
     if (['/history-limit', '/model', '/models', '/permissions', '/respond', '/continue',
-        '/coordinator','/ask','/answer','/plan'].includes(verb)) {
+      '/coordinator', '/ask', '/answer', '/plan'].includes(verb)) {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return
     }

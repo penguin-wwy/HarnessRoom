@@ -214,7 +214,7 @@ interface MessageItemProps {
 function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }: MessageItemProps): ReactElement {
   const system = message.from.kind === 'system'
   const mine = message.from.kind === 'human'
-  const body = useMessageBody(message.text, message.from.kind === 'member' || message.coordinator===true)
+  const body = useMessageBody(message.text, message.from.kind === 'member' || message.coordinator === true)
   const label = message.coordinator ? t('coord.name') : mine ? t('chat.you') : system ? t('chat.system') : memberLabel(message.from)
   return el('div', {
     className: `sqr-message ${mine ? 'sqr-mine' : ''} ${message.coordinator ? 'sqr-coordinator' : system ? 'sqr-system' : ''}`,

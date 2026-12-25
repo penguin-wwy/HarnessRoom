@@ -33,46 +33,55 @@ export interface Target {
 }
 export interface Frame {
   input: string
-  plans: Map<string,Target>
-  edits: Map<string,EditPosition>
+  plans: Map<string, Target>
+  edits: Map<string, EditPosition>
 }
 
 function publicMessage(m: Message) {
-  return { seq:m.seq, from:m.from.kind === 'member' ? '@'+m.from.handle : m.from.kind, text:m.text }
+  return { seq: m.seq, from: m.from.kind === 'member' ? '@' + m.from.handle : m.from.kind, text: m.text }
 }
 
 export function coordinationFrame(state: PlanningState, request: TurnRecord, messages: readonly Message[],
   members: readonly Member[], views: PlanView[], locked: ReadonlySet<string>): Frame {
-  const current = messages.find(m=>m.id===request.messageId)!
+  const current = messages.find(m => m.id === request.messageId)!
   const after = state.binding?.after ?? state.since
-  const history = messages.filter(m=>m.seq>after && m.seq<current.seq && m.from.kind !== 'system').map(publicMessage)
-  const plans = new Map<string,Target>()
-  const active = views.filter(v=>v.id===request.sourcePlan || (v.state!=='completed' && v.state!=='cancelled'))
-  const permitted = state.plans.filter(p=>p.holds.includes(request.id) && !p.singleRound && !request.singleRound)
-  const edits = availableEdits(permitted,active,locked)
-  const snapshot = active.map((view,i) => {
-    const ref = 'plan_'+(i+1)
-    if (view.holds.includes(request.id)) plans.set(ref, {planId:view.id,revision:view.revision})
-    return { ref, source:view.id===request.sourcePlan, revision:view.revision, state:view.state,
-      paused:view.paused, held:!!view.holds.length,
-      nodes:view.nodes.map(({id,parent,kind,slot,agent,prompt,state,rounds,maxIterations,task,reason}) =>
-        ({node:view.nodes.findIndex(n=>n.id===id)+1,parent:parent ? view.nodes.findIndex(n=>n.id===parent)+1 : undefined,
-          kind,slot,agent,prompt,state,rounds,maxIterations,phase:task?.phase,decision:task?.decision,reason})) }
+  const history = messages.filter(m => m.seq > after && m.seq < current.seq && m.from.kind !== 'system').map(publicMessage)
+  const plans = new Map<string, Target>()
+  const active = views.filter(v => v.id === request.sourcePlan || (v.state !== 'completed' && v.state !== 'cancelled'))
+  const permitted = state.plans.filter(p => p.holds.includes(request.id) && !p.singleRound && !request.singleRound &&
+    (request.canControl || request.sourcePlan === p.id))
+  const edits = availableEdits(permitted, active, locked)
+  const snapshot = active.map((view, i) => {
+    const ref = 'plan_' + (i + 1)
+    if (request.canControl && view.holds.includes(request.id)) plans.set(ref, { planId: view.id, revision: view.revision })
+    return {
+      ref, source: view.id === request.sourcePlan, revision: view.revision, state: view.state,
+      paused: view.paused, held: !!view.holds.length,
+      nodes: view.nodes.map(({ id, parent, kind, slot, agent, prompt, state, rounds, maxIterations, task, reason }) =>
+      ({
+        node: view.nodes.findIndex(n => n.id === id) + 1, parent: parent ? view.nodes.findIndex(n => n.id === parent) + 1 : undefined,
+        kind, slot, agent, prompt, state, rounds, maxIterations, phase: task?.phase, decision: task?.decision, reason
+      }))
+    }
   })
-  const handles = (ids:string[]) => request.members.filter(m=>ids.includes(m.id)).map(m=>m.handle)
-  const previous = request.questionId && state.requests.find(q=>q.id===request.questionId)
-  const question = previous && messages.find(m=>m.id===previous.responseId)?.text
+  const handles = (ids: string[]) => request.members.filter(m => ids.includes(m.id)).map(m => m.handle)
+  const previous = request.questionId && state.requests.find(q => q.id === request.questionId)
+  const question = previous && messages.find(m => m.id === previous.responseId)?.text
   const input = JSON.stringify({
-    members:members.map(({handle,role,status})=>({handle,role,status})),
+    members: members.map(({ handle, role, status }) => ({ handle, role, status })),
     history,
-    request:{ ...publicMessage(current), question:question || undefined,
-      source:request.sourceMember ? 'member' : 'user',
-      targets:handles(request.targets), singleRound:request.singleRound,
-      toolRequests:request.toolIds.map(id=>messages.find(m=>m.id===id)?.seq),
-      groups:current.segments.map(s=>handles(s.recipients)) },
-    plans:snapshot,
-    edits:Array.from(edits,([replace,pos])=>({replace,range:pos.label,canRemove:pos.removable && !request.sourceMember})),
-    pausable:request.sourceMember ? [] : [...plans.keys()],
+    request: {
+      ...publicMessage(current), question: question || undefined,
+      source: request.sourceMember ? 'member' : 'user',
+      targets: handles(request.targets), singleRound: request.singleRound,
+      toolRequests: request.toolIds.map(id => messages.find(m => m.id === id)?.seq),
+      groups: current.segments.map(s => handles(s.recipients))
+    },
+    plans: snapshot,
+    allowedActions: ['reply', 'ask_user', ...(request.targets.length ? ['create_plan'] : []),
+      ...(edits.size ? ['update_plan'] : []), ...(plans.size ? ['pause_plan'] : [])],
+    edits: Array.from(edits, ([replace, pos]) => ({ replace, range: pos.label, canRemove: pos.removable && !request.sourceMember })),
+    pausable: request.sourceMember ? [] : [...plans.keys()],
   })
   return { input, plans, edits }
 }

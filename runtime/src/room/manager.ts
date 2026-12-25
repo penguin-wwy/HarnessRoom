@@ -1,4 +1,5 @@
 import type { RoomCaller } from '../contracts/application.js'
+import type { RoomJournalState } from '../contracts/journal.js'
 import type { ArchiveQuery, TimelineQuery } from '../contracts/history.js'
 import type { Member, MemberOptions, RoomOptions } from '../contracts/room.js'
 import type { RoomRecord, RoomRef, RoomStore } from '../contracts/storage.js'
@@ -18,6 +19,7 @@ export class RoomManager {
   private readonly store?: RoomStore
   private readonly identityRef?: string
   private readonly records = new Map<string, RoomRecord>()
+  private readonly temporaryPlans = new Map<string, RoomJournalState>()
   private readonly active = new Map<string, RoomService>()
   private readonly retiring = new Map<string, Promise<void>>()
   private readonly archiving = new Set<string>()
@@ -155,6 +157,12 @@ export class RoomManager {
   private mount(options: RoomOptions, restored?: RoomRecord): RoomService {
     const service = new RoomService(options, this.adapters, {
       planning: !this.store || !!this.store.journal,
+      ...(!this.store && {
+        temporary: restored && this.temporaryPlans.get(restored.room.id),
+        remember: (id: string, state: RoomJournalState) => {
+          if (!this.closing && !this.records.get(id)?.archivedAt) this.temporaryPlans.set(id, state)
+        },
+      }),
       restored, scheduler: this.scheduler, identityRef: this.identityRef, shareKimiWithWeb: this.shareKimiWithWeb,
       journal: this.store?.journal?.(restored?.room.id ?? options.id ?? ''),
       save: (record, changes) => {
@@ -178,6 +186,7 @@ export class RoomManager {
       },
     })
     this.active.set(service.id, service)
+    this.temporaryPlans.delete(service.id)
     return service
   }
 
@@ -229,8 +238,17 @@ export class RoomManager {
       const archived: RoomRecord = { ...record, archivedAt: new Date().toISOString(),
         members: record.members.map(({ id, options, lastSeq, createdAt }) =>
           ({ id, options, lastSeq, createdAt, paused: true })) }
+      if (record.orchestration) {
+        archived.orchestration = structuredClone(record.orchestration)
+        delete archived.orchestration.binding
+        archived.orchestration.enabled = false
+        for (const turn of archived.orchestration.requests) {
+          if (turn.state !== 'applied') turn.state = 'abandoned'
+        }
+      }
       await this.store?.save(structuredClone(archived))
       this.records.set(id, archived)
+      this.temporaryPlans.delete(id)
     } catch (error) {
       rollback?.()
       throw error
@@ -264,6 +282,7 @@ export class RoomManager {
 
   dispose(): Promise<void> {
     this.closing ??= Promise.resolve().then(async () => {
+      this.temporaryPlans.clear()
       this.scheduler.close()
       const closed = await Promise.allSettled([...new Set([...this.active.keys(), ...this.retiring.keys()])].map(id => this.close(id)))
       this.listeners.clear()

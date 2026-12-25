@@ -16,7 +16,7 @@ interface FakeAgent {
   messages: unknown[]
 }
 
-function fakeHost(options: { createGate?: Promise<void>; resumeGate?: Promise<void>; persisted?: boolean; manualClaim?: boolean } = {}) {
+function fakeHost(options: { createGate?: Promise<void>; resumeGate?: Promise<void>; persisted?: boolean; manualClaim?: boolean; agentCtx?: unknown } = {}) {
   const handlers = new Map<string, Set<(...args: unknown[]) => void>>()
   const state = { creates: 0, resumes: 0, followups: 0, cancels: 0, disposes: 0, created: [] as unknown[], resumed: [] as unknown[] }
   const live: FakeAgent[] = []
@@ -56,14 +56,14 @@ function fakeHost(options: { createGate?: Promise<void>; resumeGate?: Promise<vo
       state.creates += 1
       state.created.push(opts)
       if (options.createGate !== undefined) await options.createGate
-      await opts.setup?.({})
+      await opts.setup?.(options.agentCtx ?? {})
       return handle(make(opts.sessionId))
     },
     async resume(opts: { resumeSessionId: string; setup?(ctx: unknown): Promise<void> }) {
       state.resumes += 1
       state.resumed.push(opts)
       if (options.resumeGate !== undefined) await options.resumeGate
-      await opts.setup?.({})
+      await opts.setup?.(options.agentCtx ?? {})
       return handle(make(opts.resumeSessionId))
     },
     async withoutInitiator<T>(callback: () => Promise<T>): Promise<T> { return callback() },
@@ -133,6 +133,28 @@ function endTurn(emit: (event: string, ...args: unknown[]) => void, agent: FakeA
 }
 
 const member: NativeAgentSpec = { kind: 'dsh', memberId: 'm1', roomId: 'room-1', cwd: '/tmp' }
+test('a native coordinator masks inherited tools and rejects direct calls without mounting a preset', async () => {
+  const filters: unknown[] = []
+  const guards: Array<() => string> = []
+  const tools = { restrict(filter: unknown) { filters.push(filter) }, guard(rule: () => string) { guards.push(rule) } }
+  const host = fakeHost({ agentCtx: { tools } })
+  const svc = services(host, { agentPresets: { mount() { assert.fail('a coordinator must not mount a preset') } } })
+  const adapter = createNativeAdapter(svc, { ...member, coordinator: true })
+  try {
+    await adapter.connect()
+    assert.deepEqual(filters, [{ allow: [] }])
+    assert.match(guards[0]!(), /only propose/)
+  } finally { await adapter.dispose() }
+})
+
+test('a native coordinator cannot silently fall back when the scoped tool policy is unavailable', async () => {
+  const host = fakeHost()
+  const adapter = createNativeAdapter(services(host), { ...member, coordinator: true })
+  try {
+    await assert.rejects(adapter.connect())
+    assert.equal(host.state.followups, 0)
+  } finally { await adapter.dispose() }
+})
 const savedBinding: AdapterBinding = { memberId: 'm1', kind: 'dsh', cwd: '/tmp', sessionId: 'session-1', firstTurnPending: false }
 const request = (executionId: string) => ({ taskId: `task-${executionId}`, executionId, input: 'Current request from human:\nhello' })
 

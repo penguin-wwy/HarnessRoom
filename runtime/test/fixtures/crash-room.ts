@@ -23,7 +23,11 @@ class InstrumentedStore extends SqliteRoomStore {
     const events = changes?.events.map(e => e.kind) ?? []
     if (events.includes('message.user')) exitAt('before-receive')
     if (events.includes('message.final')) exitAt('before-settle')
+    if (events.includes('message.coordinator')) exitAt('plan-before-decision')
+    if (events.includes('message.final')) exitAt('plan-before-reply')
     await super.save(record, changes)
+    if (events.includes('message.coordinator')) exitAt('plan-decision')
+    if (events.includes('message.final')) exitAt('plan-reply')
     for (const name of events) exitAt(name)
     if (changes?.acks.some(a => a.status === 'confirmed')) exitAt('ack-confirmed')
   }
@@ -43,6 +47,7 @@ const host = await openRuntime({
       subscribeEvidence(fn) { notify = fn; return () => { } },
       requiresAck() { return true },
       async ack() {
+        if (checkpoint.startsWith('plan-') && !spec.coordinator) exitAt('plan-ack')
         effect('ack')
         exitAt('ack-sent')
         if (current) notify?.({ kind: 'ack', status: 'confirmed', ...current })
@@ -53,6 +58,16 @@ const host = await openRuntime({
         return 'submitted' as const
       },
       async execute(input) {
+        if (checkpoint.startsWith('plan-')) {
+          effect(spec.coordinator ? 'coordinate' : 'execute')
+          if (spec.coordinator) {
+            exitAt('plan-deciding')
+            const plan = { sequence: [{ agent: 'a', prompt: 'fix' }, { agent: 'b', prompt: 'review' }] }
+            return { status: 'completed', text: 'Ordered.\n```decision\n' + JSON.stringify({ action: 'create_plan', plan }) + '\n```' }
+          }
+          exitAt('plan-sent')
+          return { status: 'completed', text: 'done' }
+        }
         effect('execute')
         current = { taskId: input.taskId, executionId: input.executionId }
         exitAt('sent')
@@ -85,6 +100,16 @@ room.subscribe(room.id, e => {
   }
 })
 await room.flush()
+if (checkpoint.startsWith('plan-')) {
+  const state = await room.getState(room.id)
+  await room.orchestrate('owner', {
+    room: room.id, action: 'configure', config: { kind: 'dsh' }, streamId: state.streamId,
+    expectedRevision: 0, requestId: 'config'
+  })
+  await room.send('@a @b fix then review', { requestId: 'plan-send' })
+  await wait(6000)
+  throw new Error('Missing plan crash point')
+}
 await room.control(room.getSessions()[0]!.memberId, 'disconnect')
 await room.say({ room: room.id, requestId: 'request-1', segments: [{ to: [member], text: 'start' }] })
 if (checkpoint === 'execution.cancelling') {

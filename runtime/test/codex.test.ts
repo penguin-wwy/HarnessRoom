@@ -183,8 +183,8 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
       if (input !== 'early') start()
       if (input.startsWith('{"members":') && input.includes('mock coordination')) {
         const text = 'Scheduled.\n```decision\n{"action":"create_plan","plan":{"sequence":[{"agent":"a","prompt":"end_turn"},{"agent":"b","prompt":"end_turn"}]}}\n```'
-        send({method:'item/completed',params:{threadId,turnId,item:{type:'agentMessage',phase:'final_answer',text}}})
-        return complete(threadId,turnId,'completed')
+        send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text } } })
+        return complete(threadId, turnId, 'completed')
       }
       if (input === 'hold' || input.endsWith('hold-change')) {
         finishHeld = () => {
@@ -240,22 +240,24 @@ async function setup(t: TestContext, testPermissions = false, interactive = fals
     release() { delayed?.() }, setRejectResume() { rejectResume = true } }
 }
 
-for (const kind of ['codex','kimi','mcode'] as const) {
-  test(kind+' coordinator uses a dedicated persistent session and ordinary member workers',bounds,async t=>{
-    const {rt,cwd,developerInstructions}=await setup(t)
-    const room=rt.rooms.create({name:'flow',cwd,members:[{handle:'a',kind:'kimi'},{handle:'b',kind:'codex'}]})
-    const state=await room.getState(room.id)
-    await room.orchestrate('owner',{action:'configure',room:room.id,streamId:state.streamId,
-      requestId:'config',expectedRevision:0,config:{kind}})
-    assert.equal(rt.servers().length,0)
+for (const kind of ['codex', 'kimi', 'mcode'] as const) {
+  test(kind + ' coordinator uses a dedicated persistent session and ordinary member workers', bounds, async t => {
+    const { rt, cwd, developerInstructions } = await setup(t)
+    const room = rt.rooms.create({ name: 'flow', cwd, members: [{ handle: 'a', kind: 'kimi' }, { handle: 'b', kind: 'codex' }] })
+    const state = await room.getState(room.id)
+    await room.orchestrate('owner', {
+      action: 'configure', room: room.id, streamId: state.streamId,
+      requestId: 'config', expectedRevision: 0, config: { kind }
+    })
+    assert.equal(rt.servers().length, 0)
     await room.send('@a @b mock coordination')
     await room.waitForIdle()
-    const done=await room.getState(room.id)
-    assert.equal(done.orchestration?.requests[0]?.state,'applied',JSON.stringify(done.orchestration))
-    assert.equal(done.orchestration?.plans[0]?.state,'completed')
-    assert.deepEqual(done.deliveries.map(d=>d.handle),['a','b'])
-    assert.deepEqual(done.messages.filter(m=>m.coordinator).map(m=>m.text),['Scheduled.'])
-    assert.equal(developerInstructions.filter(line=>line.includes('scheduling role')).length,kind==='codex'?1:0)
+    const done = await room.getState(room.id)
+    assert.equal(done.orchestration?.requests[0]?.state, 'applied', JSON.stringify(done.orchestration))
+    assert.equal(done.orchestration?.plans[0]?.state, 'completed')
+    assert.deepEqual(done.deliveries.map(d => d.handle), ['a', 'b'])
+    assert.deepEqual(done.messages.filter(m => m.coordinator).map(m => m.text), ['Scheduled.'])
+    assert.equal(developerInstructions.filter(line => line.includes('scheduling role')).length, kind === 'codex' ? 1 : 0)
   })
 }
 

@@ -54,7 +54,12 @@ export function loadRooms(db: Sql, only?: string): LoadedRoom[] {
       members: members.map(m => JSON.parse(m.settings)), messages: messages.map(m => JSON.parse(m.body)) })
     requireStorage(record.room.id === row.room && (record.archivedAt ?? null) === row.archived_at, 'invalid-record')
     const journal = loadJournal(db, row.room)
-    return { record, revision: row.revision, ...(journal.tasks.length || journal.receipts.length ? { journal } : {}) }
+      // A multi-recipient message may be awaiting its first decision. It owns
+      // a durable transfer budget even before the first delivery is created.
+      return {
+        record, revision: row.revision,
+        ...(journal.tasks.length || journal.receipts.length || journal.budget.length ? { journal } : {})
+      }
   })
 }
 

@@ -8,7 +8,7 @@ interface Table {
   indexes: string
 }
 
-const tableDDL = ({name, definition, indexes}: Table) => 'CREATE TABLE ' + name + definition + '\n' + indexes
+const tableDDL = ({ name, definition, indexes }: Table) => 'CREATE TABLE ' + name + definition + '\n' + indexes
 
 const messages: Table = {
   name: 'messages',

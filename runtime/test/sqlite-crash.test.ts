@@ -138,3 +138,40 @@ for (const point of ['execution.prepared', 'execution.busy']) {
       })
   }
 }
+
+for (const point of ['plan-deciding', 'plan-before-decision', 'plan-decision', 'plan-sent', 'plan-before-reply', 'plan-reply', 'plan-ack']) {
+  test('orchestration is restart safe after SIGKILL at ' + point, { timeout: 20000, skip: process.platform === 'win32' }, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'm6-crash-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const nonce = randomUUID()
+    writeFileSync(join(dir, 'nonce'), nonce)
+    const result = spawnSync(process.execPath, [child, dir, point, nonce], { encoding: 'utf8', timeout: 12000 })
+    assert.equal(result.error, undefined)
+    assert.equal(result.signal, 'SIGKILL', result.stderr)
+    const evidence = readFileSync(join(dir, 'observed'), 'utf8').trim().split('\n')
+    const decided = !['plan-deciding', 'plan-before-decision'].includes(point)
+    const replied = point === 'plan-reply' || point === 'plan-ack'
+    assert.equal(evidence.filter(row => row === 'coordinate').length, 1)
+    assert.equal(evidence.filter(row => row === 'execute').length, decided && point !== 'plan-decision' ? 1 : 0)
+    for (let i = 0; i < 2; i++) {
+      const rt = await openRuntime({ dataDir: dir })
+      try {
+        const room = rt.rooms.open('sample')
+        const s = await room.getState(room.id)
+        assert.equal((await room.sendReceipt('owner', 'plan-send')).known, true)
+        assert.equal(s.orchestration!.requests[0]?.state, decided ? 'applied' : 'interrupted')
+        assert.equal(s.orchestration!.plans.length, decided ? 1 : 0)
+        assert.equal(s.messages.length, replied ? 3 : decided ? 2 : 1)
+        assert.deepEqual(s.deliveries.map(d => d.handle), replied ? ['a', 'b'] : decided ? ['a'] : [])
+        if (replied || point === 'plan-decision') {
+          assert.equal(s.deliveries.at(-1)?.control?.waitReason, 'review-queue')
+        } else if (decided) {
+          assert.equal(s.deliveries[0]?.outcome, 'interrupted')
+          assert.equal(s.orchestration!.plans[0]?.state, 'blocked')
+        }
+        assert.equal(rt.servers().length, 0)
+        assert.doesNotMatch(JSON.stringify(s), /TEST-|`{3}decision/)
+      } finally { await rt.dispose() }
+    }
+  })
+}

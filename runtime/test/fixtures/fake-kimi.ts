@@ -115,7 +115,7 @@ lines.on('line', raw => {
       if (command?.startsWith('{"members":') && command.includes('mock coordination')) {
         chunk('Scheduled.\n``')
         chunk('`decision\n{"action":"create_plan","plan":{"sequence":[{"agent":"a","prompt":"end_turn"},{"agent":"b","prompt":"end_turn"}]}}\n```')
-        reply({stopReason:'end_turn'})
+        reply({ stopReason: 'end_turn' })
         break
       }
       if (mini && command === 'settings') {

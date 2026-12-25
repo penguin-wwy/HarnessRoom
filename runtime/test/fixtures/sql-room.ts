@@ -20,10 +20,10 @@ export async function sqlRoom(t: TestContext, scheduling?: Scheduling, queueLimi
   const dataDir = mkdtempSync(join(tmpdir(), 'room-journal-'))
   const pending = new Map<string, (result: DispatchResult) => void>()
   const calls: Array<ExecutionRequest & { member: string }> = []
-  const specs = new Map<string,Parameters<NativeFactory>[0]>()
+  const specs = new Map<string, Parameters<NativeFactory>[0]>()
   const nativeFactory: NativeFactory = (spec, binding) => {
     const member = spec.memberId
-    specs.set(member,spec)
+    specs.set(member, spec)
     return {
       memberId: member, status: 'ready', sessionId: binding?.sessionId ?? 'PRIVATE-' + member,
       usesSessionInstructions: true,

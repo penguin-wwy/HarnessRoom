@@ -12,12 +12,14 @@ const archive = z.strictObject(common)
 const timeline = z.strictObject({ ...common, room: id, view: z.enum(['messages', 'events']).default('events'),
   taskId: id.optional(), rootMessageId: id.optional() }).refine(q => !q.taskId || !q.rootMessageId)
 const position = z.tuple([z.int().nonnegative(), z.int().nonnegative()])
+const planRef = z.object({ planId: id, revision: z.int().positive(), nodeId: id, rounds: z.array(z.int().positive()) })
 
 type Row = {
   n: number; recorded: string; kind: HistoryKind; root: string | null; msg: string | null
   task: string | null; execution: string | null; interaction: string | null; member: string | null
   body: string | null; parent: string | null; detail: HistoryEntry['detail']
   sender: string | null; group_id: string | null; parts: string | null
+  assignment: string | null
   parent_seq: number | null; trigger_body: string | null
 }
 
@@ -33,6 +35,7 @@ function project(r: Row): HistoryEntry {
   if (r.sender) item.memberName = r.sender
   if (r.group_id) item.groupId = r.group_id
   if (r.parts) item.segmentIds = z.array(id).parse(JSON.parse(r.parts))
+  if (r.assignment) item.plan = planRef.parse(JSON.parse(r.assignment))
   if (r.trigger_body && item.segmentIds) {
     const trigger = JSON.parse(r.trigger_body) as Message
     const original = trigger.segments.filter(s => s.groupId === r.group_id && item.segmentIds!.includes(s.id) &&
@@ -114,7 +117,8 @@ export class ArchiveQueries {
     const messages = view === 'messages' ? "AND e.kind LIKE 'message.%'" : ''
     const rows = this.db.all<Row>(`SELECT e.n,e.recorded,e.kind,e.root,e.msg,e.task,e.execution,e.interaction,e.member,
       m.body,m.parent,e.detail,d.group_id,p.seq parent_seq,source.body trigger_body,
-      json_extract(d.payload,'$.delivery.name') sender, json_extract(d.payload,'$.delivery.segmentIds') parts
+      json_extract(d.payload,'$.delivery.name') sender, json_extract(d.payload,'$.delivery.segmentIds') parts,
+      json_extract(d.payload,'$.assignment') assignment
       FROM events e
       LEFT JOIN messages m ON e.kind LIKE 'message.%' AND m.room=e.room AND m.msg=e.msg
       LEFT JOIN deliveries d ON d.room=e.room AND d.task=e.task

@@ -8,119 +8,119 @@ import { mockOrchestration, withOrchestration } from '../../contracts/room-ui/mo
 import { applyEvent, applySnapshot, emptyFeed } from '../../browser/src/state/merge.js'
 import type { CoordinatorInput, OrchestrationCommand } from '../../contracts/room-ui/v2.js'
 
-function ui(root:HTMLElement) {
+function ui(root: HTMLElement) {
   return {
-    action(name:string) {return root.querySelector<HTMLButtonElement>('[data-action="'+name+'"]')!},
-    field(name:string) {return root.querySelector<HTMLSelectElement>('[data-field="'+name+'"]')!},
-    editor:root.querySelector<HTMLElement>('[contenteditable="true"]')!,
+    action(name: string) { return root.querySelector<HTMLButtonElement>('[data-action="' + name + '"]')! },
+    field(name: string) { return root.querySelector<HTMLSelectElement>('[data-field="' + name + '"]')! },
+    editor: root.querySelector<HTMLElement>('[contenteditable="true"]')!,
   }
 }
 
-test('S15. unsupported or independent rooms do not expose coordination or forward bare drafts',async t=>{
-  const host=createMockPanelHost()
-  const {page}=await mount(defaultSources(host))
-  t.after(()=>page.unmount())
-  assert.equal(ui(page.container).action('toggle-plans'),null)
-  const other=withOrchestration(createMockPanelHost({empty:true}),'fixing')
-  await other.createRoom({name:'separate',contextMode:'direct'})
-  const {page:next}=await mount(defaultSources(other))
-  t.after(()=>next.unmount())
-  const view=ui(next.container)
-  assert.equal(view.action('toggle-plans'),null)
-  await typeInto(view.editor,'hello')
-  const send=next.container.querySelector<HTMLButtonElement>('.sqr-send-actions button')!
-  assert.equal(send.disabled,true)
+test('S15. unsupported or independent rooms do not expose coordination or forward bare drafts', async t => {
+  const host = createMockPanelHost()
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  assert.equal(ui(page.container).action('toggle-plans'), null)
+  const other = withOrchestration(createMockPanelHost({ empty: true }), 'fixing')
+  await other.createRoom({ name: 'separate', contextMode: 'direct' })
+  const { page: next } = await mount(defaultSources(other))
+  t.after(() => next.unmount())
+  const view = ui(next.container)
+  assert.equal(view.action('toggle-plans'), null)
+  await typeInto(view.editor, 'hello')
+  const send = next.container.querySelector<HTMLButtonElement>('.sqr-send-actions button')!
+  assert.equal(send.disabled, true)
 })
 
-test('S16. a manager chooses a persistent model, asks without addressing and disables explicitly',async t=>{
-  const host=withOrchestration(createMockPanelHost(),'rules')
-  const changes:OrchestrationCommand[]=[]
-  const commands=host.orchestrate!
-  host.orchestrate=msg=>{changes.push(msg);return commands(msg)}
-  const questions:CoordinatorInput[]=[]
-  const ask=host.askCoordinator!
-  host.askCoordinator=msg=>{questions.push(msg);return ask(msg)}
-  const {page}=await mount(defaultSources(host))
-  t.after(()=>page.unmount())
-  const view=ui(page.container)
+test('S16. a manager chooses a persistent model, asks without addressing and disables explicitly', async t => {
+  const host = withOrchestration(createMockPanelHost(), 'rules')
+  const changes: OrchestrationCommand[] = []
+  const commands = host.orchestrate!
+  host.orchestrate = msg => { changes.push(msg); return commands(msg) }
+  const questions: CoordinatorInput[] = []
+  const ask = host.askCoordinator!
+  host.askCoordinator = msg => { questions.push(msg); return ask(msg) }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const view = ui(page.container)
   await click(view.action('toggle-plans'))
-  assert.equal(view.field('coord-backend').options.length,4)
-  assert.equal(view.field('coord-backend').value,'codex')
-  await setValue(view.field('model'),'gpt-6.3-astra')
-  await setValue(view.field('effort'),'high')
+  assert.equal(view.field('coord-backend').options.length, 4)
+  assert.equal(view.field('coord-backend').value, 'codex')
+  await setValue(view.field('model'), 'gpt-6.3-astra')
+  await setValue(view.field('effort'), 'high')
   await click(view.action('save-coordinator'))
-  assert.equal(changes[0]!.action,'configure')
-  if(changes[0]!.action==='configure') {
-    assert.equal(changes[0]!.config.kind,'codex')
-    assert.equal(changes[0]!.config.model,'gpt-6.3-astra')
-    assert.equal(changes[0]!.config.reasoningEffort,'high')
+  assert.equal(changes[0]!.action, 'configure')
+  if (changes[0]!.action === 'configure') {
+    assert.equal(changes[0]!.config.kind, 'codex')
+    assert.equal(changes[0]!.config.model, 'gpt-6.3-astra')
+    assert.equal(changes[0]!.config.reasoningEffort, 'high')
   }
   await click(view.action('close-plans'))
-  await typeInto(view.editor,'当前进度如何？')
-  await keyDown(view.editor,'Enter')
-  assert.equal(questions[0]?.text,'当前进度如何？')
-  assert.equal(view.editor.textContent,'')
-  await typeInto(view.editor,'@missing')
-  await keyDown(view.editor,'Enter')
-  assert.equal(questions.length,1)
+  await typeInto(view.editor, '当前进度如何？')
+  await keyDown(view.editor, 'Enter')
+  assert.equal(questions[0]?.text, '当前进度如何？')
+  assert.equal(view.editor.textContent, '')
+  await typeInto(view.editor, '@missing')
+  await keyDown(view.editor, 'Enter')
+  assert.equal(questions.length, 1)
   await click(view.action('toggle-plans'))
   await click(view.action('tab-settings'))
   await click(view.action('disable-coordinator'))
-  assert.equal(changes.length,1)
+  assert.equal(changes.length, 1)
   await click(view.action('confirm-disable'))
-  assert.equal(changes[1]?.action,'disable')
-  assert.equal(page.network(),0)
+  assert.equal(changes[1]?.action, 'disable')
+  assert.equal(page.network(), 0)
 })
 
-test('S16. issue a single versioned control for each pause, resume and confirmed cancel',async t=>{
-  const host=withOrchestration(createMockPanelHost(),'inserted')
-  const {page}=await mount(defaultSources(host))
-  t.after(()=>page.unmount())
-  const view=ui(page.container)
+test('S16. issue a single versioned control for each pause, resume and confirmed cancel', async t => {
+  const host = withOrchestration(createMockPanelHost(), 'inserted')
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const view = ui(page.container)
   await click(view.action('show-plans'))
-  assert.equal(page.container.querySelectorAll('.sqr-plan-step').length,4)
-  assert.match(page.container.textContent!,/执行回归测试/)
-  assert.match(page.container.textContent!,/版本 2/)
+  assert.equal(page.container.querySelectorAll('.sqr-plan-step').length, 4)
+  assert.match(page.container.textContent!, /执行回归测试/)
+  assert.match(page.container.textContent!, /版本 2/)
   await click(view.action('plan-pause'))
-  assert.match(page.container.textContent!,/已暂停/)
+  assert.match(page.container.textContent!, /已暂停/)
   await click(view.action('plan-resume'))
   await click(view.action('plan-cancel'))
-  assert.ok(view.action('plan-pause')===null)
+  assert.ok(view.action('plan-pause') === null)
   await click(view.action('confirm-plan-cancel'))
-  assert.match(page.container.textContent!,/已取消/)
+  assert.match(page.container.textContent!, /已取消/)
 })
 
-test('S16. a choice and a free answer carry a question reference, while stale clicks are inert',async t=>{
-  for(const typed of [false,true]) {
-    const host=withOrchestration(createMockPanelHost(),'question')
-    const sent:CoordinatorInput[]=[]
-    const ask=host.askCoordinator!
-    host.askCoordinator=msg=>{sent.push(msg);return ask(msg)}
-    const {page}=await mount(defaultSources(host))
-    t.after(()=>page.unmount())
-    const view=ui(page.container)
+test('S16. a choice and a free answer carry a question reference, while stale clicks are inert', async t => {
+  for (const typed of [false, true]) {
+    const host = withOrchestration(createMockPanelHost(), 'question')
+    const sent: CoordinatorInput[] = []
+    const ask = host.askCoordinator!
+    host.askCoordinator = msg => { sent.push(msg); return ask(msg) }
+    const { page } = await mount(defaultSources(host))
+    t.after(() => page.unmount())
+    const view = ui(page.container)
     await click(view.action('show-plans'))
-    if(typed) {
-      await setValue(page.container.querySelector('.sqr-plan-answer input')!,'只修复第一项')
+    if (typed) {
+      await setValue(page.container.querySelector('.sqr-plan-answer input')!, '只修复第一项')
       await click(page.container.querySelector('.sqr-plan-answer button')!)
     } else {
-      const option=view.action('coord-option')
-      await run(()=>{option.click();option.click()})
+      const option = view.action('coord-option')
+      await run(() => { option.click(); option.click() })
     }
-    assert.equal(sent.length,1)
-    assert.equal(sent[0]?.questionId,'Q2')
-    assert.equal(sent[0]?.text,typed?'只修复第一项':'再修一轮')
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0]?.questionId, 'Q2')
+    assert.equal(sent[0]?.text, typed ? '只修复第一项' : '再修一轮')
     assert.ok(!page.container.querySelector('.sqr-plan-question'))
   }
 })
 
-test('the feed ignores stale coordination views and previews of a retired request',async()=>{
-  const host=withOrchestration(createMockPanelHost(),'inserted')
-  const snapshot=await host.getState('room-1')
-  const state=applySnapshot(emptyFeed(),snapshot)
-  const frame={version:2 as const,roomId:snapshot.room.id,cursor:state.cursor+1}
-  const stale=applyEvent(state,{...frame,type:'orchestration',orchestration:mockOrchestration('rules')})
-  assert.equal(stale.orchestration?.enabled,true)
-  const next=applyEvent(stale,{...frame,type:'coordination-preview',requestId:'Q1',text:'late'})
-  assert.equal(next.orchestration?.preview,undefined)
+test('the feed ignores stale coordination views and previews of a retired request', async () => {
+  const host = withOrchestration(createMockPanelHost(), 'inserted')
+  const snapshot = await host.getState('room-1')
+  const state = applySnapshot(emptyFeed(), snapshot)
+  const frame = { version: 2 as const, roomId: snapshot.room.id, cursor: state.cursor + 1 }
+  const stale = applyEvent(state, { ...frame, type: 'orchestration', orchestration: mockOrchestration('rules') })
+  assert.equal(stale.orchestration?.enabled, true)
+  const next = applyEvent(stale, { ...frame, type: 'coordination-preview', requestId: 'Q1', text: 'late' })
+  assert.equal(next.orchestration?.preview, undefined)
 })

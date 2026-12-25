@@ -29,19 +29,24 @@ import { MemberLane as Lane, type Job, type RoomAdapters } from './lane.js'
 import { buildInput, instructions, peers, roomRules, ROOM_INSTRUCTION_VERSION } from './context.js'
 import { invalid, parseDelegations, parseMentions, planSegments, type Group } from './segments.js'
 import type { Plan } from '../contracts/plan.js'
-import { coordinatorInput, orchestrationCommand, type CoordinatorInput, type OrchestrationCommand,
-  type OrchestrationView } from '../contracts/orchestration.js'
+import {
+  coordinatorInput, orchestrationCommand, type CoordinatorInput, type OrchestrationCommand,
+  type OrchestrationView
+} from '../contracts/orchestration.js'
 import type { Assignment, PlanningState, StoredPlan, TurnRecord } from '../orchestration/records.js'
 import { bindPlan, calls } from '../orchestration/engine.js'
 import { assignedCall, evaluatePlan, groupForPlan, newPlan, permitsDispatch, planFacts, planView, validateRestoredPlans } from '../orchestration/plans.js'
 import { parseJudgment, parseCoordinatorReply } from '../orchestration/output.js'
 import { Coordinator } from '../orchestration/coordinator.js'
 import { coordinationFrame, type Frame } from '../orchestration/prompt.js'
-import { memberMap, proposedPlan, releaseRequest, requestDecision, targets } from '../orchestration/turns.js'
-import { availableBudget, checkNewPlan, lockedTasks, proposeEdit } from '../orchestration/changes.js'
+import { memberMap, releaseRequest, requestDecision, targets } from '../orchestration/turns.js'
+import { availableBudget, lockedTasks } from '../orchestration/changes.js'
+import { prepareDecision, type Resolution } from '../orchestration/admission.js'
 
 interface RoomLifecycle {
   planning?: boolean
+  temporary?: RoomJournalState
+  remember?(id: string, state: RoomJournalState): void
   scheduler?: Scheduler
   restored?: RoomRecord
   identityRef?: string
@@ -74,7 +79,7 @@ export class RoomService {
   private readonly journal?: RoomJournal
   private readonly planning: PlanningState
   private readonly coordinator: Coordinator
-  private readonly budgets = new Map<string,Job['budget']>()
+  private readonly budgets = new Map<string, Job['budget']>()
   private readonly jobs = new Map<string, Job>()
   private readonly waiters = new RoomWaiters()
   private readonly lanes = new Map<string, Lane>()
@@ -97,7 +102,7 @@ export class RoomService {
     if (lifecycle.journal) this.journal = new RoomJournal(lifecycle.journal)
     this.scheduler = lifecycle.scheduler ?? new Scheduler()
     const { restored } = lifecycle
-    this.planning = structuredClone(restored?.orchestration ?? { revision:0, plans:[], requests:[], enabled:false, since:0 })
+    this.planning = structuredClone(restored?.orchestration ?? { revision: 0, plans: [], requests: [], enabled: false, since: 0 })
     this.id = restored?.room.id ?? options.id ?? randomUUID()
     this.limit = restored?.queueLimit ?? options.queueLimit ?? 20
     if (!Number.isSafeInteger(this.limit) || this.limit < 1) invalid('invalid-queue-limit')
@@ -123,17 +128,18 @@ export class RoomService {
     this.adapters = adapters
     this.roster = []
     this.coordinator = new Coordinator({
-      room:this.room, adapters, scheduler:this.scheduler, state:this.planning, identityRef:lifecycle.identityRef,
-      available:()=>!this.stopped && !this.storageFailed && !this.archiving && !this.sealed,
-      flush:()=>this.flush(), changed:save=>this.coordinationChanged(save), idle:()=>this.notifyIdle(),
-      frame:r=>coordinationFrame(this.planning,r,this.messages,this.roster,this.planSnapshot().plans,lockedTasks(this.jobs.values())),
-      finish:(r,frame,result)=>this.finishCoordination(r,frame,result),
+      room: this.room, adapters, scheduler: this.scheduler, state: this.planning, identityRef: lifecycle.identityRef,
+      available: () => !this.stopped && !this.storageFailed && !this.archiving && !this.sealed,
+      flush: () => this.flush(), changed: save => this.coordinationChanged(save), idle: () => this.notifyIdle(),
+      frame: r => coordinationFrame(this.planning, r, this.messages, this.roster, this.planSnapshot().plans, lockedTasks(this.jobs.values())),
+      finish: (r, frame, result) => this.finishCoordination(r, frame, result),
     })
     const inputs = (restored?.members.map(m => m.options) ?? options.members).map(config => this.normalize(config))
     for (const [i, config] of inputs.entries()) this.roster.push(this.describe(config, restored?.members[i]))
     try {
       for (const [i, member] of this.roster.entries()) this.attach(member, inputs[i]!, restored?.members[i])
       if (lifecycle.journal) this.restoreTasks(lifecycle.journal)
+      else if (lifecycle.temporary) this.restoreTasks(lifecycle.temporary)
       validateRestoredPlans(this.planning.plans, [...this.jobs.values()], this.messages, this.roster, this.room)
       if (!restored) this.checkpoint()
     } catch (error) {
@@ -144,7 +150,7 @@ export class RoomService {
 
   private restoreTasks(state: RoomJournalState) {
     const budgets = this.budgets
-    for (const b of state.budget) budgets.set(b.root,{rootMessageId:b.root,remaining:b.remaining})
+    for (const b of state.budget) budgets.set(b.root, { rootMessageId: b.root, remaining: b.remaining })
     const messages = new Map(this.messages.map(m => [m.id, m]))
     for (const row of state.tasks) {
       const d = row.delivery
@@ -163,7 +169,7 @@ export class RoomService {
       if (queued) {
         const expected = trigger.segments.filter(s => s.groupId === d.groupId && s.recipients.includes(d.memberId))
         if (!lane || !row.root || (!job.assignment && (!d.segmentIds.length || expected.length !== d.segmentIds.length ||
-            expected.some((s, i) => s.id !== d.segmentIds[i]))) || job.after !== undefined && job.after >= this.room.nextSeq) {
+          expected.some((s, i) => s.id !== d.segmentIds[i]))) || job.after !== undefined && job.after >= this.room.nextSeq) {
           invalid('invalid-execution-fence')
         }
         lane.queue.push(job)
@@ -290,7 +296,7 @@ export class RoomService {
     const members = [...this.lanes.values()].map(lane => lane.record())
     try {
       const saving = this.lifecycle.save({ room: { ...this.room }, members, messages: this.messages.slice(),
-        ...(this.planning.revision && { orchestration:structuredClone(this.planning) }),
+        ...(this.planning.revision && { orchestration: structuredClone(this.planning) }),
         cursor: this.events.cursor, queueLimit: this.limit }, this.journal?.take())
       if (saving) this.trackWrite(saving)
     } catch {
@@ -442,10 +448,12 @@ export class RoomService {
     this.check(room)
     return structuredClone({ version: 2, ok: true, streamId: this.events.streamId, serverTime: Date.now(),
       capabilities: { singleRound: true, actions: ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'],
-        ...(this.canPlan && {orchestration:true as const}),
-        ...(this.journal && { sendReceipts: true as const, continueQueue: true as const }) },
+        ...(this.canPlan && { orchestration: true as const }),
+        ...(this.journal && { sendReceipts: true as const }),
+        ...((this.journal || this.lifecycle.temporary) && { continueQueue: true as const })
+      },
       cursor: this.events.cursor, room: this.room, members: this.roster.map(member => this.memberView(member)),
-      ...(this.canPlan && {orchestration:this.planSnapshot()}),
+      ...(this.canPlan && { orchestration: this.planSnapshot() }),
       messages: this.messages, deliveries: [...this.jobs.values()].map(j => this.deliveryView(j)) })
   }
 
@@ -483,9 +491,11 @@ export class RoomService {
     const job = this.lanes.get(memberId)?.running
     if (this.stopped || this.storageFailed || !job || job.cancelling ||
         job.delivery.state !== 'running' || !job.delivery.executionId) return
+    const hop = this.handoffDepth(job)
     return {
       taskId: job.delivery.id, executionId: job.delivery.executionId,
-      remaining: job.trigger.singleRound || job.trigger.hop >= 6 ? 0 : job.budget.remaining, hop: job.trigger.hop,
+      remaining: job.trigger.singleRound || hop >= 6 ? 0 :
+        availableBudget(this.planning, job.budget.rootMessageId!, job.budget.remaining), hop,
       rootMessageId: job.budget.rootMessageId ?? job.trigger.id,
     }
   }
@@ -971,10 +981,20 @@ export class RoomService {
     }
   }
 
-  send(text: string, options: { singleRound?: boolean } = {}) {
+  send(text: string, options: { singleRound?: boolean; requestId?: string } = {}, actor = 'owner', canControl = true) {
     // Keep syntax errors synchronous. Room/storage failures belong to the
     // asynchronous submission, just like a structured say() request.
-    return this.say({ room: this.id, segments: parseMentions(text, this.roster), singleRound: options.singleRound })
+    let segments: SegmentInput[]
+    try { segments = parseMentions(text, this.roster) }
+    catch (error) {
+      if (!this.planning.enabled || !text.trim() || text.trimStart().startsWith('@') ||
+        !(error instanceof Error) || error.message !== 'missing-address') throw error
+      return this.askCoordinator({
+        room: this.id, text, requestId: options.requestId ?? randomUUID(),
+        singleRound: options.singleRound
+      }, actor, canControl).then(result => ({ version: 2, ok: true, ...result } as const))
+    }
+    return this.say({ room: this.id, segments, singleRound: options.singleRound, requestId: options.requestId }, actor, canControl)
   }
 
   /** Idempotent sends are negotiated only for a persistent journal. */
@@ -991,14 +1011,14 @@ export class RoomService {
       : { known: false as const, requestId }
   }
 
-  async say(input: { room: string; segments: SegmentInput[]; requestId?: string; singleRound?: boolean }, actor = 'owner') {
+  async say(input: { room: string; segments: SegmentInput[]; requestId?: string; singleRound?: boolean }, actor = 'owner', canControl = true) {
     this.check(input?.room)
     if (this.archiving) invalid('room-closing')
     if (Object.keys(input).some(key => !['room', 'segments', 'requestId', 'singleRound'].includes(key)) ||
         (input.singleRound !== undefined && typeof input.singleRound !== 'boolean')) invalid('invalid-message')
     if (input.requestId !== undefined && !this.journal) invalid('unsupported-action')
     const key = input.requestId === undefined ? undefined : operationKey(actor, input.requestId, input.segments, input.singleRound)
-    const message = this.append(input.segments, null, { remaining: input.singleRound ? 0 : 24 }, key, input.singleRound)
+    const message = this.append(input.segments, null, { remaining: input.singleRound ? 0 : 24 }, key, input.singleRound, canControl)
     if (this.writing) await this.flush()
     return { version: 2, ok: true, message: structuredClone(message), ...(key && { requestId: key.request }) } as const
   }
@@ -1010,20 +1030,20 @@ export class RoomService {
     if (!active || !job || active.taskId !== binding?.taskId || active.executionId !== binding.executionId) {
       invalid('stale-execution')
     }
-    if (job.trigger.singleRound) invalid('delegation-disabled')
+    if (job.trigger.singleRound || job.assignment && this.planFor(job).singleRound) invalid('delegation-disabled')
     const segments = typeof input === 'string' ? parseDelegations(input, this.roster).segments : input
     if (typeof input === 'string' && !segments.length) invalid('missing-delegation')
     const d = job.delivery
     const source: Source = { taskId: d.id, executionId: active.executionId, messageId: d.messageId,
       groupId: d.groupId, segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
     const key = this.journal && callId ? operationKey('member:' + active.executionId, callId, segments) : undefined
-    const message = this.append(segments, { member: lane.member, source, hop: job.trigger.hop + 1 }, job.budget, key)
+    const message = this.append(segments, { member: lane.member, source, hop: active.hop + 1 }, job.budget, key)
     if (this.writing) await this.flush()
     return { message: { id: message.id, seq: message.seq } }
   }
 
   private append(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'],
-    key?: Omit<Receipt, 'msg'>, singleRound = false): Message {
+    key?: Omit<Receipt, 'msg'>, singleRound = false, canControl = true): Message {
     if (key) {
       const id = this.journal?.receipt(key.actor, key.request, key.digest)
       if (id) {
@@ -1035,7 +1055,7 @@ export class RoomService {
     if (reply && (!budget.remaining || reply.hop > 6)) invalid('budget-exhausted')
     return this.events.batch(() => {
       const work = new Set<Lane>()
-      const message = this.recordMessage(inputs, reply, budget, work, key, singleRound)
+      const message = this.recordMessage(inputs, reply, budget, work, key, singleRound, true, canControl)
       this.checkpoint()
       this.releaseMessage(message, work)
       return message
@@ -1054,7 +1074,7 @@ export class RoomService {
   }
 
   private recordMessage(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'],
-    work: Set<Lane>, key?: Omit<Receipt, 'msg'>, singleRound = false, distribute = true): Message {
+    work: Set<Lane>, key?: Omit<Receipt, 'msg'>, singleRound = false, distribute = true, canControl = true): Message {
     const source = reply?.source ?? null
     const { segments, groups } = planSegments(inputs, this.roster, this.room.contextMode, source, reply?.member.id)
     if (reply && reply.text === undefined) {
@@ -1079,24 +1099,25 @@ export class RoomService {
     if (reply) {
       const job = this.jobs.get(reply.source.taskId)
       if (job && (job.assignment || this.planning.enabled)) {
-        if (reply.text === undefined && !job.toolMessages?.some(m=>m.id===message.id)) {
-          ;(job.toolMessages ??= []).push(message)
+        if (reply.text === undefined && !job.toolMessages?.some(m => m.id === message.id)) {
+          job.toolMessages ??= []
+          job.toolMessages.push(message)
         }
         return message
       }
     } else if (this.planning.enabled) {
-      const ids=targets(message)
-      if (ids.length===1) {
-        const member=this.memberLane(ids[0]!).member
-        const tree=bindPlan({agent:member.handle,prompt:segments.map(s=>s.text).join('\n')},
-          memberMap(this.roster),()=>randomUUID())
-        const plan=newPlan(tree,message,message.id)
+      const ids = targets(message)
+      if (ids.length === 1) {
+        const member = this.memberLane(ids[0]!).member
+        const tree = bindPlan({ agent: member.handle, prompt: segments.map(s => s.text).join('\n') },
+          memberMap(this.roster), () => randomUUID())
+        const plan = newPlan(tree, message, message.id)
         this.planning.plans.push(plan)
-        this.budgets.set(message.id,budget)
+        this.budgets.set(message.id, budget)
         this.planning.revision++
-        this.schedulePlan(plan,budget,work)
-        this.events.publish({type:'invalidate',reason:'actions'})
-      } else this.scheduleCoordination(message,budget)
+        this.schedulePlan(plan, budget, work)
+        this.events.publish({ type: 'invalidate', reason: 'actions' })
+      } else this.scheduleCoordination(message, budget, undefined, undefined, canControl)
       return message
     }
     for (const group of groups) {
@@ -1116,107 +1137,115 @@ export class RoomService {
   private coordinationChanged(save: boolean) {
     if (this.stopped || this.sealed || this.storageFailed) return
     if (!save) {
-      const request = this.planning.requests.find(r=>r.state==='running')
-      if (request) this.events.publish({type:'coordination-preview',requestId:request.id,text:this.coordinator.view().preview ?? ''})
+      const request = this.planning.requests.find(r => r.state === 'running')
+      if (request) this.events.publish({ type: 'coordination-preview', requestId: request.id, text: this.coordinator.view().preview ?? '' })
       return
     }
-    this.events.batch(()=>{
+    this.events.batch(() => {
       this.planning.revision++
-      this.events.publish({type:'orchestration',orchestration:this.planSnapshot()})
+      this.events.publish({ type: 'orchestration', orchestration: this.planSnapshot() })
       this.checkpoint()
     })
   }
 
-  private scheduleCoordination(message: Message, budget: Job['budget'], source?: Job, question?: TurnRecord) {
+  private scheduleCoordination(message: Message, budget: Job['budget'], source?: Job, question?: TurnRecord, canControl = true) {
     const root = budget.rootMessageId!
-    this.budgets.set(root,budget)
-    this.journal?.budget(root,budget.remaining)
-    requestDecision(this.planning,this.roster,message,root,this.planSnapshot().plans,{
-      sourcePlan:source?.assignment?.planId, tools:source?.toolMessages, question,
+    this.budgets.set(root, budget)
+    this.journal?.budget(root, budget.remaining)
+    requestDecision(this.planning, this.roster, message, root, this.planSnapshot().plans, {
+      sourcePlan: source?.assignment?.planId, tools: source?.toolMessages, question, canControl,
     })
     this.planning.revision++
-    this.events.publish({type:'invalidate',reason:'actions'})
+    this.events.publish({ type: 'invalidate', reason: 'actions' })
   }
 
-  private wakePlans(work: Set<Lane>) {
-    for (const plan of this.planning.plans) {
-      const budget = this.budgets.get(plan.rootMessageId)
-      if (budget) this.schedulePlan(plan,budget,work)
+  private wakePlans(work: Set<Lane>, affected: StoredPlan[]) {
+    if (affected.length) {
+      const facts = planFacts(this.jobs.values())
+      for (const plan of new Set(affected)) {
+        const budget = this.budgets.get(plan.rootMessageId)
+        if (budget) this.schedulePlan(plan, budget, work, facts)
+      }
     }
     for (const lane of this.lanes.values()) if (lane.queue.length) work.add(lane)
   }
 
   /** Only the verified owner channel may submit unaddressed messages. */
-  async askCoordinator(input: CoordinatorInput, actor = 'owner') {
+  async askCoordinator(input: CoordinatorInput, actor = 'owner', canControl = true) {
     const parsed = coordinatorInput.safeParse(input)
     if (!parsed.success) invalid('invalid-request')
     const data = parsed.data
     this.check(data.room)
     if (this.archiving) invalid('room-closing')
-    const key = operationKey(actor,data.requestId,[{to:[],text:JSON.stringify([data.questionId,data.text])}],data.singleRound)
-    const id = this.journal?.receipt(key.actor,key.request,key.digest)
+    const key = operationKey(actor, data.requestId, [{ to: [], text: JSON.stringify([data.questionId, data.text]) }], data.singleRound)
+    const id = this.journal?.receipt(key.actor, key.request, key.digest)
     if (id) {
       await this.flush()
-      const saved = this.messages.find(m=>m.id===id)
+      const saved = this.messages.find(m => m.id === id)
       if (!saved) invalid('storage-failed')
-      return {message:structuredClone(saved), requestId:data.requestId}
+      return { message: structuredClone(saved), requestId: data.requestId }
     }
     if (!this.canPlan || !this.planning.enabled) invalid('unsupported-action')
-    const question = data.questionId ? this.planning.requests.find(r=>r.id===data.questionId) : undefined
-    if (data.questionId && question?.state!=='waiting') invalid('stale-control')
-    const message = this.events.batch(()=>{
-      const m: Message = {id:randomUUID(),seq:this.room.nextSeq++,createdAt:timestamp(),kind:'chat',source:null,
-        from:{kind:'human',name:'User'},text:data.text,segments:[],hop:0,...(data.singleRound && {singleRound:true})}
+    const question = data.questionId ? this.planning.requests.find(r => r.id === data.questionId) : undefined
+    if (data.questionId && question?.state !== 'waiting') invalid('stale-control')
+    const message = this.events.batch(() => {
+      const m: Message = {
+        id: randomUUID(), seq: this.room.nextSeq++, createdAt: timestamp(), kind: 'chat', source: null,
+        from: { kind: 'human', name: 'User' }, text: data.text, segments: [], hop: 0,
+        ...((data.singleRound || question?.singleRound) && { singleRound: true })
+      }
       this.messages.push(m)
-      this.journal?.message(m,'user',m.id,key)
-      this.events.publish({type:'message',message:m})
-      this.scheduleCoordination(m,{rootMessageId:m.id,remaining:data.singleRound?0:24},undefined,question)
+      this.journal?.message(m, 'user', m.id, key)
+      this.events.publish({ type: 'message', message: m })
+      this.scheduleCoordination(m, { rootMessageId: m.id, remaining: m.singleRound ? 0 : 24 }, undefined, question, canControl)
       this.checkpoint()
-      this.releaseMessage(m,new Set())
+      this.releaseMessage(m, new Set())
       return m
     })
     await this.flush()
-    return {message:structuredClone(message),requestId:data.requestId}
+    return { message: structuredClone(message), requestId: data.requestId }
   }
 
-  orchestrate(principal:string,input:OrchestrationCommand):Promise<CommandReceipt> {
+  orchestrate(principal: string, input: OrchestrationCommand): Promise<CommandReceipt> {
     const parsed = orchestrationCommand.safeParse(input)
     if (!parsed.success) invalid('invalid-request')
     const cmd = parsed.data
     this.check(cmd.room)
     if (!this.canPlan) invalid('unsupported-action')
-    if (this.events.streamId!==cmd.streamId) invalid('stale-stream')
-    return this.commands.run(principal,'orchestration',cmd,async()=>{
+    if (this.events.streamId !== cmd.streamId) invalid('stale-stream')
+    return this.commands.run(principal, 'orchestration', cmd, async () => {
       this.check(cmd.room)
       if (this.archiving) invalid('room-closing')
-      if (this.planning.revision!==cmd.expectedRevision) invalid('stale-control')
+      if (this.planning.revision !== cmd.expectedRevision) invalid('stale-control')
       const work = new Set<Lane>()
-      const cancel:string[]=[]
-      this.events.batch(()=>{
-        if (cmd.action==='configure') this.coordinator.configure(cmd.config,cmd.interrupt)
-        else if (cmd.action==='disable') this.coordinator.configure(undefined)
+      const cancel: string[] = []
+      const affected: StoredPlan[] = []
+      this.events.batch(() => {
+        if (cmd.action === 'configure') this.coordinator.configure(cmd.config, cmd.interrupt)
+        else if (cmd.action === 'disable') this.coordinator.configure(undefined)
         else if ('coordinationId' in cmd) {
-          const turn=this.planning.requests.find(r=>r.id===cmd.coordinationId)
-          if (!turn || !['waiting','failed','interrupted'].includes(turn.state)) invalid('stale-control')
-          if (cmd.action==='abandon') {
-            turn.state='abandoned'
-            releaseRequest(this.planning,turn.id)
+          const turn = this.planning.requests.find(r => r.id === cmd.coordinationId)
+          if (!turn || !['waiting', 'failed', 'interrupted'].includes(turn.state)) invalid('stale-control')
+          if (cmd.action === 'abandon') {
+            turn.state = 'abandoned'
+            affected.push(...releaseRequest(this.planning, turn.id))
           } else {
-            if (!this.planning.enabled || turn.state==='waiting') invalid('unsupported-action')
-            turn.state='pending'
+            if (!this.planning.enabled || turn.state === 'waiting') invalid('unsupported-action')
+            turn.state = 'pending'
             delete turn.error
           }
         } else if ('planId' in cmd) {
-          const plan=this.planning.plans.find(p=>p.id===cmd.planId)
-          if (!plan || plan.cancelled || planView(plan,planFacts(this.jobs.values()).get(plan.id)).state==='completed') {
+          const plan = this.planning.plans.find(p => p.id === cmd.planId)
+          if (!plan || plan.cancelled || planView(plan, planFacts(this.jobs.values()).get(plan.id)).state === 'completed') {
             invalid('stale-control')
           }
-          if (cmd.action==='cancel') this.stopPlan(plan,cancel)
-          else plan.paused=cmd.action==='pause'
+          if (cmd.action === 'cancel') this.stopPlan(plan, cancel)
+          else plan.paused = cmd.action === 'pause'
+          if (cmd.action === 'resume') affected.push(plan)
         } else invalid('unsupported-action')
-        this.wakePlans(work)
+        this.wakePlans(work, affected)
         this.coordinationChanged(true)
-        this.afterCommit(()=>{ for (const lane of work) { this.drain(lane); this.refresh(lane) } })
+        this.afterCommit(() => { for (const lane of work) { this.drain(lane); this.refresh(lane) } })
       })
       await this.flush()
       for (const task of cancel) await this.cancel(task)
@@ -1224,137 +1253,124 @@ export class RoomService {
     })
   }
 
-  private spendReservation(job:Job) {
-    const plan=this.planFor(job)
-    const index=plan.reservations.indexOf(job.assignment!.nodeId)
-    if (index<0) return
+  private spendReservation(job: Job) {
+    const plan = this.planFor(job)
+    const index = plan.reservations.indexOf(job.assignment!.nodeId)
+    if (index < 0) return
     if (!job.budget.remaining) invalid('budget-exhausted')
-    plan.reservations.splice(index,1)
+    plan.reservations.splice(index, 1)
     job.budget.remaining--
   }
 
   /** Called inside a plan commit. Retire the queue ticket before publishing
    * any new grant. A stale scheduler callback also checks queue membership. */
-  private retireQueued(job:Job) {
-    const d=job.delivery
-    const lane=this.lanes.get(d.memberId)
-    if (!lane || d.state!=='accepted') invalid('invalid-target')
-    const index=lane.queue.indexOf(job)
-    if (index<0) invalid('invalid-target')
-    this.scheduler.withdraw(this.id,d.memberId)
-    if (index===0) {
+  private retireQueued(job: Job) {
+    const d = job.delivery
+    const lane = this.lanes.get(d.memberId)
+    if (!lane || d.state !== 'accepted') invalid('invalid-target')
+    const index = lane.queue.indexOf(job)
+    if (index < 0) invalid('invalid-target')
+    this.scheduler.withdraw(this.id, d.memberId)
+    if (index === 0) {
       clearTimeout(lane.wake)
-      lane.wake=undefined
+      lane.wake = undefined
     }
-    lane.queue.splice(index,1)
-    job.retiredInput=true
-    job.input=undefined
-    d.state='cancelled'
-    d.outcome='cancelled'
-    d.completedAt=Date.now()
-    if (d.executionId) this.journal?.phase(job,'settled',{status:'cancelled'})
+    lane.queue.splice(index, 1)
+    job.retiredInput = true
+    job.input = undefined
+    d.state = 'cancelled'
+    d.outcome = 'cancelled'
+    d.completedAt = Date.now()
+    if (d.executionId) this.journal?.phase(job, 'settled', { status: 'cancelled' })
     this.transition(job)
-    this.journal?.task(job,'task.cancelled')
+    this.journal?.task(job, 'task.cancelled')
   }
 
-  private stopPlan(plan:StoredPlan,cancel:string[]) {
-    plan.cancelled=true
-    plan.reservations=[]
+  private stopPlan(plan: StoredPlan, cancel: string[]) {
+    plan.cancelled = true
+    plan.reservations = []
     for (const turn of this.planning.requests) {
-      if (turn.sourcePlan!==plan.id && !plan.holds.includes(turn.id)) continue
-      if (turn.state==='applied' || turn.state==='abandoned') continue
-      turn.state='abandoned'
-      releaseRequest(this.planning,turn.id)
+      if (turn.sourcePlan !== plan.id && !plan.holds.includes(turn.id)) continue
+      if (turn.state === 'applied' || turn.state === 'abandoned') continue
+      if (turn.sourcePlan !== plan.id && this.planning.plans.some(other => other !== plan && other.holds.includes(turn.id))) {
+        plan.holds = plan.holds.filter(id => id !== turn.id)
+        continue
+      }
+      turn.state = 'abandoned'
+      this.coordinator.abandonActive(turn)
+      releaseRequest(this.planning, turn.id)
     }
     for (const job of this.jobs.values()) {
-      if (job.assignment?.planId!==plan.id) continue
-      job.retiredInput=true
-      if (job.delivery.state==='accepted') this.retireQueued(job)
-      else if (job.delivery.state==='running') {
+      if (job.assignment?.planId !== plan.id) continue
+      job.retiredInput = true
+      if (job.delivery.state === 'accepted') this.retireQueued(job)
+      else if (job.delivery.state === 'running') {
         cancel.push(job.delivery.id)
       } else this.transition(job)
     }
   }
 
-  private finishCoordination(turn:TurnRecord, frame:Frame, result: DispatchResult) {
-    if (turn.state!=='running') return
-    const parsed = result.status==='completed' && parseCoordinatorReply(result.text)
-    const source = this.messages.find(m=>m.id===turn.messageId)
+  private finishCoordination(turn: TurnRecord, frame: Frame, result: DispatchResult) {
+    if (turn.state !== 'running') return
+    const parsed = result.status === 'completed' && parseCoordinatorReply(result.text)
+    const source = this.messages.find(m => m.id === turn.messageId)
     const budget = this.budgets.get(turn.root)
     const binding = this.planning.binding
     const work = new Set<Lane>()
-    this.events.batch(()=>{
+    this.events.batch(() => {
       if (!parsed || !source || !budget || !binding || turn.bindingId !== binding.id) {
-        turn.state = result.status==='interrupted' ? 'interrupted' : 'failed'
-        turn.error = result.status==='completed' ? 'invalid-decision' :
-          result.status==='failed' ? result.code : result.status
+        turn.state = result.status === 'interrupted' ? 'interrupted' : 'failed'
+        turn.error = result.status === 'completed' ? 'invalid-decision' :
+          result.status === 'failed' ? result.code : result.status
         this.coordinationChanged(true)
         return
       }
-      let {decision,text} = parsed
+      let decision: Resolution
       try {
-        if (decision.action==='create_plan') {
-          const plan = proposedPlan(decision.plan,turn,source,this.roster)
-          const capacity = availableBudget(this.planning,turn.root,budget.remaining)
-          if (checkNewPlan(this.planning,turn,plan,capacity,this.jobs.values())==='covered') {
-            decision={action:'reply'}
-          } else {
-            // A later user message can arrive while the very first plan is
-            // still being written. Do not leave a dispatch gap between them.
-            for (const later of this.planning.requests) {
-              if (later!==turn && later.state==='pending' && !later.sourceMember && !later.questionId) plan.holds.push(later.id)
-            }
-            this.planning.plans.push(plan)
-            turn.planId=plan.id
-          }
-        } else if (decision.action==='update_plan') {
-          const {active,updated,retired}=proposeEdit(this.planning,turn,frame,decision,this.roster,
-            [...this.jobs.values()],budget.remaining)
-          for (const job of retired) this.retireQueued(job)
-          this.planning.plans[this.planning.plans.indexOf(active)]=updated
-          turn.planId=updated.id
-        } else if (decision.action==='ask_user') {
-          turn.options=decision.options
-        } else if (decision.action==='pause_plan') {
-          const target=frame.plans.get(decision.target)
-          const plan=this.planning.plans.find(p=>p.id===target?.planId)
-          if (!plan || plan.cancelled || plan.revision!==target?.revision || turn.sourceMember ||
-            !plan.holds.includes(turn.id)) invalid('invalid-target')
-          plan.paused=true
-          turn.planId=plan.id
-        } else if (decision.action!=='reply') invalid('unsupported-action')
-      } catch (error) {
-        const code=error instanceof Error && 'code' in error && typeof error.code==='string' ? error.code : 'invalid-decision'
-        if (code==='confirmation-required') {
-          text='The proposed work overlaps an existing assignment or requires another round. Should it be added?'
-          decision={action:'ask_user'}
-        } else {
-          turn.state='failed'
-          turn.error=code
-          this.coordinationChanged(true)
-          return
+        decision = prepareDecision(this.planning, turn, frame, source, parsed, this.roster, [...this.jobs.values()], budget.remaining)
+        if (decision.amendment?.retired.some(job => !this.lanes.get(job.delivery.memberId)?.queue.includes(job))) {
+          invalid('invalid-target')
         }
+      } catch (error) {
+        turn.state = 'failed'
+        turn.error = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : 'invalid-decision'
+        this.coordinationChanged(true)
+        return
       }
-      const m:Message = {id:randomUUID(),seq:this.room.nextSeq++,createdAt:timestamp(),kind:'chat',coordinator:true,
-        from:{kind:'system',name:'Coordinator'},text,segments:[],source:null,hop:0}
+      if (decision.amendment) {
+        const { active, updated, retired } = decision.amendment
+        for (const job of retired) this.retireQueued(job)
+        if (active) this.planning.plans[this.planning.plans.indexOf(active)] = updated
+        else this.planning.plans.push(updated)
+        turn.planId = updated.id
+      }
+      const { text } = decision
+      turn.options = decision.options
+      const m: Message = {
+        id: randomUUID(), seq: this.room.nextSeq++, createdAt: timestamp(), kind: 'chat', coordinator: true,
+        from: { kind: 'system', name: 'Coordinator' }, text, segments: [], source: null, hop: 0
+      }
       this.messages.push(m)
-      this.journal?.message(m,'coordinator',turn.root)
-      this.events.publish({type:'message',message:m})
-      binding.after=Math.max(binding.after,source.seq)
-      turn.responseId=m.id
-      turn.action=decision.action
-      turn.state=decision.action==='ask_user' ? 'waiting':'applied'
-      if (turn.state!=='waiting') releaseRequest(this.planning,turn.id)
-      this.wakePlans(work)
+      this.journal?.message(m, 'coordinator', turn.root)
+      this.events.publish({ type: 'message', message: m })
+      binding.after = Math.max(binding.after, source.seq)
+      turn.responseId = m.id
+      turn.action = decision.action
+      turn.state = decision.action === 'ask_user' ? 'waiting' : 'applied'
+      const affected = turn.state === 'waiting' ? [] : releaseRequest(this.planning, turn.id)
+      if (decision.amendment) affected.push(decision.amendment.updated)
+      this.wakePlans(work, affected)
       this.coordinationChanged(true)
-      this.releaseMessage(m,work)
+      this.releaseMessage(m, work)
     })
   }
 
   private planSnapshot(): OrchestrationView {
     const facts = planFacts(this.jobs.values())
-    return { ...this.coordinator.view(),
-      plans:this.planning.plans.map(p => planView(p,facts.get(p.id))) }
+    return {
+      ...this.coordinator.view(),
+      plans: this.planning.plans.map(p => planView(p, facts.get(p.id)))
+    }
   }
 
   /** Trusted runtime entry for fixed plans. A user message supplies the group;
@@ -1369,11 +1385,11 @@ export class RoomService {
     if (!recipients.has('all') && calls(tree).some(c => !recipients.has(c.memberId))) invalid('unknown-recipient')
     const plan = this.events.batch(() => {
       const work = new Set<Lane>()
-      const budget: Job['budget'] = { remaining:24 }
+      const budget: Job['budget'] = { remaining: 24 }
       const source = this.recordMessage(segments, null, budget, work, undefined, false, false)
       const plan = newPlan(tree, source, source.id)
       this.planning.plans.push(plan)
-      this.budgets.set(source.id,budget)
+      this.budgets.set(source.id, budget)
       this.planning.revision++
       this.schedulePlan(plan, budget, work)
       this.checkpoint()
@@ -1390,20 +1406,28 @@ export class RoomService {
     return plan
   }
 
-  private schedulePlan(plan: StoredPlan, budget: Job['budget'], work: Set<Lane>): void {
+  private handoffDepth(job: Job) {
+    if (!job.assignment) return job.trigger.hop
+    const plan = this.planFor(job)
+    return plan.handoffs.find(h => h.nodeId === job.assignment!.nodeId)?.depth ?? plan.depth
+  }
+
+  private schedulePlan(plan: StoredPlan, budget: Job['budget'], work: Set<Lane>, facts = planFacts(this.jobs.values())): void {
     if (!permitsDispatch(plan)) return
     const source = this.messages.find(m => m.id === plan.sourceMessageId)
     if (!source) invalid('invalid-execution-fence')
-    const ready = evaluatePlan(plan, planFacts(this.jobs.values()).get(plan.id)).ready
+    const ready = evaluatePlan(plan, facts.get(plan.id)).ready
     for (const { call, rounds, judgment } of ready) {
       const lane = this.lanes.get(call.memberId)
       if (!lane || lane.member.handle !== call.agent || lane.retired) {
         if (!plan.holds.includes('member-removed')) plan.holds.push('member-removed')
         break
       }
-      const assignment: Assignment = {planId:plan.id,revision:plan.revision,nodeId:call.id,
-        rounds,judgment,through:this.room.nextSeq-1}
-      this.queueDelivery(lane,source,groupForPlan(this.room,plan,source,call.memberId),budget,work,assignment)
+      const assignment: Assignment = {
+        planId: plan.id, revision: plan.revision, nodeId: call.id,
+        rounds, judgment, through: this.room.nextSeq - 1
+      }
+      this.queueDelivery(lane, source, groupForPlan(this.room, plan, source, call.memberId), budget, work, assignment)
     }
   }
 
@@ -1411,7 +1435,7 @@ export class RoomService {
     return !job.assignment || permitsDispatch(this.planFor(job))
   }
 
-  private nextJob(lane:Lane) {
+  private nextJob(lane: Lane) {
     for (const job of lane.queue) {
       if (job.awaitingReview) return
       if (this.canDispatch(job)) return job
@@ -1422,7 +1446,7 @@ export class RoomService {
   }
 
   private queueDelivery(lane: Lane, message: Message, group: Group, budget: Job['budget'],
-      work: Set<Lane>, assignment?: Assignment): void {
+    work: Set<Lane>, assignment?: Assignment): void {
     const member = lane.member
     const delivery: Delivery = {
       id: randomUUID(), roomId: this.id, messageId: message.id, memberId: member.id, seq: message.seq,
@@ -1431,8 +1455,8 @@ export class RoomService {
       executionId: null, state: 'accepted', partial: '', error: null, startedAt: null, completedAt: null,
       replyMessageId: null,
     }
-    const job: Job = { revision:0, delivery, trigger:message, budget, assignment, cancelling:false, attempts:[] }
-    this.jobs.set(delivery.id,job)
+    const job: Job = { revision: 0, delivery, trigger: message, budget, assignment, cancelling: false, attempts: [] }
+    this.jobs.set(delivery.id, job)
     if (lane.stopping) {
       job.retiredInput = true
       delivery.state = 'cancelled'
@@ -1575,7 +1599,7 @@ export class RoomService {
       cwd:lane.options.cwd ?? this.room.cwd, eligible,
       dispatch: grant => this.dispatch(lane,job,grant),
       unavailable: () => {
-        lane.queue.splice(lane.queue.indexOf(job),1)
+        lane.queue.splice(lane.queue.indexOf(job), 1)
         const d = job.delivery
         job.capacity = undefined
         d.state = 'failed'
@@ -1606,7 +1630,7 @@ export class RoomService {
   }
 
   private dispatch(lane: Lane, job: Job, grant: Grant): void {
-    lane.queue.splice(lane.queue.indexOf(job),1)
+    lane.queue.splice(lane.queue.indexOf(job), 1)
     lane.running = job
     lane.grant = grant
     job.capacity = undefined
@@ -1658,7 +1682,7 @@ export class RoomService {
       delete d.historyTruncated
       job.input = update + buildInput(this.room.contextMode, member.id, job.after, this.messages, trigger, d.groupId,
         job.historyPolicy, () => { d.historyTruncated = true }, job.assignment && {
-          ...job.assignment, prompt:assignedCall(this.planFor(job),job.assignment).prompt,
+          ...job.assignment, prompt: assignedCall(this.planFor(job), job.assignment).prompt,
         })
     }
     this.journal?.phase(job, 'prepared')
@@ -1794,17 +1818,17 @@ export class RoomService {
           segmentIds: d.segmentIds, returnAudienceIds: d.returnAudienceIds }
         // Keep the answer visible, but never project a blocked command into addressed history or the queue.
         const delegationBlocked = job.trigger.singleRound && reply.segments.length > 0
-        const hop = (job.assignment ? this.planFor(job).depth : job.trigger.hop) + 1
+        const hop = this.handoffDepth(job) + 1
         d.replyMessageId = this.recordMessage(delegationBlocked ? [] : reply.segments,
           { member, source, text, delegationBlocked, hop }, job.budget, work, undefined, false, !job.assignment).id
       }
       if (result.status === 'completed' && (job.assignment || this.planning.enabled) && !job.trigger.singleRound &&
-          !(job.assignment && this.planFor(job).cancelled) &&
-          availableBudget(this.planning,job.budget.rootMessageId!,job.budget.remaining)>0 &&
-          (!job.assignment?.judgment || judgment?.decision !== undefined)) {
+        !(job.assignment && this.planFor(job).cancelled) &&
+        availableBudget(this.planning, job.budget.rootMessageId!, job.budget.remaining) > 0 &&
+        (!job.assignment?.judgment || judgment?.decision !== undefined)) {
         const message = d.replyMessageId ? this.messages.at(-1) : job.toolMessages?.at(-1)
-        if (message && message.hop<=6 && (message.segments.length || job.toolMessages?.length)) {
-          this.scheduleCoordination(message,job.budget,job)
+        if (message && message.hop <= 6 && (message.segments.length || job.toolMessages?.length)) {
+          this.scheduleCoordination(message, job.budget, job)
         }
       }
     }
@@ -1820,8 +1844,8 @@ export class RoomService {
     this.transition(job)
     this.journal?.task(job)
     if (job.assignment) {
-      this.schedulePlan(this.planFor(job),job.budget,work)
-      this.events.publish({type:'invalidate',reason:'actions'})
+      this.schedulePlan(this.planFor(job), job.budget, work)
+      this.events.publish({ type: 'invalidate', reason: 'actions' })
     }
     return true
   }
@@ -1879,8 +1903,8 @@ export class RoomService {
     const lane = this.lanes.get(d.memberId)!
     if (!canRetry(job, lane, this.limit)) invalid('not-retryable')
     if (job.assignment) {
-      const plan=this.planFor(job)
-      if (plan.cancelled || !calls(plan.tree).some(c=>c.id===job.assignment!.nodeId)) invalid('not-retryable')
+      const plan = this.planFor(job)
+      if (plan.cancelled || !calls(plan.tree).some(c => c.id === job.assignment!.nodeId)) invalid('not-retryable')
       this.spendReservation(job)
     }
     // A queue-full job was recorded for display but never spent its budget.
@@ -1946,6 +1970,21 @@ export class RoomService {
     this.postponed.clear()
     this.deferred.clear()
     while (this.writing) await this.writing
+    if (this.lifecycle.remember && this.planning.revision && !this.sealed) {
+      // Memory rooms keep a directory record when unmounted. Retain the
+      // corresponding task facts, never an adapter or an assembled prompt.
+      const memory = new RoomJournal()
+      for (const [root, budget] of this.budgets) memory.budget(root, budget.remaining)
+      for (const job of this.jobs.values()) if (job.assignment) memory.task(job)
+      const { tasks, budget } = memory.take()
+      for (const row of tasks) {
+        if (row.delivery.state === 'running') {
+          row.phase = 'interrupted'
+          Object.assign(row.delivery, { state: 'failed', outcome: 'interrupted', error: 'interrupted', completedAt: Date.now() })
+        }
+      }
+      this.lifecycle.remember(this.id, { tasks, budget, receipts: [] })
+    }
     await this.coordinator.dispose()
     const results = await Promise.allSettled([...this.lanes.values()].map(lane => lane.release().finally(() => {
       if (this.journal && lane.grant && (lane.blocked ||

@@ -21,7 +21,7 @@ const short = (id: string) => id.slice(0, 8)
 
 function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages: boolean; filter: Filter; choose(next: Filter): void }): ReactElement {
   const m = row.message
-  const memberMessage = row.kind === 'message.final' || row.kind === 'message.transfer' ||
+  const memberMessage = row.kind === 'message.final' || row.kind === 'message.transfer' || row.kind === 'message.coordinator' ||
     (row.kind === 'message.legacy' && !!row.memberId)
   const body = useMessageBody(m?.text, memberMessage)
   const task = row.taskId
@@ -45,6 +45,9 @@ function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages:
       !messages && m ? el('span', { className: 'sqr-badge' }, t('history.messageId') + ' #' + m.seq) : null,
       m?.replySeq ? el('span', { className: 'sqr-badge' }, t('history.trigger') + ' #' + m.replySeq) : null,
       m ? h(RoundBadge, { message: m }) : null,
+      row.plan ? el('span', { className: 'sqr-badge', title: row.plan.planId + ' · ' + row.plan.nodeId },
+        t('coord.plan') + ' ' + short(row.plan.planId) + ' · v' + row.plan.revision + ' · ' + short(row.plan.nodeId),
+        row.plan.rounds.length ? ' · ' + t('coord.round') + ' ' + row.plan.rounds.join('.') : '') : null,
       m?.model ? el('span', { className: 'sqr-badge' }, [m.model, m.reasoningEffort].filter(Boolean).join(' · ')) : null,
       el('time', { dateTime: at }, new Date(at).toLocaleString()),
       body.toggle),

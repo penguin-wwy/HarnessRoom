@@ -21,6 +21,7 @@ export interface TimelineQuery {
   page?: string
 }
 export interface HistoryEntry {
+  plan?: { planId: string; revision: number; nodeId: string; rounds: number[] }
   roomEventSeq: number
   recordedAt: string
   kind: HistoryKind

@@ -38,7 +38,7 @@ const from = z.union([
   z.object({ kind: z.literal('member'), id, handle: id, name: z.string(), role: z.string(), modelInfo: selection.optional() }),
 ])
 const message = z.object({
-  coordinator:z.literal(true).optional(),
+  coordinator: z.literal(true).optional(),
   id, seq: seq.positive(), kind: z.enum(['chat', 'system']), from, text: z.string(),
   segments: z.array(z.object({
     id, groupId: id, recipients: z.array(id), labels: z.array(z.string()), to: z.array(id), text: z.string(),
@@ -61,7 +61,7 @@ const failure = z.enum(['unavailable','invalid_request','input_too_large','authe
   'session_busy','native_preparation_failed',
   'backend_failure','unsupported','permission_mismatch','busy','disposed','interrupted','workspace_unavailable','member_removing','queue_full'])
 const storedTask = z.strictObject({
-  assignment:assignment.optional(),
+  assignment: assignment.optional(),
   delivery: pending.extend({
     executionId: id.nullable(), state: z.enum(['accepted','running','replied','cancelled','failed']),
     outcome: outcome.optional(), error: failure.nullable(), replyMessageId: id.nullable(),
@@ -90,7 +90,7 @@ const binding = z.strictObject({
   memberId: id, kind, cwd, sessionId: id.optional(), kimiWebShared: z.boolean().optional(), firstTurnPending: z.boolean(), interruptedExecutionId: id.optional(),
 })
 const record = z.strictObject({
-  orchestration:planningState.optional(),
+  orchestration: planningState.optional(),
   room: z.strictObject({ id, name: z.string().trim().min(1), cwd, nextSeq: seq.positive(),
     contextMode: z.enum(['full', 'group', 'direct']), createdAt: stamp,
     historyPolicy: historyPolicy.optional(), historyRevision: seq.optional(),

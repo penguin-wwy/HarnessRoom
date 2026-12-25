@@ -8,72 +8,76 @@ import { invalid } from '../room/segments.js'
 import { newPlan } from './plans.js'
 
 export function memberMap(members: readonly Member[]): Map<string, string> {
-  return new Map(members.map(m=>[m.handle,m.id]))
+  return new Map(members.map(m => [m.handle, m.id]))
 }
 
 export function targets(m: Message): string[] {
-  return [...new Set(m.segments.flatMap(s=>s.recipients))]
+  return [...new Set(m.segments.flatMap(s => s.recipients))]
 }
 
 export function holdsFor(state: PlanningState, requestId: string) {
-  return state.plans.filter(p=>p.holds.includes(requestId))
+  return state.plans.filter(p => p.holds.includes(requestId))
 }
 
 /** Enqueue exactly one coordination per committed user message or member execution.
  * Holds do not cancel, alter or otherwise own any active member invocation. */
 export function requestDecision(state: PlanningState, members: readonly Member[], message: Message,
   root: string, plans: PlanView[], options: {
-    sourcePlan?: string; tools?: readonly Message[]; question?: TurnRecord; singleRound?: boolean
+    sourcePlan?: string; tools?: readonly Message[]; question?: TurnRecord; singleRound?: boolean; canControl?: boolean
   } = {}): TurnRecord {
-  const {sourcePlan, tools=[], question} = options
-  const sourceMember = message.from.kind==='member' ? message.from.id : undefined
-  const ids = new Set([...targets(message),...tools.flatMap(targets)])
+  const { sourcePlan, tools = [], question } = options
+  const sourceMember = message.from.kind === 'member' ? message.from.id : undefined
+  const ids = new Set([...targets(message), ...tools.flatMap(targets)])
   if (question) {
     for (const id of question.targets) ids.add(id)
     if (question.sourceMember) ids.add(question.sourceMember)
   }
   const request: TurnRecord = {
-    id:randomUUID(), messageId:message.id, createdAt:Date.now(), state:state.enabled ? 'pending':'interrupted',
-    root, depth:message.hop, targets:[...ids], sourceMember, sourcePlan, questionId:question?.id,
-    members:members.map(({id,handle})=>({id,handle})), singleRound:!!(message.singleRound || options.singleRound),
-    toolIds:tools.map(item=>item.id),
+    id: randomUUID(), messageId: message.id, createdAt: Date.now(), state: state.enabled ? 'pending' : 'interrupted',
+    root, depth: message.hop, targets: [...ids], sourceMember, sourcePlan, questionId: question?.id,
+    members: members.map(({ id, handle }) => ({ id, handle })), singleRound: !!(message.singleRound || options.singleRound || question?.singleRound),
+    toolIds: tools.map(item => item.id), canControl: !sourceMember && options.canControl !== false,
   }
-  if (!state.enabled) request.error='coordinator-disabled'
+  if (!state.enabled) request.error = 'coordinator-disabled'
   for (const p of state.plans) {
     const affected = question ? p.holds.includes(question.id)
       : sourceMember ? p.id === sourcePlan
-      : plans.some(v=>v.id===p.id && (v.state==='active'||v.state==='blocked'))
+        : request.canControl && plans.some(v => v.id === p.id && (v.state === 'active' || v.state === 'blocked'))
     if (affected && !p.cancelled) p.holds.push(request.id)
-    if (question) p.holds = p.holds.filter(id=>id!==question.id)
+    if (question) p.holds = p.holds.filter(id => id !== question.id)
   }
-  if (question) question.state='applied'
+  if (question) question.state = 'applied'
   state.requests.push(request)
   return request
 }
 
 export function releaseRequest(state: PlanningState, id: string) {
-  for (const p of holdsFor(state,id)) p.holds = p.holds.filter(hold=>hold!==id)
+  const affected = holdsFor(state, id)
+  for (const p of affected) p.holds = p.holds.filter(hold => hold !== id)
+  return affected
 }
 
 export function bindDecision(input: Plan, request: TurnRecord, roster: readonly Member[]): Flow {
   const current = memberMap(roster)
-  const known = request.members.filter(m=>current.get(m.handle)===m.id)
-  return bindPlan(input,new Map(known.map(m=>[m.handle,m.id])),()=>randomUUID())
+  const known = request.members.filter(m => current.get(m.handle) === m.id)
+  return bindPlan(input, new Map(known.map(m => [m.handle, m.id])), () => randomUUID())
 }
 
 export function proposedPlan(input: Plan, request: TurnRecord, source: Message,
-    members: readonly Member[]): StoredPlan {
+  members: readonly Member[]): StoredPlan {
   const tree = bindDecision(input, request, members)
   const all = calls(tree)
   const recipients = new Set(request.targets)
   if (request.sourceMember) recipients.add(request.sourceMember)
   // Never choose collaborators on behalf of a member. Unaddressed questions
   // can be answered without granting permission to create arbitrary tasks.
-  if (all.some(call=>!recipients.has(call.memberId))) invalid('unrequested-recipient')
-  if (request.targets.some(target=>!all.some(c=>c.memberId===target))) invalid('incomplete-plan')
+  if (all.some(call => !recipients.has(call.memberId))) invalid('unrequested-recipient')
+  if (request.targets.some(target => !all.some(c => c.memberId === target))) invalid('incomplete-plan')
   if (request.singleRound && (all.length !== recipients.size ||
-      all.some(call=>all.filter(c=>c.memberId===call.memberId).length!==1) || hasLoop(tree))) invalid('delegation-disabled')
-  return newPlan(tree,source,request.root,request.depth,[...recipients])
+    all.some(call => all.filter(c => c.memberId === call.memberId).length !== 1) || hasLoop(tree))) invalid('delegation-disabled')
+  const plan = newPlan(tree, source, request.root, request.depth, [...recipients])
+  plan.singleRound = request.singleRound
+  return plan
 }
 
 export function hasLoop(tree: Flow): boolean {

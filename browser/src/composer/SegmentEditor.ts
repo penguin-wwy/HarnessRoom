@@ -29,8 +29,8 @@ export interface SegmentEditorProps {
 }
 
 function plainRequest(tokens: readonly EditorToken[]): string {
-  if (tokens.some(token=>token.kind==='member')) return ''
-  const text=tokens.map(token=>token.kind==='text' ? token.text : '').join('').trim()
+  if (tokens.some(token => token.kind === 'member')) return ''
+  const text = tokens.map(token => token.kind === 'text' ? token.text : '').join('').trim()
   // A partially typed address must not silently become a coordinator request.
   return text.startsWith('@') ? '' : text
 }

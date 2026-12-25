@@ -89,7 +89,7 @@ export class Sql {
     try {
       this.transaction(() => {
         requireStorage(this.number('PRAGMA user_version') === 3, 'unknown-database')
-        for (const {name, definition, indexes} of upgradeTables) {
+        for (const { name, definition, indexes } of upgradeTables) {
           db.exec('CREATE TABLE replacement' + definition)
           db.exec('INSERT INTO replacement SELECT * FROM ' + name +
             '; DROP TABLE ' + name + '; ALTER TABLE replacement RENAME TO ' + name)

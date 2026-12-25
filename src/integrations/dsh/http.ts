@@ -49,7 +49,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication,'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel' | 'setHistoryPolicy' | 'orchestrate' | 'askCoordinator'>>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication, 'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel' | 'setHistoryPolicy' | 'orchestrate' | 'askCoordinator'>>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -268,10 +268,10 @@ export function snapshotView(raw: unknown): Record<string, unknown> {
   const snapshot = fields(raw)
   const actions = optionalView(capabilities, snapshot.capabilities)
   const plans = actions?.orchestration && fields(snapshot.room).contextMode !== 'direct'
-    ? optionalView(orchestrationView,snapshot.orchestration) : undefined
+    ? optionalView(orchestrationView, snapshot.orchestration) : undefined
   if (!plans && actions) delete actions.orchestration
   return {
-    ...(plans && { orchestration:plans }),
+    ...(plans && { orchestration: plans }),
     ...(numberOrNull(snapshot.serverTime) !== null && { serverTime: snapshot.serverTime }),
     ...(typeof snapshot.streamId === 'string' && { streamId: snapshot.streamId }),
     ...(actions && { capabilities: actions }),
@@ -295,12 +295,12 @@ export function eventView(raw: unknown): Record<string, unknown> {
   }
   if (event.type === 'message') view.message = messageView(event.message)
   else if (event.type === 'orchestration') {
-    const plans=optionalView(orchestrationView,event.orchestration)
-    if (!plans) return {...view,type:'invalidate',reason:'actions'}
-    view.orchestration=plans
+    const plans = optionalView(orchestrationView, event.orchestration)
+    if (!plans) return { ...view, type: 'invalidate', reason: 'actions' }
+    view.orchestration = plans
   } else if (event.type === 'coordination-preview') {
-    view.requestId=str(event.requestId)
-    view.text=str(event.text).slice(-4000)
+    view.requestId = str(event.requestId)
+    view.text = str(event.text).slice(-4000)
   }
   else if (event.type === 'delivery') view.delivery = deliveryView(event.delivery)
   else if (event.type === 'member') view.member = memberView(event.member)
@@ -608,15 +608,15 @@ export function createRoomHttp(options: HttpOptions): {
       if (!admin) return unknown()
       if (path === '/v2/orchestration' || path === '/v2/coordinator/ask') {
         if (!admin.orchestrate || !admin.askCoordinator) return unknown()
-        if (url.search) return refuse(res,400,'invalid-request','supply the room and action in the request body')
+        if (url.search) return refuse(res, 400, 'invalid-request', 'supply the room and action in the request body')
         if (path === '/v2/orchestration') {
-          const receipt=await admin.orchestrate(body)
-          if (peer.signal.aborted) return refuse(res,401,'unauthenticated','sign in to DSH')
-          return write(res,200,{ok:true,requestId:receipt.requestId,accepted:receipt.accepted})
+          const receipt = await admin.orchestrate(body)
+          if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+          return write(res, 200, { ok: true, requestId: receipt.requestId, accepted: receipt.accepted })
         }
-        const reply=await admin.askCoordinator(body)
-        if (peer.signal.aborted) return refuse(res,401,'unauthenticated','sign in to DSH')
-        return write(res,200,{ok:true,requestId:reply.requestId,message:messageView(reply.message)})
+        const reply = await admin.askCoordinator(body)
+        if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+        return write(res, 200, { ok: true, requestId: reply.requestId, message: messageView(reply.message) })
       }
       if (path === '/v2/models' || path === '/v2/member/model') {
         if (url.search) return refuse(res, 400, 'invalid-request', 'supply model fields in the request body')

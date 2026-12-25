@@ -8,10 +8,10 @@ import { API_PREFIX } from '../../src/integrations/dsh/http.js'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
 import { fakeContext, owner, workerEntry } from './fakes.js'
 
-export async function mountHost(t: { after(fn: () => void): void }, shareKimiWithWeb?: boolean, replyText?:(input:string)=>string) {
+export async function mountHost(t: { after(fn: () => void): void }, shareKimiWithWeb?: boolean, replyText?: (input: string) => string) {
   const dir = mkdtempSync(join(tmpdir(), 'room-panel-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const fake = fakeContext({replyText})
+  const fake = fakeContext({ replyText })
   const plugin = assembleRoomPlugin({ ctx: fake.ctx, config: { dataDir: dir, identityRef: 'offline', shareKimiWithWeb }, entry: workerEntry })
   t.after(() => plugin.dispose())
   await plugin.runtime.ready
