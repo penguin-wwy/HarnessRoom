@@ -275,6 +275,7 @@ export interface Member {
 }
 
 export interface Message {
+  coordinator?: true
   id: string
   /** Strictly increasing within the selected room. */
   seq: number
@@ -351,9 +352,10 @@ export interface ReplySource {
 }
 
 export interface Snapshot {
+  orchestration?: OrchestrationView
   streamId?: string
   serverTime?: number
-  capabilities?: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true; singleRound?: true }
+  capabilities?: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true; singleRound?: true; orchestration?: true }
   room: Room
   members: Member[]
   messages: Message[]
@@ -518,6 +520,8 @@ export interface DirectoryCapabilities {
 }
 
 export interface RoomAdmin {
+  askCoordinator?(input: CoordinatorInput): Promise<Success<{ message: Message; requestId: string }>>
+  orchestrate?(input: OrchestrationCommand): Promise<Receipt>
   setHistoryPolicy?(input: HistoryPolicyUpdate): Promise<Success<{ historyPolicy: HistoryPolicy; historyRevision: number }>>
   /** Optional native registry invalidation. Has no room cursor or model payload. */
   onModelsChanged?(listener: () => void): () => void
@@ -538,6 +542,88 @@ export interface RoomAdmin {
 
 /** A complete HTTP panel host. A standalone room may expose just the feed. */
 export type PanelHost = RoomHost & RoomAdmin & Partial<RoomControls & HistoryHost>
+
+export type Slot = 'sequence' | 'parallel' | 'if' | 'then' | 'else' | 'repeat' | 'until'
+export type NodeState = 'pending' | 'ready' | 'queued' | 'running' | 'completed' | 'skipped' | 'blocked'
+
+export interface TaskFact {
+  taskId: string
+  executionId: string | null
+  phase: TaskPhase
+  decision?: boolean
+}
+
+export interface NodeView {
+  id: string
+  kind: 'call' | 'sequence' | 'parallel' | 'if' | 'repeat'
+  state: NodeState
+  rounds: number[]
+  parent?: string
+  slot?: Slot
+  agent?: string
+  memberId?: string
+  prompt?: string
+  task?: TaskFact
+  maxIterations?: number
+  reason?: 'judgment-missing' | 'iteration-limit' | 'task-stopped'
+}
+
+/** Host-readable orchestration data. Internal task bindings and backend session IDs are private. */
+export interface CoordinatorConfig {
+  kind: 'kimi' | 'codex' | 'mcode' | 'dsh'
+  provider?: string
+  model?: string
+  reasoningEffort?: string
+}
+
+export interface PlanView {
+  id: string
+  revision: number
+  sourceMessageId: string
+  state: 'active' | 'completed' | 'blocked' | 'cancelled' | 'cancelling'
+  paused: boolean
+  holds: string[]
+  nodes: NodeView[]
+  changes: { revision: number; messageId: string; added: string[]; removed: string[] }[]
+}
+
+export interface CoordinationView {
+  id: string
+  messageId: string
+  state: 'pending' | 'running' | 'waiting' | 'failed' | 'interrupted' | 'applied' | 'abandoned'
+  action?: 'reply' | 'ask_user' | 'create_plan' | 'update_plan' | 'pause_plan'
+  responseId?: string
+  planId?: string
+  options?: string[]
+  error?: string
+  createdAt: number
+}
+
+export interface OrchestrationView {
+  revision: number
+  enabled: boolean
+  config?: CoordinatorConfig
+  activeConfig?: CoordinatorConfig
+  status: 'off' | 'configured' | 'running' | 'idle' | 'error'
+  preview?: string
+  plans: PlanView[]
+  requests: CoordinationView[]
+}
+
+export type OrchestrationCommand = Mutation & (
+  | { action: 'configure'; config: CoordinatorConfig; interrupt?: boolean }
+  | { action: 'disable' }
+  | { action: 'pause' | 'resume' | 'cancel'; planId: string }
+  | { action: 'retry' | 'abandon'; coordinationId: string }
+)
+
+export interface CoordinatorInput {
+  room: string
+  text: string
+  requestId: string
+  questionId?: string
+  singleRound?: boolean
+}
 
 /** A change may be pending or refused while an older setting is still in effect. */
 /** The request uses sandbox mode names. The observation uses native policy types. */

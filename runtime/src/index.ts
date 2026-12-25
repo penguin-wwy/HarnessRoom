@@ -1,4 +1,7 @@
 export * from './contracts/agent.js'
+export * from './contracts/plan.js'
+export type * from './contracts/orchestration.js'
+export type { NodeView, NodeState, TaskFact } from './orchestration/engine.js'
 export { nativeFailure, type NativeFailure } from './contracts/native-failure.js'
 export * from './contracts/controls.js'
 export * from './contracts/interactions.js'
