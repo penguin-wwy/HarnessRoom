@@ -2,6 +2,7 @@ import type { HistoryKind } from './types.js'
 
 const labels: Record<HistoryKind, [string,string]> = {
   'message.user':['发起请求','Request'],
+  'message.coordinator':['协调回复','Coordinator reply'],
   'message.transfer':['转交','Handoff'],
   'message.final':['最终回复','Final reply'],
   'message.legacy':['已导入消息','Imported message'],

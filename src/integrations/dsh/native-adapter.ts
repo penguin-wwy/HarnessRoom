@@ -285,6 +285,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
   /** The standalone UI may have resumed our member before we did. The controller
    * must confirm the same ordinary Agent. We never acquire its disposal handle. */
   const share = async (id: string, live: AgentLike): Promise<AgentLike> => {
+    if (spec.coordinator) throw new NativeSetupError({ stage: 'agent-register', reason: 'agent-already-registered' })
     const controller = ctx.get('sessionController') as SessionController | undefined
     if (!controller?.resolveAgent || !live.inbox || !live.whenIdle || live.id !== id ||
         (live.status !== 'idle' && live.status !== 'running')) {
@@ -321,6 +322,9 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
     const common = {
       agentOptions: { provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }) },
       setup: async (agentCtx: unknown) => {
+        // The Coordinator has no room tool identity. Do not mount a user preset
+        // (including the host's default project tools) on its private session.
+        if (spec.coordinator) return
         // DSH calls setup after acquiring the session and before publishing the Agent.
         prep.stage = 'preset-mount'
         const presets = ctx.get('agentPresets') as AgentPresets | undefined

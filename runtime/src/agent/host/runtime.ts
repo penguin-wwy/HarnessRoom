@@ -18,6 +18,7 @@ import { listRemoteBackends, resolveRemoteBackend, type KimiProfiles } from '../
 
 const id = z.string().min(1).max(256)
 const nativeSpec = z.strictObject({
+  coordinator: z.literal(true).optional(),
   kind: z.literal('dsh'), memberId: id, cwd: z.string().min(1).max(4096), roomId: id.optional(),
   instructions: z.string().max(16_000).optional(), provider: id.optional(), preset: id.optional(),
   permission: id.optional(), reasoningEffort: effortId.optional(), model: z.string().trim().max(256).transform(value => value || undefined).optional(),

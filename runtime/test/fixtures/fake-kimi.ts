@@ -112,6 +112,12 @@ lines.on('line', raw => {
       return
     case 'session/prompt': {
       const command = params.prompt[0].text.split('\n').at(-1)
+      if (command?.startsWith('{"members":') && command.includes('mock coordination')) {
+        chunk('Scheduled.\n``')
+        chunk('`decision\n{"action":"create_plan","plan":{"sequence":[{"agent":"a","prompt":"end_turn"},{"agent":"b","prompt":"end_turn"}]}}\n```')
+        reply({stopReason:'end_turn'})
+        break
+      }
       if (mini && command === 'settings') {
         chunk(model + ' ' + permissionMode)
         reply({ stopReason: 'end_turn' })

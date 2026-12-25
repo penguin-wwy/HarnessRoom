@@ -21,6 +21,7 @@ export interface RoomAdapters {
 
 export interface Job {
   assignment?: Assignment
+  toolMessages?: Message[]
   revision: number
   ticket?: number
   awaitingReview?: boolean

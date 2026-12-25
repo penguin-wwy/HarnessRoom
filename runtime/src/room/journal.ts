@@ -53,6 +53,10 @@ export class RoomJournal {
       member: from.kind === 'member' ? from.id : undefined })
   }
 
+  budget(root: string, remaining: number) {
+    this.budgets.set(root, remaining)
+  }
+
   ref(job: Job): EventRef {
     const d = job.delivery
     return { task: d.id, member: d.memberId, msg: d.messageId, execution: d.executionId ?? undefined,

@@ -397,7 +397,7 @@ export type CreateRoomInput = { name: string, contextMode?: ContextMode, cwd?: s
 /** The directory lists active rooms without opening sessions. Archiving preserves history. */
 /** Read-only history is an optional directory capability. No timeline item is an executable command. */
 export type HistoryKind =
-  | 'message.user' | 'message.legacy' | 'message.transfer' | 'message.final'
+  | 'message.user' | 'message.legacy' | 'message.transfer' | 'message.final' | 'message.coordinator'
   | 'task.queued' | 'task.full' | 'task.retry' | 'task.cancelled'
   | 'execution.prepared' | 'execution.intent' | 'execution.accepted' | 'execution.busy'
   | 'execution.cancelling' | 'execution.completed' | 'execution.interrupted' | 'execution.released'

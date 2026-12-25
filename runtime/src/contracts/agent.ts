@@ -73,6 +73,8 @@ export interface RemoteAgentSpec extends BaseSpec {
 /** Native services are supplied by the host. Their configuration stays off worker IPC. */
 export interface NativeAgentSpec extends BaseSpec {
   readonly kind: 'dsh'
+  /** Set only by the host's dedicated orchestration driver. */
+  readonly coordinator?: true
   readonly roomId?: string
   readonly provider?: string
   readonly preset?: string

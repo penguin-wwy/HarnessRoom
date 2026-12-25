@@ -12,6 +12,7 @@ import type { ContextMode, MemberOptions, RoomEvent, SegmentInput } from '../con
 import type { RoomManager } from './manager.js'
 import type { RoomService } from './service.js'
 import { invalid } from './segments.js'
+import { coordinatorInput, orchestrationCommand } from '../contracts/orchestration.js'
 
 type Permission = 'manage' | 'read' | 'say' | 'control' | 'respond'
 
@@ -93,6 +94,27 @@ export class RoomApplication {
     if (!parsed.success) invalid('invalid-history-policy')
     human(caller, 'manage', parsed.data.room)
     return this.rooms.open(parsed.data.room).setHistoryPolicy(parsed.data)
+  }
+
+  async orchestrate(caller: RoomCaller, input: unknown) {
+    const parsed = orchestrationCommand.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    const command=parsed.data
+    human(caller, command.action==='configure' || command.action==='disable' ? 'manage' : 'control',command.room)
+    if (command.action==='configure') {
+      const {kind}=command.config
+      await this.checkSelection(caller,{room:command.room,kind,
+        transport:kind==='dsh' ? undefined : kind==='codex' ? 'app-server':'acp'},command.config)
+    }
+    return this.rooms.open(command.room).orchestrate(caller.principalId ?? 'owner',command)
+  }
+
+  async askCoordinator(caller: RoomCaller, input: unknown) {
+    const parsed = coordinatorInput.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    human(caller,'say',parsed.data.room)
+    if (parsed.data.questionId) human(caller,'respond',parsed.data.room)
+    return this.rooms.open(parsed.data.room).askCoordinator(parsed.data,caller.principalId ?? 'owner')
   }
 
   async listModels(caller: RoomCaller, input: unknown): Promise<ModelCatalog> {

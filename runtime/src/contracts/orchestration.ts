@@ -1,4 +1,6 @@
-import type { Mutation } from './controls.js'
+import { z } from 'zod'
+import { mutationTarget, type Mutation } from './controls.js'
+import { selection } from './models.js'
 import type { NodeView } from '../orchestration/engine.js'
 
 /** Host-readable orchestration data. Internal task bindings and backend session IDs are private. */
@@ -57,3 +59,20 @@ export interface CoordinatorInput {
   questionId?: string
   singleRound?: boolean
 }
+
+const id = z.string().trim().min(1).max(256)
+export const coordinatorConfig = selection.extend({
+  kind:z.enum(['codex','kimi','mcode','dsh']),
+}).refine(c => c.kind === 'dsh' ? !!c.model === !!c.provider : c.kind === 'codex' || !c.provider)
+
+export const coordinatorInput = z.strictObject({
+  room:id, requestId:id, text:z.string().trim().min(1).max(32_000), questionId:id.optional(),
+  singleRound:z.boolean().optional(),
+}) satisfies z.ZodType<CoordinatorInput>
+
+export const orchestrationCommand = z.union([
+  z.strictObject({ ...mutationTarget, action:z.literal('configure'), config:coordinatorConfig, interrupt:z.boolean().optional() }),
+  z.strictObject({ ...mutationTarget, action:z.literal('disable') }),
+  z.strictObject({ ...mutationTarget, action:z.enum(['pause','resume','cancel']), planId:id }),
+  z.strictObject({ ...mutationTarget, action:z.enum(['retry','abandon']), coordinationId:id }),
+]) satisfies z.ZodType<OrchestrationCommand>

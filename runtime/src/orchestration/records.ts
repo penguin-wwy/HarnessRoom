@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Flow } from './engine.js'
+import { coordinatorConfig } from '../contracts/orchestration.js'
 
 export const ref = z.string().min(1).max(256)
 const seq = z.int().nonnegative()
@@ -35,7 +36,28 @@ export const storedPlan = z.strictObject({
 })
 export type StoredPlan = z.infer<typeof storedPlan>
 
+// Host-private. Native identifiers never enter a snapshot or the model input.
+export const coordinatorBinding = z.strictObject({
+  id:ref, config:coordinatorConfig, owner:ref, sessionId:ref.optional(), bindingKey:ref.optional(),
+  first:z.boolean(), after:seq, modelOverride:z.literal(true).optional(),
+})
+export type CoordinatorBinding = z.infer<typeof coordinatorBinding>
+
+export const turnRecord = z.strictObject({
+  id:ref, messageId:ref, createdAt:seq, root:ref, depth:seq, targets:z.array(ref),
+  state:z.enum(['pending','running','waiting','failed','interrupted','applied','abandoned']),
+  action:z.enum(['reply','ask_user','create_plan','update_plan','pause_plan']).optional(),
+  responseId:ref.optional(), planId:ref.optional(), options:z.array(z.string()).optional(), error:ref.optional(),
+  executionId:ref.optional(), bindingId:ref.optional(), singleRound:z.boolean(),
+  sourceMember:ref.optional(), sourcePlan:ref.optional(), questionId:ref.optional(),
+  toolIds:z.array(ref),
+  // Concurrent turns retain the roster seen when their input was committed.
+  members:z.array(z.strictObject({id:ref, handle:agent})),
+})
+export type TurnRecord = z.infer<typeof turnRecord>
+
 export const planningState = z.strictObject({
-  revision:seq, plans:z.array(storedPlan),
+  revision:seq, plans:z.array(storedPlan), requests:z.array(turnRecord),
+  enabled:z.boolean(), since:seq, config:coordinatorConfig.optional(), binding:coordinatorBinding.optional(),
 })
 export type PlanningState = z.infer<typeof planningState>

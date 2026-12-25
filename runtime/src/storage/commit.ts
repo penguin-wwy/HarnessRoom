@@ -107,11 +107,12 @@ function saveMembers(db: Sql, room: string, members: StoredMember[], archived: b
   }
 }
 
-export function insertMessage(db: Sql, room: string, m: Message, origin: 'user' | 'transfer' | 'final' | 'legacy') {
+export function insertMessage(db: Sql, room: string, m: Message, origin: 'user' | 'transfer' | 'final' | 'legacy' | 'coordinator') {
   const parent = m.source && db.get<{ root: string | null }>(
     'SELECT root FROM messages WHERE room=? AND msg=?', room, m.source.messageId)
   const root = m.source ? parent?.root ?? null : m.id
-  if (origin !== 'legacy') requireStorage(root && (origin === 'user') === !m.source, 'invalid-record')
+  if (origin !== 'legacy') requireStorage(root && (origin === 'user' || origin === 'coordinator') === !m.source &&
+    (origin === 'coordinator') === !!m.coordinator, 'invalid-record')
   db.run('INSERT INTO messages(room,msg,seq,origin,root,parent,execution,body) VALUES(?,?,?,?,?,?,?,?)',
     room, m.id, m.seq, origin, root, parent ? m.source!.messageId : null,
     origin === 'legacy' ? null : m.source?.executionId ?? null, JSON.stringify(m))

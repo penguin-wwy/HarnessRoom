@@ -58,7 +58,7 @@ export type CardWrite = Pick<Interaction, 'interactionId' | 'executionId' | 'kin
 
 export interface JournalBatch {
   owner: string
-  messages: Array<{ id: string; origin: 'user' | 'transfer' | 'final' }>
+  messages: Array<{ id: string; origin: 'user' | 'transfer' | 'final' | 'coordinator' }>
   tasks: StoredTask[]
   budget: Array<{ root: string; remaining: number }>
   executions: ExecutionWrite[]
