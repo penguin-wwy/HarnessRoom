@@ -43,6 +43,12 @@ Use a trusted workspace. Server processes start lazily.
   /requests                         list open approvals and questions
   /respond ID allow_once|deny|JSON  answer one request with a decision or answer list
   /tasks [TASK-ID]                  list tasks or check live progress and past attempts
+  /coordinator [codex|kimi|mcode|JSON|off]  read or set the private planner (group/full)
+    Enabling sends room history from this point and plan state to the selected model.
+  /ask TEXT   /answer QUESTION-ID TEXT     talk to the planner or answer a question
+  /plans    /plan JSON              inspect the room or submit an explicit plan
+  /plan-pause ID   /plan-resume ID   /plan-cancel ID
+  /coord-retry ID  /coord-abandon ID       handle an unresolved decision
   /cancel @kimi | TASK-ID           cancel a running or queued task
   /retry TASK-ID                    explicitly retry a known failed or cancelled task
   /disconnect @kimi                 release the idle connection and pause its queue
@@ -253,7 +259,8 @@ async function main() {
       await room.send(line.slice(verb.length).trim(), { singleRound: true })
       return
     }
-    if (['/history-limit', '/model', '/models', '/permissions', '/respond', '/continue'].includes(verb)) {
+    if (['/history-limit', '/model', '/models', '/permissions', '/respond', '/continue',
+        '/coordinator','/ask','/answer','/plan'].includes(verb)) {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return
     }

@@ -38,6 +38,7 @@ import { parseJudgment, parseCoordinatorReply } from '../orchestration/output.js
 import { Coordinator } from '../orchestration/coordinator.js'
 import { coordinationFrame, type Frame } from '../orchestration/prompt.js'
 import { memberMap, proposedPlan, releaseRequest, requestDecision, targets } from '../orchestration/turns.js'
+import { availableBudget, checkNewPlan, lockedTasks, proposeEdit } from '../orchestration/changes.js'
 
 interface RoomLifecycle {
   planning?: boolean
@@ -125,7 +126,7 @@ export class RoomService {
       room:this.room, adapters, scheduler:this.scheduler, state:this.planning, identityRef:lifecycle.identityRef,
       available:()=>!this.stopped && !this.storageFailed && !this.archiving && !this.sealed,
       flush:()=>this.flush(), changed:save=>this.coordinationChanged(save), idle:()=>this.notifyIdle(),
-      frame:r=>coordinationFrame(this.planning,r,this.messages,this.roster,this.planSnapshot().plans),
+      frame:r=>coordinationFrame(this.planning,r,this.messages,this.roster,this.planSnapshot().plans,lockedTasks(this.jobs.values())),
       finish:(r,frame,result)=>this.finishCoordination(r,frame,result),
     })
     const inputs = (restored?.members.map(m => m.options) ?? options.members).map(config => this.normalize(config))
@@ -1187,6 +1188,7 @@ export class RoomService {
       if (this.archiving) invalid('room-closing')
       if (this.planning.revision!==cmd.expectedRevision) invalid('stale-control')
       const work = new Set<Lane>()
+      const cancel:string[]=[]
       this.events.batch(()=>{
         if (cmd.action==='configure') this.coordinator.configure(cmd.config,cmd.interrupt)
         else if (cmd.action==='disable') this.coordinator.configure(undefined)
@@ -1201,17 +1203,78 @@ export class RoomService {
             turn.state='pending'
             delete turn.error
           }
+        } else if ('planId' in cmd) {
+          const plan=this.planning.plans.find(p=>p.id===cmd.planId)
+          if (!plan || plan.cancelled || planView(plan,planFacts(this.jobs.values()).get(plan.id)).state==='completed') {
+            invalid('stale-control')
+          }
+          if (cmd.action==='cancel') this.stopPlan(plan,cancel)
+          else plan.paused=cmd.action==='pause'
         } else invalid('unsupported-action')
         this.wakePlans(work)
         this.coordinationChanged(true)
         this.afterCommit(()=>{ for (const lane of work) { this.drain(lane); this.refresh(lane) } })
       })
       await this.flush()
+      for (const task of cancel) await this.cancel(task)
       this.coordinator.pump()
     })
   }
 
+  private spendReservation(job:Job) {
+    const plan=this.planFor(job)
+    const index=plan.reservations.indexOf(job.assignment!.nodeId)
+    if (index<0) return
+    if (!job.budget.remaining) invalid('budget-exhausted')
+    plan.reservations.splice(index,1)
+    job.budget.remaining--
+  }
+
+  /** Called inside a plan commit. Retire the queue ticket before publishing
+   * any new grant. A stale scheduler callback also checks queue membership. */
+  private retireQueued(job:Job) {
+    const d=job.delivery
+    const lane=this.lanes.get(d.memberId)
+    if (!lane || d.state!=='accepted') invalid('invalid-target')
+    const index=lane.queue.indexOf(job)
+    if (index<0) invalid('invalid-target')
+    this.scheduler.withdraw(this.id,d.memberId)
+    if (index===0) {
+      clearTimeout(lane.wake)
+      lane.wake=undefined
+    }
+    lane.queue.splice(index,1)
+    job.retiredInput=true
+    job.input=undefined
+    d.state='cancelled'
+    d.outcome='cancelled'
+    d.completedAt=Date.now()
+    if (d.executionId) this.journal?.phase(job,'settled',{status:'cancelled'})
+    this.transition(job)
+    this.journal?.task(job,'task.cancelled')
+  }
+
+  private stopPlan(plan:StoredPlan,cancel:string[]) {
+    plan.cancelled=true
+    plan.reservations=[]
+    for (const turn of this.planning.requests) {
+      if (turn.sourcePlan!==plan.id && !plan.holds.includes(turn.id)) continue
+      if (turn.state==='applied' || turn.state==='abandoned') continue
+      turn.state='abandoned'
+      releaseRequest(this.planning,turn.id)
+    }
+    for (const job of this.jobs.values()) {
+      if (job.assignment?.planId!==plan.id) continue
+      job.retiredInput=true
+      if (job.delivery.state==='accepted') this.retireQueued(job)
+      else if (job.delivery.state==='running') {
+        cancel.push(job.delivery.id)
+      } else this.transition(job)
+    }
+  }
+
   private finishCoordination(turn:TurnRecord, frame:Frame, result: DispatchResult) {
+    if (turn.state!=='running') return
     const parsed = result.status==='completed' && parseCoordinatorReply(result.text)
     const source = this.messages.find(m=>m.id===turn.messageId)
     const budget = this.budgets.get(turn.root)
@@ -1225,32 +1288,49 @@ export class RoomService {
         this.coordinationChanged(true)
         return
       }
-      const {decision,text} = parsed
+      let {decision,text} = parsed
       try {
         if (decision.action==='create_plan') {
           const plan = proposedPlan(decision.plan,turn,source,this.roster)
-          const added = calls(plan.tree).length
-          if (turn.sourceMember && (added>budget.remaining || turn.depth>6)) invalid('budget-exhausted')
-          if (turn.sourceMember) {
-            budget.remaining-=added
-            this.journal?.budget(turn.root,budget.remaining)
+          const capacity = availableBudget(this.planning,turn.root,budget.remaining)
+          if (checkNewPlan(this.planning,turn,plan,capacity,this.jobs.values())==='covered') {
+            decision={action:'reply'}
+          } else {
+            // A later user message can arrive while the very first plan is
+            // still being written. Do not leave a dispatch gap between them.
+            for (const later of this.planning.requests) {
+              if (later!==turn && later.state==='pending' && !later.sourceMember && !later.questionId) plan.holds.push(later.id)
+            }
+            this.planning.plans.push(plan)
+            turn.planId=plan.id
           }
-          this.planning.plans.push(plan)
-          turn.planId=plan.id
+        } else if (decision.action==='update_plan') {
+          const {active,updated,retired}=proposeEdit(this.planning,turn,frame,decision,this.roster,
+            [...this.jobs.values()],budget.remaining)
+          for (const job of retired) this.retireQueued(job)
+          this.planning.plans[this.planning.plans.indexOf(active)]=updated
+          turn.planId=updated.id
         } else if (decision.action==='ask_user') {
           turn.options=decision.options
         } else if (decision.action==='pause_plan') {
           const target=frame.plans.get(decision.target)
           const plan=this.planning.plans.find(p=>p.id===target?.planId)
-          if (!plan || plan.cancelled || plan.revision!==target?.revision || turn.sourceMember) invalid('invalid-target')
+          if (!plan || plan.cancelled || plan.revision!==target?.revision || turn.sourceMember ||
+            !plan.holds.includes(turn.id)) invalid('invalid-target')
           plan.paused=true
           turn.planId=plan.id
         } else if (decision.action!=='reply') invalid('unsupported-action')
       } catch (error) {
-        turn.state='failed'
-        turn.error=error instanceof Error && 'code' in error && typeof error.code==='string' ? error.code : 'invalid-decision'
-        this.coordinationChanged(true)
-        return
+        const code=error instanceof Error && 'code' in error && typeof error.code==='string' ? error.code : 'invalid-decision'
+        if (code==='confirmation-required') {
+          text='The proposed work overlaps an existing assignment or requires another round. Should it be added?'
+          decision={action:'ask_user'}
+        } else {
+          turn.state='failed'
+          turn.error=code
+          this.coordinationChanged(true)
+          return
+        }
       }
       const m:Message = {id:randomUUID(),seq:this.room.nextSeq++,createdAt:timestamp(),kind:'chat',coordinator:true,
         from:{kind:'system',name:'Coordinator'},text,segments:[],source:null,hop:0}
@@ -1328,6 +1408,16 @@ export class RoomService {
     return !job.assignment || permitsDispatch(this.planFor(job))
   }
 
+  private nextJob(lane:Lane) {
+    for (const job of lane.queue) {
+      if (job.awaitingReview) return
+      if (this.canDispatch(job)) return job
+      // Frozen inputs may already have reserved this member's execution slot.
+      if (job.delivery.executionId) return
+    }
+    return undefined
+  }
+
   private queueDelivery(lane: Lane, message: Message, group: Group, budget: Job['budget'],
       work: Set<Lane>, assignment?: Assignment): void {
     const member = lane.member
@@ -1352,7 +1442,8 @@ export class RoomService {
       delivery.error = 'queue_full'
       delivery.completedAt = Date.now()
     } else {
-      if (!assignment && message.source) budget.remaining--
+      if (assignment) this.spendReservation(job)
+      else if (message.source) budget.remaining--
       if (lane.queue.some(other => other.awaitingReview)) job.awaitingReview = true
       lane.queue.push(job)
     }
@@ -1472,17 +1563,16 @@ export class RoomService {
       return
     }
     if (lane.running) return
-    if (lane.queue[0]?.awaitingReview) return this.scheduler.withdraw(this.id, memberId)
-    const job = lane.queue[0]
-    if (!job || !this.canDispatch(job)) return this.scheduler.withdraw(this.id,memberId)
+    const job = this.nextJob(lane)
+    if (!job) return this.scheduler.withdraw(this.id,memberId)
     const eligible = () => !job.awaitingReview && !this.blocked(lane) && !lane.policy.pending && !lane.running &&
-      lane.queue[0] === job && this.canDispatch(job)
+      this.nextJob(lane) === job
     this.scheduler.offer({
       room:this.id, memberId, taskId:job.delivery.id, executionId:job.delivery.executionId,
       cwd:lane.options.cwd ?? this.room.cwd, eligible,
       dispatch: grant => this.dispatch(lane,job,grant),
       unavailable: () => {
-        lane.queue.shift()
+        lane.queue.splice(lane.queue.indexOf(job),1)
         const d = job.delivery
         job.capacity = undefined
         d.state = 'failed'
@@ -1513,7 +1603,7 @@ export class RoomService {
   }
 
   private dispatch(lane: Lane, job: Job, grant: Grant): void {
-    lane.queue.shift()
+    lane.queue.splice(lane.queue.indexOf(job),1)
     lane.running = job
     lane.grant = grant
     job.capacity = undefined
@@ -1706,7 +1796,9 @@ export class RoomService {
           { member, source, text, delegationBlocked, hop }, job.budget, work, undefined, false, !job.assignment).id
       }
       if (result.status === 'completed' && (job.assignment || this.planning.enabled) && !job.trigger.singleRound &&
-          job.budget.remaining && (!job.assignment?.judgment || judgment?.decision !== undefined)) {
+          !(job.assignment && this.planFor(job).cancelled) &&
+          availableBudget(this.planning,job.budget.rootMessageId!,job.budget.remaining)>0 &&
+          (!job.assignment?.judgment || judgment?.decision !== undefined)) {
         const message = d.replyMessageId ? this.messages.at(-1) : job.toolMessages?.at(-1)
         if (message && message.hop<=6 && (message.segments.length || job.toolMessages?.length)) {
           this.scheduleCoordination(message,job.budget,job)
@@ -1783,6 +1875,11 @@ export class RoomService {
     const d = job.delivery
     const lane = this.lanes.get(d.memberId)!
     if (!canRetry(job, lane, this.limit)) invalid('not-retryable')
+    if (job.assignment) {
+      const plan=this.planFor(job)
+      if (plan.cancelled || !calls(plan.tree).some(c=>c.id===job.assignment!.nodeId)) invalid('not-retryable')
+      this.spendReservation(job)
+    }
     // A queue-full job was recorded for display but never spent its budget.
     if (!job.assignment && d.error === 'queue_full' && job.trigger.source) {
       if (!job.budget.remaining) invalid('budget-exhausted')
@@ -1815,7 +1912,7 @@ export class RoomService {
     if (!this.stopped && !this.storageFailed && this.coordinator.running) return true
     return !this.stopped && !this.storageFailed && [...this.lanes.values()].some(lane =>
       lane.running || lane.control || lane.applying || (!lane.blocked && !lane.paused && !lane.policy.blocked &&
-        lane.queue.length && !lane.queue[0]?.awaitingReview && this.canDispatch(lane.queue[0]!)))
+        this.nextJob(lane)))
   }
 
   private notifyIdle(): void {

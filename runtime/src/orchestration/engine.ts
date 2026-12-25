@@ -12,7 +12,26 @@ export type Flow =
   | BoundCall
   | { id: string; kind: 'sequence' | 'parallel'; steps: Flow[] }
   | { id: string; kind: 'if'; test: BoundCall; yes: Flow[]; no: Flow[] }
-  | { id: string; kind: 'repeat'; test: BoundCall; steps: Flow[]; maxIterations: number }
+  | { id: string; kind: 'repeat'; test: BoundCall; steps: Flow[]; maxIterations: number; variants?: LoopVariant[] }
+
+export interface LoopVariant {
+  parents: number[]
+  start: number
+  end: number
+  steps: Flow[]
+  test: BoundCall
+}
+
+export function cycle(node: Extract<Flow,{kind:'repeat'}>, rounds: readonly number[]) {
+  const at = rounds.at(-1)!
+  const variants = node.variants ?? []
+  for (let i = variants.length-1; i >= 0; i--) {
+    const v = variants[i]!
+    if (v.start <= at && at <= v.end && v.parents.length === rounds.length - 1 &&
+        v.parents.every((n,j) => n===rounds[j])) return v
+  }
+  return node
+}
 
 export type Slot = 'sequence' | 'parallel' | 'if' | 'then' | 'else' | 'repeat' | 'until'
 export type NodeState = 'pending' | 'ready' | 'queued' | 'running' | 'completed' | 'skipped' | 'blocked'
@@ -80,7 +99,8 @@ export function calls(node: Flow): BoundCall[] {
   switch (node.kind) {
     case 'call': return [node]
     case 'if': return [node.test, ...node.yes.flatMap(calls), ...node.no.flatMap(calls)]
-    case 'repeat': return [...node.steps.flatMap(calls), node.test]
+    case 'repeat': return [...node.steps.flatMap(calls), node.test,
+      ...(node.variants ?? []).flatMap(v=>[...v.steps.flatMap(calls),v.test])]
     default: return node.steps.flatMap(calls)
   }
 }
@@ -173,11 +193,12 @@ export function evaluate(root: Flow, facts: ReadonlyMap<string, TaskFact>): Eval
           nodes.length = start
           const path = [...rounds, round]
           view.rounds = path
-          const body = series(node.steps, path, node.id, 'repeat', mode)
-          const test = visit(node.test, path, body === 'completed' ? 'visit' :
+          const version = cycle(node,path)
+          const body = series(version.steps, path, node.id, 'repeat', mode)
+          const test = visit(version.test, path, body === 'completed' ? 'visit' :
             mode === 'skipped' ? 'skipped' : 'pending', node.id, 'until')
           view.state = body === 'completed' ? test : body
-          if (view.state !== 'completed' || facts.get(occurrence(node.test.id, path))?.decision) break
+          if (view.state !== 'completed' || facts.get(occurrence(version.test.id, path))?.decision) break
           if (round === node.maxIterations) {
             view.state = 'blocked'
             view.reason = 'iteration-limit'

@@ -14,7 +14,9 @@ export const flow: z.ZodType<Flow> = z.discriminatedUnion('kind', [
   z.strictObject({id:ref, kind:z.literal('sequence'), steps:children.min(1)}),
   z.strictObject({id:ref, kind:z.literal('parallel'), steps:children.min(2)}),
   z.strictObject({id:ref, kind:z.literal('if'), test:call, yes:children.min(1), no:children}),
-  z.strictObject({id:ref, kind:z.literal('repeat'), test:call, steps:children.min(1), maxIterations:z.int().positive()}),
+  z.strictObject({id:ref, kind:z.literal('repeat'), test:call, steps:children.min(1), maxIterations:z.int().positive(),
+    variants:z.array(z.strictObject({parents:z.array(seq.positive()),start:seq.positive(),end:seq.positive(),
+      steps:children.min(1),test:call})).optional()}),
 ])
 
 /** The underlying source message remains immutable. A later call may read
@@ -32,7 +34,7 @@ export const storedPlan = z.strictObject({
   id:ref, revision:seq.positive(), sourceMessageId:ref, rootMessageId:ref,
   tree:flow, changes:z.array(change), paused:z.boolean(), cancelled:z.boolean(),
   holds:z.array(ref), depth:seq, singleRound:z.boolean(),
-  audience:z.array(ref),
+  audience:z.array(ref), reservations:z.array(ref),
 })
 export type StoredPlan = z.infer<typeof storedPlan>
 

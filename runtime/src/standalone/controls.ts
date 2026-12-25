@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { historyPolicy, type HistoryPolicy } from '../contracts/history-policy.js'
 import { selection } from '../contracts/models.js'
 import { responseInput } from '../contracts/interactions.js'
+import { coordinatorConfig } from '../contracts/orchestration.js'
+import { planSchema } from '../contracts/plan.js'
+import { bindPlan, calls } from '../orchestration/engine.js'
 import type { createRuntime, PermissionValues, MemberControl, Message, RoomService } from '../index.js'
 
 type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'> & Partial<Pick<ReturnType<typeof createRuntime>, 'capacity' | 'application'>>
@@ -41,6 +44,42 @@ export async function controlCommand(
     return session
   }
   switch (verb) {
+    case '/plans':
+      return encode((await room.getState(room.id)).orchestration ?? {enabled:false,available:false})
+    case '/plan': {
+      const input:unknown = JSON.parse(arg)
+      const plan = planSchema.parse(input)
+      const tree=bindPlan(plan,new Map(room.getSessions().map(m=>[m.handle,m.memberId])),randomUUID)
+      const recipients=[...new Set(calls(tree).map(c=>'@'+c.agent))]
+      return 'Plan ' + await room.submitPlan(recipients.join(' ')+' Manual plan',plan)
+    }
+    case '/ask':
+    case '/answer': {
+      if (!runtime.application) throw new Error('No room application')
+      const questionId = verb==='/answer' ? arg.split(/\s+/)[0] : undefined
+      const text = questionId ? arg.slice(questionId.length).trim() : arg
+      const { message } = await runtime.application.askCoordinator({kind:'human',principalId:'terminal'},
+        {room:room.id,text,requestId:randomUUID(),questionId})
+      return 'Request #' + message.seq
+    }
+    case '/coordinator':
+    case '/plan-pause':
+    case '/plan-resume':
+    case '/plan-cancel':
+    case '/coord-retry':
+    case '/coord-abandon': {
+      if (!runtime.application) throw new Error('No room application')
+      const state=await room.getState(room.id)
+      if (!state.orchestration) throw new Error('Orchestration unavailable for this room')
+      if (verb==='/coordinator' && !arg) return encode({status:state.orchestration.status,config:state.orchestration.config})
+      const base={room:room.id,streamId:state.streamId,expectedRevision:state.orchestration.revision,requestId:randomUUID()}
+      const operation=verb==='/coordinator' ? arg==='off' ? {action:'disable'} :
+        {action:'configure',config:coordinatorConfig.parse(arg.startsWith('{')?JSON.parse(arg):{kind:arg})}
+        : verb.startsWith('/plan-') ? {action:verb.slice(6),planId:arg}
+        : {action:verb.slice(7),coordinationId:arg}
+      await runtime.application.orchestrate({kind:'human',principalId:'terminal'},{...base,...operation})
+      return encode({accepted:true,action:operation.action})
+    }
     case '/continue': {
       const [handle,count,extra] = arg.split(/\s+/)
       if (!handle || extra || count && !/^[1-9]\d*$/.test(count)) throw new Error('Use /continue @member [N]')

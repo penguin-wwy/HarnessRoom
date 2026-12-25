@@ -11,7 +11,7 @@ import { planSchema } from '../contracts/plan.js'
 export function newPlan(tree: Flow, message: Message, root: string, depth = 0,
   audience = [...new Set(message.segments.flatMap(s => s.recipients))]): StoredPlan {
   return { id:randomUUID(), revision:1, tree, changes:[], paused:false, cancelled:false, holds:[],
-    sourceMessageId:message.id, rootMessageId:root, depth, singleRound:!!message.singleRound, audience }
+    sourceMessageId:message.id, rootMessageId:root, depth, singleRound:!!message.singleRound, audience,reservations:[] }
 }
 
 /** Scheduling one caller must not turn a shared audience into a single-person group.

@@ -1,6 +1,7 @@
 import type { Member, Message } from '../contracts/room.js'
 import type { PlanView } from '../contracts/orchestration.js'
 import type { PlanningState, TurnRecord } from './records.js'
+import { availableEdits, type EditPosition } from './edits.js'
 
 export const coordinatorInstructions = [
   'You are this room’s Coordinator, a separate scheduling role. Speak to the user in their language.',
@@ -33,6 +34,7 @@ export interface Target {
 export interface Frame {
   input: string
   plans: Map<string,Target>
+  edits: Map<string,EditPosition>
 }
 
 function publicMessage(m: Message) {
@@ -40,15 +42,17 @@ function publicMessage(m: Message) {
 }
 
 export function coordinationFrame(state: PlanningState, request: TurnRecord, messages: readonly Message[],
-  members: readonly Member[], views: PlanView[]): Frame {
+  members: readonly Member[], views: PlanView[], locked: ReadonlySet<string>): Frame {
   const current = messages.find(m=>m.id===request.messageId)!
   const after = state.binding?.after ?? state.since
   const history = messages.filter(m=>m.seq>after && m.seq<current.seq && m.from.kind !== 'system').map(publicMessage)
   const plans = new Map<string,Target>()
   const active = views.filter(v=>v.id===request.sourcePlan || (v.state!=='completed' && v.state!=='cancelled'))
+  const permitted = state.plans.filter(p=>p.holds.includes(request.id) && !p.singleRound && !request.singleRound)
+  const edits = availableEdits(permitted,active,locked)
   const snapshot = active.map((view,i) => {
     const ref = 'plan_'+(i+1)
-    plans.set(ref, {planId:view.id,revision:view.revision})
+    if (view.holds.includes(request.id)) plans.set(ref, {planId:view.id,revision:view.revision})
     return { ref, source:view.id===request.sourcePlan, revision:view.revision, state:view.state,
       paused:view.paused, held:!!view.holds.length,
       nodes:view.nodes.map(({id,parent,kind,slot,agent,prompt,state,rounds,maxIterations,task,reason}) =>
@@ -67,6 +71,8 @@ export function coordinationFrame(state: PlanningState, request: TurnRecord, mes
       toolRequests:request.toolIds.map(id=>messages.find(m=>m.id===id)?.seq),
       groups:current.segments.map(s=>handles(s.recipients)) },
     plans:snapshot,
+    edits:Array.from(edits,([replace,pos])=>({replace,range:pos.label,canRemove:pos.removable && !request.sourceMember})),
+    pausable:request.sourceMember ? [] : [...plans.keys()],
   })
-  return { input, plans }
+  return { input, plans, edits }
 }
