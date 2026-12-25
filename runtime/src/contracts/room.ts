@@ -1,4 +1,5 @@
 import type { HistoryPolicy } from './history-policy.js'
+import type { OrchestrationView } from './orchestration.js'
 import type { NativeFailure } from './native-failure.js'
 import type { ModelSettings } from './models.js'
 import type { Workload } from '../room/scheduler.js'
@@ -143,6 +144,7 @@ export interface Source {
 }
 
 export interface Message {
+  coordinator?: true
   id: string
   seq: number
   kind: 'chat' | 'system'
@@ -199,9 +201,10 @@ export type FeedUpdate =
 export type RoomEvent = FeedUpdate & { version: 2; roomId: string; cursor: number; streamId: string }
 
 export interface Snapshot {
+  orchestration?: OrchestrationView
   serverTime: number
   streamId: string
-  capabilities: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true; singleRound?: true }
+  capabilities: { actions: readonly RoomAction[]; sendReceipts?: true; continueQueue?: true; singleRound?: true; orchestration?: true }
   version: 2
   ok: true
   room: Room

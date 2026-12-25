@@ -69,6 +69,7 @@ export class RoomJournal {
     if (root) this.budgets.set(root, job.budget.remaining)
     if (kind) this.event(kind, this.ref(job))
     this.queued.set(job.delivery.id, {
+      assignment: job.assignment && structuredClone(job.assignment),
       delivery: { ...job.delivery, partial: '' }, root, revision: job.revision, ticket: job.ticket,
       attempts: job.attempts.slice(), phase: job.phase, retiredInput: job.retiredInput,
       after: job.after, historyPolicy: job.historyPolicy, peerIds: job.peerIds, needsPeers: job.needsPeers,

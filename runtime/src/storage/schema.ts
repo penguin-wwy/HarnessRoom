@@ -1,6 +1,51 @@
 /** Private data format. Its version is independent of RoomHost and AgentServer IPC. */
 export const applicationId = 0x41524f4d
-export const schemaVersion = 3
+export const schemaVersion = 4
+
+interface Table {
+  name: 'messages' | 'deliveries'
+  definition: string
+  indexes: string
+}
+
+const tableDDL = ({name, definition, indexes}: Table) => 'CREATE TABLE ' + name + definition + '\n' + indexes
+
+const messages: Table = {
+  name: 'messages',
+  definition: `(
+  room TEXT NOT NULL REFERENCES rooms, msg TEXT NOT NULL, seq INTEGER NOT NULL CHECK(seq>0),
+  origin TEXT NOT NULL CHECK(origin IN ('user','transfer','final','legacy','coordinator')),
+  root TEXT, parent TEXT, execution TEXT, body TEXT NOT NULL CHECK(json_valid(body)),
+  PRIMARY KEY(room,msg), UNIQUE(room,seq),
+  FOREIGN KEY(room,root) REFERENCES messages(room,msg),
+  FOREIGN KEY(room,parent) REFERENCES messages(room,msg),
+  FOREIGN KEY(room,execution) REFERENCES executions(room,execution) DEFERRABLE INITIALLY DEFERRED
+) STRICT;`,
+  indexes: `CREATE UNIQUE INDEX one_final ON messages(room,execution) WHERE origin='final';`,
+}
+
+const deliveries: Table = {
+  name: 'deliveries',
+  definition: `(
+  room TEXT NOT NULL, task TEXT PRIMARY KEY, msg TEXT NOT NULL, group_id TEXT NOT NULL, member TEXT NOT NULL,
+  root TEXT, ticket INTEGER NOT NULL, state TEXT NOT NULL, execution TEXT, payload TEXT NOT NULL CHECK(json_valid(payload)),
+  UNIQUE(room,task), UNIQUE(room,task,member),
+  FOREIGN KEY(room,member) REFERENCES members(room,member),
+  FOREIGN KEY(room,msg) REFERENCES messages(room,msg),
+  FOREIGN KEY(room,root) REFERENCES budgets(room,root),
+  FOREIGN KEY(room,task,execution) REFERENCES executions(room,task,execution) DEFERRABLE INITIALLY DEFERRED
+) STRICT;`,
+  indexes: `CREATE UNIQUE INDEX direct_delivery ON deliveries(room,msg,group_id,member)
+  WHERE json_extract(payload,'$.assignment.planId') IS NULL;
+CREATE UNIQUE INDEX planned_call ON deliveries(room,json_extract(payload,'$.assignment.planId'),
+  json_extract(payload,'$.assignment.nodeId'),json_extract(payload,'$.assignment.rounds'))
+  WHERE json_extract(payload,'$.assignment.planId') IS NOT NULL;
+CREATE INDEX fifo ON deliveries(room,member,ticket) WHERE state='accepted';`,
+}
+
+// v4 extends message origins and replaces the all-deliveries unique key.
+// Both tables preserve v3 column order and all referenced primary keys.
+export const upgradeTables = [messages, deliveries] as const
 
 export const schema = `
 CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -23,16 +68,7 @@ CREATE TABLE bindings(
 ) STRICT;
 CREATE UNIQUE INDEX active_binding ON bindings(room,member) WHERE ended_at IS NULL;
 
-CREATE TABLE messages(
-  room TEXT NOT NULL REFERENCES rooms, msg TEXT NOT NULL, seq INTEGER NOT NULL CHECK(seq>0),
-  origin TEXT NOT NULL CHECK(origin IN ('user','transfer','final','legacy')),
-  root TEXT, parent TEXT, execution TEXT, body TEXT NOT NULL CHECK(json_valid(body)),
-  PRIMARY KEY(room,msg), UNIQUE(room,seq),
-  FOREIGN KEY(room,root) REFERENCES messages(room,msg),
-  FOREIGN KEY(room,parent) REFERENCES messages(room,msg),
-  FOREIGN KEY(room,execution) REFERENCES executions(room,execution) DEFERRABLE INITIALLY DEFERRED
-) STRICT;
-CREATE UNIQUE INDEX one_final ON messages(room,execution) WHERE origin='final';
+${tableDDL(messages)}
 CREATE TABLE segments(
   room TEXT NOT NULL, msg TEXT NOT NULL, segment TEXT NOT NULL, group_id TEXT NOT NULL,
   ordinal INTEGER NOT NULL, recipients TEXT NOT NULL CHECK(json_valid(recipients)),
@@ -43,16 +79,7 @@ CREATE TABLE budgets(
   room TEXT NOT NULL, root TEXT NOT NULL, remaining INTEGER NOT NULL CHECK(remaining BETWEEN 0 AND 24),
   PRIMARY KEY(room,root), FOREIGN KEY(room,root) REFERENCES messages(room,msg)
 ) STRICT;
-CREATE TABLE deliveries(
-  room TEXT NOT NULL, task TEXT PRIMARY KEY, msg TEXT NOT NULL, group_id TEXT NOT NULL, member TEXT NOT NULL,
-  root TEXT, ticket INTEGER NOT NULL, state TEXT NOT NULL, execution TEXT, payload TEXT NOT NULL CHECK(json_valid(payload)),
-  UNIQUE(room,task), UNIQUE(room,task,member), UNIQUE(room,msg,group_id,member),
-  FOREIGN KEY(room,member) REFERENCES members(room,member),
-  FOREIGN KEY(room,msg) REFERENCES messages(room,msg),
-  FOREIGN KEY(room,root) REFERENCES budgets(room,root),
-  FOREIGN KEY(room,task,execution) REFERENCES executions(room,task,execution) DEFERRABLE INITIALLY DEFERRED
-) STRICT;
-CREATE INDEX fifo ON deliveries(room,member,ticket) WHERE state='accepted';
+${tableDDL(deliveries)}
 CREATE TABLE executions(
   room TEXT NOT NULL, task TEXT NOT NULL, member TEXT NOT NULL, execution TEXT PRIMARY KEY,
   attempt INTEGER NOT NULL, binding TEXT NOT NULL, owner TEXT NOT NULL, admission TEXT,

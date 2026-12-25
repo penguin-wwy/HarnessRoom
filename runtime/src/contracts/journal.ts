@@ -3,6 +3,7 @@ import type { Delivery, TaskAttempt } from './room.js'
 import type { ExecutionResult } from './agent.js'
 import type { HistoryKind } from './history.js'
 import type { Interaction } from './interactions.js'
+import type { Assignment } from '../orchestration/records.js'
 
 /** Trusted storage data. Never use this as a public DTO. */
 export interface EventRef {
@@ -18,6 +19,7 @@ export type Receipt = { actor: string; request: string; digest: string; msg: str
 export type Phase = 'prepared' | 'intent' | 'accepted' | 'busy' | 'cancelling' | 'settled' | 'interrupted' | 'released'
 
 export interface StoredTask {
+  assignment?: Assignment
   delivery: Delivery
   root?: string
   ticket: number

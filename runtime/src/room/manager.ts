@@ -154,6 +154,7 @@ export class RoomManager {
 
   private mount(options: RoomOptions, restored?: RoomRecord): RoomService {
     const service = new RoomService(options, this.adapters, {
+      planning: !this.store || !!this.store.journal,
       restored, scheduler: this.scheduler, identityRef: this.identityRef, shareKimiWithWeb: this.shareKimiWithWeb,
       journal: this.store?.journal?.(restored?.room.id ?? options.id ?? ''),
       save: (record, changes) => {

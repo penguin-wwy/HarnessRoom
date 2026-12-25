@@ -1,7 +1,9 @@
 /** Imported only by the dedicated storage worker. */
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { databasePath, leaseName, requireStorage, StorageError } from './files.js'
-import { applicationId, schema, schemaVersion } from './schema.js'
+import { randomUUID } from 'node:crypto'
+import { dirname } from 'node:path'
+import { databasePath, leaseName, requireStorage, StorageError, syncDirectory } from './files.js'
+import { applicationId, schema, schemaVersion, upgradeTables } from './schema.js'
 
 /** This lock lives in a separate database so readers never compete with a long transaction. */
 export function claim(root: string): DatabaseSync {
@@ -36,7 +38,7 @@ function walSupported(db: DatabaseSync) {
 export class Sql {
   private readonly db: DatabaseSync
 
-  constructor(path: string, mode: 'new' | 'open' | 'read') {
+  constructor(private readonly path: string, mode: 'new' | 'open' | 'read') {
     const db = this.db = new DatabaseSync(path, { readOnly: mode === 'read' })
     try {
       requireStorage(typeof db.isTransaction === 'boolean', 'unsupported-sqlite')
@@ -47,7 +49,7 @@ export class Sql {
       if (mode === 'new') {
         requireStorage(!app && !version && !this.number('SELECT count(*) FROM sqlite_schema'), 'unknown-database')
       } else {
-        requireStorage(app === applicationId && version === schemaVersion, 'unknown-database')
+        requireStorage(app === applicationId && (version === 3 || version === schemaVersion), 'unknown-database')
       }
       if (mode === 'read') {
         db.exec('PRAGMA query_only=ON')
@@ -70,6 +72,34 @@ export class Sql {
       db.close()
       throw err
     }
+  }
+
+  /** Called by the leased writer only when the owner first opts into planning.
+   * v3 remains readable for backups and existing rule-only directories. */
+  async enablePlans() {
+    if (this.number('PRAGMA user_version') === schemaVersion) return
+    const root = dirname(this.path)
+    const saved = databasePath(root, 'before-plans-' + randomUUID() + '.sqlite', true)
+    await this.snapshot(saved)
+    const reader = new Sql(saved, 'read')
+    try { reader.integrity() } finally { reader.close() }
+    syncDirectory(root)
+    const db = this.db
+    db.exec('PRAGMA foreign_keys=OFF')
+    try {
+      this.transaction(() => {
+        requireStorage(this.number('PRAGMA user_version') === 3, 'unknown-database')
+        for (const {name, definition, indexes} of upgradeTables) {
+          db.exec('CREATE TABLE replacement' + definition)
+          db.exec('INSERT INTO replacement SELECT * FROM ' + name +
+            '; DROP TABLE ' + name + '; ALTER TABLE replacement RENAME TO ' + name)
+          db.exec(indexes)
+        }
+        this.integrity()
+        db.exec('PRAGMA user_version=' + schemaVersion)
+      })
+    } finally { db.exec('PRAGMA foreign_keys=ON') }
+    requireStorage(this.number('PRAGMA foreign_keys') === 1)
   }
 
   run(sql: string, ...params: SQLInputValue[]) {

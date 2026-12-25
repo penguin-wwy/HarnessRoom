@@ -79,6 +79,7 @@ async function run(request: StorageRequest): Promise<unknown> {
     case 'commit': {
       const writer = db
       requireStorage(writer, 'storage-closed')
+      if (request.input.record.orchestration) await writer.enablePlans()
       return writer.transaction(() => writeRoom(writer, request.input))
     }
     case 'close':

@@ -4,6 +4,7 @@ import type { MemberPermissions } from './permissions.js'
 import type { AdapterBinding } from './agent.js'
 import type { JournalBatch, RoomJournalState } from './journal.js'
 import type { Delivery, MemberOptions, Message, Room } from './room.js'
+import type { PlanningState } from '../orchestration/records.js'
 
 export interface StoredMember {
   id: string
@@ -24,6 +25,7 @@ export interface StoredMember {
 }
 
 export interface RoomRecord {
+  orchestration?: PlanningState
   room: Room
   members: StoredMember[]
   messages: Message[]

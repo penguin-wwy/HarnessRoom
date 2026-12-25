@@ -11,6 +11,7 @@ import type { Phase } from '../contracts/journal.js'
 import type { Grant, Capacity, Workload } from './scheduler.js'
 import { instructions, ROOM_INSTRUCTION_VERSION } from './context.js'
 import { invalid } from './segments.js'
+import type { Assignment } from '../orchestration/records.js'
 
 export interface RoomAdapters {
   register(spec: AgentSpec, binding?: AdapterBinding): AgentAdapter
@@ -19,6 +20,7 @@ export interface RoomAdapters {
 }
 
 export interface Job {
+  assignment?: Assignment
   revision: number
   ticket?: number
   awaitingReview?: boolean

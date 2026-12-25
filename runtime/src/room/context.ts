@@ -72,12 +72,16 @@ export function visibleText(mode: ContextMode, memberId: string, message: Messag
 export function buildInput(
   mode: ContextMode, memberId: string, after: number, messages: readonly Message[],
   trigger: Message, groupId: string, policy?: HistoryPolicy, onTruncated?: () => void,
+  assignment?: { prompt: string; through: number; judgment: boolean },
 ): string {
   const sender = (m: Message) => m.from.kind === 'member' ? '@' + m.from.handle : m.from.kind
   const current = trigger.segments.filter(s => s.groupId === groupId).map(s => s.text)
   const restriction = trigger.singleRound
     ? 'Single round only for this request. Reply directly. Do not delegate or send room messages via tools.\n\n' : ''
-  const request = restriction + 'Current request from ' + sender(trigger) + ':\n' + current.join('\n')
+  const request = restriction + (assignment
+    ? 'Current assignment (request #' + trigger.seq + ' from ' + sender(trigger) + '):\n' + assignment.prompt +
+      (assignment.judgment ? '\n\nExplain the result. End with exactly one final JSON line {"decision":true} or {"decision":false}. No code fence.' : '')
+    : 'Current request from ' + sender(trigger) + ':\n' + current.join('\n'))
   const history: string[] = []
   let truncated = false
   const limits = mode === 'full' ? policy : undefined
@@ -85,7 +89,9 @@ export function buildInput(
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!
     if (message.seq <= after) break
-    if (message.seq >= trigger.seq) continue
+    if (assignment ? message.seq > assignment.through : message.seq >= trigger.seq) continue
+    if (assignment && trigger.id === message.id && trigger.from.kind === 'human' &&
+      assignment.prompt === current.join('\n')) continue
     let text = visibleText(mode, memberId, message)
     if (!text) continue
     // Check after visibility so excluded rows neither use a slot nor cause a false truncation notice.
