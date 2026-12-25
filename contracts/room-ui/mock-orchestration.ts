@@ -1,4 +1,4 @@
-import type { NodeView, OrchestrationView, PlanView } from './v2.js'
+import type { Message, NodeView, OrchestrationView, PanelHost, PlanView } from './v2.js'
 
 /** No timers or transport. IDs deliberately distinguish an idle future node from a queued task. */
 export type PlanExample = 'rules' | 'initial' | 'fixing' | 'review' | 'question' | 'inserted' | 'recovery'
@@ -34,4 +34,85 @@ export function mockOrchestration(phase: PlanExample): OrchestrationView {
     state:'waiting', options:['再修一轮','到此结束'], createdAt:2 })
   if (recovering) view.requests.push({id:'Q2',messageId:'M3',state:'interrupted',error:'interrupted',createdAt:2})
   return view
+}
+
+/** Opt-in fixture for the panel preview. It never talks to a model or a room service. */
+export function withOrchestration<T extends PanelHost>(host:T, example:PlanExample):T {
+  const snapshots=new Map<string,{view:OrchestrationView;messages:Message[]}>()
+  const get=host.getState.bind(host)
+  host.getState=async id=>{
+    const original=await get(id)
+    if (original.room.contextMode==='direct') return original
+    let row=snapshots.get(id)
+    if (!row) {
+      const view=mockOrchestration(example)
+      const roles=original.members
+      const aliases=[roles[1],roles[0],roles[2]]
+      for (const node of view.plans.flatMap(p=>p.nodes)) {
+        const target=node.memberId && aliases[Number(node.memberId.slice(1))-1]
+        if (target) {node.agent=target.handle;node.memberId=target.id}
+      }
+      const notes=[
+        '请先修复 S3 的缓存失效问题，完成后再独立复审一次。',
+        '我会先安排修复，等变更说明发布后再启动复审。',
+        example==='inserted'?'复审之前请加一轮回归测试。':'已修复缓存失效问题，变更和测试说明已发布。',
+        '复审发现两项边界条件仍未覆盖，建议补充修复。',
+        '是否让开发成员再修复一轮，然后重新复审？',
+      ]
+      const count=example==='rules'?0:example==='question'?5:['initial','fixing'].includes(example)?2:3
+      const messages=notes.slice(0,count).map((text,i):Message=>{
+        const member=i===2 && example!=='inserted'?aliases[0]:i===3?aliases[1]:undefined
+        const coordinator=i===1||i===4
+        return {id:'M'+(i+1),seq:i+1,text,kind:'chat',source:null,segments:[],hop:0,
+          createdAt:new Date(Date.UTC(2026,11,25,10,32+i)).toISOString(),
+          ...(coordinator && {coordinator:true}),
+          from:member?{kind:'member',id:member.id,name:member.name,handle:member.handle,role:member.role}:
+            coordinator?{kind:'system',name:'Coordinator'}:{kind:'human',name:'User'}}
+      })
+      row={view,messages}
+      snapshots.set(id,row)
+    }
+    const mock=structuredClone(row)
+    return {...original,capabilities:{...original.capabilities,actions:original.capabilities?.actions??[],orchestration:true},
+      messages:[...mock.messages,...original.messages.map(m=>({...m,seq:m.seq+mock.messages.length}))],
+      orchestration:mock.view}
+  }
+  function find(room:string) {
+    const row=snapshots.get(room)
+    if (!row) throw new Error('unknown-room')
+    return row
+  }
+  host.orchestrate=async input=>{
+    const {view}=find(input.room)
+    if (input.expectedRevision!==view.revision) throw new Error('stale-control')
+    if (input.action==='configure') {
+      view.enabled=true
+      view.config=input.config
+      view.status='configured'
+    } else if (input.action==='disable') {
+      view.enabled=false
+      view.status='off'
+      delete view.config
+    } else if ('planId' in input) {
+      const plan=view.plans.find(p=>p.id===input.planId)!
+      if (input.action==='cancel') plan.state='cancelled'
+      else plan.paused=input.action==='pause'
+    } else {
+      const q=view.requests.find(r=>r.id===input.coordinationId)!
+      q.state=input.action==='abandon'?'abandoned':'pending'
+      view.status=input.action==='abandon'?'idle':'running'
+    }
+    view.revision++
+    return {version:2,ok:true,accepted:true,requestId:input.requestId}
+  }
+  host.askCoordinator=async input=>{
+    const {view,messages}=find(input.room)
+    const message:Message={id:'M'+(messages.length+1),seq:messages.length+1,text:input.text,kind:'chat',
+      from:{kind:'human',name:'User'},source:null,segments:[],hop:0,createdAt:new Date().toISOString()}
+    messages.push(message)
+    if(input.questionId) view.requests.find(r=>r.id===input.questionId)!.state='applied'
+    view.revision++
+    return {version:2,ok:true,message,requestId:input.requestId}
+  }
+  return host
 }

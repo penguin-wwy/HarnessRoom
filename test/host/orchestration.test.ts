@@ -1,0 +1,67 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mountHost } from './mount.js'
+import { eventView, snapshotView } from '../../src/integrations/dsh/http.js'
+import type { Snapshot } from '../../contracts/room-ui/v2.js'
+
+test('panel orchestration uses the dedicated native adapter, authenticated commands and private control blocks',async t=>{
+  const {dir,request,plugin,fake}=await mountHost(t,false,input=>{
+    if (input.includes('This is the Coordinator') || input.includes('"plans":')) {
+      const value=input.includes('status?') ? {action:'reply'} :
+        {action:'create_plan',plan:{sequence:[{agent:'a',prompt:'fix'},{agent:'b',prompt:'review'}]}}
+      return 'Coordinator message\n```decision\n'+JSON.stringify(value)+'\n```'
+    }
+    return input.includes('assignment') ? 'ordinary member result' : 'ordinary chat'
+  })
+  const service=plugin.runtime.rooms.create({name:'Plan',cwd:dir,mode:'group',
+    members:[{kind:'dsh',handle:'a'},{kind:'dsh',handle:'b'}]})
+  const room=service.id
+  await service.flush()
+  const read=async()=> (await request('GET','/v2/state?room='+room)).payload as unknown as Snapshot
+  const state=await read()
+  assert.equal(state.capabilities?.orchestration,true,JSON.stringify(state))
+  assert.equal(state.orchestration?.enabled,false)
+  const setup={room,action:'configure',config:{kind:'dsh'},streamId:state.streamId,expectedRevision:0,requestId:'setup'}
+  assert.equal((await request('POST','/v2/orchestration',setup,undefined,null)).status,401)
+  assert.equal((await request('POST','/v2/orchestration',{...setup,config:{kind:'dsh',sessionId:'PRIVATE'}})).status,400)
+  assert.equal((await request('POST','/v2/orchestration',setup)).status,200)
+  assert.equal(fake.dsh.creates,0)
+  const stream=await request('GET','/v2/events?room='+room)
+  t.after(()=>stream.close())
+  const send=await request('POST','/v2/say',{room,segments:[{to:state.members.map(m=>m.id),text:'S3'}],requestId:'send'})
+  assert.equal(send.status,200)
+  await service.waitForIdle()
+  const after=await read()
+  assert.equal(after.orchestration?.plans[0]?.state,'completed',JSON.stringify(after.orchestration))
+  assert.equal(after.messages[1]?.coordinator,true)
+  assert.equal(after.messages[1]!.text,'Coordinator message')
+  assert.deepEqual(after.deliveries.map(d=>d.handle),['a','b'])
+  assert.equal(fake.dsh.creates,3)
+  assert.equal(fake.dsh.followups,3)
+  assert.ok(stream.events.some(e=>e.type==='orchestration'))
+  assert.doesNotMatch(JSON.stringify([stream.events,after]),/sessionId|bindingKey|\x60{3}decision|scheduling role/)
+  const body={room,text:'status?',requestId:'question'}
+  assert.equal((await request('POST','/v2/coordinator/ask',body,undefined,null)).status,401)
+  assert.equal((await request('POST','/v2/coordinator/ask',body)).status,200)
+  assert.equal((await request('POST','/v2/coordinator/ask',body)).status,200)
+  await service.waitForIdle()
+  assert.equal(fake.dsh.followups,4)
+  assert.equal(fake.dsh.creates,3)
+  const receipt=await request('GET','/v2/send-receipt?room='+room+'&requestId=question')
+  assert.equal(receipt.payload.known,true)
+  const history=await request('GET','/v2/timeline?room='+room+'&view=messages')
+  assert.match(JSON.stringify(history.payload),/message.coordinator/)
+  assert.doesNotMatch(JSON.stringify(history.payload),/\x60{3}decision/)
+})
+
+test('old capabilities and extra private fields cannot leak through orchestration snapshots and SSE',()=>{
+  const orchestration={enabled:true,status:'idle',revision:1,config:{kind:'codex',sessionId:'PRIVATE'},
+    plans:[],requests:[],binding:{ref:'PRIVATE'},token:'PRIVATE'}
+  const snapshot={orchestration,capabilities:{actions:[],orchestration:true},room:{contextMode:'group'}}
+  const event=eventView({type:'orchestration',orchestration})
+  assert.ok(event.orchestration)
+  assert.doesNotMatch(JSON.stringify([snapshotView(snapshot),event]),/PRIVATE/)
+  assert.equal(snapshotView({...snapshot,capabilities:{actions:[]}}).orchestration,undefined)
+  assert.equal(snapshotView({...snapshot,room:{contextMode:'direct'}}).orchestration,undefined)
+  assert.equal(eventView({type:'orchestration',orchestration:{...orchestration,plans:[null]}}).type,'invalidate')
+})

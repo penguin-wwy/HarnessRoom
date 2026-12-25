@@ -1,5 +1,8 @@
+import { PLAN_CSS } from './plan-styles.js'
+
 /** Component-local styles. Containers and controls inherit the host theme variables. */
 export const CSS = `
+${PLAN_CSS}
 .sqr-root { container: sqr-panel / inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
 .sqr-sidebar { grid-area: 1 / 1 / -1 / 2; width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
 .sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }

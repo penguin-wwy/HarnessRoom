@@ -63,7 +63,12 @@ export function planView(plan: StoredPlan, facts?: ReadonlyMap<string,TaskFact>)
     state: plan.cancelled ? running ? 'cancelling' : 'cancelled'
       : state === 'completed' || state === 'blocked' ? state : 'active',
     paused:plan.paused, holds:plan.holds.slice(), nodes,
-    changes:plan.changes.map(({revision,messageId,added,removed})=>({revision,messageId,added,removed})),
+    changes:plan.changes.map(({revision,messageId,added,removed,prior},i)=>{
+      const describe=(tree:Flow, ids:string[])=>calls(tree).filter(c=>ids.includes(c.id))
+        .map(c=>'@'+c.agent+' '+c.prompt)
+      return {revision,messageId,added,removed,before:describe(prior,removed),
+        after:describe(plan.changes[i+1]?.prior ?? plan.tree,added)}
+    }),
   }
 }
 

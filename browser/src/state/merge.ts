@@ -32,6 +32,8 @@ export function applySnapshot(previous: FeedState, snapshot: FeedSnapshot): Feed
     ...(snapshot.capabilities?.continueQueue && {continueQueue:true as const}),
     ...(snapshot.capabilities?.sendReceipts && {sendReceipts:true as const}),
     ...(snapshot.capabilities?.singleRound === true && { singleRound: true as const }),
+    ...(snapshot.capabilities?.orchestration && snapshot.room.contextMode !== 'direct' &&
+      snapshot.orchestration && { orchestration:snapshot.orchestration }),
     room: snapshot.room,
     members: [...snapshot.members],
     messages: [...snapshot.messages].sort(bySeq),
@@ -49,6 +51,13 @@ function acceptsDelta(entry: FeedDelivery, event: Extract<FeedEvent, { type: 'de
 export function applyEvent(state: FeedState, event: FeedEvent): FeedState {
   const cursor = Math.max(state.cursor, event.cursor)
   switch (event.type) {
+    case 'orchestration':
+      return state.orchestration && event.orchestration.revision >= state.orchestration.revision
+        ? { ...state, cursor, orchestration:event.orchestration } : { ...state, cursor }
+    case 'coordination-preview':
+      return state.orchestration?.requests.some(r=>r.id===event.requestId && r.state==='running')
+        ? { ...state, cursor, orchestration:{...state.orchestration, preview:event.text.slice(-DRAFT_LIMIT)} }
+        : { ...state, cursor }
     case 'message':
       return { ...state, cursor, messages: upsert(state.messages, event.message).sort(bySeq) }
     case 'delivery':

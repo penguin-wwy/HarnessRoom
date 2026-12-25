@@ -365,6 +365,8 @@ export interface Snapshot {
 }
 
 export type RoomEvent = { version: 2, roomId: string, cursor: number, streamId?: string } & (
+  | { type: 'orchestration'; orchestration: OrchestrationView }
+  | { type: 'coordination-preview'; requestId: string; text: string }
   | { type: 'invalidate', reason: 'roster' | 'actions' }
   | { type: 'message', message: Message }
   | { type: 'delivery', delivery: Delivery }
@@ -584,7 +586,8 @@ export interface PlanView {
   paused: boolean
   holds: string[]
   nodes: NodeView[]
-  changes: { revision: number; messageId: string; added: string[]; removed: string[] }[]
+  changes: { revision: number; messageId: string; added: string[]; removed: string[];
+    before?: string[]; after?: string[] }[]
 }
 
 export interface CoordinationView {

@@ -7,6 +7,7 @@ import { historyRequest, historyResponse } from './history.js'
 import { refusal, statusOf } from './errors.js'
 import { capabilities, interactions, optionalView, progress, sessionControl, taskControl, workload } from './controls.js'
 import { permissionView } from './permissions.js'
+import { orchestrationView } from './orchestration.js'
 
 export const API_PREFIX = '/dsh-harness-room/api'
 
@@ -48,7 +49,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication,'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel' | 'setHistoryPolicy'>>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication,'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel' | 'setHistoryPolicy' | 'orchestrate' | 'askCoordinator'>>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -195,6 +196,7 @@ export function messageView(raw: unknown): Record<string, unknown> {
     seq: typeof message.seq === 'number' ? message.seq : 0,
     kind: message.kind === 'system' ? 'system' : 'chat',
     from: fromView(message.from),
+    ...(message.coordinator === true && fields(message.from).kind === 'system' && { coordinator: true }),
     text: str(message.text),
     ...(message.singleRound === true && { singleRound: true }),
     ...(message.delegationBlocked === true && { delegationBlocked: true }),
@@ -265,7 +267,11 @@ function roomView(raw: unknown): Record<string, unknown> {
 export function snapshotView(raw: unknown): Record<string, unknown> {
   const snapshot = fields(raw)
   const actions = optionalView(capabilities, snapshot.capabilities)
+  const plans = actions?.orchestration && fields(snapshot.room).contextMode !== 'direct'
+    ? optionalView(orchestrationView,snapshot.orchestration) : undefined
+  if (!plans && actions) delete actions.orchestration
   return {
+    ...(plans && { orchestration:plans }),
     ...(numberOrNull(snapshot.serverTime) !== null && { serverTime: snapshot.serverTime }),
     ...(typeof snapshot.streamId === 'string' && { streamId: snapshot.streamId }),
     ...(actions && { capabilities: actions }),
@@ -288,6 +294,14 @@ export function eventView(raw: unknown): Record<string, unknown> {
     type: str(event.type),
   }
   if (event.type === 'message') view.message = messageView(event.message)
+  else if (event.type === 'orchestration') {
+    const plans=optionalView(orchestrationView,event.orchestration)
+    if (!plans) return {...view,type:'invalidate',reason:'actions'}
+    view.orchestration=plans
+  } else if (event.type === 'coordination-preview') {
+    view.requestId=str(event.requestId)
+    view.text=str(event.text).slice(-4000)
+  }
   else if (event.type === 'delivery') view.delivery = deliveryView(event.delivery)
   else if (event.type === 'member') view.member = memberView(event.member)
   else if (event.type === 'invalidate') view.reason = event.reason === 'roster' ? 'roster' : 'actions'
@@ -413,7 +427,7 @@ const commands = new Map<string, 'cancel' | 'retry' | 'recover' | 'reset'>([
   ['/v2/task/cancel', 'cancel'], ['/v2/task/retry', 'retry'],
   ['/v2/member/recover', 'recover'], ['/v2/member/reset', 'reset'],
 ])
-const POST = new Set(['/v2/room/history-policy', '/v2/models', '/v2/member/model', '/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
+const POST = new Set(['/v2/orchestration', '/v2/coordinator/ask', '/v2/room/history-policy', '/v2/models', '/v2/member/model', '/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'required'; handler(req: unknown, res: unknown, peer?: WebPeer): Promise<void> }
@@ -592,6 +606,18 @@ export function createRoomHttp(options: HttpOptions): {
           ...(parsed.requestId && {requestId:parsed.requestId}) })
       }
       if (!admin) return unknown()
+      if (path === '/v2/orchestration' || path === '/v2/coordinator/ask') {
+        if (!admin.orchestrate || !admin.askCoordinator) return unknown()
+        if (url.search) return refuse(res,400,'invalid-request','supply the room and action in the request body')
+        if (path === '/v2/orchestration') {
+          const receipt=await admin.orchestrate(body)
+          if (peer.signal.aborted) return refuse(res,401,'unauthenticated','sign in to DSH')
+          return write(res,200,{ok:true,requestId:receipt.requestId,accepted:receipt.accepted})
+        }
+        const reply=await admin.askCoordinator(body)
+        if (peer.signal.aborted) return refuse(res,401,'unauthenticated','sign in to DSH')
+        return write(res,200,{ok:true,requestId:reply.requestId,message:messageView(reply.message)})
+      }
       if (path === '/v2/models' || path === '/v2/member/model') {
         if (url.search) return refuse(res, 400, 'invalid-request', 'supply model fields in the request body')
         if (path === '/v2/models') {

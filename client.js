@@ -37,6 +37,7 @@
   // browser/src/history-labels.ts
   var labels = {
     "message.user": ["发起请求", "Request"],
+    "message.coordinator": ["协调回复", "Coordinator reply"],
     "message.transfer": ["转交", "Handoff"],
     "message.final": ["最终回复", "Final reply"],
     "message.legacy": ["已导入消息", "Imported message"],
@@ -176,9 +177,103 @@
     return Object.fromEntries(Object.entries(labels2).map(([key, pair]) => ["native." + key, pair[locale === "zh" ? 0 : 1]]));
   }
 
+  // browser/src/coordination-labels.ts
+  var labels3 = {
+    title: ["编排", "Plans"],
+    name: ["协调员", "Coordinator"],
+    hint: ["未点名时询问协调员，@ 一人直接发送，@ 多人由协调员安排。", "Ask the coordinator, or @ one member directly. Multiple recipients use a plan."],
+    placeholder: ["询问协调员，或用 @ 指派成员…", "Ask the coordinator or use @ to assign work…"],
+    ask: ["询问协调员", "Ask coordinator"],
+    plans: ["执行计划", "Plans"],
+    settings: ["编排设置", "Settings"],
+    setup: ["AI 编排", "AI orchestration"],
+    intro: ["先后顺序、并行和循环由协调员根据请求安排。每个房间使用独立会话。", "The coordinator plans sequences, parallel work and loops in a dedicated room session."],
+    privacy: ["启用后，所选模型会收到房间新增消息（含单独点名的消息）、当前计划和执行状态。切换后端时，新会话会读取启用以来的记录。", "The model receives new room messages, including individually addressed messages, plans and execution status. A replacement session can read messages since activation."],
+    limits: ["默认限制项目操作。具体工具权限取决于后端。", "Project actions are restricted by default. Tool access depends on the backend."],
+    backend: ["协调后端", "Coordinator backend"],
+    copy: ["沿用成员的模型配置", "Copy a member’s model settings"],
+    custom: ["单独配置", "Configure separately"],
+    noBackend: ["没有可用的持久连接后端。", "No persistent backend available."],
+    enable: ["启用 AI 编排", "Enable AI orchestration"],
+    disable: ["停用编排", "Disable"],
+    disableNotice: ["新的发言按规则分发，已批准的计划保留。未决请求仍需处理。", "New messages use rules. Committed plans remain and unresolved requests still need attention."],
+    interrupt: ["中止当前判断并立即切换", "Interrupt the current decision and switch now"],
+    pendingConfig: ["下一轮将应用新配置", "New settings pending"],
+    save: ["保存设置", "Save settings"],
+    status_off: ["规则分发", "Rules"],
+    status_configured: ["等待首次调用", "Ready on demand"],
+    status_running: ["正在协调", "Coordinating"],
+    status_idle: ["空闲", "Idle"],
+    status_error: ["需要处理", "Needs attention"],
+    activeCount: ["进行中", "active"],
+    pendingCount: ["待处理", "pending"],
+    empty: ["尚无计划。点名多位成员后，执行顺序会显示在这里。", "No plans yet. Address several members to see their steps here."],
+    waiting: ["请确认下一步", "Choose the next step"],
+    reply: ["答复", "Answer"],
+    answer: ["也可以输入其他要求", "Or type a different answer"],
+    retry: ["重新判断", "Retry decision"],
+    abandon: ["放弃请求", "Dismiss request"],
+    abandonNotice: ["仅解除此请求造成的暂缓，原计划可能继续执行。", "This removes only this hold. Existing work may continue."],
+    source: ["来源", "Source"],
+    result: ["协调决定", "Decision"],
+    interrupted: ["判断结果未知。请先核对已有记录，再选择是否重新判断。", "Result unknown. Check prior decisions before retrying."],
+    invalid: ["协调员没有返回有效决定，未派发新任务。", "No valid decision. No new tasks were sent."],
+    failed: ["协调请求未生效", "Decision not applied"],
+    editHint: ["可在聊天中向协调员说明要修改的后续步骤。", "Describe changes to future steps in the chat."],
+    plan: ["计划", "Plan"],
+    changed: ["已调整", "Revised"],
+    revision: ["版本", "Revision"],
+    pause: ["暂停", "Pause"],
+    resume: ["继续", "Resume"],
+    stop: ["取消计划", "Cancel plan"],
+    stopNotice: ["停止后续派发，并请求取消正在执行的任务。已产生的文件修改会保留。", "Stop dispatch and request cancellation of active tasks. File changes are preserved."],
+    paused: ["已暂停", "Paused"],
+    held: ["暂缓派发", "On hold"],
+    sequence: ["串行", "Sequence"],
+    parallel: ["并行", "Parallel"],
+    if: ["条件", "Condition"],
+    then: ["成立", "Then"],
+    else: ["否则", "Else"],
+    until: ["退出判断", "Exit check"],
+    repeat: ["循环", "Repeat"],
+    round: ["轮次", "Round"],
+    blocked: ["等待处理", "Blocked"],
+    pending: ["未开始", "Not started"],
+    ready: ["已就绪", "Ready"],
+    running: ["执行中", "Running"],
+    active: ["进行中", "Active"],
+    completed: ["已完成", "Completed"],
+    queued: ["排队中", "Queued"],
+    skipped: ["已跳过", "Skipped"],
+    cancelled: ["已取消", "Cancelled"],
+    cancelling: ["取消中", "Cancelling"],
+    "iteration-limit": ["达到循环上限", "Iteration limit reached"],
+    "judgment-missing": ["判断结果无效", "Missing judgment"],
+    "task-stopped": ["检查任务结果", "Check task outcome"],
+    "switching": ["后端切换中", "Switching backend"],
+    create_plan: ["已创建计划", "Plan created"],
+    update_plan: ["已更新计划", "Plan updated"],
+    pause_plan: ["已暂停计划", "Plan paused"],
+    ask_user: ["请求确认", "Clarification"],
+    answerSent: ["已回答", "Answered"],
+    abandoned: ["已放弃", "Dismissed"],
+    unknown: ["等待决定", "Awaiting decision"],
+    latest: ["最近决定", "Recent decisions"],
+    missing: ["成员已移除", "Member removed"],
+    invalidTarget: ["计划位置已变化，请核对后重新判断。", "The plan changed. Review the current steps before retrying."],
+    budget: ["已达到本次协作的转交限制。", "The handoff limit for this request has been reached."],
+    unavailable: ["当前后端不可用，请检查配置。", "The backend is unavailable. Check its settings."],
+    hidden: ["当前房间仅支持规则分发。", "This room only supports rule-based routing."],
+    settingsOnly: ["请在编排设置中启用协调员。", "Enable the coordinator in settings."]
+  };
+  function coordinationLabels(language) {
+    return Object.fromEntries(Object.entries(labels3).map(([key, values]) => ["coord." + key, values[language === "zh" ? 0 : 1]]));
+  }
+
   // browser/src/locale.ts
   var NAMESPACE = "dsh-harness-room";
   var ZH = {
+    ...coordinationLabels("zh"),
     ...historyLabels("zh"),
     ...nativeLabels("zh"),
     "native.beforeTurn": "DSH Native · 本轮未发送",
@@ -566,6 +661,7 @@
     "connection.offline": "连接已断开，显示的是最近一次快照。"
   };
   var EN = {
+    ...coordinationLabels("en"),
     ...historyLabels("en"),
     ...nativeLabels("en"),
     "native.beforeTurn": "DSH Native · No turn sent",
@@ -992,11 +1088,11 @@
     );
     return null;
   }
-  function Field({ label, children }) {
+  function Field({ label: label2, children }) {
     return el(
       "label",
       { className: "sqr-field" },
-      el("span", { className: "sqr-field-label" }, label),
+      el("span", { className: "sqr-field-label" }, label2),
       children
     );
   }
@@ -1127,6 +1223,8 @@
       getState: (room) => call(`/state?room=${encodeURIComponent(room)}`),
       getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),
       say: (input) => call("/say", input),
+      askCoordinator: (input) => call("/coordinator/ask", input),
+      orchestrate: (input) => call("/orchestration", input),
       getSendReceipt: (input) => call("/send-receipt?" + new URLSearchParams(input).toString()),
       subscribe(room, onEvent, onConnection) {
         const Source = options.eventSource ?? globalThis.EventSource;
@@ -1231,6 +1329,7 @@
       ...snapshot.capabilities?.continueQueue && { continueQueue: true },
       ...snapshot.capabilities?.sendReceipts && { sendReceipts: true },
       ...snapshot.capabilities?.singleRound === true && { singleRound: true },
+      ...snapshot.capabilities?.orchestration && snapshot.room.contextMode !== "direct" && snapshot.orchestration && { orchestration: snapshot.orchestration },
       room: snapshot.room,
       members: [...snapshot.members],
       messages: [...snapshot.messages].sort(bySeq),
@@ -1245,6 +1344,10 @@
   function applyEvent(state, event) {
     const cursor = Math.max(state.cursor, event.cursor);
     switch (event.type) {
+      case "orchestration":
+        return state.orchestration && event.orchestration.revision >= state.orchestration.revision ? { ...state, cursor, orchestration: event.orchestration } : { ...state, cursor };
+      case "coordination-preview":
+        return state.orchestration?.requests.some((r) => r.id === event.requestId && r.state === "running") ? { ...state, cursor, orchestration: { ...state.orchestration, preview: event.text.slice(-DRAFT_LIMIT) } } : { ...state, cursor };
       case "message":
         return { ...state, cursor, messages: upsert(state.messages, event.message).sort(bySeq) };
       case "delivery":
@@ -1392,51 +1495,51 @@
   }
 
   // browser/src/components/Environment.ts
-  function line(label, value, state) {
+  function line(label2, value, state) {
     return el(
       "div",
-      { className: "sqr-probe-line", key: label, "data-health": state },
-      el("dt", null, label),
+      { className: "sqr-probe-line", key: label2, "data-health": state },
+      el("dt", null, label2),
       el("dd", null, value)
     );
   }
   function Report({ report }) {
     const { dsh, sqlite, commands, daemon } = report;
-    const label = (key) => t("env." + key);
+    const label2 = (key) => t("env." + key);
     const compatible = dsh.nodeCompatible === null ? "unknown" : dsh.nodeCompatible ? "ok" : "attention";
-    const account = (login) => label(login);
+    const account = (login) => label2(login);
     return el(
       "div",
       { className: "sqr-probe-body" },
-      el("h3", null, label("host")),
+      el("h3", null, label2("host")),
       el(
         "dl",
         null,
-        line("DSH", dsh.version ?? label("unknown"), dsh.version ? "ok" : "unknown"),
-        line("Node.js", report.node + " · " + label(compatible), compatible),
-        line("DSH Native", label(dsh.native ? "registered" : "unavailable"), dsh.native ? "ok" : "attention"),
-        line(label("storage"), label(report.storage), "ok"),
+        line("DSH", dsh.version ?? label2("unknown"), dsh.version ? "ok" : "unknown"),
+        line("Node.js", report.node + " · " + label2(compatible), compatible),
+        line("DSH Native", label2(dsh.native ? "registered" : "unavailable"), dsh.native ? "ok" : "attention"),
+        line(label2("storage"), label2(report.storage), "ok"),
         line(
           "SQLite",
-          sqlite.supported ? sqlite.version ?? label("available") : label("unsupported"),
+          sqlite.supported ? sqlite.version ?? label2("available") : label2("unsupported"),
           sqlite.supported ? "ok" : "attention"
         )
       ),
-      dsh.nodeCompatible === false ? el("p", { className: "sqr-probe-warning" }, label("nodeHint")) : null,
-      el("h3", null, label("tools")),
+      dsh.nodeCompatible === false ? el("p", { className: "sqr-probe-warning" }, label2("nodeHint")) : null,
+      el("h3", null, label2("tools")),
       el(
         "dl",
         null,
-        line("Codex App Server", daemon.status === "available" ? label("connected") + " · " + account(daemon.login) : label(daemon.status), daemon.status === "available" && daemon.login !== "not-logged-in" ? "ok" : "attention"),
+        line("Codex App Server", daemon.status === "available" ? label2("connected") + " · " + account(daemon.login) : label2(daemon.status), daemon.status === "available" && daemon.login !== "not-logged-in" ? "ok" : "attention"),
         ...["codex", "kimi", "mcode"].map((product) => {
           const check = commands[product];
           const name = { codex: "Codex CLI", kimi: "Kimi Code", mcode: "MiniMax Code" }[product];
-          const value = check.status === "available" ? [check.version, account(check.login)].filter(Boolean).join(" · ") : label(check.status);
+          const value = check.status === "available" ? [check.version, account(check.login)].filter(Boolean).join(" · ") : label2(check.status);
           return line(name, value, check.status !== "available" || check.login === "not-logged-in" ? "attention" : check.login === "unknown" ? "unknown" : "ok");
         })
       ),
-      daemon.status !== "available" ? el("p", { className: "sqr-probe-warning" }, label("daemonHint")) : null,
-      el("p", { className: "sqr-muted" }, label("scope"))
+      daemon.status !== "available" ? el("p", { className: "sqr-probe-warning" }, label2("daemonHint")) : null,
+      el("p", { className: "sqr-muted" }, label2("scope"))
     );
   }
   function Environment({ check, denied }) {
@@ -4114,7 +4217,7 @@ Please report this to https://github.com/markedjs/marked.`;
     }, renderTokens(cell.tokens))));
   }
   function link(token, key) {
-    const label = renderTokens(token.tokens);
+    const label2 = renderTokens(token.tokens);
     const href = token.autolink ? token.href : decodeHTMLStrict(token.href);
     try {
       const url = new URL(href);
@@ -4125,11 +4228,11 @@ Please report this to https://github.com/markedjs/marked.`;
           target: "_blank",
           rel: "noopener noreferrer",
           title: token.title ? decodeHTMLStrict(token.title) : void 0
-        }, label);
+        }, label2);
       }
     } catch {
     }
-    return label;
+    return label2;
   }
   function renderTokens(tokens) {
     return tokens.map((token, key) => {
@@ -4286,9 +4389,9 @@ Please report this to https://github.com/markedjs/marked.`;
         "details",
         { className: "sqr-history-links" },
         el("summary", null, t("history.details")),
-        el("dl", null, refs.flatMap(([label, value]) => [
-          el("dt", { key: label }, t("history." + label)),
-          el("dd", { key: "v-" + label }, value)
+        el("dl", null, refs.flatMap(([label2, value]) => [
+          el("dt", { key: label2 }, t("history." + label2)),
+          el("dd", { key: "v-" + label2 }, value)
         ])),
         row.detail ? el("div", null, t("history." + row.detail)) : null
       ) : null
@@ -4616,8 +4719,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const providers = catalog?.providers ?? [];
     const models = catalog?.models ?? [];
     const exact = models.find((item) => item.id === value.model);
-    const labels3 = models.filter((item) => item.label === value.model && item.id.toLowerCase() === value.model.toLowerCase());
-    const selected = exact ?? (kind === "codex" && catalog?.status === "ready" && labels3.length === 1 ? labels3[0] : void 0);
+    const labels4 = models.filter((item) => item.label === value.model && item.id.toLowerCase() === value.model.toLowerCase());
+    const selected = exact ?? (kind === "codex" && catalog?.status === "ready" && labels4.length === 1 ? labels4[0] : void 0);
     const needsProbe = acp && catalog?.status === "not-loaded";
     const waiting = loading || needsProbe;
     const manual = custom || customProvider || !waiting && !models.length;
@@ -4964,16 +5067,16 @@ Please report this to https://github.com/markedjs/marked.`;
   };
   function kindLabel(kind) {
     const key = "kind." + kind;
-    const label = t(key);
-    return label === key ? kind : label;
+    const label2 = t(key);
+    return label2 === key ? kind : label2;
   }
   function transportLabel(transport) {
     const key = "transport." + transport;
-    const label = t(key);
-    return label === key ? transport : label;
+    const label2 = t(key);
+    return label2 === key ? transport : label2;
   }
-  function permissionLabel(value, label) {
-    if (label !== void 0) return label;
+  function permissionLabel(value, label2) {
+    if (label2 !== void 0) return label2;
     if (typeof value === "string") return t(PERMISSION_LABELS[value] ?? "") || value;
     return JSON.stringify(value);
   }
@@ -5118,14 +5221,14 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     return { ...common, kind: "mcode", transport: form.transport, ...permission === void 0 ? {} : { permission } };
   }
-  function createPermissionField(field, value, onChange, label = t("members.fieldPermission")) {
+  function createPermissionField(field, value, onChange, label2 = t("members.fieldPermission")) {
     const defaultOption = field.defaultValue === void 0 ? void 0 : field.options.find((option2) => JSON.stringify(option2.value) === JSON.stringify(field.defaultValue));
     const defaultLabel = field.defaultValue === void 0 ? t("members.permissionUnset") : `${t("members.permissionDefault")} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`;
     const options = field.options.filter((option2) => typeof option2.value === "string");
     const hasHidden = options.length !== field.options.length;
     return h(
       Field,
-      { label, key: field.name },
+      { label: label2, key: field.name },
       el(
         "select",
         {
@@ -5339,8 +5442,8 @@ Please report this to https://github.com/markedjs/marked.`;
     if (state.applyState === "unknown" && !state.error && state.configRevision === 0) return t("permission.unconfirmed");
     return t("permission." + state.applyState);
   }
-  function optionText(value, label) {
-    const display = permissionLabel(value, label);
+  function optionText(value, label2) {
+    const display = permissionLabel(value, label2);
     return typeof value === "string" && display !== value ? `${display} (${value})` : display;
   }
   function describe(field, values, desired) {
@@ -5348,8 +5451,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const value = Object.hasOwn(values, field.name) ? values[field.name] : desired ? field.defaultValue : void 0;
     if (value === void 0) return t(desired ? "permission.inherited" : "permission.unconfirmed");
     const option2 = field.options.find((row) => JSON.stringify(row.value) === JSON.stringify(value));
-    const label = optionText(value, option2?.label);
-    return desired && !Object.hasOwn(values, field.name) ? t("permission.inherited") + " · " + label : label;
+    const label2 = optionText(value, option2?.label);
+    return desired && !Object.hasOwn(values, field.name) ? t("permission.inherited") + " · " + label2 : label2;
   }
   function refusal(cause) {
     switch (errorCode(cause)) {
@@ -5950,8 +6053,8 @@ Please report this to https://github.com/markedjs/marked.`;
       const refs = [];
       for (const receipt of receipts) {
         for (const id of receipt.segmentIds) {
-          const label = "S" + (message.segments.findIndex((segment) => segment.id === id) + 1);
-          if (!refs.includes(label)) refs.push(label);
+          const label2 = "S" + (message.segments.findIndex((segment) => segment.id === id) + 1);
+          if (!refs.includes(label2)) refs.push(label2);
         }
       }
       return { groupId, label: `G${index + 1}${refs.length === 0 ? "" : ` · ${refs.join(" + ")}`}`, receipts };
@@ -6074,18 +6177,18 @@ Please report this to https://github.com/markedjs/marked.`;
   function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }) {
     const system = message.from.kind === "system";
     const mine = message.from.kind === "human";
-    const body = useMessageBody(message.text, message.from.kind === "member");
-    const label = mine ? t("chat.you") : system ? t("chat.system") : memberLabel(message.from);
+    const body = useMessageBody(message.text, message.from.kind === "member" || message.coordinator === true);
+    const label2 = message.coordinator ? t("coord.name") : mine ? t("chat.you") : system ? t("chat.system") : memberLabel(message.from);
     return el(
       "div",
       {
-        className: `sqr-message ${mine ? "sqr-mine" : ""} ${system ? "sqr-system" : ""}`,
+        className: `sqr-message ${mine ? "sqr-mine" : ""} ${message.coordinator ? "sqr-coordinator" : system ? "sqr-system" : ""}`,
         "data-message": message.id
       },
       el(
         "div",
         { className: "sqr-message-meta" },
-        el("span", { className: "sqr-message-from" }, label),
+        el("span", { className: "sqr-message-from" }, label2),
         // Historical labels come from the message itself, so a removed member still shows its own.
         h(RoundBadge, { message }),
         message.from.kind === "member" ? h(ModelTags, { info: message.from.modelInfo }) : null,
@@ -6135,6 +6238,490 @@ Please report this to https://github.com/markedjs/marked.`;
       })),
       // One-shot jobs report progress via their receipt and only publish a final message.
       deliveries.filter((entry) => entry.state === "running" && entry.control?.phase !== "cancelling" && (entry.partial || !entry.progress || entry.progress.activity === "generating") && !members.some((member) => member.id === entry.memberId && member.adapter.transport === "cli")).map((entry) => h(Draft, { key: `stream-${entry.id}`, entry, members }))
+    );
+  }
+
+  // browser/src/components/OrchestrationPanel.ts
+  var label = (id) => t("coord." + id);
+  var backendLabels = { kimi: "Kimi ACP", mcode: "MiniMax ACP", codex: "Codex App Server", dsh: "DSH Native" };
+  var describe2 = (config) => [backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(" · ");
+  function friendly(code) {
+    if (code === "invalid-target" || code === "stale-control" || code === "stale-stream") return label("invalidTarget");
+    if (code === "invalid-decision") return label("invalid");
+    if (code === "interrupted" || code === "recovery-required") return label("interrupted");
+    if (code === "budget-exhausted") return label("budget");
+    if (code === "unavailable") return label("unavailable");
+    if (code === "coordinator-disabled") return label("settingsOnly");
+    if (code === "forbidden" || code === "unauthenticated") return t("action.denied");
+    return code ? label("failed") + " · " + code : label("failed");
+  }
+  function settingsOf(config) {
+    return { provider: config?.provider ?? "", model: config?.model ?? "", reasoningEffort: config?.reasoningEffort };
+  }
+  function Settings({ view, room, admin, loadModels, watchModels, state, run, busy, select }) {
+    const [catalog, setCatalog] = hooks.useState(null);
+    const [kind, setKind] = hooks.useState(view.config?.kind ?? "codex");
+    const [settings, setSettings] = hooks.useState(settingsOf(view.config));
+    const [interrupt, setInterrupt] = hooks.useState(false);
+    const [disabling, setDisabling] = hooks.useState(false);
+    hooks.useEffect(() => {
+      let live = true;
+      void admin.listBackends({ room }).then(({ backends }) => {
+        if (!live) return;
+        const available = backends.filter((b) => b.mode !== "oneshot");
+        setCatalog(available);
+        if (!view.config && !available.some((b) => b.kind === "codex") && available[0]) setKind(available[0].kind);
+      }).catch(() => {
+        if (live) setCatalog([]);
+      });
+      return () => {
+        live = false;
+      };
+    }, [admin, room, view.config?.kind]);
+    const capable = catalog?.find((item) => item.kind === kind);
+    const mismatch = kind === "dsh" && !!settings.provider.trim() !== !!settings.model.trim();
+    const copy = (member) => {
+      if (!member) return;
+      setKind(member.adapter.kind);
+      setSettings(settingsOf({ kind: member.adapter.kind, ...member.modelSettings }));
+    };
+    async function save() {
+      const config = {
+        kind,
+        ...settings.provider.trim() && { provider: settings.provider.trim() },
+        ...settings.model.trim() && { model: settings.model.trim() },
+        ...settings.reasoningEffort && { reasoningEffort: settings.reasoningEffort }
+      };
+      if (await run({ action: "configure", config, ...interrupt && { interrupt: true } })) select("plans");
+    }
+    const members = state.members.filter((m) => m.adapter.transport !== "cli" && catalog?.some((b) => b.kind === m.adapter.kind));
+    return el(
+      "div",
+      { className: "sqr-plan-settings" },
+      el("h3", null, label("setup")),
+      el("p", null, label("intro")),
+      catalog === null ? el("p", null, t("loading")) : !catalog.length ? el("p", { role: "alert" }, label("noBackend")) : h(
+        Fragment,
+        null,
+        members.length ? h(Field, { label: label("copy") }, el(
+          "select",
+          {
+            className: "sqr-input",
+            "data-field": "coord-copy",
+            value: "",
+            onChange: (e) => copy(members.find((m) => m.id === e.currentTarget.value))
+          },
+          el("option", { value: "" }, label("custom")),
+          members.map((m) => el("option", { key: m.id, value: m.id }, "@" + m.handle + " · " + backendLabels[m.adapter.kind]))
+        )) : null,
+        h(Field, { label: label("backend") }, el(
+          "select",
+          {
+            className: "sqr-input",
+            "data-field": "coord-backend",
+            value: kind,
+            disabled: busy,
+            onChange: (e) => {
+              setKind(e.currentTarget.value);
+              setSettings(settingsOf());
+            }
+          },
+          !capable ? el("option", { value: kind, disabled: true }, backendLabels[kind] + " · " + label("unavailable")) : null,
+          catalog.map((b) => el("option", { key: b.kind, value: b.kind }, backendLabels[b.kind]))
+        )),
+        capable && loadModels ? h(ModelPicker, {
+          key: room + kind,
+          room,
+          kind,
+          transport: kind === "dsh" ? void 0 : kind === "codex" ? "app-server" : "acp",
+          value: settings,
+          load: loadModels,
+          watch: watchModels,
+          disabled: busy,
+          change: setSettings
+        }) : null,
+        el("div", { className: "sqr-plan-note" }, label("privacy"), " ", label("limits")),
+        view.status === "running" ? el(
+          "label",
+          { className: "sqr-plan-interrupt" },
+          el("input", { type: "checkbox", checked: interrupt, onChange: (e) => setInterrupt(e.currentTarget.checked) }),
+          label("interrupt")
+        ) : null,
+        el(
+          "div",
+          { className: "sqr-plan-buttons" },
+          el("button", {
+            type: "button",
+            className: "sqr-button",
+            "data-action": "save-coordinator",
+            disabled: !capable || busy || mismatch,
+            onClick: () => {
+              void save();
+            }
+          }, label(view.enabled ? "save" : "enable")),
+          view.enabled ? el("button", {
+            type: "button",
+            className: "sqr-ghost-button",
+            "data-action": "disable-coordinator",
+            disabled: busy,
+            onClick: () => setDisabling(true)
+          }, label("disable")) : null
+        )
+      ),
+      disabling ? h(Confirm, {
+        action: "disable",
+        text: label("disableNotice"),
+        busy,
+        cancel: () => setDisabling(false),
+        apply: async () => {
+          if (await run({ action: "disable" })) select(null);
+        }
+      }) : null
+    );
+  }
+  function Confirm({ text, action, busy, cancel, apply }) {
+    return el(
+      "div",
+      { className: "sqr-plan-confirm" },
+      el("p", null, text),
+      el(
+        "div",
+        { className: "sqr-plan-buttons" },
+        el("button", { className: "sqr-ghost-button", type: "button", disabled: busy, onClick: cancel }, t("action.cancel")),
+        el("button", { className: "sqr-button", type: "button", "data-action": "confirm-" + action, disabled: busy, onClick: apply }, t("action.confirm"))
+      )
+    );
+  }
+  function sourceLabel(state, id) {
+    const source = state.messages.find((m) => m.id === id);
+    return source ? "#" + source.seq + "  " + source.text : label("source") + " " + id.slice(0, 8);
+  }
+  function Step({ node, depth, state }) {
+    const task = node.task;
+    const delivery = task && state.deliveries.find((d) => d.id === task.taskId);
+    let phase = node.state;
+    if (delivery?.state === "running") phase = "running";
+    if (delivery?.state === "accepted") phase = "queued";
+    if (delivery?.state === "failed" || delivery?.state === "cancelled") phase = "blocked";
+    const part = node.slot && ["if", "then", "else", "until"].includes(node.slot) ? label(node.slot) + " · " : "";
+    const text = node.kind === "call" ? "@" + node.agent : label(node.kind);
+    const round = node.kind === "repeat" ? "  " + label("round") + " " + node.rounds.at(-1) + " / " + node.maxIterations : "";
+    return el(
+      "li",
+      {
+        className: "sqr-plan-step",
+        "data-phase": phase,
+        "data-node": node.id,
+        style: { marginInlineStart: Math.min(depth, 5) * 12 }
+      },
+      el("span", { className: "sqr-step-dot", "aria-hidden": "true" }),
+      el(
+        "div",
+        { className: "sqr-step-copy" },
+        el(
+          "div",
+          { className: "sqr-step-head" },
+          el("strong", null, part, text, round),
+          el("span", { className: "sqr-phase" }, label(phase))
+        ),
+        node.prompt ? el("div", { className: "sqr-step-prompt" }, node.prompt) : null,
+        task?.decision !== void 0 ? el("code", null, String(task.decision)) : null,
+        node.reason ? el("div", { className: "sqr-form-error" }, label(node.reason)) : null,
+        task ? el(
+          "details",
+          { className: "sqr-step-refs" },
+          el("summary", null, "Task · " + task.taskId.slice(0, 8)),
+          el("code", null, "Task " + task.taskId),
+          task.executionId ? el("code", null, "Execution " + task.executionId) : null
+        ) : null
+      )
+    );
+  }
+  function PlanCard({ plan, state, run, busy }) {
+    const [stopping, setStopping] = hooks.useState(false);
+    const finished = plan.state === "completed" || plan.state === "cancelled";
+    const canChange = !finished && plan.state !== "cancelling";
+    const mode = plan.paused ? "paused" : plan.holds.length ? "held" : plan.state;
+    const depths = /* @__PURE__ */ new Map();
+    const src = sourceLabel(state, plan.sourceMessageId);
+    return el(
+      "details",
+      { className: "sqr-plan-card", "data-plan": plan.id, open: !finished },
+      el(
+        "summary",
+        null,
+        el(
+          "span",
+          { className: "sqr-plan-overline" },
+          label("plan") + " · v" + plan.revision,
+          el("span", { className: "sqr-phase", "data-phase": mode }, label(mode))
+        ),
+        el("span", { className: "sqr-plan-source", title: src }, src)
+      ),
+      el(
+        "ol",
+        { className: "sqr-plan-steps" },
+        plan.nodes.map((node) => {
+          const depth = node.parent ? (depths.get(node.parent) ?? 0) + 1 : 0;
+          depths.set(node.id, depth);
+          return h(Step, { key: node.id, node, state, depth });
+        })
+      ),
+      plan.holds.includes("member-removed") ? el("p", { className: "sqr-form-error" }, label("missing")) : null,
+      plan.changes.map((ch) => el(
+        "details",
+        { className: "sqr-plan-change", key: ch.revision },
+        el("summary", null, label("revision") + " " + ch.revision + " · +" + ch.added.length + " / −" + ch.removed.length),
+        el("p", null, sourceLabel(state, ch.messageId)),
+        ch.before?.map((step, i) => el("div", { key: "old" + i, className: "sqr-plan-removed" }, "− ", step)),
+        ch.after?.map((step, i) => el("div", { key: "new" + i, className: "sqr-plan-added" }, "+ ", step))
+      )),
+      canChange && !stopping ? el(
+        "div",
+        { className: "sqr-plan-buttons" },
+        el(
+          "button",
+          {
+            type: "button",
+            className: "sqr-ghost-button",
+            "data-action": "plan-" + (plan.paused ? "resume" : "pause"),
+            disabled: busy,
+            onClick: () => {
+              void run({ action: plan.paused ? "resume" : "pause", planId: plan.id });
+            }
+          },
+          label(plan.paused ? "resume" : "pause")
+        ),
+        el("button", {
+          type: "button",
+          className: "sqr-ghost-button sqr-destructive",
+          "data-action": "plan-cancel",
+          disabled: busy,
+          onClick: () => setStopping(true)
+        }, label("stop"))
+      ) : null,
+      stopping && canChange ? h(Confirm, {
+        text: label("stopNotice"),
+        action: "plan-cancel",
+        busy,
+        cancel: () => setStopping(false),
+        apply: () => {
+          void run({ action: "cancel", planId: plan.id });
+        }
+      }) : null
+    );
+  }
+  function Question({ request, state, view, run, busy, answer }) {
+    const [custom, setCustom] = hooks.useState("");
+    const [abandon, setAbandon] = hooks.useState(false);
+    const waiting = request.state === "waiting";
+    const response = state.messages.find((m) => m.id === request.responseId);
+    return el(
+      "div",
+      { className: "sqr-plan-question", "data-coordination": request.id },
+      el("strong", null, label(waiting ? "waiting" : "failed")),
+      el("p", null, waiting ? response?.text : friendly(request.error)),
+      el("div", { className: "sqr-plan-source" }, sourceLabel(state, request.messageId)),
+      view.enabled ? waiting ? h(
+        Fragment,
+        null,
+        el("div", { className: "sqr-plan-buttons" }, request.options?.map((opt, i) => el("button", {
+          key: i,
+          type: "button",
+          className: "sqr-ghost-button",
+          "data-action": "coord-option",
+          disabled: busy,
+          onClick: () => answer(opt)
+        }, opt))),
+        el(
+          "form",
+          { className: "sqr-plan-answer", onSubmit: (e) => {
+            e.preventDefault();
+            if (!busy && custom.trim()) answer(custom.trim());
+          } },
+          el("input", {
+            className: "sqr-input",
+            value: custom,
+            "aria-label": label("answer"),
+            placeholder: label("answer"),
+            onChange: (e) => setCustom(e.currentTarget.value),
+            disabled: busy
+          }),
+          el("button", { type: "submit", className: "sqr-button", disabled: busy || !custom.trim() }, label("reply"))
+        )
+      ) : el("button", {
+        "data-action": "coord-retry",
+        type: "button",
+        className: "sqr-button",
+        disabled: busy,
+        onClick: () => {
+          void run({ action: "retry", coordinationId: request.id });
+        }
+      }, label("retry")) : el("p", null, label("settingsOnly")),
+      abandon ? h(Confirm, {
+        text: label("abandonNotice"),
+        action: "coord-abandon",
+        busy,
+        cancel: () => setAbandon(false),
+        apply: () => {
+          void run({ action: "abandon", coordinationId: request.id });
+        }
+      }) : el("button", {
+        type: "button",
+        "data-action": "coord-abandon",
+        className: "sqr-plan-link",
+        disabled: busy,
+        onClick: () => setAbandon(true)
+      }, label("abandon"))
+    );
+  }
+  function unresolved(request) {
+    return request.state === "waiting" || request.state === "failed" || request.state === "interrupted";
+  }
+  function OrchestrationPanel(props) {
+    const { room, streamId, state, admin, view, tab, select, online, reload } = props;
+    const [sending, setSending] = hooks.useState(false);
+    const [error, setError] = hooks.useState("");
+    const guard = hooks.useRef(false);
+    const receipts = hooks.useRef(/* @__PURE__ */ new Map());
+    const panel = hooks.useRef(null);
+    const busy = sending || !online;
+    const pending = view.requests.filter(unresolved);
+    const active = view.plans.filter((p) => p.state === "active" || p.state === "blocked");
+    const failed = view.status === "error";
+    const status = label("status_" + view.status);
+    const announced = view.enabled || pending.length > 0 || active.length > 0;
+    hooks.useEffect(() => {
+      if (tab) panel.current?.focus();
+    }, [tab]);
+    async function perform(op) {
+      if (guard.current || !online) return false;
+      guard.current = true;
+      setSending(true);
+      setError("");
+      try {
+        await op();
+        return true;
+      } catch (cause) {
+        const code = errorCode(cause);
+        setError(code === "invalid-model" || code === "unsupported-effort" ? modelError(cause) : code ? friendly(code) : errorText(cause));
+        return false;
+      } finally {
+        guard.current = false;
+        setSending(false);
+        reload();
+      }
+    }
+    const run = (op) => perform(async () => {
+      if (!admin.orchestrate) throw new Error(label("unavailable"));
+      const requestId = createRequestId();
+      const receipt = await admin.orchestrate({ ...op, room, streamId, requestId, expectedRevision: view.revision });
+      if (!receipt.accepted || receipt.requestId !== requestId) throw new Error(label("failed"));
+    });
+    const answer = async (questionId, text) => perform(async () => {
+      if (!admin.askCoordinator) throw new Error(label("unavailable"));
+      const key = JSON.stringify([questionId, text]);
+      const requestId = receipts.current.get(key) ?? createRequestId();
+      receipts.current.set(key, requestId);
+      const receipt = await admin.askCoordinator({ room, requestId, questionId, text });
+      if (receipt.requestId !== requestId) throw new Error(label("failed"));
+      receipts.current.delete(key);
+    });
+    const badge = label("name") + (view.config ? " · " + describe2(view.config) : "");
+    return h(
+      Fragment,
+      null,
+      announced ? el(
+        "div",
+        { className: "sqr-plan-bar", "data-warning": failed || pending.length ? "yes" : "no" },
+        el(
+          "button",
+          { type: "button", className: "sqr-plan-open", "data-action": "show-plans", onClick: () => select("plans") },
+          el("span", { className: "sqr-plan-dot", "aria-hidden": "true" }),
+          el("strong", { title: badge }, badge),
+          el("span", null, status),
+          active.length ? el("span", null, active.length + " " + label("activeCount")) : null,
+          pending.length ? el("b", null, pending.length + " " + label("pendingCount")) : null,
+          el("span", { className: "sqr-plan-more" }, label("plans") + " ›")
+        ),
+        view.preview ? el("div", { className: "sqr-plan-preview", "data-coordinator-preview": "true" }, view.preview) : null,
+        pending.length && !tab ? el(
+          "button",
+          { type: "button", className: "sqr-question-link", onClick: () => select("plans") },
+          pending[0].state === "waiting" ? state.messages.find((m) => m.id === pending[0].responseId)?.text || label("waiting") : friendly(pending[0].error)
+        ) : null
+      ) : null,
+      tab ? h(
+        Fragment,
+        null,
+        el("button", { className: "sqr-plan-backdrop", type: "button", tabIndex: -1, "aria-label": t("permission.close"), onClick: () => select(null) }),
+        el(
+          "aside",
+          {
+            className: "sqr-plan-side",
+            ref: panel,
+            tabIndex: -1,
+            "aria-label": label("title"),
+            onKeyDown: (e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                select(null);
+              }
+            }
+          },
+          el(
+            "div",
+            { className: "sqr-plan-tabs" },
+            ["plans", "settings"].map((name) => el("button", {
+              key: name,
+              type: "button",
+              "aria-pressed": tab === name,
+              "data-action": "tab-" + name,
+              onClick: () => select(name)
+            }, label(name))),
+            el("button", {
+              className: "sqr-plan-close",
+              type: "button",
+              "data-action": "close-plans",
+              "aria-label": t("permission.close"),
+              onClick: () => select(null)
+            }, "×")
+          ),
+          el(
+            "div",
+            { className: "sqr-plan-body" },
+            error ? el("div", { role: "alert", className: "sqr-form-error" }, error) : null,
+            !online ? el("p", { className: "sqr-muted" }, t("connection.offline")) : null,
+            view.activeConfig && view.config && describe2(view.activeConfig) !== describe2(view.config) ? el("div", { className: "sqr-plan-note" }, label("pendingConfig"), " · ", describe2(view.config)) : null,
+            tab === "settings" ? h(Settings, { ...props, run, busy, key: JSON.stringify(view.config) }) : h(
+              Fragment,
+              null,
+              pending.map((request) => h(Question, { key: request.id, request, view, state, busy, run, answer: (text) => {
+                void answer(request.id, text);
+              } })),
+              !view.plans.length ? el("p", { className: "sqr-muted" }, label("empty")) : null,
+              active.length && view.enabled ? el("p", { className: "sqr-muted" }, label("editHint")) : null,
+              [...view.plans].reverse().map((plan) => h(PlanCard, { key: plan.id, plan, state, run, busy })),
+              view.requests.length ? el(
+                "div",
+                { className: "sqr-plan-decisions" },
+                el("h3", null, label("latest")),
+                [...view.requests].reverse().filter((r) => !unresolved(r)).slice(0, 16).map((r) => el(
+                  "details",
+                  { key: r.id },
+                  el(
+                    "summary",
+                    null,
+                    el("strong", null, label(r.state === "abandoned" ? "abandoned" : r.action === "ask_user" ? "answerSent" : r.action ?? "unknown")),
+                    el("span", { className: "sqr-plan-source" }, sourceLabel(state, r.messageId))
+                  ),
+                  el("p", null, state.messages.find((m) => m.id === r.responseId)?.text ?? status)
+                ))
+              ) : null
+            )
+          )
+        )
+      ) : null
     );
   }
 
@@ -6275,6 +6862,11 @@ Please report this to https://github.com/markedjs/marked.`;
   }
 
   // browser/src/composer/SegmentEditor.ts
+  function plainRequest(tokens) {
+    if (tokens.some((token) => token.kind === "member")) return "";
+    const text = tokens.map((token) => token.kind === "text" ? token.text : "").join("").trim();
+    return text.startsWith("@") ? "" : text;
+  }
   var instances = 0;
   function SegmentEditor(props) {
     const { members, initialTokens, clearSignal, busy, controller, onChange, onSubmit } = props;
@@ -6400,6 +6992,12 @@ Please report this to https://github.com/markedjs/marked.`;
       }
       const segments2 = toSegments(tokens);
       if (segments2.length === 0) {
+        const text = plainRequest(tokens);
+        if (props.onAsk && text) {
+          setNotice(null);
+          props.onAsk(text);
+          return;
+        }
         setNotice(t("composer.empty"));
         return;
       }
@@ -6414,8 +7012,9 @@ Please report this to https://github.com/markedjs/marked.`;
     };
     const ignored = ignoredPrefix(draft);
     const segments = toSegments(draft);
+    const canAsk = !!props.onAsk && !!plainRequest(draft);
     const stale = hasStaleRecipient(draft, ids);
-    const hint = unsupported ? t("composer.singleRoundUnsupported") : notice ?? (stale ? t("composer.staleRecipient") : ignored === "" ? t(props.singleRound ? "composer.singleRoundHint" : "composer.segmentsHint") : `${t("composer.ignoredPrefix")}「${ignored.slice(0, 40)}」`);
+    const hint = unsupported ? t("composer.singleRoundUnsupported") : notice ?? (stale ? t("composer.staleRecipient") : ignored === "" ? t(props.singleRound ? "composer.singleRoundHint" : props.onAsk ? "coord.hint" : "composer.segmentsHint") : `${t("composer.ignoredPrefix")}「${ignored.slice(0, 40)}」`);
     const current2 = options[active];
     return el(
       "div",
@@ -6455,7 +7054,7 @@ Please report this to https://github.com/markedjs/marked.`;
         "aria-expanded": options.length > 0,
         "aria-controls": options.length === 0 ? void 0 : listId.current,
         "aria-activedescendant": current2 === void 0 ? void 0 : `${listId.current}-${current2.id}`,
-        "data-placeholder": t("composer.segmentsPlaceholder"),
+        "data-placeholder": t(props.onAsk ? "coord.placeholder" : "composer.segmentsPlaceholder"),
         onInput: () => {
           if (!composing.current) refresh();
         },
@@ -6541,16 +7140,112 @@ Please report this to https://github.com/markedjs/marked.`;
           el("button", {
             type: "button",
             className: "sqr-button",
-            disabled: busy || unsupported || segments.length === 0,
+            disabled: busy || unsupported || !canAsk && segments.length === 0,
             onClick: submit
-          }, busy ? t("composer.sending") : t("composer.send"))
+          }, busy ? t("composer.sending") : t(canAsk ? "coord.ask" : "composer.send"))
         )
       )
     );
   }
 
+  // browser/src/plan-styles.ts
+  var PLAN_CSS = `
+.sqr-main { position: relative; }
+.sqr-plan-trigger { display: inline-flex; gap: 6px; align-items: center; }
+.sqr-plan-trigger svg { color: var(--dsw-alias-brand-primary); }
+.sqr-plan-trigger[aria-expanded=true] { border-color: var(--dsw-alias-brand-primary); }
+.sqr-plan-bar, .sqr-plan-side, .sqr-coordinator {
+  --coord: var(--dsw-alias-brand-primary, #267096);
+  --coord-soft: color-mix(in srgb, var(--coord) 8%, transparent);
+  --coord-line: var(--dsw-alias-border-l1, #88919d40);
+  --coord-quiet: var(--dsw-alias-label-secondary, #6e7985);
+}
+.sqr-plan-bar { flex: none; padding: 7px 16px; font-size: 12px; background: var(--coord-soft); border-bottom: 1px solid var(--coord-line); }
+.sqr-plan-open, .sqr-question-link, .sqr-plan-link, .sqr-plan-tabs button {
+  cursor: pointer; background: transparent; font: inherit; color: inherit; border: none; padding: 0;
+}
+.sqr-plan-open { display: flex; align-items: center; gap: 5px 10px; flex-wrap: wrap; width: 100%; color: var(--coord-quiet); }
+.sqr-plan-open strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(34ch, 70%); color: var(--dsw-alias-label-primary); }
+.sqr-plan-more { margin-left: auto; color: var(--coord); }
+.sqr-plan-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--coord); flex: none; }
+.sqr-plan-bar[data-warning=yes] .sqr-plan-dot { background: var(--dsw-alias-state-error-primary, #c16235); }
+.sqr-plan-preview { margin-top: 6px; line-height: 1.55; max-height: 6em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sqr-question-link { display: block; width: 100%; margin-top: 6px; text-align: left; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sqr-plan-side, .sqr-plan-side * { box-sizing: border-box; }
+.sqr-plan-side {
+  position: absolute; z-index: 12; inset: 0 0 0 auto; width: min(390px,100%);
+  display: flex; flex-direction: column; background: var(--dsw-alias-bg-base);
+  border-left: 1px solid var(--coord-line); line-height: 1.55; outline: 0;
+}
+.sqr-plan-backdrop { position: absolute; z-index: 11; inset: 0; cursor: pointer; border: 0; background: #10203329; }
+@container sqr-panel (min-width: 1120px) {
+  .sqr-main:has(.sqr-plan-side) { padding-right: 390px; }
+  .sqr-plan-backdrop { display:none }
+}
+.sqr-plan-tabs { display: flex; gap: 18px; flex: none; border-bottom: 1px solid var(--coord-line); padding: 0 17px; }
+.sqr-plan-tabs button { padding: 14px 0 12px; font-weight: 550; border-bottom: 2px solid transparent; color: var(--coord-quiet); }
+.sqr-plan-tabs button[aria-pressed=true] { color: var(--coord); border-color: currentColor; }
+.sqr-plan-tabs .sqr-plan-close { margin-left: auto; padding: 0 4px; font-size: 20px; }
+.sqr-plan-body { padding: 14px 16px 24px; overflow-y: auto; overflow-wrap: anywhere; min-height: 0; }
+.sqr-plan-side p { margin: 0 0 10px; }
+.sqr-plan-side h3 { margin: 0; font-size: 14px; }
+.sqr-plan-side summary { cursor: pointer; }
+.sqr-plan-side button:disabled { opacity: .5; cursor: default; }
+.sqr-plan-side button:focus-visible, .sqr-plan-bar button:focus-visible, .sqr-plan-side summary:focus-visible { outline: 2px solid var(--coord); outline-offset: 3px; }
+.sqr-plan-settings { display: flex; flex-direction: column; gap: 12px; }
+.sqr-plan-settings > .sqr-plan-buttons { position: sticky; bottom: 0; padding: 8px 0; background: var(--dsw-alias-bg-base); z-index:1; }
+.sqr-plan-change div { margin: 4px 0; padding: 6px 8px; border-radius: 5px; font-size: 12px; white-space: pre-wrap; }
+.sqr-plan-added { background: color-mix(in srgb,#279870 14%,transparent); }
+.sqr-plan-removed { background: color-mix(in srgb,#d24849 10%,transparent); }
+.sqr-plan-settings .sqr-model-fields { display: flex; flex-direction: column; gap: 12px; }
+.sqr-plan-settings .sqr-input { width: 100%; max-width: 100%; }
+.sqr-plan-settings p, .sqr-plan-note, .sqr-plan-interrupt { color: var(--coord-quiet); font-size: 12px; }
+.sqr-plan-note, .sqr-plan-confirm { padding: 10px 12px; background: var(--coord-soft); border-radius: 9px; }
+.sqr-plan-interrupt { display: flex; align-items: center; gap: 6px; }
+.sqr-plan-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.sqr-plan-buttons button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.sqr-plan-side .sqr-destructive { color: var(--dsw-alias-state-error-primary); }
+.sqr-plan-card,.sqr-plan-question { margin-bottom: 12px; border-radius: 12px; border: 1px solid var(--coord-line); background: var(--dsw-alias-bg-layer-1); }
+.sqr-plan-card > summary { display: block; padding: 10px 12px; }
+.sqr-plan-overline, .sqr-step-head { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px; }
+.sqr-plan-overline { color: var(--coord-quiet); font-size:11px; font-weight:550; }
+.sqr-plan-overline::before { content: '›'; font-size:15px; line-height:1; align-self:center; }
+.sqr-plan-card[open] .sqr-plan-overline::before { transform:rotate(90deg); }
+.sqr-plan-source { color:inherit; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:4px; }
+.sqr-phase { font-size:11px; font-weight:500; margin-left:auto; color:var(--coord-quiet); }
+.sqr-phase[data-phase=active], .sqr-plan-step[data-phase=running] .sqr-phase { color:var(--coord); }
+.sqr-phase[data-phase=held],.sqr-phase[data-phase=blocked], .sqr-plan-step[data-phase=blocked] .sqr-phase { color:var(--dsw-alias-state-error-primary); }
+.sqr-plan-steps { border-block: 1px solid var(--coord-line); padding: 10px 13px 8px; list-style:none; margin:0; }
+.sqr-plan-step { display:flex; align-items:stretch; gap:8px; min-height:34px; position:relative; }
+.sqr-step-dot { flex:none; position:relative; width:12px; }
+.sqr-step-dot::before { content:''; display:block; box-sizing:border-box; width:9px; height:9px; position:absolute; left:2px; top:6px; border:1px solid var(--coord-quiet); border-radius:50%; }
+.sqr-plan-step:not(:last-child) .sqr-step-dot::after { content:''; position:absolute; left:6px; top:17px; bottom:-3px; width:1px; background:var(--coord-line); }
+.sqr-plan-step[data-phase=completed] .sqr-step-dot::before { border-color:#279870; background:#279870; }
+.sqr-plan-step[data-phase=running] .sqr-step-dot::before { border-color:var(--coord); background:var(--coord); box-shadow:0 0 0 3px var(--coord-soft); }
+.sqr-plan-step[data-phase=blocked] .sqr-step-dot::before { background:var(--dsw-alias-state-error-primary); border-color:transparent; }
+.sqr-plan-step[data-phase=skipped] { opacity:.65; }
+.sqr-step-copy { min-width:0; flex:1; padding-bottom:11px; }
+.sqr-step-prompt { font-size:12px; color:var(--coord-quiet); white-space:pre-wrap; max-height:8em; overflow:auto; }
+.sqr-step-refs { font-size:11px; color:var(--coord-quiet); }
+.sqr-step-refs code { display:block; overflow-wrap:anywhere; }
+.sqr-plan-card > .sqr-plan-buttons, .sqr-plan-card > .sqr-plan-confirm, .sqr-plan-change { margin:9px 12px; }
+.sqr-plan-question { border-color:var(--coord); padding:12px; }
+.sqr-plan-question strong { display:block; color:var(--coord); margin-bottom:6px; }
+.sqr-plan-question .sqr-plan-source { color:var(--coord-quiet); font-size:12px; margin-bottom:10px; }
+.sqr-plan-answer { display:flex; gap:6px; padding:8px 0; }
+.sqr-plan-answer input { flex:1; min-width:0; }
+.sqr-plan-link { color:var(--coord-quiet); font-size:12px; margin:5px; }
+.sqr-plan-decisions { margin-top:18px; }
+.sqr-plan-decisions details { margin-top:6px; padding-block:6px; border-bottom:1px solid var(--coord-line); }
+.sqr-plan-decisions .sqr-plan-source { color:var(--coord-quiet); font-size:12px; }
+.sqr-plan-decisions p { margin-top:8px; white-space:pre-wrap; }
+.sqr-message.sqr-coordinator { border-left:3px solid var(--coord); background:var(--coord-soft); }
+.sqr-coordinator .sqr-message-from { color:var(--coord); }
+`;
+
   // browser/src/styles.ts
   var CSS = `
+${PLAN_CSS}
 .sqr-root { container: sqr-panel / inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
 .sqr-sidebar { grid-area: 1 / 1 / -1 / 2; width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
 .sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
@@ -6813,6 +7508,7 @@ Please report this to https://github.com/markedjs/marked.`;
   function RoomPage({ sources: resolved = httpSources } = {}) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
     const [reading, setReading] = useState(null);
+    const [planTab, setPlanTab] = useState(null);
     const [models, setModels] = useState();
     const [modelMember, setModelMember] = useState(null);
     const [canCheck, setCanCheck] = useState(false);
@@ -6862,6 +7558,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const canManage = admin !== void 0;
     const saveLimits = hasLimits ? admin?.setHistoryPolicy?.bind(admin) : void 0;
     const state = feed.state;
+    const orchestration = admin?.orchestrate && admin.askCoordinator && streamId ? state.orchestration : void 0;
     const editingMember = state.members.find((member) => member.id === editing && member.roomId === selectedId);
     const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? emptyDraft;
     const refreshDirectory = useCallback(async (prefer) => {
@@ -6914,6 +7611,9 @@ Please report this to https://github.com/markedjs/marked.`;
       if (element !== null && stick.current) element.scrollTop = element.scrollHeight;
     }, [state.messages, state.deliveries]);
     useEffect(() => {
+      setPlanTab(null);
+    }, [selectedId, streamId]);
+    useEffect(() => {
       setPendingTasks((current2) => {
         let changed = false;
         const next = {};
@@ -6949,6 +7649,7 @@ Please report this to https://github.com/markedjs/marked.`;
     }, [admin]);
     const closeForm = useCallback(() => {
       capabilityRequest.current += 1;
+      setPlanTab(null);
       setAdding(false);
       setEditing(null);
       setEditingLimits(false);
@@ -6960,6 +7661,7 @@ Please report this to https://github.com/markedjs/marked.`;
       setCapabilitiesLoading(false);
     }, []);
     const openForm = () => {
+      setPlanTab(null);
       if (adding) {
         closeForm();
         return;
@@ -7031,8 +7733,9 @@ Please report this to https://github.com/markedjs/marked.`;
         [selectedId]: { ...current2[selectedId] ?? emptyDraft, ...change }
       }));
     };
-    const send = async (segments) => {
+    const send = async (segments, question) => {
       if (selected === null || sending.current) return;
+      if (question && (!admin?.askCoordinator || !orchestration?.enabled)) return;
       const room2 = selected.id;
       const { singleRound } = draft;
       let requestId;
@@ -7048,12 +7751,12 @@ Please report this to https://github.com/markedjs/marked.`;
       setBusy(true);
       try {
         if (state.sendReceipts && resolved.stream.getSendReceipt) {
-          const value = JSON.stringify([segments, singleRound]);
+          const value = JSON.stringify([segments, singleRound, question]);
           const previous = sendIds.current.get(room2);
           requestId = previous?.value === value ? previous.requestId : createRequestId();
           sendIds.current.set(room2, { value, requestId });
         }
-        const reply = await resolved.stream.say({
+        const reply = question && admin?.askCoordinator ? await admin.askCoordinator({ room: room2, text: question, requestId: requestId ?? createRequestId(), singleRound }) : await resolved.stream.say({
           room: room2,
           segments,
           ...singleRound && { singleRound },
@@ -7253,6 +7956,36 @@ Please report this to https://github.com/markedjs/marked.`;
             canManage || canRead ? el(
               "div",
               { className: "sqr-header-actions" },
+              orchestration ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "sqr-ghost-button sqr-plan-trigger",
+                  "data-action": "toggle-plans",
+                  "aria-expanded": planTab !== null,
+                  onClick: () => {
+                    closeForm();
+                    setPlanTab(planTab ? null : orchestration.enabled ? "plans" : "settings");
+                  }
+                },
+                el(
+                  "svg",
+                  {
+                    viewBox: "0 0 16 16",
+                    width: 15,
+                    height: 15,
+                    "aria-hidden": true,
+                    stroke: "currentColor",
+                    strokeWidth: 1.5,
+                    fill: "none",
+                    strokeLinecap: "round"
+                  },
+                  el("rect", { x: 1.5, y: 1.5, width: 4, height: 4, rx: 1 }),
+                  el("path", { d: "M3.5 6v5a1 1 0 0 0 1 1h5M6 3.5h6" }),
+                  el("rect", { x: 10, y: 10, width: 4.5, height: 4, rx: 1 })
+                ),
+                t(orchestration.enabled ? "coord.plans" : "coord.setup")
+              ) : null,
               canManage ? el("button", {
                 type: "button",
                 className: "sqr-ghost-button",
@@ -7363,6 +8096,23 @@ Please report this to https://github.com/markedjs/marked.`;
             }
           }) : null,
           state.connected ? null : el("div", { className: "sqr-offline" }, t("connection.offline")),
+          orchestration && admin && streamId ? h(OrchestrationPanel, {
+            key: room.id + "/" + streamId,
+            room: room.id,
+            streamId,
+            state,
+            view: orchestration,
+            admin,
+            loadModels,
+            watchModels,
+            online: feed.synchronized,
+            tab: planTab,
+            select: (tab) => {
+              closeForm();
+              setPlanTab(tab);
+            },
+            reload: feed.reload
+          }) : null,
           h(MessageList, {
             key: "messages-" + (streamId ?? room.id),
             monitor: {
@@ -7405,7 +8155,10 @@ Please report this to https://github.com/markedjs/marked.`;
               onChange: (tokens) => updateDraft({ tokens }),
               onSubmit: (segments) => {
                 void send(segments);
-              }
+              },
+              onAsk: orchestration?.enabled ? (text) => {
+                void send([], text);
+              } : void 0
             })
           )
         )

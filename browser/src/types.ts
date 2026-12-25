@@ -3,7 +3,7 @@ import type {
   HistoryPolicy, HistoryPolicyUpdate, ModelSettings, ModelCatalog, ModelQuery, ModelSelection, ModelOption, ModelChoice, ModelUpdate,
   EnvironmentReport, ArchivePage, ArchiveQuery, HistoryHost, HistoryPage, HistoryEntry, HistoryKind, HistoryRoom, TimelineQuery, DirectoryCapabilities,
   Interaction, ResponseInput, Answer, TaskDetail, TaskQuery, Progress, RoomAction, TaskMutation, MemberMutation, AddNow, ApplyAt, Backend, BackendKind, BackendTransport, ContextMode, CreateRoomInput, Delivery as DeliveryV2, Json, ListBackends,
-  Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, Message as MessageV2, Mode, ModelInfo,
+  Member, MemberBackend, MemberInput, MemberPermissions, MemberWithPermissions, Message as MessageV2, Mode, ModelInfo, OrchestrationView,
   PanelHost, PermissionField, PermissionOption, PermissionValues, Product, Room as RoomV2, RoomAdmin, RoomAdminM44,
   RoomEvent as RoomEventV2, RoomHost as RoomHostV2, RoomRef, SegmentInput, Update,
 } from '../../contracts/room-ui/v2.js'
@@ -72,6 +72,7 @@ export type FeedDelivery = DeliveryV2
 export type FeedEvent = RoomEventV2
 
 export interface FeedState {
+  orchestration?: OrchestrationView
   streamId?: string
   serverTime?: number
   allowed?: readonly RoomAction[]

@@ -26,6 +26,7 @@ export const capabilities = z.object({
   sendReceipts: z.literal(true).optional(),
   continueQueue: z.literal(true).optional(),
   singleRound: z.literal(true).optional(),
+  orchestration:z.literal(true).optional(),
 }) satisfies z.ZodType<NonNullable<Snapshot['capabilities']>>
 
 /** Strip unknown fields. Older or malformed feeds must not enable buttons. */

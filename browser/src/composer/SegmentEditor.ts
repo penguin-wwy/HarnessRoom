@@ -25,6 +25,14 @@ export interface SegmentEditorProps {
   controller: RefObject<SegmentEditorHandle | null>
   onChange(tokens: EditorToken[]): void
   onSubmit(segments: SegmentInput[]): void
+  onAsk?(text: string): void
+}
+
+function plainRequest(tokens: readonly EditorToken[]): string {
+  if (tokens.some(token=>token.kind==='member')) return ''
+  const text=tokens.map(token=>token.kind==='text' ? token.text : '').join('').trim()
+  // A partially typed address must not silently become a coordinator request.
+  return text.startsWith('@') ? '' : text
 }
 
 let instances = 0
@@ -165,6 +173,12 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
     }
     const segments = toSegments(tokens)
     if (segments.length === 0) {
+      const text = plainRequest(tokens)
+      if (props.onAsk && text) {
+        setNotice(null)
+        props.onAsk(text)
+        return
+      }
       setNotice(t('composer.empty'))
       return
     }
@@ -181,11 +195,12 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
 
   const ignored = ignoredPrefix(draft)
   const segments = toSegments(draft)
+  const canAsk = !!props.onAsk && !!plainRequest(draft)
   const stale = hasStaleRecipient(draft, ids)
   // A stale token and an ignored prefix are both visible before the user tries to send.
   const hint = unsupported ? t('composer.singleRoundUnsupported') : notice ?? (stale
     ? t('composer.staleRecipient')
-    : ignored === '' ? t(props.singleRound ? 'composer.singleRoundHint' : 'composer.segmentsHint') : `${t('composer.ignoredPrefix')}「${ignored.slice(0, 40)}」`)
+    : ignored === '' ? t(props.singleRound ? 'composer.singleRoundHint' : props.onAsk ? 'coord.hint' : 'composer.segmentsHint') : `${t('composer.ignoredPrefix')}「${ignored.slice(0, 40)}」`)
   const current = options[active]
   return el('div', { className: 'sqr-editor-wrap' },
     options.length === 0 ? null : el('ul', {
@@ -218,7 +233,7 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
       'aria-expanded': options.length > 0,
       'aria-controls': options.length === 0 ? undefined : listId.current,
       'aria-activedescendant': current === undefined ? undefined : `${listId.current}-${current.id}`,
-      'data-placeholder': t('composer.segmentsPlaceholder'),
+      'data-placeholder': t(props.onAsk ? 'coord.placeholder' : 'composer.segmentsPlaceholder'),
       onInput: () => { if (!composing.current) refresh() },
       onCompositionStart: () => { composing.current = true },
       onCompositionEnd: () => { composing.current = false; refresh() },
@@ -288,9 +303,9 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
         el('button', {
           type: 'button',
           className: 'sqr-button',
-          disabled: busy || unsupported || segments.length === 0,
+          disabled: busy || unsupported || (!canAsk && segments.length === 0),
           onClick: submit,
-        }, busy ? t('composer.sending') : t('composer.send')),
+        }, busy ? t('composer.sending') : t(canAsk ? 'coord.ask' : 'composer.send')),
       ),
     ),
   )

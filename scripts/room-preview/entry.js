@@ -2,6 +2,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.ts'
+import { withOrchestration } from '../../contracts/room-ui/mock-orchestration.ts'
 import { todayBackends } from '../../contracts/room-ui/m4-catalog.ts'
 import { defaultSources } from '../../browser/src/host/sources.ts'
 import { scriptedReply } from '../../contracts/room-ui/scenarios-v2.js'
@@ -9,6 +10,8 @@ import { scriptedReply } from '../../contracts/room-ui/scenarios-v2.js'
 const catalog = new URLSearchParams(location.search).get('catalog') === 'persistent'
   ? todayBackends.filter(row => row.mode !== 'oneshot') : todayBackends
 const host = createMockPanelHost({ reply: scriptedReply, backends: catalog })
+const example = new URLSearchParams(location.search).get('plans')
+if (example) withOrchestration(host,example)
 const sources = defaultSources(host)
 window.__preview = { host }
 const step = () => host.advance()

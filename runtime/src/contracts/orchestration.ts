@@ -19,7 +19,8 @@ export interface PlanView {
   paused: boolean
   holds: string[]
   nodes: NodeView[]
-  changes: { revision: number; messageId: string; added: string[]; removed: string[] }[]
+  changes: { revision: number; messageId: string; added: string[]; removed: string[];
+    before?: string[]; after?: string[] }[]
 }
 
 export interface CoordinationView {

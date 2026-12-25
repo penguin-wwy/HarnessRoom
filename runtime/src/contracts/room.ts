@@ -192,6 +192,8 @@ export interface Delivery {
 }
 
 export type FeedUpdate =
+  | { type: 'orchestration'; orchestration: OrchestrationView }
+  | { type: 'coordination-preview'; requestId: string; text: string }
   | { type: 'invalidate'; reason: 'roster' | 'actions' }
   | { type: 'message'; message: Message }
   | { type: 'delivery'; delivery: Delivery }

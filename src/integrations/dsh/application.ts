@@ -191,6 +191,15 @@ export class RoomApplication {
     return this.runtime.application.continueQueue(HOST_CALLER,input)
   }
 
+  async orchestrate(input: unknown) {
+    return this.runtime.application.orchestrate(HOST_CALLER, input)
+  }
+
+  async askCoordinator(input: unknown) {
+    // Use the same principal as RoomFeed.say and its durable receipt lookup.
+    return this.runtime.application.askCoordinator({ ...HOST_CALLER, kind:'human', principalId:'owner' }, input)
+  }
+
   async removeMember(exec: ToolExec | undefined, input: Input) {
     const caller = this.admin(exec)
     const parsed = removeInput.safeParse(input)

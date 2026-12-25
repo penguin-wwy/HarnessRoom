@@ -1115,12 +1115,15 @@ export class RoomService {
 
   private coordinationChanged(save: boolean) {
     if (this.stopped || this.sealed || this.storageFailed) return
+    if (!save) {
+      const request = this.planning.requests.find(r=>r.state==='running')
+      if (request) this.events.publish({type:'coordination-preview',requestId:request.id,text:this.coordinator.view().preview ?? ''})
+      return
+    }
     this.events.batch(()=>{
-      this.events.publish({type:'invalidate',reason:'actions'})
-      if (save) {
-        this.planning.revision++
-        this.checkpoint()
-      }
+      this.planning.revision++
+      this.events.publish({type:'orchestration',orchestration:this.planSnapshot()})
+      this.checkpoint()
     })
   }
 

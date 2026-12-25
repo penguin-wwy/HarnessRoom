@@ -6,6 +6,7 @@ export function owner(): import('../../src/integrations/dsh/http.js').WebPeer {
 }
 
 export interface FakeContextOptions {
+  replyText?: (input:string) => string
   /** Throw at this tool registration. */
   failTool?: number
   /** Omit the agent registry, so a native member reports an unavailable backend. */
@@ -41,7 +42,7 @@ export function fakeContext(options: FakeContextOptions = {}) {
             emit('session/event', agent.session, { type: 'tool/call', data: { turn: current, callId } })
             options.onFollowup(agent, input, callId)
           }
-          agent.session.events.push({ type: 'assistant/message', data: { turn: current, message: { content: [{ type: 'text', text: 'native reply' }] } } })
+          agent.session.events.push({ type: 'assistant/message', data: { turn: current, message: { content: [{ type: 'text', text: options.replyText?.(input) ?? 'native reply' }] } } })
           emit('session/event', agent.session, { type: 'turn/end', data: { turn: current, reason: { kind: 'completed' } } })
           resolve()
         }))
