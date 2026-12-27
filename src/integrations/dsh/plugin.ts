@@ -1,5 +1,5 @@
 /** Plugin assembly: one Runtime per instance, one route, seven tools, released newest first. */
-import type { KimiProfiles, Scheduling } from '../../../vendor/agent-room-runtime/index.js'
+import type { PluginConfig, PluginContext } from './entry.js'
 import { RoomApplication, type ToolExec } from './application.js'
 import { listPublicBackends } from './backends.js'
 import { nativeCatalog } from './model-catalog.js'
@@ -13,31 +13,7 @@ import { nativeForks } from './native-fork.js'
 import { createRuntime, type Runtime } from './runtime.js'
 import { createRoomTools } from './tools.js'
 
-export interface PluginLogger {
-  info(...args: unknown[]): void
-  warn(...args: unknown[]): void
-}
-
-export interface PluginContext {
-  logger: PluginLogger
-  webServer: { register(route: unknown): () => void }
-  tools: { register(tool: unknown): () => void }
-  /** DSH services the native adapter uses. */
-  on(event: string, listener: (...args: any[]) => void): () => void
-  get(name: string): unknown
-}
-
-export interface PluginConfig {
-  dataDir?: string
-  storage?: 'sqlite' | 'json'
-  scheduling?: Scheduling
-  /** Stable, non-secret host identity used to bind saved remote sessions. */
-  identityRef?: string
-  /** Operator-approved Kimi launch profiles. Room input can only select them by reference. */
-  kimiProfiles?: KimiProfiles
-  /** Grant CLI and Web visibility only on new Kimi ACP conversations. */
-  shareKimiWithWeb?: boolean
-}
+export type { PluginConfig, PluginContext, PluginLogger } from './entry.js'
 
 export interface MountOptions {
   ctx: PluginContext

@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -97,6 +97,30 @@ test('the plugin and Runtime lockfiles use immutable npm registry tarballs', () 
       assert.match(pkg.integrity, /^sha512-\S+$/, key)
     }
   }
+})
+
+test('strict TypeScript consumers can use the installed plugin and RoomHost v2', async t => {
+  const { consumer } = await install(t)
+  const installed = join(consumer, 'node_modules', 'dsh-harness-room')
+  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  assert.equal(manifest.types, manifest.exports['.'].types)
+  const declarations = tree(installed).filter(file => !file.startsWith('node_modules/') && file.endsWith('.d.ts'))
+  assert.deepEqual(declarations.sort(), ['contracts/room-ui/v2.d.ts', 'dist/src/integrations/dsh/entry.d.ts'])
+  copyFileSync(join(root, 'test/fixtures/package-consumer.mts'), join(consumer, 'consumer.mts'))
+  writeFileSync(join(consumer, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      strict: true, module: 'NodeNext', target: 'ES2023', lib: ['ES2023'],
+      types: [], skipLibCheck: false, verbatimModuleSyntax: true, noEmitOnError: true,
+    },
+    files: ['consumer.mts'],
+  }))
+  const tsc = join(root, 'node_modules/typescript/bin/tsc')
+  const result = spawnSync(process.execPath, [tsc, '--project', '.', '--pretty', 'false'], {
+    cwd: consumer, timeout: 60_000, encoding: 'utf8',
+  })
+  assert.ifError(result.error)
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  await run(process.execPath, ['consumer.mjs'], { cwd: consumer, timeout: 15_000 })
 })
 
 test('the tarball installs outside the repository with its vendored Runtime', async t => {

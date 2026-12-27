@@ -25,8 +25,15 @@
   "engines": {
     "dsh": "^0.2.3-alpha.4 || ^0.3.0-rc.3"
   },
+  "types": "./dist/src/integrations/dsh/entry.d.ts",
   "exports": {
-    ".": "./index.js",
+    ".": {
+      "types": "./dist/src/integrations/dsh/entry.d.ts",
+      "default": "./index.js"
+    },
+    "./room-ui/v2": {
+      "types": "./contracts/room-ui/v2.d.ts"
+    },
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -36,7 +43,7 @@
     "index.js",
     "client.js",
     "dist/src/**/*.js",
-    "dist/src/**/*.d.ts",
+    "dist/src/integrations/dsh/entry.d.ts",
     "dist/vendor/**/*.js",
     "contracts/room-ui/v2.d.ts",
     "cordis.patch.yml",
