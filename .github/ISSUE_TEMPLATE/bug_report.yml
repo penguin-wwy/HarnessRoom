@@ -1,0 +1,29 @@
+name: Bug report / 问题反馈
+description: Report a reproducible, non-sensitive problem. 请仅报告可公开的普通问题。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security or privacy issue?** Stop here and email [940375606@qq.com](mailto:940375606@qq.com) privately. See SECURITY.md.
+        Never include login links, tokens, credentials, environment dumps, real conversations, session IDs, databases, backups or unredacted logs and screenshots.
+
+        **涉及安全或隐私？** 请勿公开提交，按 SECURITY.md 说明私下发送邮件。
+        请勿提交登录链接、令牌、凭据、完整环境变量、真实会话内容或 ID、数据库、备份及未脱敏的日志或截图。
+  - type: input
+    id: versions
+    attributes:
+      label: Versions and platform / 版本和平台
+      description: Include the plugin, DSH, Node.js, OS, backend and connection mode where relevant.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: Use a temporary workspace and synthetic messages. 请使用临时工作区和虚构消息。
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior / 预期和实际结果
+    validations:
+      required: true

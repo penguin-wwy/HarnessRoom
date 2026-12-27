@@ -33,10 +33,14 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
     for (const file of ['index.js', 'index.d.ts', 'agent/server/entry.js', 'standalone/main.js']) {
       assert.ok(runtime.files.includes('dist/src/' + file), 'Missing ' + file)
     }
-    assert.ok(runtime.files.every(f => f.startsWith('dist/src/') || f === 'package.json' || f === 'README.md'))
+    assert.ok(runtime.files.every(f => f.startsWith('dist/src/') || ['package.json', 'README.md', 'LICENSE'].includes(f)))
+    assert.ok(runtime.files.includes('LICENSE'))
     assert.ok(!runtime.files.some(path => path.includes('storage/legacy.')))
     const modules = ['ws', 'zod'].map(name => pack('./node_modules/' + name).path)
     npm(consumer, 'install', '--offline', '--no-audit', '--ignore-scripts', '--legacy-peer-deps', runtime.path, ...modules)
+    const installed = join(consumer, 'node_modules', 'agent-room-runtime')
+    assert.equal(JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).license, 'SEE LICENSE IN LICENSE')
+    assert.equal(readFileSync(join(installed, 'LICENSE'), 'utf8'), readFileSync(join(root, 'LICENSE'), 'utf8'))
 
     const fake = readFileSync(new URL('./fixtures/fake-cli.js', import.meta.url), 'utf8')
     writeFileSync(join(bin, 'package.json'), '{"type":"module"}')

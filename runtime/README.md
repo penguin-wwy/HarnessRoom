@@ -3,6 +3,11 @@
 A standalone TypeScript package for member identity, execution and room routing.
 The DSH plugin in the repository root uses the same room service.
 
+This package is [source-available under MITNC-1.1](LICENSE). The license
+restricts certain parties and uses. Report vulnerabilities privately to
+[940375606@qq.com](mailto:940375606@qq.com) using a minimal example with
+synthetic data. Omit credentials, session IDs, databases and backups.
+
 From this directory, use Node.js 22 or newer and run:
 
 ```sh
