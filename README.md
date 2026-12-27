@@ -25,7 +25,15 @@ Open `.local/mock/panel.html` in a browser. The demo controls are in Chinese. Se
 
 ## Install in DSH
 
-Start with a model configured in DSH Web. External agents are optional. The example uses Node.js 24.24.0, DSH 0.3.0-rc.3 and a profile named `web`. Substitute your own profile name in the last command. Run these commands from the repository root.
+Start with a model configured in DSH Web. External agents are optional. The examples use Node.js 24.24.0, DSH 0.3.0-rc.3 and a profile named `web`. Substitute your profile name if it differs. Upgrading a development build? [Back up the room store](docs/context.md#offline-backups-and-migration) first.
+
+**From a release archive.** Place `dsh-harness-room-0.1.0.tgz` and `SHA256SUMS` from the [same release](CHANGELOG.md) in one directory. Run the following there. The package includes the built plugin and Runtime. DSH needs access to npm to install dependencies.
+
+```sh
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile web add "$PWD/dsh-harness-room-0.1.0.tgz"
+```
+
+**From source.** Run these commands from the repository root. Keep the checkout in place while DSH links to it.
 
 ```sh
 npm --prefix runtime ci

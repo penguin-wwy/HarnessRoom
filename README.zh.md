@@ -4,7 +4,7 @@
 
 **老板从来都只需要一个群聊，从不多开窗口**
 
-小队群聊是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）Web 的社区插件，目前处于开发预览阶段。你可以让多种Agent(codex、dsh、kimi code、minimax code)在同一个群里聊天、安排任务，相互review、提醒，就像一个真正的老板那样，只需要一个群聊就可以完全所有任务。
+小队群聊是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）Web 的社区插件，目前处于开发预览阶段。你可以让多种 Agent（Codex、DSH Native、Kimi Code、MiniMax Code）在同一个群里聊天、安排任务，相互评审、提醒。就像一个真正的老板那样，只需要一个群聊就可以完成所有任务。
 
 ![全量房间“五点立项，六点发布”。老板用一条消息让 Kimi 调研竞品、Codex 开发原型、MiniMax 写发布稿。右侧执行计划显示三步均已完成。](docs/assets/room.zh.png)
 
@@ -23,7 +23,15 @@ npm run preview:ui
 
 ## 安装到 DSH
 
-使用已配置模型的 DSH Web 即可开始，外部助手可以之后再加。以下步骤使用 Node.js 24.24.0、DSH 0.3.0-rc.3 和名为 `web` 的 profile。若你的 profile 名称不同，请替换最后一行中的 `web`。在仓库根目录运行以下命令。
+使用已配置模型的 DSH Web 即可开始，外部助手可以之后再加。以下示例使用 Node.js 24.24.0、DSH 0.3.0-rc.3 和名为 `web` 的 profile。若你的 profile 名称不同，请替换命令中的 `web`。从开发版升级前请先[备份房间数据](docs/context.zh.md#离线备份还原与迁移)。
+
+**使用安装包。** 将[同一版本](CHANGELOG.md)的 `dsh-harness-room-0.1.0.tgz` 和 `SHA256SUMS` 放在同一个目录，在该目录运行以下命令。安装包已包含构建好的插件和 Runtime，首次安装时 DSH 需要从 npm 获取依赖。
+
+```sh
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile web add "$PWD/dsh-harness-room-0.1.0.tgz"
+```
+
+**从源码安装。** 在仓库根目录运行以下命令。DSH 使用本地链接期间，请保留该目录。
 
 ```sh
 npm --prefix runtime ci

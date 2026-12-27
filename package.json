@@ -65,6 +65,7 @@
     "icon.svg",
     "README.md",
     "README.zh.md",
+    "CHANGELOG.md",
     "CONTRIBUTING.md",
     "CODE_OF_CONDUCT.md",
     "SECURITY.md",
@@ -86,7 +87,9 @@
     "preview:ui": "node scripts/room-preview/build.js",
     "mock:ui": "node scripts/export-room-mocks.js",
     "test:ui": "node --test test/room-ui-v2.test.js",
-    "prepack": "npm run build:host"
+    "prepack": "npm --prefix runtime run build && npm run build:host && npm run build:client",
+    "release:pack": "npm run prepack && node dist/scripts/pack-release.js",
+    "test:release": "node --test dist/test/release/dsh.test.js"
   },
   "dsh": {
     "bundle": {

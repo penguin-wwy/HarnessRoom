@@ -2,7 +2,31 @@
 
 [dsh-harness-room](../README.md) · [中文说明](development.zh.md)
 
-[Tools and panel API](#tools-and-panel-api) · [Development](#development)
+[TypeScript imports](#typescript-imports) · [Tools and panel API](#tools-and-panel-api) · [Development](#development) · [Packaging and verification](#packaging-and-verification)
+
+## TypeScript imports
+
+The plugin is an ES module. The root entry provides the DSH plugin
+exports and their types. Use a type-only import for the
+[RoomHost v2 contract](../contracts/room-ui/v2.d.ts).
+
+```ts
+import { apply, type PluginConfig, type PluginContext } from 'dsh-harness-room'
+import type { RoomHost, Snapshot } from 'dsh-harness-room/room-ui/v2'
+
+export function mount(ctx: PluginContext, config: PluginConfig) {
+  return apply(ctx, config)
+}
+
+export async function snapshot(host: RoomHost, room: string): Promise<Snapshot> {
+  return host.getState(room)
+}
+```
+
+Use a TypeScript resolver that reads package exports, such as NodeNext.
+The host supplies the implementation of RoomHost. Files under `dist/`
+are internal. The [standalone Runtime](../runtime/README.md) is built
+from its own source tree.
 
 ## Tools and panel API
 
@@ -68,14 +92,13 @@ bundle ships the compiled host and Runtime. Regenerate `client.js` after
 changing the browser TypeScript.
 
 ```sh
-npm --prefix runtime ci
+npm --prefix runtime ci --ignore-scripts
 npm --prefix runtime run build
-npm ci
+npm ci --ignore-scripts
 npm run build:client
 npm run check
 npm --prefix runtime test
 npm test
-npm pack --dry-run
 ```
 
 The offline suites use local fixtures. After `npm ci` in the repository root,
@@ -84,3 +107,27 @@ run `npm run preview:ui`. Open
 `.local/mock/v2.html` for segment and context diagnostics. Find the fixtures in
 `contracts/room-ui/mock-panel.ts` in the source checkout.
 `npm run mock:ui` exports deterministic JSON examples.
+
+## Packaging and verification
+
+Use a separate checkout for release builds. Building replaces `dist/` and
+`client.js`, which a running profile may have linked. Install both sets
+of dependencies as shown above. The first version in the
+[changelog](../CHANGELOG.md) must match the root package version.
+
+```sh
+npm run release:pack
+npm run test:release
+```
+
+The first command rebuilds the Runtime, host and browser bundle, then
+writes the plugin tarball, `SHA256SUMS` and `RELEASE_NOTES.md` to
+`.local/releases/v<version>/`. It does not publish or tag anything.
+The release notes come from the first entry in the changelog.
+
+The second command is an opt-in check using DSH Web and pnpm on your
+PATH. It needs registry access to install dependencies. It verifies the
+checksum, installs the archive into a temporary Web profile, sends one
+message to a local model stub, restarts DSH, checks for replay and removes
+the plugin. No model credentials are needed. Tested on macOS ARM64 with
+Node.js 24.24.0, DSH 0.3.0-rc.3 and pnpm 11.21.0.

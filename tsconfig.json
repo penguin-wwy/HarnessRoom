@@ -16,5 +16,5 @@
     "rootDir": ".",
     "outDir": "dist"
   },
-  "include": ["src/**/*.ts", "test/host/**/*.ts", "contracts/**/*.d.ts"]
+  "include": ["src/**/*.ts", "scripts/pack-release.ts", "test/host/**/*.ts", "test/release/**/*.ts", "contracts/**/*.d.ts"]
 }

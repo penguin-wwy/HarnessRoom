@@ -28,7 +28,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
-      - run: npm pack --dry-run
+      - run: npm run release:pack
+      - name: Verify the release archive
+        run: |
+          version=$(node -p "require('./package.json').version")
+          cd ".local/releases/v$version"
+          sha256sum --check SHA256SUMS
   standalone:
     runs-on: ubuntu-latest
     strategy:

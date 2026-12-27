@@ -2,7 +2,26 @@
 
 [dsh-harness-room](../README.zh.md) · [English](development.md)
 
-[工具和面板接口](#工具和面板接口) · [开发](#开发)
+[TypeScript 导入](#typescript-导入) · [工具和面板接口](#工具和面板接口) · [开发](#开发) · [打包与验收](#打包与验收)
+
+## TypeScript 导入
+
+插件采用 ES 模块。包入口提供 DSH 插件的导出和类型声明。[RoomHost v2 契约](../contracts/room-ui/v2.d.ts)通过独立的类型入口提供，使用 `import type` 导入。
+
+```ts
+import { apply, type PluginConfig, type PluginContext } from 'dsh-harness-room'
+import type { RoomHost, Snapshot } from 'dsh-harness-room/room-ui/v2'
+
+export function mount(ctx: PluginContext, config: PluginConfig) {
+  return apply(ctx, config)
+}
+
+export async function snapshot(host: RoomHost, room: string): Promise<Snapshot> {
+  return host.getState(room)
+}
+```
+
+请选择 NodeNext 等支持包导出映射的 TypeScript 解析方式。RoomHost 的实现由宿主提供。`dist/` 下的文件属于内部实现。[独立 Runtime](../runtime/README.md) 可以在其源码目录中单独构建。
 
 ## 工具和面板接口
 
@@ -35,14 +54,26 @@
 推荐使用 Node.js 24.24.0。运行 DSH 时请核对相应版本的 Node.js 要求。先构建独立 Runtime，再构建插件。安装包包含编译后的宿主集成与 Runtime。修改浏览器端 TypeScript 后需要重新生成 `client.js`。
 
 ```sh
-npm --prefix runtime ci
+npm --prefix runtime ci --ignore-scripts
 npm --prefix runtime run build
-npm ci
+npm ci --ignore-scripts
 npm run build:client
 npm run check
 npm --prefix runtime test
 npm test
-npm pack --dry-run
 ```
 
 离线测试使用本地模拟后端。在根目录运行 `npm ci` 后，执行 `npm run preview:ui`，打开 `.local/mock/panel.html` 即可用模拟数据预览面板。模拟数据来自源码中的 `contracts/room-ui/mock-panel.ts`。`.local/mock/v2.html` 展示分组和上下文诊断。运行 `npm run mock:ui` 可导出固定的 JSON 示例。
+
+## 打包与验收
+
+构建会替换 `dist/` 和 `client.js`，建议在未被运行中 DSH 链接的独立源码目录进行。按上文安装两份依赖，确认[变更记录](../CHANGELOG.md)的首个版本号与根包一致。
+
+```sh
+npm run release:pack
+npm run test:release
+```
+
+第一条命令重新构建 Runtime、宿主和浏览器端，在 `.local/releases/v<版本号>/` 生成插件压缩包、`SHA256SUMS` 和 `RELEASE_NOTES.md`。发布说明取自变更记录的首个版本。打包不会自动发布或创建 Git 标签。
+
+第二条命令按需执行，需要能在 PATH 中找到 DSH Web 和 pnpm，并能从 npm 下载依赖。它会校验压缩包，在全新的临时 Web profile 中安装插件，给本地模拟模型发一条消息，重启 DSH 检查是否重复发送，再卸载插件。无需模型凭证。已在 macOS ARM64、Node.js 24.24.0、DSH 0.3.0-rc.3 和 pnpm 11.21.0 环境验证。
