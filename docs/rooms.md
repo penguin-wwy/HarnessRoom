@@ -24,7 +24,7 @@ root. Keep the directory available while the profile links to it.
 dsh plugin --profile web add "$PWD"
 ```
 
-1. Open **Squad rooms** and create a room. The default context mode is **Group**.
+1. Open **Squad rooms** and click **New room**. For a team working on one problem, change **Context mode** from the default `group` to [`full`](context.md#context-and-storage). Messages to one member can then inform another member’s next task.
 2. Add a member. Give it a unique handle and choose a backend and connection.
    You can set its role, instructions, working directory, model and available permissions.
 3. Type `@` and select a recipient, or click a member chip. Confirm multiple
@@ -88,7 +88,7 @@ check the roster and original client for a new fork before trying again.
 
 ### AI orchestration
 
-Rooms use rules by default. In a **Group** or **Full** room, open **AI
+Rooms use rules by default. In a **Full** or **Group** room, open **AI
 orchestration**, choose a backend, model and reasoning effort, then enable
 it. This requires a compatible host with SQLite storage or a temporary
 Runtime. Direct rooms keep their existing routing.

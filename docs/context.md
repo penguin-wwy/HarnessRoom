@@ -6,16 +6,28 @@
 
 ## Context and storage
 
+**We recommend Full when everyone is working on the same problem.** For
+example, ask `@dev` why a payment might be processed twice. After dev
+replies, ask only `@review` to design a test. In Full mode, review can
+see that first exchange. In Group mode, include both members in the
+original request if you want them to share the discussion.
+
 | Mode | What enters a member's subsequent requests |
 | --- | --- |
-| Group | Discussion and replies for groups that included the member, plus the results of their handoffs |
+| Full (recommended) | Room discussion excluding the member's own replies, with configurable history limits |
+| Group (default) | Discussion and replies for groups that included the member, plus the results of their handoffs |
 | Direct | Only parts addressed to this member |
-| Full | Room discussion excluding the member's own replies, with configurable history limits |
 
 The current request is scoped to its recipient group. The room adds visible
 messages after the member's previous progress boundary and before the
 current request. Group and Direct send that entire increment. A persistent
 conversation also retains its own previous turns.
+
+With [AI orchestration](rooms.md#ai-orchestration) enabled, the coordinator
+can see individually addressed messages. Its chat explanations and
+your questions sent only to it stay out of members’ shared history,
+even in Full mode. Each assigned member receives the instructions for
+its own step. The complete plan stays with the coordinator and the panel.
 
 ### History limits for Full rooms
 

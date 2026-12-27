@@ -2,13 +2,15 @@
 
 [中文说明](README.zh.md) · [Offline preview](#offline-preview) · [Install](#install-in-dsh) · [Compare connections](docs/backends.md#compare-connections) · [Source-available under MITNC-1.1](#license)
 
-**Have Codex fix a bug, Kimi review the patch and MiniMax run the regression tests, all in one chat.**
+**One group chat. No extra windows. You’re the boss.**
 
-Squad rooms is a community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web, currently in developer preview. Choose who gets each request with `@`. Each member keeps a separate conversation. Members work independently by default. Turn on a coordinator when one task depends on another.
+Squad rooms is a community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web, currently in developer preview.
 
-![A plan to prevent duplicate charges. Codex has patched the bug, Kimi has flagged two test cases and MiniMax is testing concurrent retries.](docs/assets/room.en.png)
+Bring Codex, DSH Native, Kimi Code and MiniMax Code into the same conversation. Assign tasks with `@` and let your agents compare notes, review each other’s work and remind one another what’s left to do. From the first assignment to the final review, it all happens in one chat.
 
-*This example uses simulated data. The coordinator, named Admin, runs on DSH Native and gives each member a turn.*
+![In the Full room “Kickoff at 5. Ship by 6.” the boss sends one message. Kimi researches the competition, Codex builds a prototype and MiniMax writes the launch post. All three steps are complete.](docs/assets/room.en.png)
+
+*At 5:00, the boss sends one message. By 5:59, even the launch post is ready. Simulated conversation coordinated by DSH Native.*
 
 ## Offline preview
 
@@ -19,7 +21,7 @@ npm ci
 npm run preview:ui
 ```
 
-Open `.local/mock/panel.html` in a browser. The demo controls are in Chinese. Select **插入测试** (insert a test), then **执行计划** (plans). In this example the fix is complete, the regression test is running and review is still pending.
+Open `.local/mock/panel.html` in a browser. The demo controls are in Chinese. Select **插入测试** (insert a test) at the top, then open **执行计划** (plans). The fix is complete, the regression test is running and review is still pending.
 
 ## Install in DSH
 
@@ -40,14 +42,18 @@ Restart that profile and open **Squad rooms** in the sidebar. For help, run `npm
 ## Your first handoff
 
 1. Create a **group** room. Add a DSH Native member and set its handle to `dev`.
-2. Type `@`, choose `dev` from the list and write “The payment page times out after checkout. What's the risk of retrying? Answer in one sentence without tools.” Send it and check the status below your message. Pasting `@dev` inserts plain text.
-3. Add another member with the handle `review`. You can use DSH Native again. Open **AI orchestration**, select a backend and enable the coordinator. Select both recipients, then write “A payment succeeds but the page times out and the customer retries. Have dev design a test for duplicate charges, then ask review to define the pass criteria. Discuss only, without tools.” Open **Plans** to follow the handoff.
+2. Type `@`, select `dev` from the list and send “The page times out after a customer pays. What could go wrong if they retry? Answer in one sentence without using tools.” Check the task status below your message. Pasting `@dev` inserts plain text.
+3. Add a second member with the handle `review`. You can use DSH Native again. In **AI orchestration**, choose a backend and enable the coordinator. Select both members and send “A payment succeeds, but the page times out and the customer resubmits the order. Have dev design a test for duplicate charges, then ask review to define the pass criteria. Discuss only, without tools.” Open **Plans** to follow the handoff.
 
 Pausing a plan stops new assignments. Running tasks can still finish. An ordinary `@` mention in a reply is just text. Members use [`/delegate`](docs/rooms.md#delegation-and-one-round-replies) to assign work. **One round only** limits further delegation and leaves tool permissions in effect.
 
 ## Who sees which messages
 
-In **group** mode, recipients can see each other's replies on subsequent tasks. **Direct** mode supplies only segments addressed to that member. **Full** mode shares the room discussion, with optional limits by message count or length. All three modes send new visible history since the member's last update.
+- **Full** is our recommendation if your token budget allows it. Members can catch up on the room discussion, including exchanges addressed to others. You can [limit history by message count or length](docs/context.md#history-limits-for-full-rooms).
+- **Group** lets members who received the same request see each other’s replies on later turns. This can save tokens when many tasks run in parallel, but it takes more planning to make sure each group has the context it needs.
+- **Direct** includes only the parts of earlier messages addressed to that member.
+
+All three modes send only the new history visible to each member since their last update.
 
 You can also [fork an existing DSH Native or Codex conversation](docs/rooms.md#fork-an-existing-conversation). A fork inherits its source conversation, which the model may quote in a room reply.
 

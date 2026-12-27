@@ -1,7 +1,9 @@
-![Codex has fixed a duplicate charge, Kimi has reviewed the change and MiniMax is testing retries. The plan shows all three steps.](assets/room.en.png)
+![In “Kickoff at 5. Ship by 6.” Kimi researches the competition, Codex builds a prototype and MiniMax writes the headline “Our plan to beat every AI agent? Hire them all.”](assets/room.en.png)
 
-*Simulated conversation. DSH Native coordinates the handoff.*
+*One message, three tasks. Simulated conversation coordinated by DSH Native.*
 
-Open **Squad rooms** in the sidebar. Create a **group** room and add a DSH Native member. Type `@`, select the member and ask it to explain a file in a disposable workspace. Choose read-only access where available.
+Open **Squad rooms** and click **New room**. We recommend **full** so each member can pick up where the previous one left off. Add three members with the handles `plan`, `core-dev` and `doc`. All three can use DSH Native.
 
-To try the handoff above, add more members, enable **AI orchestration** and select all the recipients before typing the task. Open **Plans** to follow each step. The coordinator can receive individually addressed messages. Tools may change shared files and model calls may incur charges.
+Enable **AI orchestration**. In a single message, use `@` to select each member and write their task after their name. Ask `@plan` for a proposal, `@core-dev` to build the prototype from it and `@doc` to write the launch post. Open **Plans** to follow the handoffs.
+
+Individually addressed messages can reach other members in Full mode and the coordinator when enabled. Start with read-only access where available. Model calls may incur charges.
