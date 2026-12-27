@@ -53,9 +53,12 @@ export class RoomEvents {
     }
   }
 
-  publish(update: FeedUpdate): void {
-    const event: RoomEvent = { version: 2, roomId: this.id, streamId: this.streamId, cursor: ++this.cursor, ...update }
+  publish(update: FeedUpdate | (() => FeedUpdate)): void {
+    const cursor = ++this.cursor
     if (!this.subscribers.size) return
+    // Skip expensive projections in unattended rooms. Capture them before any later mutation.
+    const body = typeof update === 'function' ? update() : update
+    const event: RoomEvent = { version: 2, roomId: this.id, streamId: this.streamId, cursor, ...body }
     // A mutable receipt can change again before its event is delivered.
     this.pending.push(structuredClone(event))
     this.flush()

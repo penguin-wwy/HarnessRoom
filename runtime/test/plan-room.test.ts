@@ -5,12 +5,45 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { databaseName } from '../src/storage/files.js'
 import { createRuntime } from '../src/index.js'
+import type { OrchestrationView } from '../src/contracts/orchestration.js'
 import { sqlRoom, until } from './fixtures/sql-room.js'
 
 const a = { agent: 'a', prompt: 'implement the API' }
 const b = { agent: 'b', prompt: 'supply the document' }
 const c = { agent: 'c', prompt: 'audit the result' }
 const ok = (text: string) => ({ status: 'completed' as const, text })
+
+test('plan events bind each serial successor and report the completed tree without a reload', async t => {
+  const f = await sqlRoom(t)
+  const updates: OrchestrationView[] = []
+  const off = f.room.subscribe(f.room.id, event => {
+    if (event.type === 'orchestration') updates.push(event.orchestration)
+  })
+  t.after(off)
+  const id = await f.room.submitPlan('@a @b work', { sequence: [a, b, a] })
+  const current = () => updates.at(-1)?.plans.find(plan => plan.id === id)
+  for (const [i, member] of [f.a, f.b, f.a].entries()) {
+    await until(() => f.pending.has(member))
+    const plan = current()
+    assert.ok(plan)
+    assert.equal(plan.nodes[0]!.state, 'running')
+    assert.deepEqual(plan.nodes.slice(1).map(n => n.state),
+      [0, 1, 2].map(n => n < i ? 'completed' : n === i ? 'running' : 'pending'))
+    assert.equal(plan.nodes[i + 1]!.task?.taskId, f.calls[i]!.taskId)
+    assert.equal(plan.nodes[i + 1]!.task?.executionId, f.calls[i]!.executionId)
+    assert.ok(updates.some(view => {
+      const steps = view.plans[0]!.nodes.slice(1)
+      return steps[i]!.state === 'queued' && steps[i]!.task?.taskId === f.calls[i]!.taskId &&
+        steps.slice(0, i).every(step => step.state === 'completed')
+    }), 'the queued successor and completed predecessors arrive together')
+    f.finish(member, ok('done'))
+  }
+  await f.room.waitForIdle()
+  assert.equal(current()?.state, 'completed')
+  assert.deepEqual(updates.at(-1), (await f.room.getState(f.room.id)).orchestration)
+  assert.equal(new Set(updates.map(view => view.revision)).size, 1, 'progress does not edit the plan')
+  assert.equal(f.calls.length, 3)
+})
 
 test('temporary room remount preserves completed plan facts without a backend call', async t => {
   let calls = 0

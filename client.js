@@ -1371,7 +1371,7 @@
   // browser/src/state/stream.ts
   var PENDING_LIMIT = 512;
   function initialStream() {
-    return { feed: emptyFeed(), ready: false, pending: [], resync: 0 };
+    return { feed: emptyFeed(), ready: false, pending: [], replay: [], resync: 0 };
   }
   function drain(pending, base) {
     const applied = [];
@@ -1391,47 +1391,51 @@
     if (state.pending.length >= PENDING_LIMIT) return { ...state, pending: [], resync: state.resync + 1 };
     return { ...state, pending: [...state.pending, event] };
   }
-  function adopt(state, snapshot) {
-    let feed = applySnapshot(state.feed, snapshot);
-    const matching = state.pending.filter((e) => e.roomId === snapshot.room.id && e.streamId === snapshot.streamId);
-    const { applied, rest } = drain(matching, snapshot.cursor);
-    for (const event of applied) feed = applyEvent(feed, event);
+  function advance(state, base, { applied, rest }) {
+    const invalidation = applied.findLastIndex((event) => event.type === "invalidate");
+    const replay = invalidation >= 0 ? applied.slice(invalidation) : state.replay.length ? state.replay.concat(applied) : [];
     return {
       ...state,
-      feed,
+      feed: applied.reduce(applyEvent, base),
       ready: true,
       pending: rest,
-      resync: rest.length || applied.some((e) => e.type === "invalidate") ? state.resync + 1 : state.resync
+      replay: replay.length > PENDING_LIMIT ? replay.slice(-PENDING_LIMIT) : replay,
+      resync: rest.length || invalidation >= 0 ? state.resync + 1 : state.resync
     };
+  }
+  function adopt(state, snapshot) {
+    if (state.ready && snapshot.room.id !== state.feed.roomId) return state;
+    let events = state.pending;
+    if (state.ready && snapshot.streamId === state.feed.streamId && snapshot.cursor < state.feed.cursor) {
+      const first = state.replay[0];
+      if (!first) return state;
+      if (snapshot.cursor < first.cursor) return { ...state, resync: state.resync + 1 };
+      events = state.replay.concat(events);
+    }
+    const matching = events.filter((e) => e.roomId === snapshot.room.id && e.streamId === snapshot.streamId);
+    return advance({ ...state, replay: [] }, applySnapshot(state.feed, snapshot), drain(matching, snapshot.cursor));
   }
   function receive(state, event) {
     if (!state.ready) return hold(state, event);
-    if (event.streamId !== state.feed.streamId) return { ...state, ready: false, pending: [event], resync: state.resync + 1 };
+    if (event.roomId !== state.feed.roomId) return state;
+    if (event.streamId !== state.feed.streamId) return { ...state, ready: false, pending: [event], replay: [], resync: state.resync + 1 };
     if (event.cursor <= state.feed.cursor) return state;
     if (event.cursor !== state.feed.cursor + 1) {
       return hold(state.pending.length === 0 ? { ...state, resync: state.resync + 1 } : state, event);
     }
-    const feed = applyEvent(state.feed, event);
-    const { applied, rest } = drain(state.pending, feed.cursor);
-    let next = feed;
-    for (const buffered of applied) next = applyEvent(next, buffered);
-    const refresh = rest.length || event.type === "invalidate" || applied.some((e) => e.type === "invalidate");
-    return { ...state, feed: next, pending: rest, resync: refresh ? state.resync + 1 : state.resync };
+    const { applied, rest } = drain(state.pending, event.cursor);
+    return advance(state, state.feed, { applied: [event, ...applied], rest });
   }
   function streamReducer(state, action) {
     switch (action.type) {
       case "reset":
         return initialStream();
-      case "snapshot": {
-        if (state.ready && action.snapshot.streamId === state.feed.streamId && action.snapshot.cursor < state.feed.cursor) return state;
-        if (state.ready && action.snapshot.room.id !== state.feed.roomId) return state;
+      case "snapshot":
         return adopt(state, action.snapshot);
-      }
       case "event":
-        if (state.ready && action.event.roomId !== state.feed.roomId) return state;
         return receive(state, action.event);
       case "connection":
-        return action.connected ? { ...state, feed: { ...state.feed, connected: true }, ready: false, pending: [] } : { ...state, feed: { ...state.feed, connected: false } };
+        return action.connected ? { ...state, feed: { ...state.feed, connected: true }, ready: false, pending: [], replay: [] } : { ...state, feed: { ...state.feed, connected: false } };
     }
   }
 
@@ -6408,10 +6412,16 @@ Please report this to https://github.com/markedjs/marked.`;
   function Step({ node, depth, state }) {
     const task = node.task;
     const delivery = task && state.deliveries.find((d) => d.id === task.taskId);
+    const executionId = delivery ? delivery.executionId : task?.executionId;
     let phase = node.state;
     if (delivery?.state === "running") phase = "running";
     if (delivery?.state === "accepted") phase = "queued";
     if (delivery?.state === "failed" || delivery?.state === "cancelled") phase = "blocked";
+    if (delivery?.state === "replied" && delivery.outcome) {
+      const judgment = node.slot === "if" || node.slot === "until";
+      if (delivery.outcome !== "completed") phase = "blocked";
+      else if (!judgment || task?.decision !== void 0) phase = "completed";
+    }
     const part = node.slot && ["if", "then", "else", "until"].includes(node.slot) ? label(node.slot) + " · " : "";
     const text = node.kind === "call" ? "@" + node.agent : label(node.kind);
     const round = node.kind === "repeat" ? "  " + label("round") + " " + node.rounds.at(-1) + " / " + node.maxIterations : "";
@@ -6441,7 +6451,7 @@ Please report this to https://github.com/markedjs/marked.`;
           { className: "sqr-step-refs" },
           el("summary", null, "Task · " + task.taskId.slice(0, 8)),
           el("code", null, "Task " + task.taskId),
-          task.executionId ? el("code", null, "Execution " + task.executionId) : null
+          executionId ? el("code", null, "Execution " + executionId) : null
         ) : null
       )
     );

@@ -10,6 +10,8 @@ export interface StreamState {
   /** A snapshot for the current room has been adopted. */
   ready: boolean
   pending: FeedEvent[]
+  /** Already displayed events since the last invalidation, for rebasing an in-flight read. */
+  replay: FeedEvent[]
   /** Incremented whenever the host must send a fresh snapshot. */
   resync: number
 }
@@ -21,7 +23,7 @@ export type StreamAction =
   | { type: 'connection'; connected: boolean }
 
 export function initialStream(): StreamState {
-  return { feed: emptyFeed(), ready: false, pending: [], resync: 0 }
+  return { feed: emptyFeed(), ready: false, pending: [], replay: [], resync: 0 }
 }
 
 interface Drained {
@@ -51,55 +53,62 @@ function hold(state: StreamState, event: FeedEvent): StreamState {
   return { ...state, pending: [...state.pending, event] }
 }
 
-function adopt(state: StreamState, snapshot: FeedSnapshot): StreamState {
-  let feed = applySnapshot(state.feed, snapshot)
-  const matching = state.pending.filter(e => e.roomId === snapshot.room.id && e.streamId === snapshot.streamId)
-  const { applied, rest } = drain(matching, snapshot.cursor)
-  for (const event of applied) feed = applyEvent(feed, event)
+function advance(state: StreamState, base: FeedState, { applied, rest }: Drained): StreamState {
+  // A snapshot must cover the latest invalidation. Later events can keep rendering
+  // while it is fetched, then be applied once on top of that snapshot.
+  const invalidation = applied.findLastIndex(event => event.type === 'invalidate')
+  const replay = invalidation >= 0 ? applied.slice(invalidation)
+    : state.replay.length ? state.replay.concat(applied) : []
   return {
     ...state,
-    feed,
+    feed: applied.reduce(applyEvent, base),
     ready: true,
     pending: rest,
-    resync: rest.length || applied.some(e => e.type === 'invalidate') ? state.resync + 1 : state.resync,
+    replay: replay.length > PENDING_LIMIT ? replay.slice(-PENDING_LIMIT) : replay,
+    resync: rest.length || invalidation >= 0 ? state.resync + 1 : state.resync,
   }
+}
+
+function adopt(state: StreamState, snapshot: FeedSnapshot): StreamState {
+  if (state.ready && snapshot.room.id !== state.feed.roomId) return state
+  let events = state.pending
+  if (state.ready && snapshot.streamId === state.feed.streamId && snapshot.cursor < state.feed.cursor) {
+    const first = state.replay[0]
+    if (!first) return state
+    // An earlier read or an overflow left a hole. Keep the live view and request a newer base.
+    if (snapshot.cursor < first.cursor) return { ...state, resync: state.resync + 1 }
+    events = state.replay.concat(events)
+  }
+  const matching = events.filter(e => e.roomId === snapshot.room.id && e.streamId === snapshot.streamId)
+  return advance({ ...state, replay: [] }, applySnapshot(state.feed, snapshot), drain(matching, snapshot.cursor))
 }
 
 function receive(state: StreamState, event: FeedEvent): StreamState {
   if (!state.ready) return hold(state, event)
-  if (event.streamId !== state.feed.streamId) return { ...state, ready: false, pending: [event], resync: state.resync + 1 }
+  if (event.roomId !== state.feed.roomId) return state
+  if (event.streamId !== state.feed.streamId) return { ...state, ready: false, pending: [event], replay: [], resync: state.resync + 1 }
   if (event.cursor <= state.feed.cursor) return state
   if (event.cursor !== state.feed.cursor + 1) {
     // One recheck covers a run of held events; a hole that survives it asks again.
     return hold(state.pending.length === 0 ? { ...state, resync: state.resync + 1 } : state, event)
   }
-  const feed = applyEvent(state.feed, event)
-  const { applied, rest } = drain(state.pending, feed.cursor)
-  let next = feed
-  for (const buffered of applied) next = applyEvent(next, buffered)
-  const refresh = rest.length || event.type === 'invalidate' || applied.some(e => e.type === 'invalidate')
-  return { ...state, feed: next, pending: rest, resync: refresh ? state.resync + 1 : state.resync }
+  const { applied, rest } = drain(state.pending, event.cursor)
+  return advance(state, state.feed, { applied: [event, ...applied], rest })
 }
 
 export function streamReducer(state: StreamState, action: StreamAction): StreamState {
   switch (action.type) {
     case 'reset':
       return initialStream()
-    case 'snapshot': {
-      // An older snapshot of the same stream never rolls the feed back.
-      if (state.ready && action.snapshot.streamId === state.feed.streamId && action.snapshot.cursor < state.feed.cursor) return state
-      // A snapshot or event for another room never enters this stream.
-      if (state.ready && action.snapshot.room.id !== state.feed.roomId) return state
+    case 'snapshot':
       return adopt(state, action.snapshot)
-    }
     case 'event':
-      if (state.ready && action.event.roomId !== state.feed.roomId) return state
       return receive(state, action.event)
     case 'connection':
       // A reconnect may face a restarted host whose cursor starts over. The next
       // snapshot is then the authoritative baseline, so events are buffered again.
       return action.connected
-        ? { ...state, feed: { ...state.feed, connected: true }, ready: false, pending: [] }
+        ? { ...state, feed: { ...state.feed, connected: true }, ready: false, pending: [], replay: [] }
         : { ...state, feed: { ...state.feed, connected: false } }
   }
 }

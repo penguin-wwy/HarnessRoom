@@ -136,10 +136,17 @@ function sourceLabel(state: FeedState, id: string) {
 function Step({ node, depth, state }: { node: NodeView; depth: number; state: FeedState }): ReactElement {
   const task = node.task
   const delivery = task && state.deliveries.find(d => d.id === task.taskId)
+  const executionId = delivery ? delivery.executionId : task?.executionId
   let phase = node.state
   if (delivery?.state === 'running') phase = 'running'
   if (delivery?.state === 'accepted') phase = 'queued'
   if (delivery?.state === 'failed' || delivery?.state === 'cancelled') phase = 'blocked'
+  if (delivery?.state === 'replied' && delivery.outcome) {
+    // Only the plan knows whether a judgment produced a valid decision.
+    const judgment = node.slot === 'if' || node.slot === 'until'
+    if (delivery.outcome !== 'completed') phase = 'blocked'
+    else if (!judgment || task?.decision !== undefined) phase = 'completed'
+  }
   const part = node.slot && ['if', 'then', 'else', 'until'].includes(node.slot) ? label(node.slot) + ' · ' : ''
   const text = node.kind === 'call' ? '@' + node.agent : label(node.kind)
   const round = node.kind === 'repeat' ? '  ' + label('round') + ' ' + node.rounds.at(-1) + ' / ' + node.maxIterations : ''
@@ -158,7 +165,7 @@ function Step({ node, depth, state }: { node: NodeView; depth: number; state: Fe
       task ? el('details', { className: 'sqr-step-refs' },
         el('summary', null, 'Task · ' + task.taskId.slice(0, 8)),
         el('code', null, 'Task ' + task.taskId),
-        task.executionId ? el('code', null, 'Execution ' + task.executionId) : null) : null))
+        executionId ? el('code', null, 'Execution ' + executionId) : null) : null))
 }
 
 function PlanCard({ plan, state, run, busy }: { plan: PlanView; state: FeedState; run: Run; busy: boolean }): ReactElement {

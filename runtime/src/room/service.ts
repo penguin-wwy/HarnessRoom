@@ -693,6 +693,13 @@ export class RoomService {
     this.events.publish({ type: 'delivery', delivery: this.deliveryView(job) })
   }
 
+  /** Standalone execution changes also affect the plan's parent nodes.
+   * Queue edits and settlement publish once after the whole batch is scheduled. */
+  private publishExecution(job: Job): void {
+    this.transition(job)
+    if (job.assignment) this.publishPlans()
+  }
+
   /** Update all affected actions when the queue, binding or a recovery fence changes. */
   private refresh(lane: Lane): void {
     if (this.stopped || lane.retired) return
@@ -1116,7 +1123,7 @@ export class RoomService {
         this.budgets.set(message.id, budget)
         this.planning.revision++
         this.schedulePlan(plan, budget, work)
-        this.events.publish({ type: 'invalidate', reason: 'actions' })
+        this.publishPlans()
       } else this.scheduleCoordination(message, budget, undefined, undefined, canControl)
       return message
     }
@@ -1143,7 +1150,7 @@ export class RoomService {
     }
     this.events.batch(() => {
       this.planning.revision++
-      this.events.publish({ type: 'orchestration', orchestration: this.planSnapshot() })
+      this.publishPlans()
       this.checkpoint()
     })
   }
@@ -1156,7 +1163,8 @@ export class RoomService {
       sourcePlan: source?.assignment?.planId, tools: source?.toolMessages, question, canControl,
     })
     this.planning.revision++
-    this.events.publish({ type: 'invalidate', reason: 'actions' })
+    // A plan task publishes the request together with its settlement.
+    if (!source?.assignment) this.publishPlans()
   }
 
   private wakePlans(work: Set<Lane>, affected: StoredPlan[]) {
@@ -1373,6 +1381,11 @@ export class RoomService {
     }
   }
 
+  /** A new task binding changes the view without editing the plan revision. */
+  private publishPlans(): void {
+    this.events.publish(() => ({ type: 'orchestration', orchestration: this.planSnapshot() }))
+  }
+
   /** Trusted runtime entry for fixed plans. A user message supplies the group;
    * the plan (never the raw message) releases member tasks. */
   async submitPlan(text: string, input: Plan): Promise<string> {
@@ -1392,6 +1405,7 @@ export class RoomService {
       this.budgets.set(source.id, budget)
       this.planning.revision++
       this.schedulePlan(plan, budget, work)
+      this.publishPlans()
       this.checkpoint()
       this.releaseMessage(source, work)
       return plan
@@ -1611,7 +1625,7 @@ export class RoomService {
           else this.journal.task(job, 'execution.failed')
           this.checkpoint()
         }
-        this.transition(job)
+        this.publishExecution(job)
         this.drain(lane)
         this.refresh(lane)
         this.notifyIdle()
@@ -1688,7 +1702,7 @@ export class RoomService {
     this.journal?.phase(job, 'prepared')
     this.checkpoint()
     this.publishMember(lane)
-    this.transition(job)
+    this.publishExecution(job)
     if (this.writing) await this.flush()
     if (this.journal && !job.cancelling && !this.stopped && !lane.retired) {
       this.journal.phase(job, 'intent')
@@ -1743,7 +1757,7 @@ export class RoomService {
         this.drain(lane)
       }, job.busyDelay)
       this.publishMember(lane)
-      this.transition(job)
+      this.publishExecution(job)
       if (this.writing) await this.flush()
       return
     }
@@ -1845,7 +1859,7 @@ export class RoomService {
     this.journal?.task(job)
     if (job.assignment) {
       this.schedulePlan(this.planFor(job), job.budget, work)
-      this.events.publish({ type: 'invalidate', reason: 'actions' })
+      this.publishPlans()
     }
     return true
   }
@@ -1873,7 +1887,7 @@ export class RoomService {
         this.journal.task(job, 'task.cancelled')
         this.checkpoint()
       }
-      this.transition(job)
+      this.publishExecution(job)
       if (this.writing) await this.flush()
       this.drain(lane)
       this.refresh(lane)
@@ -1889,7 +1903,7 @@ export class RoomService {
       this.journal.phase(job, 'cancelling')
       this.checkpoint()
     }
-    this.transition(job)
+    this.publishExecution(job)
     if (this.writing) await this.flush()
     if (d.executionId) this.waiters.close(d.memberId, d.executionId)
     if (lane.running === job && d.state === 'running') await lane.adapter.cancel(taskId).catch(() => false)
@@ -1929,7 +1943,7 @@ export class RoomService {
       this.journal.task(job, undefined, true)
       this.checkpoint()
     }
-    this.transition(job)
+    this.publishExecution(job)
     this.drain(lane)
     this.refresh(lane)
   }

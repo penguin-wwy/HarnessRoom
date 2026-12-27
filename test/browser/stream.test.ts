@@ -96,6 +96,47 @@ test('an older snapshot of the same epoch never rolls the feed back', () => {
   assert.deepEqual(texts(state), ['msg-1', 'msg-2'])
 })
 
+test('an invalidation in a gap rebases live deltas exactly once and rejects a read before the invalidation', () => {
+  const running = delivery('d1', { state: 'running', executionId: 'exec-1' })
+  const delta = (cursor: number, text: string) => at(cursor, { type: 'delta', deliveryId: 'd1', executionId: 'exec-1', text })
+  const invalidate = (cursor: number): FeedEvent =>
+    ({ version: 2, roomId: room.id, cursor, type: 'invalidate', reason: 'actions' })
+  let state = streamReducer(initialStream(), { type: 'snapshot', snapshot: snapshot(1, { deliveries: [running] }) })
+  for (const event of [invalidate(3), delta(4, 'b'), delta(2, 'a'), invalidate(5), delta(6, 'c'), delta(7, 'd')]) {
+    state = streamReducer(state, { type: 'event', event })
+  }
+  assert.equal(draft(state), 'abcd')
+  const reads = state.resync
+  state = streamReducer(state, { type: 'snapshot', snapshot: snapshot(4) })
+  assert.equal(draft(state), 'abcd')
+  assert.equal(state.resync, reads + 1)
+  state = streamReducer(state, { type: 'snapshot', snapshot: snapshot(6, {
+    room: { ...room, name: 'updated' }, deliveries: [{ ...running, partial: 'abc' }]
+  }) })
+  assert.equal(state.feed.room?.name, 'updated')
+  assert.equal(state.feed.cursor, 7)
+  assert.equal(draft(state), 'abcd')
+  assert.deepEqual(state.replay, [])
+  assert.equal(state.resync, reads + 1)
+})
+
+test('an outstanding refresh has a bounded replay window and cannot leak into a new connection', () => {
+  let state = streamReducer(initialStream(), { type: 'snapshot', snapshot: snapshot(0) })
+  state = streamReducer(state, { type: 'event', event: { version: 2, roomId: room.id, cursor: 1, type: 'invalidate', reason: 'roster' } })
+  for (let cursor = 2; cursor <= PENDING_LIMIT + 2; cursor++) {
+    state = streamReducer(state, { type: 'event', event: at(cursor, { type: 'message', message: message('m', cursor) }) })
+  }
+  assert.equal(state.replay.length, PENDING_LIMIT)
+  state = streamReducer(state, { type: 'snapshot', snapshot: snapshot(1) })
+  assert.equal(state.resync, 2)
+  assert.equal(state.feed.cursor, PENDING_LIMIT + 2)
+  state = streamReducer(state, { type: 'connection', connected: true })
+  assert.deepEqual(state.replay, [])
+  state = streamReducer(state, { type: 'snapshot', snapshot: snapshot(0) })
+  assert.equal(state.feed.cursor, 0)
+  assert.deepEqual(state.feed.messages, [])
+})
+
 test('a reconnect makes the next snapshot the baseline even when the cursor starts over', () => {
   let state = streamReducer(initialStream(), { type: 'snapshot', snapshot: snapshot(10, { messages: [message('msg-1', 1)] }) })
   state = streamReducer(state, { type: 'event', event: at(11, { type: 'message', message: message('msg-2', 2) }) })

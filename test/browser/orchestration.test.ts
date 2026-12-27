@@ -6,7 +6,8 @@ import { defaultSources } from '../../browser/src/host/sources.js'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
 import { mockOrchestration, withOrchestration } from '../../contracts/room-ui/mock-orchestration.js'
 import { applyEvent, applySnapshot, emptyFeed } from '../../browser/src/state/merge.js'
-import type { CoordinatorInput, OrchestrationCommand } from '../../contracts/room-ui/v2.js'
+import type { CoordinatorInput, OrchestrationCommand, RoomEvent } from '../../contracts/room-ui/v2.js'
+import { delivery } from './fakes.js'
 
 function ui(root: HTMLElement) {
   return {
@@ -123,4 +124,87 @@ test('the feed ignores stale coordination views and previews of a retired reques
   assert.equal(stale.orchestration?.enabled, true)
   const next = applyEvent(stale, { ...frame, type: 'coordination-preview', requestId: 'Q1', text: 'late' })
   assert.equal(next.orchestration?.preview, undefined)
+})
+
+test('an open plan follows the handoff even if review starts before the refreshed snapshot arrives', async t => {
+  const host = withOrchestration(createMockPanelHost(), 'fixing')
+  const base = await host.getState('room-1')
+  const initial = mockOrchestration('fixing')
+  const first = initial.plans[0]!.nodes[1]!
+  first.state = 'queued'
+  first.task = { taskId: 'T1', executionId: null, phase: 'queued' }
+  const frame = { version: 2 as const, roomId: base.room.id, streamId: base.streamId }
+  const done = delivery('T1', { state: 'replied', outcome: 'completed', executionId: 'E1' })
+  const waiting = delivery('T2', { memberId: 'm2', handle: 'review' })
+  const running = { ...waiting, state: 'running' as const, executionId: 'E2' }
+  let receive!: (event: RoomEvent) => void
+  host.subscribe = (_room, onEvent, online) => {
+    receive = onEvent
+    online(true)
+    return () => {}
+  }
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let reads = 0
+  host.getState = async () => {
+    if (++reads === 1) return { ...base, cursor: 10, orchestration: initial, deliveries: [delivery('T1')] }
+    await gate
+    return { ...base, cursor: 14, orchestration: mockOrchestration('review'), deliveries: [done, waiting] }
+  }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  await click(ui(page.container).action('show-plans'))
+  const step = (id: string) => page.container.querySelector<HTMLElement>('[data-node="' + id + '"]')!
+  assert.equal(step('N2').dataset.phase, 'queued')
+  assert.equal(step('N3').dataset.phase, 'pending')
+  await run(() => {
+    receive({ ...frame, cursor: 11, type: 'delivery', delivery: delivery('T1', { state: 'running', executionId: 'E1' }) })
+    receive({ ...frame, cursor: 12, type: 'delivery', delivery: done })
+    receive({ ...frame, cursor: 13, type: 'delivery', delivery: waiting })
+    receive({ ...frame, cursor: 14, type: 'invalidate', reason: 'actions' })
+  })
+  assert.equal(reads, 2)
+  const beforeRefresh = step('N2').dataset.phase
+  await run(() => {
+    receive({ ...frame, cursor: 15, type: 'delivery', delivery: running })
+    receive({ ...frame, cursor: 16, type: 'delta', deliveryId: 'T2', executionId: 'E2', text: 'progress' })
+  })
+  await run(release)
+  assert.deepEqual([step('N2').dataset.phase, step('N3').dataset.phase], ['completed', 'running'])
+  assert.equal(beforeRefresh, 'completed')
+  assert.match(step('N3').textContent!, /Execution E2/)
+  assert.equal(reads, 2, 'the concurrent updates were replayed without another request')
+  const completed = mockOrchestration('question')
+  await run(() => {
+    receive({ ...frame, cursor: 17, type: 'delivery', delivery: { ...running, state: 'replied', outcome: 'completed' } })
+    receive({ ...frame, cursor: 18, type: 'orchestration', orchestration: completed })
+  })
+  assert.equal(step('N1').dataset.phase, 'completed')
+  assert.equal(step('N3').dataset.phase, 'completed')
+  assert.equal(ui(page.container).action('plan-pause'), null)
+})
+
+test('a reply cannot turn a refused, truncated or undecided task into a successful step', async t => {
+  const host = withOrchestration(createMockPanelHost(), 'fixing')
+  const base = await host.getState('room-1')
+  const orchestration = mockOrchestration('fixing')
+  const plan = orchestration.plans[0]!
+  const call = plan.nodes[1]!
+  plan.nodes = [
+    { ...call, id: 'refused', task: { taskId: 'R', executionId: 'ER', phase: 'running' } },
+    { ...call, id: 'truncated', task: { taskId: 'T', executionId: 'ET', phase: 'running' } },
+    { ...call, id: 'test', slot: 'if', state: 'blocked', reason: 'judgment-missing',
+      task: { taskId: 'J', executionId: 'EJ', phase: 'completed' } },
+    { ...call, id: 'next', state: 'pending', task: undefined },
+  ]
+  host.getState = async () => ({ ...base, orchestration, deliveries: [
+    delivery('R', { state: 'replied', outcome: 'refused', executionId: 'ER' }),
+    delivery('T', { state: 'replied', outcome: 'truncated', executionId: 'ET' }),
+    delivery('J', { state: 'replied', outcome: 'completed', executionId: 'EJ' }),
+  ] })
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  await click(ui(page.container).action('show-plans'))
+  const phases = Array.from(page.container.querySelectorAll<HTMLElement>('.sqr-plan-step'), el => el.dataset.phase)
+  assert.deepEqual(phases, ['blocked', 'blocked', 'blocked', 'pending'])
 })
