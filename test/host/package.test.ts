@@ -5,9 +5,10 @@ import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { marked } from 'marked'
 import { assembleRoomPlugin } from '../../src/integrations/dsh/plugin.js'
 import { fakeContext, owner } from './fakes.js'
 import { clientFor } from './mount.js'
@@ -26,6 +27,46 @@ function temp(t: { after(fn: () => void): void }, prefix: string): string {
 function tree(dir: string, prefix = ''): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
     entry.isDirectory() ? tree(join(dir, entry.name), prefix + entry.name + '/') : [prefix + entry.name])
+}
+
+/** Follow the published Markdown, including DSH's locale-specific plugin pages. */
+function checkDocumentation(installed: string, files: string[]): void {
+  const read = (file: string) => readFileSync(join(installed, file), 'utf8')
+  const documents = new Map<string, Set<string>>()
+  const links: { from: string; href: string }[] = []
+  const images = new Map<string, Set<string>>()
+  for (const file of files) {
+    if (!file.endsWith('.md') || file.startsWith('node_modules/')) continue
+    const headings = new Set<string>()
+    const pictures = new Set<string>()
+    documents.set(file, headings)
+    images.set(file, pictures)
+    marked.walkTokens(marked.lexer(read(file)), token => {
+      if (token.type === 'heading') {
+        // The linked headings use plain text, with GitHub's lowercase, punctuation-free anchors.
+        headings.add(token.text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').replaceAll(' ', '-'))
+      } else if (token.type === 'link' || token.type === 'image') {
+        const href: string = token.href
+        if (token.type === 'image') pictures.add(posix.join(posix.dirname(file), href))
+        if (!/^(?:https?:|mailto:)/i.test(href)) links.push({ from: file, href })
+      }
+    })
+  }
+  for (const { from, href } of links) {
+    const [path, anchor] = href.split('#')
+    const target = path ? posix.join(posix.dirname(from), decodeURIComponent(path)) : from
+    assert.ok(files.includes(target), `${from} links to missing package file ${target}`)
+    if (anchor) assert.ok(documents.get(target)?.has(decodeURIComponent(anchor)), `${from} has a broken link to ${href}`)
+  }
+  for (const lang of ['en', 'zh']) {
+    const { meta } = JSON.parse(read(`locale/${lang}.json`)) as { meta: { detail: string } }
+    const readme = lang === 'zh' ? 'README.zh.md' : 'README.md'
+    const image = `docs/assets/room.${lang}.png`
+    assert.match(meta.detail, /^docs\/.+\.md$/)
+    for (const page of [readme, meta.detail]) {
+      assert.ok(images.get(page)?.has(image), `${page} should display ${image}`)
+    }
+  }
 }
 
 /** Pack the plugin and its two Runtime dependencies, then install them into a clean consumer. */
@@ -52,19 +93,33 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   const installed = join(consumer, 'node_modules', 'dsh-harness-room')
   const files = tree(installed)
 
-  for (const entry of ['index.js', 'client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json',
+  for (const entry of ['LICENSE', 'SECURITY.md', 'index.js', 'client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json',
     'contracts/room-ui/v2.d.ts', 'dist/src/integrations/dsh/plugin.js',
     'dist/vendor/agent-room-runtime/index.js', 'dist/vendor/agent-room-runtime/agent/server/entry.js',
     'dist/vendor/agent-room-runtime/storage/worker.js']) {
     assert.ok(files.includes(entry), `the package ships ${entry}`)
   }
-  // No fixtures, mocks, design notes, local configuration or the Runtime checkout travel with it.
+  // Only the Runtime manual and its license accompany the compiled implementation.
+  assert.deepEqual(files.filter(file => file.startsWith('runtime/')).sort(), ['runtime/LICENSE', 'runtime/README.md'])
+  checkDocumentation(installed, files)
   for (const file of files) {
-    assert.doesNotMatch(file, /^(test|scripts|browser|runtime|vendor|node_modules\/(?!ws|zod)|\.local)\//, file)
+    assert.doesNotMatch(file, /^(test|scripts|browser|vendor|node_modules\/(?!ws|zod)|\.local)\//, file)
     assert.doesNotMatch(file, /^(?:src\/|dist\/src\/[^/]+$)|room-ui\/v1|\/routing\.|storage\/legacy\./)
     assert.doesNotMatch(file, /mock|scenarios|\.test\.|\.spec\.|DESIGN|REVIEW|ARCHITECTURE/, file)
   }
-  assert.equal(readFileSync(join(installed, 'client.js'), 'utf8'), readFileSync(join(root, 'client.js'), 'utf8'))
+  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  assert.equal(manifest.license, 'SEE LICENSE IN LICENSE')
+  const license = readFileSync(join(installed, 'LICENSE'), 'utf8')
+  assert.match(license, /^SPDX-License-Identifier: LicenseRef-MITNC-1\.1$/m)
+  assert.equal(license, readFileSync(join(root, 'LICENSE'), 'utf8'))
+  assert.equal(license, readFileSync(join(root, 'runtime', 'LICENSE'), 'utf8'))
+  assert.equal(license, readFileSync(join(installed, 'runtime', 'LICENSE'), 'utf8'))
+  const client = readFileSync(join(installed, 'client.js'), 'utf8')
+  assert.equal(client, readFileSync(join(root, 'client.js'), 'utf8'))
+  for (const name of ['marked', 'entities']) {
+    const notice = readFileSync(join(root, 'node_modules', name, 'LICENSE'), 'utf8').trim()
+    assert.ok(client.includes(notice), `missing third-party notice for ${name}`)
+  }
 
   const doctor = join(consumer, 'node_modules/.bin/dsh-harness-room-doctor')
   assert.ok(existsSync(doctor))

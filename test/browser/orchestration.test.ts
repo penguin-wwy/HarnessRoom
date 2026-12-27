@@ -83,6 +83,7 @@ test('copying a member selection preserves the coordinator name and clearing it 
   t.after(() => page.unmount())
   const view = ui(page.container)
   await click(view.action('toggle-plans'))
+  assert.equal(view.field('coord-name').getAttribute('placeholder'), '管理员')
   await setValue(view.field('coord-name'), '项目协调')
   await setValue(view.field('coord-copy'), view.field('coord-copy').options[1]!.value)
   assert.equal(view.field('coord-name').value, '项目协调')
@@ -92,7 +93,8 @@ test('copying a member selection preserves the coordinator name and clearing it 
   await setValue(view.field('coord-name'), '  ')
   await click(view.action('save-coordinator'))
   assert.equal((await host.getState('room-1')).orchestration?.config?.name, undefined)
-  assert.match(view.action('show-plans').textContent!, /^协调员 · /)
+  assert.match(view.action('show-plans').textContent!, /^管理员 · /)
+  assert.match(view.editor.dataset.placeholder!, /询问管理员/)
 })
 
 test('S16. issue a single versioned control for each pause, resume and confirmed cancel', async t => {

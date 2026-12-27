@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Group chat for DSH Native, Codex, Kimi and MiniMax with persistent sessions, one-shot CLI tasks and per-member permissions.",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "bin": { "dsh-harness-room-doctor": "dist/src/integrations/dsh/doctor.js" },
   "icon": "icon.svg",
   "keywords": [
@@ -35,11 +35,26 @@
     "contracts/room-ui/v2.d.ts",
     "cordis.patch.yml",
     "locale/*.json",
-    "docs/DETAIL*.md",
-    "docs/preview.svg",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/assets/room.en.png",
+    "docs/assets/room.zh.png",
+    "docs/rooms.md",
+    "docs/rooms.zh.md",
+    "docs/backends.md",
+    "docs/backends.zh.md",
+    "docs/context.md",
+    "docs/context.zh.md",
+    "docs/development.md",
+    "docs/development.zh.md",
+    "runtime/README.md",
+    "runtime/LICENSE",
     "icon.svg",
     "README.md",
     "README.zh.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "SECURITY.md",
     "LICENSE"
   ],
   "scripts": {
@@ -78,7 +93,7 @@
   },
   "dependencies": {
     "ws": "8.23.2",
-    "zod": "4.1.13"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/jsdom": "30.0.0",

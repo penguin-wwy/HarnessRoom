@@ -1,0 +1,27 @@
+name: Feature request / 功能建议
+description: Describe a room workflow you want to improve. 描述你想改善的协作流程。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic examples. Keep real conversations, session IDs, credentials and logs private. Report suspected vulnerabilities through SECURITY.md.
+
+        请使用虚构示例，避免公开真实聊天记录、会话 ID、凭证和日志。疑似漏洞请按 SECURITY.md 私下报告。
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to do? / 你想完成什么任务？
+      description: Which members, room mode or backends are involved? 涉及哪些成员、房间模式或后端？
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What should happen? / 你希望看到什么结果？
+      description: A short example of the intended interaction is helpful. 可以用一段简短的交互示例说明。
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you handle this today? / 你目前是怎么处理的？

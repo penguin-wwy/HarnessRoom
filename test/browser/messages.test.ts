@@ -204,7 +204,7 @@ test('coordinator cards use the saved name, model and effort without labelling o
   })
   const verify = (view: typeof ui) => {
     const cards = view.page.container.querySelectorAll('.sqr-coordinator .sqr-message-from')
-    assert.deepEqual(Array.from(cards, element => element.textContent), ['排期员', '调度', '协调员'])
+    assert.deepEqual(Array.from(cards, element => element.textContent), ['排期员', '调度', '管理员'])
     assert.deepEqual(view.tags('first'), ['routed-model', 'high'])
     assert.deepEqual(view.tags('next'), ['configured-model', 'off'])
     assert.ok(view.page.container.querySelector('[data-message="next"] .sqr-configured'))
