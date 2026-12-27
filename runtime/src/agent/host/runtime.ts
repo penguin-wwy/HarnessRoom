@@ -9,9 +9,11 @@ import { RoomManager } from '../../room/manager.js'
 import { RoomApplication } from '../../room/application.js'
 import type { RoomStore } from '../../contracts/storage.js'
 import type { NativeFactory } from '../../contracts/agent.js'
+import type { NativeForkDriver } from '../../contracts/fork.js'
 import { unavailable } from './unavailable.js'
 import { z } from 'zod'
 import { catalogLookup } from './catalog.js'
+import { forkGateway } from './forks.js'
 import { effortId, type NativeModels } from '../../contracts/models.js'
 import { RemoteConfiguration } from './configuration.js'
 import { listRemoteBackends, resolveRemoteBackend, type KimiProfiles } from '../../contracts/configuration.js'
@@ -34,6 +36,7 @@ export interface RuntimeOptions {
   /** Stable, non-secret host identity/profile reference for binding checks. */
   identityRef?: string
   nativeFactory?: NativeFactory
+  nativeForks?: NativeForkDriver
   nativeModels?: NativeModels
   /** Immutable, trusted launch profiles. Member input can only select a reference. */
   kimiProfiles?: KimiProfiles
@@ -53,6 +56,8 @@ export function createRuntime(options: RuntimeOptions = {}) {
   const configuration = new RemoteConfiguration(options.kimiProfiles, options.identityRef)
   const supervisor = new Supervisor(options.entry, options.supervision, configuration.launchProfiles())
   let native = options.nativeFactory
+  let nativeForks = options.nativeForks
+  const activeForks = () => native && nativeForks?.available() ? nativeForks : undefined
   let nativeModels = options.nativeModels
   const lifetime = new AbortController()
   const catalog = catalogLookup(supervisor, configuration, () => nativeModels, lifetime.signal)
@@ -76,7 +81,8 @@ export function createRuntime(options: RuntimeOptions = {}) {
     storage === 'sqlite' ? new SqliteRoomStore(options.dataDir) : new JsonRoomStore(options.dataDir))
   const prepareRemoteMember = configuration.prepare.bind(configuration)
   let rooms: RoomManager
-  try { rooms = new RoomManager(adapters, store, options.identityRef, scheduler, options.shareKimiWithWeb) }
+  try { rooms = new RoomManager(adapters, store, options.identityRef, scheduler, options.shareKimiWithWeb,
+    forkGateway(supervisor, configuration, lifetime.signal, activeForks)) }
   catch (error) { void store?.close(); throw error }
   let closing: Promise<void> | undefined
   async function close(): Promise<void> {
@@ -93,11 +99,13 @@ export function createRuntime(options: RuntimeOptions = {}) {
     storage,
     prepareRemoteMember, listRemoteBackends, resolveRemoteBackend,
     ledger: { active: (memberId: string) => rooms.activeExecution(memberId) },
-    useNative(factory: NativeFactory, models?: NativeModels) {
+    get supportsNativeFork() { return !!activeForks() },
+    useNative(factory: NativeFactory, models?: NativeModels, forks?: NativeForkDriver) {
       if (closing) throw new Error('Runtime closed')
       if (native && native !== factory) throw new Error('Native factory already registered')
       native = factory
       if (models) nativeModels = models
+      if (forks) nativeForks = forks
     },
     capacity: () => scheduler.stats(),
     servers: () => supervisor.list(),

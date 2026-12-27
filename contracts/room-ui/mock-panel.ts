@@ -34,6 +34,8 @@ export function createMockPanelHost(options: {
   const catalog = options.backends ?? todayBackends
   let nextRoom = 0
   let nextMember = 0
+  let nextFork = 0
+  const forkChecks = new Map<string, { room: string; cwd?: string; kind: 'dsh' | 'codex' }>()
   const ok = <T extends object>(data: T) => ({ version: 2, ok: true, ...data } as const)
   const refuse = (code: string): never => { throw Object.assign(new Error(code), { code }) }
   const find = (id: string) => rooms.get(id) ?? refuse('unknown-room')
@@ -95,10 +97,10 @@ export function createMockPanelHost(options: {
     rooms.set(id, { streamId: 'stream-' + id, info: { id, name, protocol: 2, contextMode: mode }, members, feed })
     return id
   }
-  const add = (input: Parameters<PanelHost['addMember']>[0]) => {
+  const add = (input: Parameters<PanelHost['addMember']>[0], forked = false) => {
     const { room, kind, name, handle = name.toLowerCase(), role = '', brief = '', model, permission, provider, preset } = input
     for (const key of ['mode', 'ownership', 'workerKey', 'serverKey', 'home', 'command', 'env', 'args',
-      'timeoutMs', 'profileRef', 'bindingKey', 'sessionId', 'firstTurnPending']) {
+      'timeoutMs', 'profileRef', 'bindingKey', 'sessionId', 'firstTurnPending', 'threadId', 'fork']) {
       if (Object.hasOwn(input, key)) refuse('forbidden')
     }
     const { members } = find(room)
@@ -125,7 +127,8 @@ export function createMockPanelHost(options: {
     }
     const member: Member = { id: 'm' + ++nextMember, roomId: room, handle, role, brief, name,
       status: 'idle', lastError: null, createdAt: new Date(Date.UTC(2026, 0, 1) + nextMember).toISOString(),
-      adapter, modelSettings: { revision: 0, ...(model && { model }), ...(provider && { provider }),
+      ...(forked && { forked: true as const }),
+      adapter, modelSettings: { revision: 0, ...(forked && { providerLocked: true as const }), ...(model && { model }), ...(provider && { provider }),
         ...(input.reasoningEffort && { reasoningEffort: input.reasoningEffort }) } }
     if (model) adapter.model = model
     if (provider) adapter.provider = provider
@@ -150,7 +153,7 @@ export function createMockPanelHost(options: {
   }
   return {
     async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })),
-      capabilities: { diagnostics: true as const, historyPolicy: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
+      capabilities: { memberFork: { codex: true as const, dsh: true as const }, diagnostics: true as const, historyPolicy: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
     async listModels(input) {
       find(input.room)
       return ok({ catalog: mockModels(input) })
@@ -202,6 +205,26 @@ export function createMockPanelHost(options: {
       return ok({removed:rooms.delete(room)})
     },
     async addMember(input) { return ok({ member: add(input) }) },
+    async previewMemberFork(input) {
+      const { room, cwd, kind } = input
+      find(room)
+      if (kind === 'dsh' ? !input.sessionId : input.transport !== 'app-server' || !input.threadId) refuse('invalid-request')
+      const previewId = '00000000-0000-4000-8000-' + String(++nextFork).padStart(12, '0')
+      forkChecks.set(previewId, { room, cwd, kind })
+      return ok({ preview: { previewId, active: false,
+        ...(kind === 'dsh' ? { provider: 'demo', model: 'demo-chat', preset: 'standard' }
+          : { provider: 'openai', model: 'gpt-6.3-astra' }),
+        reasoningEffort: 'high', completedAt: Date.UTC(2026, 11, 25, 10, 32), expiresAt: Date.now() + 300_000 } })
+    },
+    async addForkedMember({ fork, ...input }) {
+      const checked = forkChecks.get(fork.previewId)
+      if (!checked || !fork.confirmed || checked.room !== input.room || checked.cwd !== input.cwd ||
+          input.kind !== checked.kind) refuse('fork-expired')
+      forkChecks.delete(fork.previewId)
+      if (input.kind === 'dsh') return ok({ member: add({ ...input, preset: 'standard', provider: 'demo',
+        model: input.model || 'demo-chat' }, true) })
+      return ok({ member: add({ ...input, provider: 'openai', model: input.model || 'gpt-6.3-astra' }, true) })
+    },
     async setPermissions(input) {
       const { members, feed } = find(input.room)
       const member = members.find(row => row.id === input.memberId) ?? refuse('unknown-member')

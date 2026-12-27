@@ -9,6 +9,7 @@ import { RoomService } from './service.js'
 import { invalid } from './segments.js'
 import { Scheduler } from './scheduler.js'
 import { RoomFeed } from './feed.js'
+import type { ForkGateway } from '../agent/host/forks.js'
 
 export type DirectoryEvent = { roomId: string; type: 'created' | 'roster' | 'archived' | 'closed' }
 export type CreateRoomOptions = Omit<RoomOptions, 'members'> & { members?: MemberOptions[] }
@@ -31,7 +32,7 @@ export class RoomManager {
   private readonly scheduler: Scheduler
 
   constructor(adapters: RoomAdapters, store?: RoomStore, identityRef?: string, scheduler = new Scheduler(),
-    private readonly shareKimiWithWeb = false) {
+    private readonly shareKimiWithWeb = false, private readonly forks?: ForkGateway) {
     this.scheduler = scheduler
     this.identityRef = identityRef
     this.adapters = adapters
@@ -157,6 +158,7 @@ export class RoomManager {
   private mount(options: RoomOptions, restored?: RoomRecord): RoomService {
     const service = new RoomService(options, this.adapters, {
       planning: !this.store || !!this.store.journal,
+      forks: this.forks,
       ...(!this.store && {
         temporary: restored && this.temporaryPlans.get(restored.room.id),
         remember: (id: string, state: RoomJournalState) => {
@@ -238,6 +240,7 @@ export class RoomManager {
       const archived: RoomRecord = { ...record, archivedAt: new Date().toISOString(),
         members: record.members.map(({ id, options, lastSeq, createdAt }) =>
           ({ id, options, lastSeq, createdAt, paused: true })) }
+      delete archived.pendingFork
       if (record.orchestration) {
         archived.orchestration = structuredClone(record.orchestration)
         delete archived.orchestration.binding

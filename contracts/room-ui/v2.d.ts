@@ -218,6 +218,30 @@ export type MemberInput = MemberBackend & {
   permission?: string
 }
 
+/** Owner-only, read-only check. A confirmation is valid only for the inspected room and working directory. */
+export type ForkPreviewInput = { room: string; cwd?: string } & (
+  | { kind: 'codex'; transport: 'app-server'; threadId: string }
+  | { kind: 'dsh'; sessionId: string; transport?: never }
+)
+export interface ForkPreview {
+  previewId: string
+  provider: string
+  preset?: string
+  model?: string
+  reasoningEffort?: string
+  /** Cut and expiration are Unix timestamps in milliseconds. */
+  completedAt: number
+  active: boolean
+  expiresAt: number
+  checkPrevious?: true
+}
+export type ForkMemberInput = MemberInput & (
+  | { kind: 'codex'; transport: 'app-server' }
+  | { kind: 'dsh'; transport?: never; preset?: never }
+) & {
+  fork: { previewId: string; history: 'since-join' | 'room'; confirmed: true }
+}
+
 /** A public capability row. Runtime ownership, worker keys and private profile data never pass. */
 export type BackendRoute =
   | { kind: 'dsh', mode: 'native', transport?: never }
@@ -253,6 +277,8 @@ export interface ModelInfo {
 }
 
 export interface Member {
+  /** A separate branch. The source and target IDs stay in the host. */
+  forked?: true
   /** Reported for new Kimi ACP sessions only. False means unconfirmed. */
   kimiWebShared?: boolean
   modelSettings?: ModelSettings
@@ -517,6 +543,7 @@ export interface ModelUpdate extends ModelSelection {
 }
 
 export interface DirectoryCapabilities {
+  memberFork?: { codex?: true; dsh?: true }
   historyPolicy?: true
   models?: { list: boolean; update: boolean }
   diagnostics?: true
@@ -524,6 +551,8 @@ export interface DirectoryCapabilities {
 }
 
 export interface RoomAdmin {
+  previewMemberFork?(input: ForkPreviewInput): Promise<Success<{ preview: ForkPreview }>>
+  addForkedMember?(input: ForkMemberInput): Promise<Success<{ member: Member }>>
   askCoordinator?(input: CoordinatorInput): Promise<Success<{ message: Message; requestId: string }>>
   orchestrate?(input: OrchestrationCommand): Promise<Receipt>
   setHistoryPolicy?(input: HistoryPolicyUpdate): Promise<Success<{ historyPolicy: HistoryPolicy; historyRevision: number }>>

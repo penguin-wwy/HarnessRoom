@@ -1,4 +1,5 @@
 import type { ModelCatalog } from '../../contracts/models.js'
+import type { ForkOperation, ForkResult } from '../../contracts/fork.js'
 import type { Interactions } from './interactions.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, FailureCode, ModelInfo } from '../../contracts/agent.js'
 
@@ -49,6 +50,7 @@ export interface CatalogRequest {
 }
 
 export interface OpenSession {
+  forks?: { run(operation: ForkOperation): Promise<ForkResult>; dispose(): Promise<void> }
   (spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal, firstTurnPending?: boolean,
     purpose?: 'execute' | 'control'): Promise<AgentSession>
   describeModels?(query: CatalogRequest): Promise<ModelCatalog>

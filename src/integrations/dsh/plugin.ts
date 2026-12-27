@@ -9,6 +9,7 @@ import { resolveDataDirectory } from './directory.js'
 import { createRoomHttp } from './http.js'
 import { Disposers } from './lifecycle.js'
 import { createNativeAdapter } from './native-adapter.js'
+import { nativeForks } from './native-fork.js'
 import { createRuntime, type Runtime } from './runtime.js'
 import { createRoomTools } from './tools.js'
 
@@ -86,7 +87,7 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
     })
     disposers.add('runtime', () => runtime.dispose())
     const models = nativeCatalog(ctx)
-    runtime.useNative((spec, binding) => createNativeAdapter({ ctx, logger: ctx.logger }, spec, binding), models)
+    runtime.useNative((spec, binding) => createNativeAdapter({ ctx, logger: ctx.logger }, spec, binding), models, nativeForks(ctx))
     let accepting = true
     const ready = runtime.ready.then(() => null, error => {
       const failure = refusal(error)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { ModelCatalog, ModelQuery, MemberInput } from '../../contracts/room-ui/v2.js'
+import type { ForkMemberInput, ModelCatalog, ModelQuery, MemberInput } from '../../contracts/room-ui/v2.js'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
 import { defaultSources } from '../../browser/src/host/sources.js'
 import { click, run, setValue, byText } from './harness.js'
@@ -20,6 +20,149 @@ function controls(root: HTMLElement) {
     open: () => click(byText(root, '＋ 添加成员')),
   }
 }
+
+const sourceId = '01945ac2-c604-7201-9453-41e43acb0c97'
+
+test('DSH forks check only the session ID, inherit the preset and confirm through the owner route', async t => {
+  const host = createMockPanelHost({ empty: true })
+  const { room } = await host.createRoom({ name: 'DSH', contextMode: 'group' })
+  const preview = host.previewMemberFork!
+  const add = host.addForkedMember!
+  const checks: unknown[] = []
+  const seen: ForkMemberInput[] = []
+  host.previewMemberFork = async input => {
+    checks.push(structuredClone(input))
+    return preview(input)
+  }
+  host.addMember = async () => assert.fail('a native fork must not enter ordinary create')
+  host.addForkedMember = async input => { seen.push(input); return add(input) }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.open()
+  await setValue(ui.byLabel('名字'), 'review')
+  await setValue(ui.byLabel('预设'), 'old-preset')
+  await click(ui.action('use-fork'))
+  assert.match(page.container.textContent!, /复制 Session ID/)
+  assert.equal(ui.field('fork-thread'), null)
+  await setValue(ui.field('fork-session'), 'session-' + sourceId)
+  await click(ui.action('check-fork'))
+  assert.deepEqual(checks, [{ room: room.id, kind: 'dsh', sessionId: 'session-' + sourceId }])
+  assert.ok(ui.field('provider').disabled)
+  assert.equal(ui.action('custom-provider'), null)
+  assert.equal(ui.field('fork-history'), null)
+  assert.match(page.container.querySelector('.sqr-fork-preview')!.textContent!, /demo-chat[\s\S]*standard/)
+  await setValue(ui.field('model'), 'demo-lite')
+  await setValue(ui.field('model'), '')
+  assert.equal(ui.field('provider').value, 'demo')
+  await click(ui.field('fork-confirm'))
+  await click(byText(page.container, '创建分支并加入房间'))
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0]?.kind, 'dsh')
+  assert.equal(seen[0]?.preset, undefined)
+  assert.equal(seen[0]?.transport, undefined)
+  assert.ok(!JSON.stringify(seen).includes(sourceId))
+  assert.equal(page.container.querySelector('[data-forked]')?.textContent, '分支')
+})
+
+test('older hosts keep normal native creation and do not offer a DSH fork', async t => {
+  const host = createMockPanelHost()
+  const list = host.listRooms.bind(host)
+  host.listRooms = async () => {
+    const original = await list()
+    return { ...original, capabilities: { ...original.capabilities, memberFork: { codex: true } } }
+  }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.open()
+  assert.equal(ui.action('use-fork'), null)
+  assert.ok(ui.byLabel('预设'))
+  await setValue(ui.byLabel('后端'), 'codex')
+  await setValue(ui.byLabel('连接方式'), 'app-server')
+  assert.ok(ui.action('use-fork'))
+})
+
+test('forks require an owner check and confirmation, send no source ID on commit and never use ordinary add', async t => {
+  const host = createMockPanelHost({ empty: true })
+  await host.createRoom({ name: 'full room', contextMode: 'full' })
+  const create = host.addForkedMember!
+  const submitted: ForkMemberInput[] = []
+  host.addMember = async () => assert.fail('ordinary add is not a fallback')
+  host.addForkedMember = async input => { submitted.push(input); return create(input) }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.open()
+  await setValue(ui.byLabel('名字'), 'review')
+  await setValue(ui.byLabel('后端'), 'codex')
+  await setValue(ui.byLabel('连接方式'), 'app-server')
+  assert.equal(ui.action('use-new').getAttribute('aria-pressed'), 'true')
+  const submit = () => page.container.querySelector<HTMLButtonElement>('.sqr-add .sqr-button')!
+  assert.equal(submit().textContent, '加入房间')
+  await click(ui.action('use-fork'))
+  assert.equal(submit().textContent, '创建分支并加入房间')
+  assert.ok(submit().disabled)
+  await setValue(ui.field('fork-thread'), '  ' + sourceId + '  ')
+  await click(ui.action('check-fork'))
+  assert.match(page.container.querySelector('.sqr-fork-preview')!.textContent!, /gpt-6.3-astra · high/)
+  assert.ok(ui.field('provider').disabled)
+  assert.ok(submit().disabled)
+  await click(ui.field('fork-confirm'))
+  assert.equal(submit().disabled, false)
+  await click(ui.field('fork-history'))
+  assert.ok(submit().disabled)
+  await click(ui.field('fork-confirm'))
+  await run(() => { submit().click(); submit().click() })
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0]!.fork.history, 'room')
+  assert.ok(submitted[0]!.fork.confirmed)
+  assert.ok(!JSON.stringify(submitted).includes(sourceId))
+  assert.equal(page.container.querySelector('.sqr-add'), null)
+  assert.equal(page.container.querySelectorAll('.sqr-chip').length, 1)
+  assert.equal(page.container.querySelector('[data-forked]')?.textContent, '分支')
+})
+
+test('editing a source, directory or transport cancels a check and an unknown result requires another review', async t => {
+  const host = createMockPanelHost()
+  const check = host.previewMemberFork!
+  let release!: () => void
+  const ready = new Promise<void>(done => { release = done })
+  host.previewMemberFork = async input => { await ready; return check(input) }
+  host.addForkedMember = async input => {
+    assert.equal(input.fork.history, 'since-join')
+    throw Object.assign(new Error('PRIVATE'), { code: 'fork-uncertain' })
+  }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.open()
+  await setValue(ui.byLabel('名字'), 'review')
+  await setValue(ui.byLabel('后端'), 'codex')
+  await setValue(ui.byLabel('连接方式'), 'app-server')
+  await click(ui.action('use-fork'))
+  await setValue(ui.field('fork-thread'), sourceId)
+  await click(ui.action('check-fork'))
+  await setValue(ui.field('fork-thread'), sourceId.slice(0, -1) + '8')
+  await run(release)
+  assert.equal(ui.field('fork-confirm'), null)
+  await click(ui.action('check-fork'))
+  assert.equal(ui.field('fork-history'), null)
+  await click(ui.field('fork-confirm'))
+  await setValue(ui.byLabel('工作目录'), '/example')
+  assert.equal(ui.field('fork-confirm'), null)
+  await click(ui.action('check-fork'))
+  await click(ui.field('fork-confirm'))
+  await click(byText(page.container, '创建分支并加入房间'))
+  assert.equal(ui.field('fork-confirm'), null)
+  assert.match(page.container.textContent!, /核对房间成员/)
+  assert.doesNotMatch(page.container.textContent!, /PRIVATE/)
+  await setValue(ui.byLabel('连接方式'), 'cli')
+  assert.equal(ui.action('use-fork'), null)
+  await setValue(ui.byLabel('连接方式'), 'app-server')
+  assert.equal(ui.field('fork-thread'), null)
+  assert.equal(ui.action('use-new').getAttribute('aria-pressed'), 'true')
+})
 
 test('the picker sends real model IDs and dependent effort, clearing stale choices on provider and transport changes', async t => {
   const host = createMockPanelHost()

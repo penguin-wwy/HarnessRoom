@@ -42,6 +42,45 @@ the first tag and treats pasted handles as literal text. `@all` expands to
 the current roster for that segment. Segments with the same recipient set
 within one message form a single task per recipient under the default rules.
 
+### Fork an existing conversation
+
+New conversations are the default. Choose **Fork an existing conversation**
+to bring previous work into a room.
+
+- **DSH Native**. Open the source conversation’s **…** menu in the DSH
+  sidebar and choose **Copy Session ID**. In the room, select **Add
+  member → DSH**. The fork inherits the source preset. It starts without
+  queued input, standing goals, pending todos or plan mode. Room
+  instructions accompany the first actual assignment.
+- **Codex App Server**. Choose **Add member → Codex → App Server** and
+  use the original **Thread ID** (`thread.id`).
+
+1. Set the member’s working directory to the original thread’s directory.
+   Leave it blank to use the room directory.
+2. Paste the ID and choose **Check thread**. This pins the last
+   successfully completed turn for five minutes. The source can
+   continue independently without moving the selected cut.
+3. Review the timestamp, model and permissions. The provider stays fixed.
+   You can change the model and effort. Full rooms start at the join point
+   by default. You can include earlier visible messages under the room's
+   history limits.
+4. Confirm the sharing scope and choose **Fork and join room**. The
+   separate thread receives room instructions and appears with a **Fork**
+   badge. The first assignment triggers the first model request.
+
+The fork inherits prior messages, instructions and tool results. The room
+does not import this transcript, but the model can quote it in new replies.
+The threads share a working directory and can change the same files. Keep
+other clients off the room's branch. A member reset starts a clean thread.
+Removal and archiving leave the original and fork in the source client.
+
+Use an unarchived conversation accessible to the current host. DSH requires
+native fork and resume support (tested on 0.3.0-rc.3). Subagents, side
+conversations and room-managed sessions are excluded. Codex requires an
+App Server supporting a pinned fork and context injection (tested on
+0.180.0). A failed fork never resumes the source. If creation is uncertain,
+check the roster and original client for a new fork before trying again.
+
 ### AI orchestration
 
 Rooms use rules by default. In a **Group** or **Full** room, open **AI
@@ -479,6 +518,12 @@ When the room advertises `capabilities.orchestration`, the panel can use
 `POST /orchestration` for configuration and controls. The snapshot and event
 stream contain public plans and decision status. Model control blocks and
 private session bindings stay inside the Runtime.
+
+When the directory advertises `capabilities.memberFork.dsh` or
+`capabilities.memberFork.codex` for the selected backend, the owner
+panel can check a source with `POST /member/fork/preview` and confirm with
+`POST /member/fork` using the member settings and a single-use preview ID.
+The ordinary add-member endpoint and agent tools reject external bindings.
 
 The [RoomHost v2 contract](contracts/room-ui/v2.d.ts) defines the local
 HTTP interface under `/dsh-harness-room/api/v2`. The panel reads `/rooms`,

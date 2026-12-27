@@ -1,4 +1,5 @@
 import type { ModelSelection } from './models.js'
+import type { NativeForkOrigin } from './fork.js'
 import type { NativeFailure } from './native-failure.js'
 import type { Interaction, InteractionRef, Decision } from './interactions.js'
 import type { Activity, BackendRetry, ConnectionState, FileSummary, ToolSummary, Usage, Telemetry } from './observation.js'
@@ -206,6 +207,8 @@ export interface AgentAdapter {
 
 /** Only a trusted host store can supply a prior member's private binding. */
 export interface AdapterBinding {
+  /** Host-only proof derived from the stored member when a native branch is attached. */
+  readonly nativeFork?: NativeForkOrigin
   readonly memberId: string
   readonly bindingKey?: string
   readonly kind: AgentKind

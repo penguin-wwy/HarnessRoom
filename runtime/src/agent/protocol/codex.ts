@@ -14,6 +14,7 @@ import type { Interactions } from '../server/interactions.js'
 import { fields, RpcPeer, DEFERRED, type IncomingRequest, type Fields } from '../transport/json-rpc.js'
 import { backendRetry, fileInfo, tokenUsage, toolInfo } from './telemetry.js'
 import { ExternalProvider } from '../server/backend.js'
+import { CodexForks } from './codex-fork.js'
 
 export function defaultCodexSocket(): string {
   return join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'app-server-control', 'app-server-control.sock')
@@ -61,10 +62,10 @@ function verifyPermissions(expected: PermissionMismatch['expected'], response: F
   if (conflict) throw new PermissionMismatchError(conflict)
 }
 
-/** There is no public thread selector. Only a binding returned to this adapter is resumed. */
+/** Only trusted member bindings enter the resume path. Source threads are never resumed here. */
 export function codexProvider(path = defaultCodexSocket()): OpenSession {
   const provider = new ExternalProvider(path)
-  return async (spec, resumeId, signal, _firstTurnPending, purpose = 'control') => {
+  const open: OpenSession = async (spec, resumeId, signal, _firstTurnPending, purpose = 'control') => {
     if (spec.kind !== 'codex' || spec.transport === 'cli' || !supportedSelection(spec)) throw new SessionError('unsupported')
     const lease = await provider.acquire(spec, signal)
     const rpc = lease.connect(false)
@@ -218,6 +219,8 @@ export function codexProvider(path = defaultCodexSocket()): OpenSession {
       throw error
     }
   }
+  open.forks = new CodexForks(path, initializeCodex, verifyPermissions)
+  return open
 }
 
 /** Bind notifications to both thread and turn, including responses received in one socket read. */

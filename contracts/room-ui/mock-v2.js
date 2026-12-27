@@ -286,6 +286,10 @@ export function createMockRoomHostV2({ mode = 'group', historyPolicy, roomId = '
       lastSeq.set(memberId, room.nextSeq - 1)
       const member = members.find(m => m.id === memberId)
       if (member) {
+        if (member.forked) {
+          delete member.forked
+          if (member.modelSettings) delete member.modelSettings.providerLocked
+        }
         member.status = 'idle'
         member.lastError = null
         controls(member)

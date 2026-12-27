@@ -91,6 +91,7 @@ export interface RoomOptions {
 }
 
 export interface Member {
+  forked?: true
   kimiWebShared?: boolean
   interactions?: { input: boolean }
   control?: SessionControl

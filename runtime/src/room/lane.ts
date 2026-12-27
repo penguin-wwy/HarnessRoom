@@ -96,6 +96,7 @@ export class MemberLane {
   selected?: ModelInfo
   priorSession?: string
   firstTurnPending: boolean
+  fork?: StoredMember['fork']
   instructionVersion: number
   peerIds?: string[]
   after: number
@@ -123,6 +124,7 @@ export class MemberLane {
     this.paused = prior?.paused ?? false
     this.priorSession = prior?.binding?.sessionId
     this.firstTurnPending = prior?.binding?.firstTurnPending ?? true
+    this.fork = prior?.fork
     // Codex binds developer instructions at thread/start, even before the first task.
     // Other adapters still get the complete current template on a pending first prompt.
     const initialized = !!this.priorSession && (!this.firstTurnPending ||
@@ -140,7 +142,9 @@ export class MemberLane {
           ...(config.kind === 'kimi' && config.transport !== 'cli' && hooks.shareKimiWithWeb === true &&
             { shareKimiWithWeb: true as const }),
           approvalPolicy: config.approvalPolicy, interactions: config.interactions }
-    const adapter = this.adapter = adapters.register(spec, prior?.binding)
+    const binding = prior?.binding && config.kind === 'dsh' && this.fork && 'kind' in this.fork
+      ? { ...prior.binding, nativeFork: this.fork } : prior?.binding
+    const adapter = this.adapter = adapters.register(spec, binding)
     this.policy = new MemberPolicy(member, config, adapter, prior?.permissions)
     const wake = () => hooks.wake(this)
     try {
@@ -209,7 +213,7 @@ export class MemberLane {
       interruptedExecutionId: pending?.executionId ?? undefined,
     }
     return { id: this.member.id, createdAt: this.member.createdAt, ...(this.modelRevision && { modelRevision: this.modelRevision }), options: { ...this.options }, lastSeq: this.after,
-      instructionVersion: this.instructionVersion,
+      instructionVersion: this.instructionVersion, ...(this.fork && { fork: this.fork }),
       permissions: this.member.permissions, peerIds: this.peerIds, paused: this.paused || this.stopping, binding, pending: pending && { ...pending, partial: '' } }
   }
 

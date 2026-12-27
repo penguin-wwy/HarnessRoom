@@ -12,6 +12,7 @@ import { acceptsValues, permissionMismatch, permissionState } from '../contracts
 import { resolveRemoteBackend, supportedSelection } from '../contracts/configuration.js'
 import { profileRef, transport } from '../contracts/ipc.js'
 import { assignment, planningState } from '../orchestration/records.js'
+import { forkOrigin, forkIntent, nativeSessionId, threadId } from '../contracts/fork.js'
 
 const id = z.string().min(1).max(256)
 const kind = z.enum(['codex', 'kimi', 'mcode', 'dsh'])
@@ -91,12 +92,14 @@ const binding = z.strictObject({
   memberId: id, kind, cwd, sessionId: id.optional(), kimiWebShared: z.boolean().optional(), firstTurnPending: z.boolean(), interruptedExecutionId: id.optional(),
 })
 const record = z.strictObject({
+  pendingFork: forkIntent.optional(),
   orchestration: planningState.optional(),
   room: z.strictObject({ id, name: z.string().trim().min(1), cwd, nextSeq: seq.positive(),
     contextMode: z.enum(['full', 'group', 'direct']), createdAt: stamp,
     historyPolicy: historyPolicy.optional(), historyRevision: seq.optional(),
   }).refine(room => room.contextMode === 'full' || (room.historyPolicy === undefined && room.historyRevision === undefined)),
   members: z.array(z.strictObject({
+    fork: forkOrigin.optional(),
     id, createdAt: stamp, options: memberOptions, modelRevision: seq.optional(), lastSeq: seq, peerIds: z.array(id).optional(),
     instructionVersion: seq.optional(), explicitDelegation: z.literal(true).optional(), paused: z.boolean(),
     binding: binding.optional(), pending: pending.optional(), permissions: permissionState.optional(),
@@ -119,6 +122,17 @@ export function validateRecord(input: unknown): RoomRecord {
   const handles = new Set<string>()
   for (const member of data.members) {
     const { binding, pending, options, permissions } = member
+    if (member.fork) {
+      if (!binding?.sessionId) throw new Error('Invalid fork binding')
+      if ('kind' in member.fork) {
+        if (options.kind !== 'dsh' || options.transport || options.permission || binding.bindingKey ||
+            !nativeSessionId.safeParse(binding.sessionId).success || member.fork.source === binding.sessionId) {
+          throw new Error('Invalid native fork binding')
+        }
+      } else if (options.kind !== 'codex' || options.transport !== 'app-server' ||
+          !threadId.safeParse(binding.sessionId).success || member.fork.source === binding.sessionId.toLowerCase() ||
+          !binding.bindingKey || binding.firstTurnPending) throw new Error('Invalid fork binding')
+    }
     if (permissions) {
       if (options.kind === 'dsh' || permissions.memberId !== member.id) throw new Error('Invalid permission owner')
       const fields = resolveRemoteBackend({ kind: options.kind, transport: options.transport }).permissionFields

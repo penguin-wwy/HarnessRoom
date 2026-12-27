@@ -8,10 +8,12 @@ import {
 import { ModelPicker, type LoadModels, type WatchModels } from './ModelPicker.js'
 import { Field } from './primitives.js'
 import { FullAccessWarning } from './CodexPermissions.js'
+import { ForkPicker, type ForkDraft } from './ForkPicker.js'
 
 export type MemberKind = BackendKind
 
 export interface MemberFormState {
+  fork?: ForkDraft
   name: string
   handle: string
   role: string
@@ -108,7 +110,7 @@ export function selectKind(form: MemberFormState, kind: BackendKind, backends: r
   const routes = routesForKind(backends, kind)
   if (routes.length === 0) return form
   return {
-    ...form, kind, transport: routes.length === 1 ? routes[0]!.transport ?? '' : '',
+    ...form, fork: undefined, kind, transport: routes.length === 1 ? routes[0]!.transport ?? '' : '',
     permission: '', additional: {}, confirmedFullAccess: false, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '',
   }
 }
@@ -117,7 +119,7 @@ export function selectTransport(
   form: MemberFormState, transport: BackendTransport, backends: readonly Backend[],
 ): MemberFormState {
   if (!routesForKind(backends, form.kind).some(route => route.transport === transport)) return form
-  return { ...form, transport, permission: '', additional: {}, confirmedFullAccess: false, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '' }
+  return { ...form, fork: undefined, transport, permission: '', additional: {}, confirmedFullAccess: false, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '' }
 }
 
 function fullAccess(form: MemberFormState): boolean {
@@ -133,19 +135,22 @@ export function effectiveHandle(form: MemberFormState): string {
 
 /** Local checks that need no request. Returns a locale key, or null when the form can be sent. */
 export function validateMember(form: MemberFormState, members: readonly Member[]): string | null {
+  if (form.fork && (!form.fork.preview || !form.fork.confirmed ||
+      (form.kind !== 'dsh' && (form.kind !== 'codex' || form.transport !== 'app-server')))) return 'fork.confirm'
   if (form.name.trim() === '') return 'members.error.name'
   const handle = effectiveHandle(form)
   if (handle === 'all') return 'members.error.reserved'
   if (!HANDLE.test(handle)) return 'members.error.handle'
   if (members.some(member => member.handle === handle)) return 'members.error.duplicate'
   if (fullAccess(form) && !form.confirmedFullAccess) return 'permission.confirmFull'
-  if (form.kind === 'dsh' && !!form.provider.trim() !== !!form.model.trim()) return 'model.pair'
+  if (form.kind === 'dsh' && !form.fork && !!form.provider.trim() !== !!form.model.trim()) return 'model.pair'
   return null
 }
 
 /** Turn a host refusal into an actionable hint. Unknown refusals keep the host's own sentence. */
 export function memberErrorKey(cause: unknown): string | null {
   const code = errorCode(cause)
+  if (code?.startsWith('fork-')) return 'fork.' + code
   if (code === 'invalid-model') return 'model.invalid'
   if (code === 'unsupported-effort') return 'model.invalidEffort'
   if (code === 'unsupported-permission') return 'members.error.permission'
@@ -185,7 +190,7 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
   }
   if (form.kind === 'dsh') {
     if (form.transport !== '') throw new Error('dsh does not accept a connection')
-    const preset = optional(form.preset)
+    const preset = form.fork ? undefined : optional(form.preset)
     const provider = optional(form.provider)
     return { ...common, kind: 'dsh', ...(preset === undefined ? {} : { preset }), ...(provider === undefined ? {} : { provider }) }
   }
@@ -220,6 +225,9 @@ export interface MemberFormProps {
   /** Room directory used when the member leaves its working directory blank. */
   roomCwd?: string
   roomId?: string
+  fullRoom?: boolean
+  onCheckFork?(): void
+  saving?: boolean
   loadModels?: LoadModels
   watchModels?: WatchModels
   /** Actionable hint for the last refusal; the form stays open so it can be corrected. */
@@ -275,6 +283,7 @@ function capabilityState(
 
 export function MemberForm({
   form, backends, capabilitiesLoading = false, capabilitiesError = null, roomCwd, roomId, loadModels, watchModels, error, onChange, onSubmit, onCancel, onReload,
+  onCheckFork, fullRoom, saving,
 }: MemberFormProps): ReactElement {
   const { useEffect } = hooks
   useEffect(() => {
@@ -294,7 +303,9 @@ export function MemberForm({
   const transports = transportsForKind(backends, form.kind)
   const permissionFields = route?.permissionFields.filter(field => field.onCreate) ?? []
   const danger = fullAccess(form)
-  const canSubmit = route !== undefined && (!danger || form.confirmedFullAccess === true)
+  const supportsFork = !!onCheckFork && (route?.kind === 'dsh' || route?.kind === 'codex' && route.transport === 'app-server')
+  const canSubmit = !saving && route !== undefined && (!danger || form.confirmedFullAccess === true) &&
+    (!form.fork || (supportsFork && !!form.fork.preview && form.fork.confirmed))
   const routeNote = route === undefined ? null : [
     route.transport === undefined ? null : transportLabel(route.transport),
     t(`backend.mode.${route.mode}`),
@@ -303,7 +314,7 @@ export function MemberForm({
   const set = (patch: Partial<MemberFormState>): void => onChange({ ...form, ...patch })
   const modelLabel = form.kind === 'codex' ? t('members.codexModel') : form.kind === 'dsh' ? t('members.modelDsh') : t('members.fieldModel')
   const modelHint = form.kind === 'codex' ? t('members.codexModelHint') : t('members.placeholderModel')
-  return el('div', { className: 'sqr-add' },
+  return el('fieldset', { className: 'sqr-add', disabled: saving, 'aria-busy': saving },
     el('div', { className: 'sqr-add-grid' },
       h(Field, { label: t('members.fieldName') }, el('input', {
         className: 'sqr-input',
@@ -352,12 +363,18 @@ export function MemberForm({
         className: 'sqr-input',
         value: form.cwd,
         placeholder: roomCwd === undefined ? t('members.placeholderCwd') : `${t('members.cwdHint')}${roomCwd}`,
-        onChange: event => set({ cwd: event.target.value, confirmedFullAccess: false }),
+        onChange: event => set({ cwd: event.target.value, confirmedFullAccess: false,
+          ...(form.fork && { fork: { sourceId: form.fork.sourceId }, provider: '', model: '', reasoningEffort: '' }) }),
       })),
-      loadModels && !route ? h(Field, { label: t('members.fieldModel') },
+      supportsFork && onCheckFork ? h(ForkPicker, {
+        draft: form.fork, full: !!fullRoom, native: form.kind === 'dsh', check: onCheckFork,
+        change: fork => set({ fork, ...(!fork?.preview && { provider: '', model: '', reasoningEffort: '' }) }),
+      }) : null,
+      form.fork && !form.fork.preview ? null : loadModels && !route ? h(Field, { label: t('members.fieldModel') },
         el('select', { className: 'sqr-input', disabled: true },
           el('option', { value: '' }, t('members.connectionPlaceholder'))))
-      : loadModels && roomId && route ? h(ModelPicker, { key: [roomId, form.kind, form.transport].join('/'),
+      : loadModels && roomId && route ? h(ModelPicker, { key: [roomId, form.kind, form.transport, form.fork?.preview?.previewId].join('/'),
+        inherited: form.fork?.preview, locked: !!form.fork,
         room: roomId, kind: form.kind, transport: route.transport, value: form, load: loadModels, watch: watchModels, change: set,
       }) : h(Field, { label: modelLabel }, el('input', {
         className: 'sqr-input',
@@ -368,13 +385,13 @@ export function MemberForm({
         placeholder: modelHint,
         onChange: event => set({ model: event.target.value }),
       })),
-      form.kind === 'dsh' ? h(Field, { label: t('members.preset') }, el('input', {
+      form.kind === 'dsh' && !form.fork ? h(Field, { label: t('members.preset') }, el('input', {
         className: 'sqr-input',
         value: form.preset,
         placeholder: t('members.placeholderPreset'),
         onChange: event => set({ preset: event.target.value }),
       })) : null,
-      form.kind === 'dsh' && !loadModels ? h(Field, { label: t('members.provider') }, el('input', {
+      form.kind === 'dsh' && !loadModels && !form.fork ? h(Field, { label: t('members.provider') }, el('input', {
         className: 'sqr-input',
         value: form.provider,
         placeholder: t('members.placeholderProvider'),
@@ -395,7 +412,8 @@ export function MemberForm({
       ? null
       : el('div', { className: 'sqr-form-error', role: 'alert' }, error),
     el('div', { className: 'sqr-create-actions' },
-      el('button', { type: 'button', className: 'sqr-button', disabled: !canSubmit, onClick: onSubmit }, t('members.save')),
+      el('button', { type: 'button', className: 'sqr-button', disabled: !canSubmit, onClick: onSubmit },
+        t(form.fork ? saving ? 'fork.saving' : 'fork.save' : 'members.save')),
       el('button', { type: 'button', className: 'sqr-ghost-button', onClick: onCancel }, t('rooms.cancel')),
     ),
   )

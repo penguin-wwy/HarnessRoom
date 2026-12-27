@@ -4,6 +4,9 @@ import type { ContextMode, Member, Message } from '../contracts/room.js'
 /** Bump when existing conversations need the revised shared rules on their next turn. */
 export const ROOM_INSTRUCTION_VERSION = 2
 
+export const forkIntroduction = '你已被加入到一个群聊中。入群前的记录仅作背景，不要继续执行旧任务。' +
+  '你的最终回复将发布到群聊，请勿泄露私聊内容、凭据或其他未授权信息。'
+
 function oneLine(value: string): string {
   return value.replace(/[\r\n\u2028\u2029]+/g, ' ').trim()
 }

@@ -1,6 +1,6 @@
 /* One room protocol for the directory, administration, snapshots and events. */
 import { BlockList, isIP } from 'node:net'
-import { historyPolicy, modelCatalog, modelSettings, nativeFailure, permissionMismatch } from '../../../vendor/agent-room-runtime/index.js'
+import { forkPreview, historyPolicy, modelCatalog, modelSettings, nativeFailure, permissionMismatch } from '../../../vendor/agent-room-runtime/index.js'
 import type { EnvironmentReport } from '../../../contracts/room-ui/v2.js'
 import type { RoomApplication } from './application.js'
 import { historyRequest, historyResponse } from './history.js'
@@ -49,7 +49,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication, 'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel' | 'setHistoryPolicy' | 'orchestrate' | 'askCoordinator'>>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication, 'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel' | 'setHistoryPolicy' | 'orchestrate' | 'askCoordinator' | 'previewMemberFork' | 'addForkedMember' | 'supportsNativeFork'>>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -133,6 +133,8 @@ export function memberView(raw: unknown): Record<string, unknown> {
     createdAt: str(member.createdAt),
     adapter: { kind: str(adapter.kind) },
     modelInfo: modelView(member.modelInfo),
+    ...(member.forked === true && (adapter.kind === 'dsh' || adapter.kind === 'codex' && adapter.transport === 'app-server') &&
+      { forked: true }),
     ...(adapter.kind === 'kimi' && adapter.transport === 'acp' && typeof member.kimiWebShared === 'boolean' &&
       { kimiWebShared: member.kimiWebShared }),
     ...(settings.success && { modelSettings: settings.data }),
@@ -429,7 +431,7 @@ const commands = new Map<string, 'cancel' | 'retry' | 'recover' | 'reset'>([
   ['/v2/task/cancel', 'cancel'], ['/v2/task/retry', 'retry'],
   ['/v2/member/recover', 'recover'], ['/v2/member/reset', 'reset'],
 ])
-const POST = new Set(['/v2/orchestration', '/v2/coordinator/ask', '/v2/room/history-policy', '/v2/models', '/v2/member/model', '/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
+const POST = new Set(['/v2/member/fork/preview', '/v2/member/fork', '/v2/orchestration', '/v2/coordinator/ask', '/v2/room/history-policy', '/v2/models', '/v2/member/model', '/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'required'; handler(req: unknown, res: unknown, peer?: WebPeer): Promise<void> }
@@ -533,6 +535,8 @@ export function createRoomHttp(options: HttpOptions): {
         if (path === '/v2/rooms' && admin) {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
           const features = {
+            ...(admin.previewMemberFork && admin.addForkedMember &&
+              { memberFork: { codex: true, ...(admin.supportsNativeFork && { dsh: true }) } }),
             ...(admin.hasHistory && { history: { archives: !!admin.listArchives, timeline: !!admin.getTimeline } }),
             ...(options.checkEnvironment && { diagnostics: true }),
             ...(admin.setHistoryPolicy && { historyPolicy: true }),
@@ -608,6 +612,15 @@ export function createRoomHttp(options: HttpOptions): {
           ...(parsed.requestId && {requestId:parsed.requestId}) })
       }
       if (!admin) return unknown()
+      if (path === '/v2/member/fork/preview' || path === '/v2/member/fork') {
+        if (!admin.previewMemberFork || !admin.addForkedMember) return unknown()
+        if (url.search) return refuse(res, 400, 'invalid-request', 'use the request body')
+        const result = path === '/v2/member/fork/preview'
+          ? { preview: forkPreview.parse(await admin.previewMemberFork(body)) }
+          : { member: await admin.addForkedMember(body) }
+        if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+        return write(res, 200, { ok: true, ...result })
+      }
       if (path === '/v2/orchestration' || path === '/v2/coordinator/ask') {
         if (!admin.orchestrate || !admin.askCoordinator) return unknown()
         if (url.search) return refuse(res, 400, 'invalid-request', 'supply the room and action in the request body')

@@ -13,6 +13,7 @@ import type { RoomManager } from './manager.js'
 import type { RoomService } from './service.js'
 import { invalid } from './segments.js'
 import { coordinatorInput, orchestrationCommand } from '../contracts/orchestration.js'
+import { forkChoice, forkPreviewInput, type ForkChoice } from '../contracts/fork.js'
 
 type Permission = 'manage' | 'read' | 'say' | 'control' | 'respond'
 
@@ -175,6 +176,33 @@ export class RoomApplication {
     const member = this.rooms.addMember(room, config)
     await this.rooms.open(room).flush()
     return { member }
+  }
+
+  async previewMemberFork(caller: RoomCaller, input: unknown) {
+    const parsed = forkPreviewInput.safeParse(input)
+    if (!parsed.success) invalid('invalid-request')
+    const { room } = parsed.data
+    human(caller, 'manage', room)
+    human(caller, 'read', room)
+    return this.rooms.open(room).previewMemberFork(caller.principalId ?? 'owner', parsed.data)
+  }
+
+  async addForkedMember(caller: RoomCaller, input: MemberOptions & { room: string; fork: ForkChoice }) {
+    const { room, fork, ...config } = input
+    human(caller, 'manage', room)
+    human(caller, 'read', room)
+    const selected = forkChoice.safeParse(fork)
+    if (!selected.success) invalid('invalid-request')
+    const supported = config.kind === 'dsh' ? !config.transport && config.permission === undefined && !config.preset
+      : config.kind === 'codex' && config.transport === 'app-server'
+    if (!supported || config.profileRef !== undefined) invalid('unsupported-action')
+    return { member: await this.rooms.open(room).addForkedMember(caller.principalId ?? 'owner', config, selected.data,
+      async effective => {
+        // A private provider or model may be absent from the menu. Only an explicit effort needs catalog validation.
+        if (this.catalog && config.reasoningEffort) {
+          await this.checkSelection(caller, { room, kind: config.kind, transport: config.transport }, effective)
+        }
+      }) }
   }
 
   async setPermissions(caller: RoomCaller, input: PermissionUpdate) {

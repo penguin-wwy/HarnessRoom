@@ -2,10 +2,12 @@
 import { historyLabels } from './history-labels.js'
 import { nativeLabels } from './native-labels.js'
 import { coordinationLabels } from './coordination-labels.js'
+import { forkLabels } from './fork-labels.js'
 export const NAMESPACE = 'dsh-harness-room'
 
 const ZH: Record<string, string> = {
   ...coordinationLabels('zh'),
+  ...forkLabels('zh'),
   ...historyLabels('zh'),
   ...nativeLabels('zh'),
   'native.beforeTurn': 'DSH Native · 本轮未发送',
@@ -395,6 +397,7 @@ const ZH: Record<string, string> = {
 
 const EN: Record<string, string> = {
   ...coordinationLabels('en'),
+  ...forkLabels('en'),
   ...historyLabels('en'),
   ...nativeLabels('en'),
   'native.beforeTurn': 'DSH Native · No turn sent',

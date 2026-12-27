@@ -5,8 +5,10 @@ import type { AdapterBinding } from './agent.js'
 import type { JournalBatch, RoomJournalState } from './journal.js'
 import type { Delivery, MemberOptions, Message, Room } from './room.js'
 import type { PlanningState } from '../orchestration/records.js'
+import type { ForkIntent, ForkOrigin } from './fork.js'
 
 export interface StoredMember {
+  fork?: ForkOrigin
   id: string
   createdAt: string
   options: MemberOptions
@@ -25,6 +27,7 @@ export interface StoredMember {
 }
 
 export interface RoomRecord {
+  pendingFork?: ForkIntent
   orchestration?: PlanningState
   room: Room
   members: StoredMember[]

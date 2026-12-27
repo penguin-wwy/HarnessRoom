@@ -15,6 +15,15 @@ const SAFE: Record<string, string> = {
   'invalid-message': 'the message is empty or malformed',
   'ambiguous-all': 'all cannot be combined with member ids',
   'invalid-member': 'the member definition is not valid for this room',
+  'fork-not-found': 'no accessible, non-archived conversation matches this ID',
+  'fork-workspace': 'use the original working directory for this member',
+  'fork-no-turn': 'the source needs a completed turn before it can be forked',
+  'fork-provider': 'the source provider is unavailable or changed',
+  'fork-permissions': 'the new thread did not confirm the selected permissions',
+  'fork-changed': 'the fork point could not be verified. Check the source again',
+  'fork-unavailable': 'check the selected backend connection and version',
+  'fork-expired': 'check the source conversation again',
+  'fork-uncertain': 'check the room and source client for a new branch before trying again',
   'invalid-handle': 'a handle is 1-32 characters of a-z, 0-9, "-" or "_"',
   'invalid-room': 'the room definition is not valid',
   'invalid-mode': 'the context mode is not supported',
@@ -86,6 +95,9 @@ export function refusal(cause: unknown): { code: string; message: string } {
 
 /** The HTTP status for one refusal code. */
 export function statusOf(code: string): number {
+  if (code === 'fork-unavailable') return 503
+  if (code === 'fork-not-found') return 404
+  if (code.startsWith('fork-')) return 409
   if (code === 'forbidden') return 403
   if (code === 'member-removed' || code === 'unknown-room' || code === 'unknown-member' || code === 'unknown-task') return 404
   if (code === 'internal') return 500

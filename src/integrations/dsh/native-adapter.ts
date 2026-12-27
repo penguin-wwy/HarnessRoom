@@ -3,7 +3,8 @@
  * The agent stays in the Node host; no external process is involved.
  */
 import { randomUUID } from 'node:crypto'
-import { unavailableAdapter } from '../../../vendor/agent-room-runtime/index.js'
+import { forkIntroduction, unavailableAdapter } from '../../../vendor/agent-room-runtime/index.js'
+import { resolveForkAgent } from './native-fork.js'
 import { NativeSetupError, preparationFailure, warnNative, type Preparation } from './native-diagnostics.js'
 import type {
   AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, AgentUpdate, DispatchResult, ExecutionRequest,
@@ -329,6 +330,17 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
     const saved = sessionId
     const id = saved ?? `harness-${randomUUID()}`
     prep.sessionId = id
+    if (binding?.nativeFork && saved && saved === binding.sessionId) {
+      prep.stage = 'session-open'
+      if (!spec.roomId || spec.coordinator || binding.kind !== 'dsh' || binding.memberId !== memberId ||
+          binding.cwd !== spec.cwd) throw new NativeSetupError({ stage: 'session-open', reason: 'binding-mismatch' })
+      const resolved: unknown = await resolveForkAgent(ctx, saved, spec.cwd, binding.nativeFork)
+        .catch(() => { throw new NativeSetupError({ stage: 'session-open', reason: 'binding-mismatch' }) })
+      const child = agents.get?.(saved)
+      if (disposed || !child || child !== resolved) throw new NativeSetupError({ stage: 'session-open', reason: 'binding-mismatch' })
+      agent = child
+      return child
+    }
     const live = agents.get?.(id)
     if (live) return share(id, live)
     prep.stage = 'model-resolve'
@@ -730,8 +742,9 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
       try {
         // The Runtime already selected the input; the room source is kept and the fixed
         // instructions are set once per logical session, not repeated each turn.
+        const intro = binding?.nativeFork && sessionId === binding.sessionId ? forkIntroduction + '\n\n' : ''
         const prefix = firstPrompt && spec.instructions !== undefined && spec.instructions !== ''
-          ? spec.instructions + '\n\n'
+          ? intro + spec.instructions + '\n\n'
           : ''
         task.submitted = true
         source.followup({

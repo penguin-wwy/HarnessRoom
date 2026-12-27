@@ -50,6 +50,8 @@ export function MemberBar(props: MemberBarProps): ReactElement {
         ? el('span', { className: 'sqr-chip-role', title: t('backend.resultOnly') }, t('transport.cli'))
         : null,
       h(ModelTags, { info: member.modelInfo }),
+      member.forked ? el('span', { className: 'sqr-chip-role', 'data-forked': 'true', title: t('fork.badgeHint') },
+        t('fork.badge')) : null,
       member.adapter.kind === 'kimi' && member.adapter.transport === 'acp' && member.kimiWebShared !== undefined
         ? el('span', { className: 'sqr-chip-role', 'data-kimi-web': member.kimiWebShared ? 'visible' : 'unconfirmed',
           title: t(member.kimiWebShared ? 'members.kimiWebHint' : 'members.kimiWebFailed') },

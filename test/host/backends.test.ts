@@ -56,6 +56,34 @@ test('capability queries stay read-only and an unbound caller cannot list them',
   assert.equal(fake.dsh.creates, 0)
 })
 
+test('only the owner panel can check fork sources and native identifiers cannot be bound via member input', async t => {
+  const { fake, plugin, request } = await mountHost(t)
+  const room = (await request('POST', '/v2/room', { name: 'Fork' })).payload.room as { id: string }
+  const basic = { room: room.id, kind: 'codex', transport: 'app-server' }
+  const source = { ...basic, threadId: '01945ac2-c604-7201-9453-41e43acb0c97' }
+  const member = { ...basic, name: 'review', fork: { previewId: crypto.randomUUID(), history: 'since-join', confirmed: true } }
+  const preview = '/v2/member/fork/preview'
+  const submit = '/v2/member/fork'
+  for (const [path, body] of [[preview, source], [submit, member]] as const) {
+    assert.equal((await request('POST', path, body, undefined, null)).status, 401)
+    const denied = await request('POST', path, body, undefined, {
+      principal: { kind: 'guest' }, signal: new AbortController().signal,
+    })
+    assert.equal(denied.status, 403)
+    assert.equal((await request('POST', path + '?room=extra', body)).status, 400)
+  }
+  assert.equal((await request('POST', preview, { ...source, path: 'PRIVATE' })).status, 400)
+  assert.equal((await request('POST', submit, { ...member, sessionId: 'PRIVATE' })).status, 403)
+  assert.equal((await request('POST', submit, { ...member, fork: { ...member.fork, confirmed: false } })).status, 400)
+  assert.equal((await request('POST', submit, { ...member, transport: 'cli' })).status, 400)
+  assert.equal((await request('POST', submit, member)).payload.code, 'fork-expired')
+  assert.equal((await request('POST', '/v2/member', member)).status, 400)
+  const tool = await fake.tool('harness_room_add_member').execute(member) as { code?: string }
+  assert.equal(tool.code, 'invalid-member')
+  assert.deepEqual(plugin.runtime.servers(), [])
+  assert.equal((await plugin.runtime.rooms.open(room.id).getState(room.id)).members.length, 0)
+})
+
 test('HTTP and the add-member tool reject the same unsupported selections and private fields', async t => {
   const { fake, plugin, request } = await mountHost(t)
   const created = await request('POST', '/v2/room', { name: 'Inputs' })

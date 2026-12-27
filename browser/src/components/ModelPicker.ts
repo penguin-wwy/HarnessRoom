@@ -17,6 +17,7 @@ type Props = {
   transport?: BackendTransport
   memberId?: string
   locked?: boolean
+  inherited?: { model?: string; reasoningEffort?: string }
   disabled?: boolean
   value: PickerValue
   load: LoadModels
@@ -42,7 +43,7 @@ export function modelError(cause: unknown) {
 }
 
 /** Never carry options across a room, backend, identity, provider or dependent ACP selection. */
-export function ModelPicker({ room, kind, transport, memberId, value, locked, disabled, load, watch, change }: Props): ReactElement {
+export function ModelPicker({ room, kind, transport, memberId, value, locked, inherited, disabled, load, watch, change }: Props): ReactElement {
   const { useState, useEffect } = hooks
   const acp = kind === 'kimi' || kind === 'mcode'
   const [discover, setDiscover] = useState(false)
@@ -84,10 +85,12 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, di
   const manual = custom || customProvider || (!waiting && !models.length)
   const manualProvider = customProvider || (!loading && (!providers.length || (!!value.provider &&
     !providers.some(p => p.id === value.provider))))
-  const incomplete = kind === 'dsh' && !!value.provider.trim() !== !!value.model.trim()
-  const active = !manual && !incomplete && (selected || (!value.model && models.find(m => m.id === catalog?.defaultModel)))
+  const incomplete = kind === 'dsh' && !inherited && !!value.provider.trim() !== !!value.model.trim()
+  const defaultModel = inherited?.model ?? catalog?.defaultModel
+  const active = !manual && !incomplete && (selected || (!value.model && models.find(m => m.id === defaultModel)))
   const efforts = active ? active.efforts : []
-  const defaultEffort = active ? active.defaultEffort : undefined
+  const sameModel = inherited && (!value.model || value.model === inherited.model)
+  const defaultEffort = (sameModel ? inherited.reasoningEffort : undefined) ?? (active ? active.defaultEffort : undefined)
   const empty = t('model.default')
   const idLabel = kind === 'codex' ? t('members.codexModel') : kind === 'dsh' ? t('members.modelDsh') : t('members.fieldModel')
   const status = loading ? t('model.loading') : current.error ??
@@ -102,14 +105,14 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, di
     const pin = kind === 'dsh' || (kind === 'codex' && !locked)
     let nextProvider = value.provider
     if (id && pin) nextProvider ||= catalog?.provider ?? ''
-    if (kind === 'dsh' && !id) { setProvider(''); nextProvider = '' }
+    if (kind === 'dsh' && !id && !locked) { setProvider(''); nextProvider = '' }
     change({ provider: nextProvider, model: id, reasoningEffort: '' })
   }
   return el('div', { className: 'sqr-model-picker', 'aria-busy': loading },
     el('div', { className: 'sqr-model-fields' },
       kind === 'dsh' || kind === 'codex' && (providers.length || value.provider) ? h(Field, {
         label: t('members.provider'),
-      }, manualProvider && kind === 'dsh' ? el('input', {
+      }, manualProvider && kind === 'dsh' && !locked ? el('input', {
         className: 'sqr-input', value: value.provider, disabled, 'data-field': 'provider-id',
         placeholder: t('members.placeholderProvider'), autoComplete: 'off', spellCheck: false,
         onChange: e => {
@@ -136,7 +139,8 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, di
         className: 'sqr-input', 'data-field': 'model', value: selected?.id ?? value.model, disabled: disabled || waiting,
         title: selected?.id,
         onChange: e => chooseModel(e.target.value),
-      }, el('option', { value: '' }, loading ? t('model.loading') : empty + (catalog?.defaultModel ? ' · ' + catalog.defaultModel : '')),
+      }, el('option', { value: '' }, loading ? t('model.loading') :
+        (inherited?.model ? t('fork.inherit') : empty) + (defaultModel ? ' · ' + defaultModel : '')),
       !selected && value.model ? el('option', { value: value.model },
         value.model + (waiting ? '' : ' · ' + t('model.unverified'))) : null,
       ...models.map(option))),
@@ -146,6 +150,7 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, di
           provider: value.provider, model: selected?.id ?? value.model, reasoningEffort: e.target.value,
         }),
       }, el('option', { value: '' }, waiting ? t('model.waiting') :
+        sameModel && inherited.reasoningEffort ? t('fork.inherit') + ' · ' + inherited.reasoningEffort :
         efforts.length ? empty + (defaultEffort ? ' · ' + defaultEffort : '') : t('model.unknown')),
       value.reasoningEffort && !efforts.some(option => option.id === value.reasoningEffort)
         ? el('option', { value: value.reasoningEffort }, value.reasoningEffort + ' · ' + t('model.unverified')) : null,
@@ -154,7 +159,7 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, di
       status ? el('span', { className: 'sqr-field-note', role: 'status' }, status) : null,
       incomplete ? el('span', { className: 'sqr-field-note' }, t('model.pair')) : null,
       manual && value.model ? el('span', { className: 'sqr-field-note' }, t('model.unverified')) : null,
-      locked ? el('span', { className: 'sqr-field-note' }, t('model.locked')) : null,
+      locked ? el('span', { className: 'sqr-field-note' }, t(inherited ? 'fork.locked' : 'model.locked')) : null,
       el('button', { type: 'button', className: 'sqr-action', 'data-action': 'load-models', disabled: disabled || loading,
         onClick: () => {
           if (acp) { setSelectedAcp(value.model.trim()); setDiscover(true); setCustom(false) }
@@ -179,7 +184,7 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, di
               model: selected?.id ?? value.model, reasoningEffort: '' })
           }
         } }, t(manual ? 'model.fromList' : 'model.custom')) : null,
-      kind === 'dsh' && providers.length && !customProvider ? el('button', {
+      kind === 'dsh' && providers.length && !customProvider && !locked ? el('button', {
         type: 'button', className: 'sqr-action', 'data-action': 'custom-provider', disabled,
         onClick: () => { setProvider(''); setCustomProvider(true); setCustom(true); change({ provider: '', model: '', reasoningEffort: '' }) },
       }, t('model.customProvider')) : null))

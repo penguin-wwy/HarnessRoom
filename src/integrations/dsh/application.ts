@@ -1,7 +1,7 @@
 /** DSH identity resolution and shared validation for panel and tool commands. */
 import { z } from 'zod'
 import type { ArchiveQuery, TimelineQuery, HistoryPage, ArchivePage, Backend } from '../../../contracts/room-ui/v2.js'
-import { acceptsValues, historyPolicy, permissionUpdate, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
+import { acceptsValues, forkChoice, historyPolicy, permissionUpdate, type MemberOptions, type RoomCaller } from '../../../vendor/agent-room-runtime/index.js'
 import { allowedCreatePermission, listPublicBackends, NATIVE_BACKEND, projectRemoteBackend } from './backends.js'
 import { memberView } from './http.js'
 import { taskDetail } from './controls.js'
@@ -75,6 +75,7 @@ export class RoomApplication {
   }
 
   get hasHistory() { return this.runtime.rooms.hasHistory }
+  get supportsNativeFork() { return this.runtime.supportsNativeFork }
 
   async listArchives(input: ArchiveQuery): Promise<ArchivePage> {
     return this.runtime.application.listArchives(HOST_CALLER,input)
@@ -128,8 +129,7 @@ export class RoomApplication {
     return this.runtime.application.archive(HOST_CALLER, parsed.data.room)
   }
 
-  async addMember(exec: ToolExec | undefined, input: Input) {
-    const caller = this.admin(exec)
+  private memberConfig(input: Input): MemberOptions & { room: string } {
     if (privateFields.some(key => Object.hasOwn(input, key))) reject('forbidden')
     const kind = input.kind
     let route: Backend
@@ -155,12 +155,32 @@ export class RoomApplication {
     const primary = route.permissionFields[0]
     const value = primary ? permissionValues?.[primary.name] : undefined
     const policy = permissionValues?.approvalPolicy
-    const { member } = await this.runtime.application.addMember(caller, { ...spec, handle,
+    return { ...spec, handle,
       ...(typeof value === 'string' && { permission: value }),
-      ...((policy === 'never' || policy === 'on-request') && { approvalPolicy:policy }),
+      ...((policy === 'never' || policy === 'on-request') && { approvalPolicy: policy }),
       ...(interactions?.input && {interactions}),
-    })
+    }
+  }
+
+  async addMember(exec: ToolExec | undefined, input: Input) {
+    const caller = this.admin(exec)
+    const { member } = await this.runtime.application.addMember(caller, this.memberConfig(input))
     return { member: memberView(member) }
+  }
+
+  /** These two commands are exposed only to the authenticated owner panel, never to member tools. */
+  previewMemberFork(input: Input) {
+    return this.runtime.application.previewMemberFork(HOST_CALLER, input)
+  }
+
+  async addForkedMember(input: Input) {
+    const { fork, ...fields } = input
+    const choice = forkChoice.safeParse(fork)
+    if (!choice.success) reject('invalid-request')
+    const { member } = await this.runtime.application.addForkedMember(HOST_CALLER, {
+      ...this.memberConfig(fields), fork: choice.data,
+    })
+    return memberView(member)
   }
 
   async setPermissions(exec: ToolExec | undefined, input: Input) {

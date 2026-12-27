@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { forkOperation, forkResult } from './fork.js'
 import { effortId, modelId, modelCatalog, selection } from './models.js'
 import { interaction, decision } from './interactions.js'
 import { permissionMismatch, permissionValues } from './permissions.js'
@@ -63,6 +64,7 @@ const command = z.discriminatedUnion('method', [
   z.strictObject({ method: z.literal('server.initialize'), kind, mode }),
   z.strictObject({ method: z.literal('server.ping') }),
   z.strictObject({ method: z.literal('server.status') }),
+  z.strictObject({ method: z.literal('server.fork'), operation: forkOperation }),
   z.strictObject({ method: z.literal('server.models'), cwd: z.string().min(1).max(4096), scope: id,
     memberId: id.optional(), profileRef: profileRef.optional(), model: modelId.optional(), discover: z.boolean() }),
   z.strictObject({ method: z.literal('server.shutdown') }),
@@ -84,6 +86,7 @@ const stats = z.strictObject({
 const response = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('stats'), stats }),
   z.strictObject({ status: z.literal('models'), catalog: modelCatalog }),
+  z.strictObject({ status: z.literal('fork'), result: forkResult }),
   z.strictObject({ status: z.literal('ready'), kind, mode, pid: z.int().positive(), capabilities: z.array(z.enum(['observation','interaction','turn-reference'])) }),
   z.strictObject({ status: z.literal('ok') }),
   z.strictObject({ status: z.literal('configured'), ...target, configRevision: z.int().positive(),

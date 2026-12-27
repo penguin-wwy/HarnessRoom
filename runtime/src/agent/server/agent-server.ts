@@ -397,6 +397,12 @@ export class AgentServer {
       switch (command.method) {
         case 'server.initialize': return { status: 'rejected', code: 'invalid_request' }
         case 'server.ping': return { status: 'ok' }
+        case 'server.fork': {
+          if (this.kind !== 'codex' || this.mode !== 'persistent' || typeof this.open !== 'function' || !this.open.forks) {
+            return { status: 'rejected', code: 'unsupported' }
+          }
+          return { status: 'fork', result: await this.open.forks.run(command.operation) }
+        }
         case 'server.models': {
           if (this.mode !== 'persistent' || typeof this.open !== 'function' || !this.open.describeModels ||
               !isAbsolute(command.cwd) || (command.profileRef && this.kind !== 'kimi')) {
@@ -495,6 +501,7 @@ export class AgentServer {
 
   async dispose(): Promise<void> {
     this.closing = true
+    if (typeof this.open === 'function') await this.open.forks?.dispose()
     if (typeof this.open === 'function') await this.open.closeCatalog?.().catch(() => {})
     await Promise.allSettled([...this.members].map(([id, slot]) => this.remove(id, slot)))
     for (const run of this.runs.values()) clearTimeout(run.resend)

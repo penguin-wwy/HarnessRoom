@@ -445,7 +445,7 @@ test('the panel manages rooms only through the v2 directory and Runtime', async 
   }
 
   const empty = await request('GET', '/v2/rooms')
-  assert.deepEqual(empty.payload, { version: 2, ok: true, rooms: [], capabilities: { diagnostics: true, historyPolicy: true, models: { list: true, update: true }, history: { archives: true, timeline: true } } })
+  assert.deepEqual(empty.payload, { version: 2, ok: true, rooms: [], capabilities: { memberFork: { codex: true }, diagnostics: true, historyPolicy: true, models: { list: true, update: true }, history: { archives: true, timeline: true } } })
   for (const unsupported of [{ protocol: 1 }, { policy: 'broadcast' }, { contextMode: 'unknown' }]) {
     const refusal = await request('POST', '/v2/room', { name: 'invalid', ...unsupported })
     assert.equal(refusal.payload.ok, false)

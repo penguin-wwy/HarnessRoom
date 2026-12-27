@@ -42,8 +42,12 @@ import { coordinationFrame, type Frame } from '../orchestration/prompt.js'
 import { memberMap, releaseRequest, requestDecision, targets } from '../orchestration/turns.js'
 import { availableBudget, lockedTasks } from '../orchestration/changes.js'
 import { prepareDecision, type Resolution } from '../orchestration/admission.js'
+import { MemberForks } from './member-forks.js'
+import type { ForkGateway } from '../agent/host/forks.js'
+import type { ForkChoice, ForkPreviewInput } from '../contracts/fork.js'
 
 interface RoomLifecycle {
+  forks?: ForkGateway
   planning?: boolean
   temporary?: RoomJournalState
   remember?(id: string, state: RoomJournalState): void
@@ -79,6 +83,7 @@ export class RoomService {
   private readonly journal?: RoomJournal
   private readonly planning: PlanningState
   private readonly coordinator: Coordinator
+  private readonly forks?: MemberForks
   private readonly budgets = new Map<string, Job['budget']>()
   private readonly jobs = new Map<string, Job>()
   private readonly waiters = new RoomWaiters()
@@ -127,6 +132,14 @@ export class RoomService {
     this.messages = lifecycle.journal ? restored?.messages.slice() ?? [] : structuredClone(restored?.messages ?? [])
     this.adapters = adapters
     this.roster = []
+    if (lifecycle.forks) this.forks = new MemberForks({
+      room: this.room, identityRef: lifecycle.identityRef,
+      check: () => this.checkAdding(),
+      describe: config => this.describe(config),
+      commit: () => { this.checkpoint(); return this.flush() },
+      attach: (member, config, prior) => this.insertMember(member, config, prior),
+      flush: () => this.flush(),
+    }, lifecycle.forks, restored?.pendingFork)
     this.coordinator = new Coordinator({
       room: this.room, adapters, scheduler: this.scheduler, state: this.planning, identityRef: lifecycle.identityRef,
       available: () => !this.stopped && !this.storageFailed && !this.archiving && !this.sealed,
@@ -190,6 +203,7 @@ export class RoomService {
 
   private describe(config: MemberOptions, prior?: StoredMember): Member {
     const { handle } = config
+    if (this.forks?.reserved === handle) invalid('member-busy')
     if (this.roster.some(m => m.handle === handle)) invalid('invalid-handle')
     return {
       id: prior?.id ?? randomUUID(), roomId: this.id, handle, name: config.name ?? handle,
@@ -296,6 +310,7 @@ export class RoomService {
     const members = [...this.lanes.values()].map(lane => lane.record())
     try {
       const saving = this.lifecycle.save({ room: { ...this.room }, members, messages: this.messages.slice(),
+        ...(this.forks?.pending && { pendingFork: { ...this.forks.pending } }),
         ...(this.planning.revision && { orchestration: structuredClone(this.planning) }),
         cursor: this.events.cursor, queueLimit: this.limit }, this.journal?.take())
       if (saving) this.trackWrite(saving)
@@ -305,14 +320,31 @@ export class RoomService {
     }
   }
 
-  addMember(input: MemberOptions): Member {
+  private checkAdding() {
     this.check(this.id)
-    if (this.archiving) invalid('room-closing')
+    if (this.archiving || this.sealed) invalid('room-closing')
+  }
+
+  previewMemberFork(actor: string, input: ForkPreviewInput) {
+    if (!this.forks || input.room !== this.id) invalid('unsupported-action')
+    return this.forks.preview(actor, input)
+  }
+
+  addForkedMember(actor: string, input: MemberOptions, choice: ForkChoice, validate: (config: MemberOptions) => Promise<void>) {
+    if (!this.forks) invalid('unsupported-action')
+    return this.forks.add(actor, this.normalize(input), choice, validate)
+  }
+
+  addMember(input: MemberOptions): Member {
+    this.checkAdding()
     const config = this.normalize(input)
-    const member = this.describe(config)
+    return this.insertMember(this.describe(config), config)
+  }
+
+  private insertMember(member: Member, config: MemberOptions, prior?: StoredMember): Member {
     this.roster.push(member)
     try {
-      this.attach(member, config)
+      this.attach(member, config, prior)
       this.checkpoint()
     } catch (error) {
       this.roster.pop()
@@ -408,6 +440,7 @@ export class RoomService {
 
   async prepareArchive(): Promise<() => void> {
     this.check(this.id)
+    if (this.forks?.reserved) invalid('member-busy')
     if (this.archiving) invalid('room-closing')
     this.archiving = true
     const lanes = [...this.lanes.values()]
@@ -553,7 +586,8 @@ export class RoomService {
 
   private memberView(member: Member): Member {
     const lane = this.lanes.get(member.id)
-    return lane ? { ...member, modelSettings: lane.settings(), control: sessionControl(lane) } : { ...member }
+    return lane ? { ...member, ...(lane.fork && { forked: true as const }),
+      modelSettings: lane.settings(), control: sessionControl(lane) } : { ...member }
   }
 
   private connection(lane?: Lane): ConnectionState {
@@ -938,6 +972,7 @@ export class RoomService {
         else {
           await lane.adapter.reset()
           lane.priorSession = lane.adapter.sessionId
+          lane.fork = undefined
           lane.firstTurnPending = true
           lane.instructionVersion = ROOM_INSTRUCTION_VERSION
           lane.peerIds = undefined

@@ -274,10 +274,54 @@
     return Object.fromEntries(Object.entries(labels3).map(([key, values]) => ["coord." + key, values[language === "zh" ? 0 : 1]]));
   }
 
+  // browser/src/fork-labels.ts
+  var labels4 = {
+    source: ["会话来源", "Conversation source"],
+    fresh: ["新建会话", "New conversation"],
+    branch: ["从已有会话分支", "Fork an existing conversation"],
+    badge: ["分支", "Fork"],
+    badgeHint: ["以独立分支加入，后续对话与原会话分开保存。", "Joined from a fork. New replies stay separate from the source."],
+    id: ["Codex Thread ID", "Codex Thread ID"],
+    session: ["DSH Session ID", "DSH Session ID"],
+    copySession: ["在 DSH 侧栏打开原会话的「…」菜单，选择「复制 Session ID」。", "Open the source conversation’s … menu in the DSH sidebar and choose Copy Session ID."],
+    pasteSession: ["粘贴原会话的 Session ID", "Paste the source session ID"],
+    invalidSession: ["请输入完整的 DSH Session ID。", "Enter the full DSH session ID."],
+    preset: ["沿用预设", "Inherited preset"],
+    defaultPreset: ["默认", "Default"],
+    paste: ["粘贴原会话的 Thread ID", "Paste the source thread ID"],
+    check: ["检查会话", "Check thread"],
+    checking: ["正在检查…", "Checking…"],
+    checked: ["重新检查", "Check again"],
+    through: ["继承至", "Include through"],
+    active: ["原会话仍在运行，本次只复制到上方已完成的回合。", "The source is active. The fork ends at the completed turn shown above."],
+    privacy: ["分支会继承此前的对话和工具结果。新回复会发到群里，原会话不会同步这些回复。两边仍共用工作目录。", "The fork inherits earlier messages and tool results. New replies go to the room and stay separate from the original thread. Both threads use the same working directory."],
+    history: ["按全量房间的历史设置，包含入群前的可见消息", "Include earlier room messages under this room’s history limits"],
+    confirm: ["确认将该会话的上下文用于群聊", "Use this conversation’s context in the room"],
+    save: ["创建分支并加入房间", "Fork and join room"],
+    saving: ["正在创建分支…", "Creating fork…"],
+    previous: ["上次添加没有确认完成。请先在原客户端核对是否已有分支，再决定是否创建新分支。", "A previous attempt was not confirmed. Check the original client for an existing fork before creating another."],
+    inherit: ["沿用原会话", "Use source settings"],
+    locked: ["分支沿用原会话的 Provider。", "The fork uses the source provider."],
+    invalid: ["请输入完整的 Codex Thread ID。", "Enter the full Codex thread ID."],
+    "fork-not-found": ["未找到可用会话。请核对 ID、当前账号以及会话是否已归档。", "Check the thread ID, current account and archive status."],
+    "fork-workspace": ["请将成员工作目录设为原会话的工作目录，再检查。", "Set the member’s working directory to the original thread’s directory and check again."],
+    "fork-no-turn": ["未找到已完成的回合，请在原会话完成一次对话后重新检查。", "No completed turn was found. Finish a turn in the source and check again."],
+    "fork-provider": ["无法使用原会话的 Provider，请检查后端配置。", "The source provider is unavailable. Check your backend settings."],
+    "fork-permissions": ["无法确认分支权限。请检查 Codex 配置和已创建的分支。", "Could not confirm permissions. Check Codex settings and any new branch."],
+    "fork-changed": ["无法确认分支起点，请核对原会话和已创建的分支。", "Could not verify the fork point. Review the source and any new branch."],
+    "fork-unavailable": ["请确认所选后端正在运行且支持会话分支。", "Check that the selected backend is running and supports forks."],
+    "fork-expired": ["检查结果已失效，请重新检查会话。", "This check has expired. Check the thread again."],
+    "fork-uncertain": ["添加结果未确认。请先核对房间成员和原客户端中的分支，避免重复创建。", "The result is unknown. Check the roster and existing forks before creating another."]
+  };
+  function forkLabels(language) {
+    return Object.fromEntries(Object.entries(labels4).map(([key, values]) => ["fork." + key, values[language === "zh" ? 0 : 1]]));
+  }
+
   // browser/src/locale.ts
   var NAMESPACE = "dsh-harness-room";
   var ZH = {
     ...coordinationLabels("zh"),
+    ...forkLabels("zh"),
     ...historyLabels("zh"),
     ...nativeLabels("zh"),
     "native.beforeTurn": "DSH Native · 本轮未发送",
@@ -666,6 +710,7 @@
   };
   var EN = {
     ...coordinationLabels("en"),
+    ...forkLabels("en"),
     ...historyLabels("en"),
     ...nativeLabels("en"),
     "native.beforeTurn": "DSH Native · No turn sent",
@@ -1092,11 +1137,11 @@
     );
     return null;
   }
-  function Field({ label: label2, children }) {
+  function Field({ label: label3, children }) {
     return el(
       "label",
       { className: "sqr-field" },
-      el("span", { className: "sqr-field-label" }, label2),
+      el("span", { className: "sqr-field-label" }, label3),
       children
     );
   }
@@ -1214,6 +1259,8 @@
       setHistoryPolicy: (input) => call("/room/history-policy", input),
       archiveRoom: (input) => call("/room/archive", input),
       addMember: (input) => call("/member", input),
+      previewMemberFork: (input) => call("/member/fork/preview", input),
+      addForkedMember: (input) => call("/member/fork", input),
       setPermissions: (input) => call("/member/permissions", input),
       respond: (input) => call("/interaction/respond", input),
       inspect: (input) => {
@@ -1506,51 +1553,51 @@
   }
 
   // browser/src/components/Environment.ts
-  function line(label2, value, state) {
+  function line(label3, value, state) {
     return el(
       "div",
-      { className: "sqr-probe-line", key: label2, "data-health": state },
-      el("dt", null, label2),
+      { className: "sqr-probe-line", key: label3, "data-health": state },
+      el("dt", null, label3),
       el("dd", null, value)
     );
   }
   function Report({ report }) {
     const { dsh, sqlite, commands, daemon } = report;
-    const label2 = (key) => t("env." + key);
+    const label3 = (key) => t("env." + key);
     const compatible = dsh.nodeCompatible === null ? "unknown" : dsh.nodeCompatible ? "ok" : "attention";
-    const account = (login) => label2(login);
+    const account = (login) => label3(login);
     return el(
       "div",
       { className: "sqr-probe-body" },
-      el("h3", null, label2("host")),
+      el("h3", null, label3("host")),
       el(
         "dl",
         null,
-        line("DSH", dsh.version ?? label2("unknown"), dsh.version ? "ok" : "unknown"),
-        line("Node.js", report.node + " · " + label2(compatible), compatible),
-        line("DSH Native", label2(dsh.native ? "registered" : "unavailable"), dsh.native ? "ok" : "attention"),
-        line(label2("storage"), label2(report.storage), "ok"),
+        line("DSH", dsh.version ?? label3("unknown"), dsh.version ? "ok" : "unknown"),
+        line("Node.js", report.node + " · " + label3(compatible), compatible),
+        line("DSH Native", label3(dsh.native ? "registered" : "unavailable"), dsh.native ? "ok" : "attention"),
+        line(label3("storage"), label3(report.storage), "ok"),
         line(
           "SQLite",
-          sqlite.supported ? sqlite.version ?? label2("available") : label2("unsupported"),
+          sqlite.supported ? sqlite.version ?? label3("available") : label3("unsupported"),
           sqlite.supported ? "ok" : "attention"
         )
       ),
-      dsh.nodeCompatible === false ? el("p", { className: "sqr-probe-warning" }, label2("nodeHint")) : null,
-      el("h3", null, label2("tools")),
+      dsh.nodeCompatible === false ? el("p", { className: "sqr-probe-warning" }, label3("nodeHint")) : null,
+      el("h3", null, label3("tools")),
       el(
         "dl",
         null,
-        line("Codex App Server", daemon.status === "available" ? label2("connected") + " · " + account(daemon.login) : label2(daemon.status), daemon.status === "available" && daemon.login !== "not-logged-in" ? "ok" : "attention"),
+        line("Codex App Server", daemon.status === "available" ? label3("connected") + " · " + account(daemon.login) : label3(daemon.status), daemon.status === "available" && daemon.login !== "not-logged-in" ? "ok" : "attention"),
         ...["codex", "kimi", "mcode"].map((product) => {
           const check = commands[product];
           const name = { codex: "Codex CLI", kimi: "Kimi Code", mcode: "MiniMax Code" }[product];
-          const value = check.status === "available" ? [check.version, account(check.login)].filter(Boolean).join(" · ") : label2(check.status);
+          const value = check.status === "available" ? [check.version, account(check.login)].filter(Boolean).join(" · ") : label3(check.status);
           return line(name, value, check.status !== "available" || check.login === "not-logged-in" ? "attention" : check.login === "unknown" ? "unknown" : "ok");
         })
       ),
-      daemon.status !== "available" ? el("p", { className: "sqr-probe-warning" }, label2("daemonHint")) : null,
-      el("p", { className: "sqr-muted" }, label2("scope"))
+      daemon.status !== "available" ? el("p", { className: "sqr-probe-warning" }, label3("daemonHint")) : null,
+      el("p", { className: "sqr-muted" }, label3("scope"))
     );
   }
   function Environment({ check, denied }) {
@@ -4228,7 +4275,7 @@ Please report this to https://github.com/markedjs/marked.`;
     }, renderTokens(cell.tokens))));
   }
   function link(token, key) {
-    const label2 = renderTokens(token.tokens);
+    const label3 = renderTokens(token.tokens);
     const href = token.autolink ? token.href : decodeHTMLStrict(token.href);
     try {
       const url = new URL(href);
@@ -4239,11 +4286,11 @@ Please report this to https://github.com/markedjs/marked.`;
           target: "_blank",
           rel: "noopener noreferrer",
           title: token.title ? decodeHTMLStrict(token.title) : void 0
-        }, label2);
+        }, label3);
       }
     } catch {
     }
-    return label2;
+    return label3;
   }
   function renderTokens(tokens) {
     return tokens.map((token, key) => {
@@ -4406,9 +4453,9 @@ Please report this to https://github.com/markedjs/marked.`;
         "details",
         { className: "sqr-history-links" },
         el("summary", null, t("history.details")),
-        el("dl", null, refs.flatMap(([label2, value]) => [
-          el("dt", { key: label2 }, t("history." + label2)),
-          el("dd", { key: "v-" + label2 }, value)
+        el("dl", null, refs.flatMap(([label3, value]) => [
+          el("dt", { key: label3 }, t("history." + label3)),
+          el("dd", { key: "v-" + label3 }, value)
         ])),
         row.detail ? el("div", null, t("history." + row.detail)) : null
       ) : null
@@ -4692,7 +4739,7 @@ Please report this to https://github.com/markedjs/marked.`;
         return t("model.failed");
     }
   }
-  function ModelPicker({ room, kind, transport, memberId, value, locked, disabled, load, watch, change }) {
+  function ModelPicker({ room, kind, transport, memberId, value, locked, inherited, disabled, load, watch, change }) {
     const { useState, useEffect } = hooks;
     const acp = kind === "kimi" || kind === "mcode";
     const [discover, setDiscover] = useState(false);
@@ -4736,16 +4783,18 @@ Please report this to https://github.com/markedjs/marked.`;
     const providers = catalog?.providers ?? [];
     const models = catalog?.models ?? [];
     const exact = models.find((item) => item.id === value.model);
-    const labels4 = models.filter((item) => item.label === value.model && item.id.toLowerCase() === value.model.toLowerCase());
-    const selected = exact ?? (kind === "codex" && catalog?.status === "ready" && labels4.length === 1 ? labels4[0] : void 0);
+    const labels5 = models.filter((item) => item.label === value.model && item.id.toLowerCase() === value.model.toLowerCase());
+    const selected = exact ?? (kind === "codex" && catalog?.status === "ready" && labels5.length === 1 ? labels5[0] : void 0);
     const needsProbe = acp && catalog?.status === "not-loaded";
     const waiting = loading || needsProbe;
     const manual = custom || customProvider || !waiting && !models.length;
     const manualProvider = customProvider || !loading && (!providers.length || !!value.provider && !providers.some((p) => p.id === value.provider));
-    const incomplete = kind === "dsh" && !!value.provider.trim() !== !!value.model.trim();
-    const active = !manual && !incomplete && (selected || !value.model && models.find((m) => m.id === catalog?.defaultModel));
+    const incomplete = kind === "dsh" && !inherited && !!value.provider.trim() !== !!value.model.trim();
+    const defaultModel = inherited?.model ?? catalog?.defaultModel;
+    const active = !manual && !incomplete && (selected || !value.model && models.find((m) => m.id === defaultModel));
     const efforts = active ? active.efforts : [];
-    const defaultEffort = active ? active.defaultEffort : void 0;
+    const sameModel = inherited && (!value.model || value.model === inherited.model);
+    const defaultEffort = (sameModel ? inherited.reasoningEffort : void 0) ?? (active ? active.defaultEffort : void 0);
     const empty2 = t("model.default");
     const idLabel = kind === "codex" ? t("members.codexModel") : kind === "dsh" ? t("members.modelDsh") : t("members.fieldModel");
     const status = loading ? t("model.loading") : current2.error ?? (catalog?.status === "authentication_required" ? t("model.login") : needsProbe ? t("model.probeHint") : catalog?.status === "unavailable" ? t("model.unavailable") : catalog?.status === "partial" ? t("model.partial") : "");
@@ -4758,7 +4807,7 @@ Please report this to https://github.com/markedjs/marked.`;
       const pin = kind === "dsh" || kind === "codex" && !locked;
       let nextProvider = value.provider;
       if (id && pin) nextProvider ||= catalog?.provider ?? "";
-      if (kind === "dsh" && !id) {
+      if (kind === "dsh" && !id && !locked) {
         setProvider("");
         nextProvider = "";
       }
@@ -4772,7 +4821,7 @@ Please report this to https://github.com/markedjs/marked.`;
         { className: "sqr-model-fields" },
         kind === "dsh" || kind === "codex" && (providers.length || value.provider) ? h(Field, {
           label: t("members.provider")
-        }, manualProvider && kind === "dsh" ? el("input", {
+        }, manualProvider && kind === "dsh" && !locked ? el("input", {
           className: "sqr-input",
           value: value.provider,
           disabled,
@@ -4825,7 +4874,7 @@ Please report this to https://github.com/markedjs/marked.`;
             title: selected?.id,
             onChange: (e) => chooseModel(e.target.value)
           },
-          el("option", { value: "" }, loading ? t("model.loading") : empty2 + (catalog?.defaultModel ? " · " + catalog.defaultModel : "")),
+          el("option", { value: "" }, loading ? t("model.loading") : (inherited?.model ? t("fork.inherit") : empty2) + (defaultModel ? " · " + defaultModel : "")),
           !selected && value.model ? el(
             "option",
             { value: value.model },
@@ -4846,7 +4895,7 @@ Please report this to https://github.com/markedjs/marked.`;
               reasoningEffort: e.target.value
             })
           },
-          el("option", { value: "" }, waiting ? t("model.waiting") : efforts.length ? empty2 + (defaultEffort ? " · " + defaultEffort : "") : t("model.unknown")),
+          el("option", { value: "" }, waiting ? t("model.waiting") : sameModel && inherited.reasoningEffort ? t("fork.inherit") + " · " + inherited.reasoningEffort : efforts.length ? empty2 + (defaultEffort ? " · " + defaultEffort : "") : t("model.unknown")),
           value.reasoningEffort && !efforts.some((option2) => option2.id === value.reasoningEffort) ? el("option", { value: value.reasoningEffort }, value.reasoningEffort + " · " + t("model.unverified")) : null,
           ...efforts.map(option)
         ))
@@ -4857,7 +4906,7 @@ Please report this to https://github.com/markedjs/marked.`;
         status ? el("span", { className: "sqr-field-note", role: "status" }, status) : null,
         incomplete ? el("span", { className: "sqr-field-note" }, t("model.pair")) : null,
         manual && value.model ? el("span", { className: "sqr-field-note" }, t("model.unverified")) : null,
-        locked ? el("span", { className: "sqr-field-note" }, t("model.locked")) : null,
+        locked ? el("span", { className: "sqr-field-note" }, t(inherited ? "fork.locked" : "model.locked")) : null,
         el(
           "button",
           {
@@ -4900,7 +4949,7 @@ Please report this to https://github.com/markedjs/marked.`;
             }
           }
         }, t(manual ? "model.fromList" : "model.custom")) : null,
-        kind === "dsh" && providers.length && !customProvider ? el("button", {
+        kind === "dsh" && providers.length && !customProvider && !locked ? el("button", {
           type: "button",
           className: "sqr-action",
           "data-action": "custom-provider",
@@ -5058,6 +5107,80 @@ Please report this to https://github.com/markedjs/marked.`;
     );
   }
 
+  // browser/src/components/ForkPicker.ts
+  var label = (key) => t("fork." + key);
+  function ForkPicker({ draft, full, native, change, check }) {
+    const point = draft?.preview;
+    const choice = (fork) => el("button", {
+      type: "button",
+      "aria-pressed": !!draft === fork,
+      "data-action": fork ? "use-fork" : "use-new",
+      onClick: () => {
+        if (!!draft !== fork) change(fork ? { sourceId: "" } : void 0);
+      }
+    }, label(fork ? "branch" : "fresh"));
+    return el(
+      "div",
+      { className: "sqr-fork" },
+      el(
+        "div",
+        { className: "sqr-fork-source" },
+        el("span", { className: "sqr-field-label" }, label("source")),
+        el("div", { role: "group", "aria-label": label("source") }, choice(false), choice(true))
+      ),
+      draft ? el(
+        "div",
+        { className: "sqr-fork-body" },
+        native ? el("div", { className: "sqr-fork-notice" }, label("copySession")) : null,
+        el(
+          "div",
+          { className: "sqr-fork-input" },
+          h(Field, { label: label(native ? "session" : "id") }, el("input", {
+            className: "sqr-input",
+            "data-field": native ? "fork-session" : "fork-thread",
+            value: draft.sourceId,
+            maxLength: 256,
+            autoComplete: "off",
+            autoCapitalize: "none",
+            spellCheck: false,
+            placeholder: label(native ? "pasteSession" : "paste"),
+            onChange: (e) => change({ sourceId: e.currentTarget.value })
+          })),
+          el("button", {
+            type: "button",
+            className: "sqr-ghost-button",
+            "data-action": "check-fork",
+            disabled: draft.checking || !draft.sourceId.trim(),
+            onClick: check
+          }, label(draft.checking ? "checking" : point ? "checked" : "check"))
+        ),
+        draft.error ? el("div", { className: "sqr-form-error", role: "alert" }, draft.error) : null,
+        point ? el(
+          "div",
+          { className: "sqr-fork-preview", role: "status" },
+          el("strong", null, label("through") + " " + new Date(point.completedAt).toLocaleString()),
+          el("span", null, [point.provider, point.model, point.reasoningEffort].filter(Boolean).join(" · ")),
+          native ? el("span", null, label("preset") + " · " + (point.preset || label("defaultPreset"))) : null,
+          point.active ? el("span", null, label("active")) : null,
+          point.checkPrevious ? el("span", { className: "sqr-form-error" }, label("previous")) : null
+        ) : null,
+        el("div", { className: "sqr-fork-notice" }, label("privacy")),
+        point && full ? el("label", { className: "sqr-check" }, el("input", {
+          type: "checkbox",
+          "data-field": "fork-history",
+          checked: !!draft.includeEarlier,
+          onChange: (e) => change({ ...draft, includeEarlier: e.currentTarget.checked, confirmed: false })
+        }), label("history")) : null,
+        point ? el("label", { className: "sqr-check" }, el("input", {
+          type: "checkbox",
+          "data-field": "fork-confirm",
+          checked: !!draft.confirmed,
+          onChange: (e) => change({ ...draft, confirmed: e.currentTarget.checked })
+        }), label("confirm")) : null
+      ) : null
+    );
+  }
+
   // browser/src/components/MemberForm.ts
   var EMPTY_FORM = {
     name: "",
@@ -5084,16 +5207,16 @@ Please report this to https://github.com/markedjs/marked.`;
   };
   function kindLabel(kind) {
     const key = "kind." + kind;
-    const label2 = t(key);
-    return label2 === key ? kind : label2;
+    const label3 = t(key);
+    return label3 === key ? kind : label3;
   }
   function transportLabel(transport) {
     const key = "transport." + transport;
-    const label2 = t(key);
-    return label2 === key ? transport : label2;
+    const label3 = t(key);
+    return label3 === key ? transport : label3;
   }
-  function permissionLabel(value, label2) {
-    if (label2 !== void 0) return label2;
+  function permissionLabel(value, label3) {
+    if (label3 !== void 0) return label3;
     if (typeof value === "string") return t(PERMISSION_LABELS[value] ?? "") || value;
     return JSON.stringify(value);
   }
@@ -5139,6 +5262,7 @@ Please report this to https://github.com/markedjs/marked.`;
     if (routes.length === 0) return form;
     return {
       ...form,
+      fork: void 0,
       kind,
       transport: routes.length === 1 ? routes[0].transport ?? "" : "",
       permission: "",
@@ -5153,7 +5277,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   function selectTransport(form, transport, backends) {
     if (!routesForKind(backends, form.kind).some((route) => route.transport === transport)) return form;
-    return { ...form, transport, permission: "", additional: {}, confirmedFullAccess: false, allowQuestions: false, model: "", reasoningEffort: "", preset: "", provider: "" };
+    return { ...form, fork: void 0, transport, permission: "", additional: {}, confirmedFullAccess: false, allowQuestions: false, model: "", reasoningEffort: "", preset: "", provider: "" };
   }
   function fullAccess(form) {
     return form.kind === "codex" && form.transport === "app-server" && form.permission === "danger-full-access";
@@ -5163,17 +5287,19 @@ Please report this to https://github.com/markedjs/marked.`;
     return (form.handle.trim() === "" ? form.name.trim() : form.handle.trim()).replace(/^@+/, "").toLowerCase();
   }
   function validateMember(form, members) {
+    if (form.fork && (!form.fork.preview || !form.fork.confirmed || form.kind !== "dsh" && (form.kind !== "codex" || form.transport !== "app-server"))) return "fork.confirm";
     if (form.name.trim() === "") return "members.error.name";
     const handle = effectiveHandle(form);
     if (handle === "all") return "members.error.reserved";
     if (!HANDLE.test(handle)) return "members.error.handle";
     if (members.some((member) => member.handle === handle)) return "members.error.duplicate";
     if (fullAccess(form) && !form.confirmedFullAccess) return "permission.confirmFull";
-    if (form.kind === "dsh" && !!form.provider.trim() !== !!form.model.trim()) return "model.pair";
+    if (form.kind === "dsh" && !form.fork && !!form.provider.trim() !== !!form.model.trim()) return "model.pair";
     return null;
   }
   function memberErrorKey(cause) {
     const code = errorCode(cause);
+    if (code?.startsWith("fork-")) return "fork." + code;
     if (code === "invalid-model") return "model.invalid";
     if (code === "unsupported-effort") return "model.invalidEffort";
     if (code === "unsupported-permission") return "members.error.permission";
@@ -5211,7 +5337,7 @@ Please report this to https://github.com/markedjs/marked.`;
     };
     if (form.kind === "dsh") {
       if (form.transport !== "") throw new Error("dsh does not accept a connection");
-      const preset = optional(form.preset);
+      const preset = form.fork ? void 0 : optional(form.preset);
       const provider = optional(form.provider);
       return { ...common, kind: "dsh", ...preset === void 0 ? {} : { preset }, ...provider === void 0 ? {} : { provider } };
     }
@@ -5238,14 +5364,14 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     return { ...common, kind: "mcode", transport: form.transport, ...permission === void 0 ? {} : { permission } };
   }
-  function createPermissionField(field, value, onChange, label2 = t("members.fieldPermission")) {
+  function createPermissionField(field, value, onChange, label3 = t("members.fieldPermission")) {
     const defaultOption = field.defaultValue === void 0 ? void 0 : field.options.find((option2) => JSON.stringify(option2.value) === JSON.stringify(field.defaultValue));
     const defaultLabel = field.defaultValue === void 0 ? t("members.permissionUnset") : `${t("members.permissionDefault")} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`;
     const options = field.options.filter((option2) => typeof option2.value === "string");
     const hasHidden = options.length !== field.options.length;
     return h(
       Field,
-      { label: label2, key: field.name },
+      { label: label3, key: field.name },
       el(
         "select",
         {
@@ -5299,7 +5425,10 @@ Please report this to https://github.com/markedjs/marked.`;
     onChange,
     onSubmit,
     onCancel,
-    onReload
+    onReload,
+    onCheckFork,
+    fullRoom,
+    saving
   }) {
     const { useEffect } = hooks;
     useEffect(() => {
@@ -5317,7 +5446,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const transports = transportsForKind(backends, form.kind);
     const permissionFields = route?.permissionFields.filter((field) => field.onCreate) ?? [];
     const danger = fullAccess(form);
-    const canSubmit = route !== void 0 && (!danger || form.confirmedFullAccess === true);
+    const supportsFork = !!onCheckFork && (route?.kind === "dsh" || route?.kind === "codex" && route.transport === "app-server");
+    const canSubmit = !saving && route !== void 0 && (!danger || form.confirmedFullAccess === true) && (!form.fork || supportsFork && !!form.fork.preview && form.fork.confirmed);
     const routeNote = route === void 0 ? null : [
       route.transport === void 0 ? null : transportLabel(route.transport),
       t(`backend.mode.${route.mode}`),
@@ -5327,8 +5457,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const modelLabel = form.kind === "codex" ? t("members.codexModel") : form.kind === "dsh" ? t("members.modelDsh") : t("members.fieldModel");
     const modelHint = form.kind === "codex" ? t("members.codexModelHint") : t("members.placeholderModel");
     return el(
-      "div",
-      { className: "sqr-add" },
+      "fieldset",
+      { className: "sqr-add", disabled: saving, "aria-busy": saving },
       el(
         "div",
         { className: "sqr-add-grid" },
@@ -5391,9 +5521,20 @@ Please report this to https://github.com/markedjs/marked.`;
           className: "sqr-input",
           value: form.cwd,
           placeholder: roomCwd === void 0 ? t("members.placeholderCwd") : `${t("members.cwdHint")}${roomCwd}`,
-          onChange: (event) => set({ cwd: event.target.value, confirmedFullAccess: false })
+          onChange: (event) => set({
+            cwd: event.target.value,
+            confirmedFullAccess: false,
+            ...form.fork && { fork: { sourceId: form.fork.sourceId }, provider: "", model: "", reasoningEffort: "" }
+          })
         })),
-        loadModels && !route ? h(
+        supportsFork && onCheckFork ? h(ForkPicker, {
+          draft: form.fork,
+          full: !!fullRoom,
+          native: form.kind === "dsh",
+          check: onCheckFork,
+          change: (fork) => set({ fork, ...!fork?.preview && { provider: "", model: "", reasoningEffort: "" } })
+        }) : null,
+        form.fork && !form.fork.preview ? null : loadModels && !route ? h(
           Field,
           { label: t("members.fieldModel") },
           el(
@@ -5402,7 +5543,9 @@ Please report this to https://github.com/markedjs/marked.`;
             el("option", { value: "" }, t("members.connectionPlaceholder"))
           )
         ) : loadModels && roomId && route ? h(ModelPicker, {
-          key: [roomId, form.kind, form.transport].join("/"),
+          key: [roomId, form.kind, form.transport, form.fork?.preview?.previewId].join("/"),
+          inherited: form.fork?.preview,
+          locked: !!form.fork,
           room: roomId,
           kind: form.kind,
           transport: route.transport,
@@ -5419,13 +5562,13 @@ Please report this to https://github.com/markedjs/marked.`;
           placeholder: modelHint,
           onChange: (event) => set({ model: event.target.value })
         })),
-        form.kind === "dsh" ? h(Field, { label: t("members.preset") }, el("input", {
+        form.kind === "dsh" && !form.fork ? h(Field, { label: t("members.preset") }, el("input", {
           className: "sqr-input",
           value: form.preset,
           placeholder: t("members.placeholderPreset"),
           onChange: (event) => set({ preset: event.target.value })
         })) : null,
-        form.kind === "dsh" && !loadModels ? h(Field, { label: t("members.provider") }, el("input", {
+        form.kind === "dsh" && !loadModels && !form.fork ? h(Field, { label: t("members.provider") }, el("input", {
           className: "sqr-input",
           value: form.provider,
           placeholder: t("members.placeholderProvider"),
@@ -5447,7 +5590,11 @@ Please report this to https://github.com/markedjs/marked.`;
       el(
         "div",
         { className: "sqr-create-actions" },
-        el("button", { type: "button", className: "sqr-button", disabled: !canSubmit, onClick: onSubmit }, t("members.save")),
+        el(
+          "button",
+          { type: "button", className: "sqr-button", disabled: !canSubmit, onClick: onSubmit },
+          t(form.fork ? saving ? "fork.saving" : "fork.save" : "members.save")
+        ),
         el("button", { type: "button", className: "sqr-ghost-button", onClick: onCancel }, t("rooms.cancel"))
       )
     );
@@ -5459,8 +5606,8 @@ Please report this to https://github.com/markedjs/marked.`;
     if (state.applyState === "unknown" && !state.error && state.configRevision === 0) return t("permission.unconfirmed");
     return t("permission." + state.applyState);
   }
-  function optionText(value, label2) {
-    const display = permissionLabel(value, label2);
+  function optionText(value, label3) {
+    const display = permissionLabel(value, label3);
     return typeof value === "string" && display !== value ? `${display} (${value})` : display;
   }
   function describe(field, values, desired) {
@@ -5468,8 +5615,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const value = Object.hasOwn(values, field.name) ? values[field.name] : desired ? field.defaultValue : void 0;
     if (value === void 0) return t(desired ? "permission.inherited" : "permission.unconfirmed");
     const option2 = field.options.find((row) => JSON.stringify(row.value) === JSON.stringify(value));
-    const label2 = optionText(value, option2?.label);
-    return desired && !Object.hasOwn(values, field.name) ? t("permission.inherited") + " · " + label2 : label2;
+    const label3 = optionText(value, option2?.label);
+    return desired && !Object.hasOwn(values, field.name) ? t("permission.inherited") + " · " + label3 : label3;
   }
   function refusal(cause) {
     switch (errorCode(cause)) {
@@ -5718,6 +5865,11 @@ Please report this to https://github.com/markedjs/marked.`;
           el("span", null, memberLabel(member)),
           member.adapter.transport === "cli" ? el("span", { className: "sqr-chip-role", title: t("backend.resultOnly") }, t("transport.cli")) : null,
           h(ModelTags, { info: member.modelInfo }),
+          member.forked ? el(
+            "span",
+            { className: "sqr-chip-role", "data-forked": "true", title: t("fork.badgeHint") },
+            t("fork.badge")
+          ) : null,
           member.adapter.kind === "kimi" && member.adapter.transport === "acp" && member.kimiWebShared !== void 0 ? el(
             "span",
             {
@@ -6070,8 +6222,8 @@ Please report this to https://github.com/markedjs/marked.`;
       const refs = [];
       for (const receipt of receipts) {
         for (const id of receipt.segmentIds) {
-          const label2 = "S" + (message.segments.findIndex((segment) => segment.id === id) + 1);
-          if (!refs.includes(label2)) refs.push(label2);
+          const label3 = "S" + (message.segments.findIndex((segment) => segment.id === id) + 1);
+          if (!refs.includes(label3)) refs.push(label3);
         }
       }
       return { groupId, label: `G${index + 1}${refs.length === 0 ? "" : ` · ${refs.join(" + ")}`}`, receipts };
@@ -6198,7 +6350,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const coordinator = system && message.coordinator === true;
     const agent = from.kind === "member" || coordinator;
     const body = useMessageBody(message.text, agent);
-    const label2 = coordinator ? coordinatorLabel(from.name) : mine ? t("chat.you") : system ? t("chat.system") : memberLabel(from);
+    const label3 = coordinator ? coordinatorLabel(from.name) : mine ? t("chat.you") : system ? t("chat.system") : memberLabel(from);
     return el(
       "div",
       {
@@ -6208,7 +6360,7 @@ Please report this to https://github.com/markedjs/marked.`;
       el(
         "div",
         { className: "sqr-message-meta" },
-        el("span", { className: "sqr-message-from" }, label2),
+        el("span", { className: "sqr-message-from" }, label3),
         // Historical labels come from the message itself, so a removed member still shows its own.
         h(RoundBadge, { message }),
         agent ? h(ModelTags, { info: from.modelInfo }) : null,
@@ -6262,18 +6414,18 @@ Please report this to https://github.com/markedjs/marked.`;
   }
 
   // browser/src/components/OrchestrationPanel.ts
-  var label = (id) => t("coord." + id);
+  var label2 = (id) => t("coord." + id);
   var backendLabels = { kimi: "Kimi ACP", mcode: "MiniMax ACP", codex: "Codex App Server", dsh: "DSH Native" };
-  var describe2 = (config) => [config.name || label("name"), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(" · ");
+  var describe2 = (config) => [config.name || label2("name"), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(" · ");
   function friendly(code) {
-    if (code === "invalid-target" || code === "stale-control" || code === "stale-stream") return label("invalidTarget");
-    if (code === "invalid-decision") return label("invalid");
-    if (code === "interrupted" || code === "recovery-required") return label("interrupted");
-    if (code === "budget-exhausted") return label("budget");
-    if (code === "unavailable") return label("unavailable");
-    if (code === "coordinator-disabled") return label("settingsOnly");
+    if (code === "invalid-target" || code === "stale-control" || code === "stale-stream") return label2("invalidTarget");
+    if (code === "invalid-decision") return label2("invalid");
+    if (code === "interrupted" || code === "recovery-required") return label2("interrupted");
+    if (code === "budget-exhausted") return label2("budget");
+    if (code === "unavailable") return label2("unavailable");
+    if (code === "coordinator-disabled") return label2("settingsOnly");
     if (code === "forbidden" || code === "unauthenticated") return t("action.denied");
-    return code ? label("failed") + " · " + code : label("failed");
+    return code ? label2("failed") + " · " + code : label2("failed");
   }
   function settingsOf(config) {
     return { provider: config?.provider ?? "", model: config?.model ?? "", reasoningEffort: config?.reasoningEffort };
@@ -6320,22 +6472,22 @@ Please report this to https://github.com/markedjs/marked.`;
     return el(
       "div",
       { className: "sqr-plan-settings" },
-      el("h3", null, label("setup")),
-      el("p", null, label("intro")),
-      catalog === null ? el("p", null, t("loading")) : !catalog.length ? el("p", { role: "alert" }, label("noBackend")) : h(
+      el("h3", null, label2("setup")),
+      el("p", null, label2("intro")),
+      catalog === null ? el("p", null, t("loading")) : !catalog.length ? el("p", { role: "alert" }, label2("noBackend")) : h(
         Fragment,
         null,
-        h(Field, { label: label("displayName") }, el("input", {
+        h(Field, { label: label2("displayName") }, el("input", {
           className: "sqr-input",
           "data-field": "coord-name",
           type: "text",
           value: name,
           maxLength: 256,
-          placeholder: label("name"),
+          placeholder: label2("name"),
           disabled: busy,
           onChange: (e) => setName(e.currentTarget.value)
         })),
-        members.length ? h(Field, { label: label("copy") }, el(
+        members.length ? h(Field, { label: label2("copy") }, el(
           "select",
           {
             className: "sqr-input",
@@ -6343,10 +6495,10 @@ Please report this to https://github.com/markedjs/marked.`;
             value: "",
             onChange: (e) => copy(members.find((m) => m.id === e.currentTarget.value))
           },
-          el("option", { value: "" }, label("custom")),
+          el("option", { value: "" }, label2("custom")),
           members.map((m) => el("option", { key: m.id, value: m.id }, "@" + m.handle + " · " + backendLabels[m.adapter.kind]))
         )) : null,
-        h(Field, { label: label("backend") }, el(
+        h(Field, { label: label2("backend") }, el(
           "select",
           {
             className: "sqr-input",
@@ -6358,7 +6510,7 @@ Please report this to https://github.com/markedjs/marked.`;
               setSettings(settingsOf());
             }
           },
-          !capable ? el("option", { value: kind, disabled: true }, backendLabels[kind] + " · " + label("unavailable")) : null,
+          !capable ? el("option", { value: kind, disabled: true }, backendLabels[kind] + " · " + label2("unavailable")) : null,
           catalog.map((b) => el("option", { key: b.kind, value: b.kind }, backendLabels[b.kind]))
         )),
         capable && loadModels ? h(ModelPicker, {
@@ -6372,12 +6524,12 @@ Please report this to https://github.com/markedjs/marked.`;
           disabled: busy,
           change: setSettings
         }) : null,
-        el("div", { className: "sqr-plan-note" }, label("privacy"), " ", label("access." + kind)),
+        el("div", { className: "sqr-plan-note" }, label2("privacy"), " ", label2("access." + kind)),
         view.status === "running" ? el(
           "label",
           { className: "sqr-plan-interrupt" },
           el("input", { type: "checkbox", checked: interrupt, onChange: (e) => setInterrupt(e.currentTarget.checked) }),
-          label("interrupt")
+          label2("interrupt")
         ) : null,
         el(
           "div",
@@ -6390,19 +6542,19 @@ Please report this to https://github.com/markedjs/marked.`;
             onClick: () => {
               void save();
             }
-          }, label(view.enabled ? "save" : "enable")),
+          }, label2(view.enabled ? "save" : "enable")),
           view.enabled ? el("button", {
             type: "button",
             className: "sqr-ghost-button",
             "data-action": "disable-coordinator",
             disabled: busy,
             onClick: () => setDisabling(true)
-          }, label("disable")) : null
+          }, label2("disable")) : null
         )
       ),
       disabling ? h(Confirm, {
         action: "disable",
-        text: label("disableNotice"),
+        text: label2("disableNotice"),
         busy,
         cancel: () => setDisabling(false),
         apply: async () => {
@@ -6426,7 +6578,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   function sourceLabel(state, id) {
     const source = state.messages.find((m) => m.id === id);
-    return source ? "#" + source.seq + "  " + source.text : label("source") + " " + id.slice(0, 8);
+    return source ? "#" + source.seq + "  " + source.text : label2("source") + " " + id.slice(0, 8);
   }
   function Step({ node, depth, state }) {
     const task = node.task;
@@ -6441,9 +6593,9 @@ Please report this to https://github.com/markedjs/marked.`;
       if (delivery.outcome !== "completed") phase = "blocked";
       else if (!judgment || task?.decision !== void 0) phase = "completed";
     }
-    const part = node.slot && ["if", "then", "else", "until"].includes(node.slot) ? label(node.slot) + " · " : "";
-    const text = node.kind === "call" ? "@" + node.agent : label(node.kind);
-    const round = node.kind === "repeat" ? "  " + label("round") + " " + node.rounds.at(-1) + " / " + node.maxIterations : "";
+    const part = node.slot && ["if", "then", "else", "until"].includes(node.slot) ? label2(node.slot) + " · " : "";
+    const text = node.kind === "call" ? "@" + node.agent : label2(node.kind);
+    const round = node.kind === "repeat" ? "  " + label2("round") + " " + node.rounds.at(-1) + " / " + node.maxIterations : "";
     return el(
       "li",
       {
@@ -6460,11 +6612,11 @@ Please report this to https://github.com/markedjs/marked.`;
           "div",
           { className: "sqr-step-head" },
           el("strong", null, part, text, round),
-          el("span", { className: "sqr-phase" }, label(phase))
+          el("span", { className: "sqr-phase" }, label2(phase))
         ),
         node.prompt ? el("div", { className: "sqr-step-prompt" }, node.prompt) : null,
         task?.decision !== void 0 ? el("code", null, String(task.decision)) : null,
-        node.reason ? el("div", { className: "sqr-form-error" }, label(node.reason)) : null,
+        node.reason ? el("div", { className: "sqr-form-error" }, label2(node.reason)) : null,
         task ? el(
           "details",
           { className: "sqr-step-refs" },
@@ -6491,8 +6643,8 @@ Please report this to https://github.com/markedjs/marked.`;
         el(
           "span",
           { className: "sqr-plan-overline" },
-          label("plan") + " · v" + plan.revision,
-          el("span", { className: "sqr-phase", "data-phase": mode }, label(mode))
+          label2("plan") + " · v" + plan.revision,
+          el("span", { className: "sqr-phase", "data-phase": mode }, label2(mode))
         ),
         el("span", { className: "sqr-plan-source", title: src }, src)
       ),
@@ -6505,11 +6657,11 @@ Please report this to https://github.com/markedjs/marked.`;
           return h(Step, { key: node.id, node, state, depth });
         })
       ),
-      plan.holds.includes("member-removed") ? el("p", { className: "sqr-form-error" }, label("missing")) : null,
+      plan.holds.includes("member-removed") ? el("p", { className: "sqr-form-error" }, label2("missing")) : null,
       plan.changes.map((ch) => el(
         "details",
         { className: "sqr-plan-change", key: ch.revision },
-        el("summary", null, label("revision") + " " + ch.revision + " · +" + ch.added.length + " / −" + ch.removed.length),
+        el("summary", null, label2("revision") + " " + ch.revision + " · +" + ch.added.length + " / −" + ch.removed.length),
         el("p", null, sourceLabel(state, ch.messageId)),
         ch.before?.map((step, i) => el("div", { key: "old" + i, className: "sqr-plan-removed" }, "− ", step)),
         ch.after?.map((step, i) => el("div", { key: "new" + i, className: "sqr-plan-added" }, "+ ", step))
@@ -6528,7 +6680,7 @@ Please report this to https://github.com/markedjs/marked.`;
               void run({ action: plan.paused ? "resume" : "pause", planId: plan.id });
             }
           },
-          label(plan.paused ? "resume" : "pause")
+          label2(plan.paused ? "resume" : "pause")
         ),
         el("button", {
           type: "button",
@@ -6536,10 +6688,10 @@ Please report this to https://github.com/markedjs/marked.`;
           "data-action": "plan-cancel",
           disabled: busy,
           onClick: () => setStopping(true)
-        }, label("stop"))
+        }, label2("stop"))
       ) : null,
       stopping && canChange ? h(Confirm, {
-        text: label("stopNotice"),
+        text: label2("stopNotice"),
         action: "plan-cancel",
         busy,
         cancel: () => setStopping(false),
@@ -6557,7 +6709,7 @@ Please report this to https://github.com/markedjs/marked.`;
     return el(
       "div",
       { className: "sqr-plan-question", "data-coordination": request.id },
-      el("strong", null, label(waiting ? "waiting" : "failed")),
+      el("strong", null, label2(waiting ? "waiting" : "failed")),
       el("p", null, waiting ? response?.text : friendly(request.error)),
       el("div", { className: "sqr-plan-source" }, sourceLabel(state, request.messageId)),
       view.enabled ? waiting ? h(
@@ -6583,12 +6735,12 @@ Please report this to https://github.com/markedjs/marked.`;
           el("input", {
             className: "sqr-input",
             value: custom,
-            "aria-label": label("answer"),
-            placeholder: label("answer"),
+            "aria-label": label2("answer"),
+            placeholder: label2("answer"),
             onChange: (e) => setCustom(e.currentTarget.value),
             disabled: busy
           }),
-          el("button", { type: "submit", className: "sqr-button", disabled: busy || !custom.trim() }, label("reply"))
+          el("button", { type: "submit", className: "sqr-button", disabled: busy || !custom.trim() }, label2("reply"))
         )
       ) : el("button", {
         "data-action": "coord-retry",
@@ -6598,9 +6750,9 @@ Please report this to https://github.com/markedjs/marked.`;
         onClick: () => {
           void run({ action: "retry", coordinationId: request.id });
         }
-      }, label("retry")) : el("p", null, label("settingsOnly")),
+      }, label2("retry")) : el("p", null, label2("settingsOnly")),
       abandon ? h(Confirm, {
-        text: label("abandonNotice"),
+        text: label2("abandonNotice"),
         action: "coord-abandon",
         busy,
         cancel: () => setAbandon(false),
@@ -6613,7 +6765,7 @@ Please report this to https://github.com/markedjs/marked.`;
         className: "sqr-plan-link",
         disabled: busy,
         onClick: () => setAbandon(true)
-      }, label("abandon"))
+      }, label2("abandon"))
     );
   }
   function unresolved(request) {
@@ -6630,7 +6782,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const pending = view.requests.filter(unresolved);
     const active = view.plans.filter((p) => p.state === "active" || p.state === "blocked");
     const failed = view.status === "error";
-    const status = label("status_" + view.status);
+    const status = label2("status_" + view.status);
     const announced = view.enabled || pending.length > 0 || active.length > 0;
     hooks.useEffect(() => {
       if (tab) panel.current?.focus();
@@ -6654,22 +6806,22 @@ Please report this to https://github.com/markedjs/marked.`;
       }
     }
     const run = (op) => perform(async () => {
-      if (!admin.orchestrate) throw new Error(label("unavailable"));
+      if (!admin.orchestrate) throw new Error(label2("unavailable"));
       const requestId = createRequestId();
       const receipt = await admin.orchestrate({ ...op, room, streamId, requestId, expectedRevision: view.revision });
-      if (!receipt.accepted || receipt.requestId !== requestId) throw new Error(label("failed"));
+      if (!receipt.accepted || receipt.requestId !== requestId) throw new Error(label2("failed"));
     });
     const answer = async (questionId, text) => perform(async () => {
-      if (!admin.askCoordinator) throw new Error(label("unavailable"));
+      if (!admin.askCoordinator) throw new Error(label2("unavailable"));
       const key = JSON.stringify([questionId, text]);
       const requestId = receipts.current.get(key) ?? createRequestId();
       receipts.current.set(key, requestId);
       const receipt = await admin.askCoordinator({ room, requestId, questionId, text });
-      if (receipt.requestId !== requestId) throw new Error(label("failed"));
+      if (receipt.requestId !== requestId) throw new Error(label2("failed"));
       receipts.current.delete(key);
     });
     const current2 = view.status === "running" ? view.activeConfig ?? view.config : view.config;
-    const badge = current2 ? describe2(current2) : label("name");
+    const badge = current2 ? describe2(current2) : label2("name");
     return h(
       Fragment,
       null,
@@ -6682,15 +6834,15 @@ Please report this to https://github.com/markedjs/marked.`;
           el("span", { className: "sqr-plan-dot", "aria-hidden": "true" }),
           el("strong", { title: badge }, badge),
           el("span", null, status),
-          active.length ? el("span", null, active.length + " " + label("activeCount")) : null,
-          pending.length ? el("b", null, pending.length + " " + label("pendingCount")) : null,
-          el("span", { className: "sqr-plan-more" }, label("plans") + " ›")
+          active.length ? el("span", null, active.length + " " + label2("activeCount")) : null,
+          pending.length ? el("b", null, pending.length + " " + label2("pendingCount")) : null,
+          el("span", { className: "sqr-plan-more" }, label2("plans") + " ›")
         ),
         view.preview ? el("div", { className: "sqr-plan-preview", "data-coordinator-preview": "true" }, view.preview) : null,
         pending.length && !tab ? el(
           "button",
           { type: "button", className: "sqr-question-link", onClick: () => select("plans") },
-          pending[0].state === "waiting" ? state.messages.find((m) => m.id === pending[0].responseId)?.text || label("waiting") : friendly(pending[0].error)
+          pending[0].state === "waiting" ? state.messages.find((m) => m.id === pending[0].responseId)?.text || label2("waiting") : friendly(pending[0].error)
         ) : null
       ) : null,
       tab ? h(
@@ -6703,7 +6855,7 @@ Please report this to https://github.com/markedjs/marked.`;
             className: "sqr-plan-side",
             ref: panel,
             tabIndex: -1,
-            "aria-label": label("title"),
+            "aria-label": label2("title"),
             onKeyDown: (e) => {
               if (e.key === "Escape") {
                 e.stopPropagation();
@@ -6720,7 +6872,7 @@ Please report this to https://github.com/markedjs/marked.`;
               "aria-pressed": tab === name,
               "data-action": "tab-" + name,
               onClick: () => select(name)
-            }, label(name))),
+            }, label2(name))),
             el("button", {
               className: "sqr-plan-close",
               type: "button",
@@ -6734,27 +6886,27 @@ Please report this to https://github.com/markedjs/marked.`;
             { className: "sqr-plan-body" },
             error ? el("div", { role: "alert", className: "sqr-form-error" }, error) : null,
             !online ? el("p", { className: "sqr-muted" }, t("connection.offline")) : null,
-            view.activeConfig && view.config && describe2(view.activeConfig) !== describe2(view.config) ? el("div", { className: "sqr-plan-note" }, label("pendingConfig"), " · ", describe2(view.config)) : null,
+            view.activeConfig && view.config && describe2(view.activeConfig) !== describe2(view.config) ? el("div", { className: "sqr-plan-note" }, label2("pendingConfig"), " · ", describe2(view.config)) : null,
             tab === "settings" ? h(Settings, { ...props, run, busy, key: JSON.stringify(view.config) }) : h(
               Fragment,
               null,
               pending.map((request) => h(Question, { key: request.id, request, view, state, busy, run, answer: (text) => {
                 void answer(request.id, text);
               } })),
-              !view.plans.length ? el("p", { className: "sqr-muted" }, label("empty")) : null,
-              active.length && view.enabled ? el("p", { className: "sqr-muted" }, label("editHint")) : null,
+              !view.plans.length ? el("p", { className: "sqr-muted" }, label2("empty")) : null,
+              active.length && view.enabled ? el("p", { className: "sqr-muted" }, label2("editHint")) : null,
               [...view.plans].reverse().map((plan) => h(PlanCard, { key: plan.id, plan, state, run, busy })),
               view.requests.length ? el(
                 "div",
                 { className: "sqr-plan-decisions" },
-                el("h3", null, label("latest")),
+                el("h3", null, label2("latest")),
                 [...view.requests].reverse().filter((r) => !unresolved(r)).slice(0, 16).map((r) => el(
                   "details",
                   { key: r.id },
                   el(
                     "summary",
                     null,
-                    el("strong", null, label(r.state === "abandoned" ? "abandoned" : r.action === "ask_user" ? "answerSent" : r.action ?? "unknown")),
+                    el("strong", null, label2(r.state === "abandoned" ? "abandoned" : r.action === "ask_user" ? "answerSent" : r.action ?? "unknown")),
                     el("span", { className: "sqr-plan-source" }, sourceLabel(state, r.messageId))
                   ),
                   el("p", null, state.messages.find((m) => m.id === r.responseId)?.text ?? status)
@@ -7353,7 +7505,20 @@ ${PLAN_CSS}
 .sqr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); display: inline-block; }
 .sqr-dot-running { background: var(--dsw-alias-brand-primary); }
 .sqr-dot-error { background: var(--dsw-alias-state-error-primary); }
-.sqr-add { padding: 10px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; gap: 8px; }
+.sqr-add { margin: 0; min-width: 0; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; gap: 8px; }
+.sqr-fork { grid-column: 1 / -1; min-width: 0; }
+.sqr-fork-source, .sqr-fork-input { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sqr-fork-source [role=group] { display: flex; padding: 2px; background: var(--dsw-alias-bg-layer-2); border-radius: 7px; }
+.sqr-fork-source button { color: inherit; background: transparent; border: 0; border-radius: 5px; padding: 5px 9px; cursor: pointer; font: inherit; font-size: 12px; }
+.sqr-fork-source button[aria-pressed=true] { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-brand-primary); box-shadow: 0 1px 3px #0001; font-weight: 600; }
+.sqr-fork-body { display: grid; gap: 8px; margin-top: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 9px; background: var(--dsw-alias-bg-base); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.sqr-fork-input { align-items: flex-end; }
+.sqr-fork-input .sqr-field { min-width: 0; flex: 1 1 170px; }
+.sqr-fork-body .sqr-check { flex-wrap: nowrap; }
+.sqr-fork-preview { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--dsw-alias-brand-primary); }
+.sqr-fork-notice { color: var(--dsw-alias-label-secondary); }
+.sqr-add:has(.sqr-fork-body) { scroll-padding-bottom: 58px; }
+.sqr-add:has(.sqr-fork-body) > .sqr-create-actions { position: sticky; bottom: -10px; padding: 8px 0 10px; background: var(--dsw-alias-bg-base); border-top: 1px solid var(--dsw-alias-border-l1); }
 .sqr-add, .sqr-permissions { overflow-y: auto; min-height: min(128px, 35%); }
 .sqr-add > * { flex: none; }
 .sqr-add-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -7522,6 +7687,8 @@ ${PLAN_CSS}
   .sqr-message { max-width: 92%; }
 }
 @container sqr-panel (max-width: 640px) {
+  .sqr-fork-input .sqr-field { flex-basis: 100%; }
+  .sqr-fork-input .sqr-ghost-button { width: 100%; }
   .sqr-sidebar { grid-area: 1 / 1 / 2 / -1; width: auto; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); }
   .sqr-sidebar-head { padding: 8px; }
   .sqr-sidebar:has(.sqr-probe-open) { grid-template-columns: auto minmax(0, 1fr) auto; }
@@ -7555,6 +7722,9 @@ ${PLAN_CSS}
     const [modelMember, setModelMember] = useState(null);
     const [canCheck, setCanCheck] = useState(false);
     const [hasLimits, setHasLimits] = useState(false);
+    const [forkSupport, setForkSupport] = useState();
+    const [savingMember, setSavingMember] = useState(false);
+    const memberRequest = useRef(null);
     const [editingLimits, setEditingLimits] = useState(false);
     const [canRead, setCanRead] = useState(false);
     const [rooms, setRooms] = useState([]);
@@ -7611,6 +7781,7 @@ ${PLAN_CSS}
       const features = resolved.directory.capabilities?.();
       setCanCheck(features?.diagnostics === true);
       setHasLimits(features?.historyPolicy === true);
+      setForkSupport(features?.memberFork);
       setModels(features?.models);
       const history = features?.history;
       const available = !!(resolved.history && history?.archives && history.timeline);
@@ -7713,6 +7884,7 @@ ${PLAN_CSS}
       setEditingLimits(false);
       setModelMember(null);
       setForm(EMPTY_FORM);
+      setSavingMember(false);
       setFormError(null);
       setAdding(true);
       void loadCapabilities(selected.id);
@@ -7741,7 +7913,34 @@ ${PLAN_CSS}
       if (selected === null || admin?.setContextMode === void 0) return;
       admin.setContextMode({ room: selected.id, contextMode }).then(() => feed.reload()).catch(fail);
     };
-    const addMember = () => {
+    const canFork = !!admin?.previewMemberFork && !!admin.addForkedMember && (form.kind === "dsh" ? !!forkSupport?.dsh : form.kind === "codex" && form.transport === "app-server" && !!forkSupport?.codex);
+    const checkFork = async () => {
+      if (!canFork || !selected || !admin?.previewMemberFork || !form.fork || form.fork.checking) return;
+      const sourceId = form.fork.sourceId.trim();
+      const native = form.kind === "dsh";
+      const invalidId = native ? "fork.invalidSession" : "fork.invalid";
+      const format = native ? /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$/ : /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+      if (!format.test(sourceId)) {
+        setFormError(t(invalidId));
+        return;
+      }
+      const pending2 = { sourceId, checking: true };
+      setFormError(null);
+      setForm({ ...form, fork: pending2, provider: "", model: "", reasoningEffort: "" });
+      try {
+        const common = { room: selected.id, ...form.cwd.trim() && { cwd: form.cwd.trim() } };
+        const { preview } = await admin.previewMemberFork(native ? { ...common, kind: "dsh", sessionId: sourceId } : { ...common, kind: "codex", transport: "app-server", threadId: sourceId });
+        setForm((current2) => current2.fork !== pending2 ? current2 : {
+          ...current2,
+          provider: preview.provider,
+          fork: { sourceId, preview }
+        });
+      } catch (cause) {
+        const message = t(errorCode(cause) === "invalid-request" ? invalidId : memberErrorKey(cause) ?? "fork.fork-unavailable");
+        setForm((current2) => current2.fork !== pending2 ? current2 : { ...current2, fork: { sourceId, error: message } });
+      }
+    };
+    const addMember = async () => {
       if (selected === null || admin === void 0 || backends === null) return;
       if (selectedRoute(form, backends) === void 0) {
         setFormError(t("members.error.backend"));
@@ -7752,17 +7951,36 @@ ${PLAN_CSS}
         setFormError(t(invalid));
         return;
       }
+      const request = capabilityRequest.current;
+      if (memberRequest.current === request) return;
+      memberRequest.current = request;
+      setSavingMember(true);
       try {
-        const request = capabilityRequest.current;
-        admin.addMember(toMemberInput(form, selected.id)).then(() => {
-          if (request === capabilityRequest.current) closeForm();
-          feed.reload();
-        }).catch((cause) => {
-          if (request !== capabilityRequest.current) return;
-          setFormError(t(memberErrorKey(cause) ?? "") || errorText(cause));
-        });
+        const input = toMemberInput(form, selected.id);
+        if (form.fork) {
+          if (!canFork || !admin.addForkedMember || !form.fork.preview || !form.fork.confirmed || input.kind !== "dsh" && (input.kind !== "codex" || input.transport !== "app-server")) {
+            setFormError(t("fork.fork-expired"));
+            return;
+          }
+          const fork = {
+            previewId: form.fork.preview.previewId,
+            history: form.fork.includeEarlier ? "room" : "since-join",
+            confirmed: true
+          };
+          await admin.addForkedMember(input.kind === "dsh" ? { ...input, preset: void 0, fork } : { ...input, transport: "app-server", fork });
+        } else await admin.addMember(input);
+        if (request === capabilityRequest.current) closeForm();
+        feed.reload();
       } catch (cause) {
-        setFormError(t(memberErrorKey(cause) ?? "") || errorText(cause));
+        if (request !== capabilityRequest.current) return;
+        if (form.fork) {
+          setForm({ ...form, fork: { sourceId: form.fork.sourceId }, model: "", provider: "", reasoningEffort: "" });
+          feed.reload();
+        }
+        setFormError(t(memberErrorKey(cause) ?? "") || (form.fork ? t("fork.fork-uncertain") : errorText(cause)));
+      } finally {
+        if (memberRequest.current === request) memberRequest.current = null;
+        if (request === capabilityRequest.current) setSavingMember(false);
       }
     };
     const removeMember = (member) => {
@@ -8126,6 +8344,9 @@ ${PLAN_CSS}
             roomId: room.id,
             loadModels,
             watchModels,
+            onCheckFork: canFork ? checkFork : void 0,
+            fullRoom: room.contextMode === "full",
+            saving: savingMember,
             error: formError,
             onChange: (next) => {
               setFormError(null);

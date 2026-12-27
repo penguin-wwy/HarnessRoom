@@ -51,6 +51,9 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const [modelMember, setModelMember] = useState<string | null>(null)
   const [canCheck, setCanCheck] = useState(false)
   const [hasLimits, setHasLimits] = useState(false)
+  const [forkSupport, setForkSupport] = useState<{ codex?: true; dsh?: true }>()
+  const [savingMember, setSavingMember] = useState(false)
+  const memberRequest = useRef<number | null>(null)
   const [editingLimits, setEditingLimits] = useState(false)
   const [canRead, setCanRead] = useState(false)
   const [rooms, setRooms] = useState<RoomRef[]>([])
@@ -111,6 +114,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     const features = resolved.directory.capabilities?.()
     setCanCheck(features?.diagnostics === true)
     setHasLimits(features?.historyPolicy === true)
+    setForkSupport(features?.memberFork)
     setModels(features?.models)
     const history = features?.history
     const available = !!(resolved.history && history?.archives && history.timeline)
@@ -224,6 +228,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setEditingLimits(false)
     setModelMember(null)
     setForm(EMPTY_FORM)
+    setSavingMember(false)
     setFormError(null)
     setAdding(true)
     void loadCapabilities(selected.id)
@@ -258,7 +263,36 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     admin.setContextMode({ room: selected.id, contextMode }).then(() => feed.reload()).catch(fail)
   }
 
-  const addMember = (): void => {
+  const canFork = !!admin?.previewMemberFork && !!admin.addForkedMember &&
+    (form.kind === 'dsh' ? !!forkSupport?.dsh : form.kind === 'codex' && form.transport === 'app-server' && !!forkSupport?.codex)
+  const checkFork = async (): Promise<void> => {
+    if (!canFork || !selected || !admin?.previewMemberFork || !form.fork || form.fork.checking) return
+    const sourceId = form.fork.sourceId.trim()
+    const native = form.kind === 'dsh'
+    const invalidId = native ? 'fork.invalidSession' : 'fork.invalid'
+    const format = native ? /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$/ : /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
+    if (!format.test(sourceId)) {
+      setFormError(t(invalidId))
+      return
+    }
+    const pending = { sourceId, checking: true }
+    setFormError(null)
+    setForm({ ...form, fork: pending, provider: '', model: '', reasoningEffort: '' })
+    try {
+      const common = { room: selected.id, ...(form.cwd.trim() && { cwd: form.cwd.trim() }) }
+      const { preview } = await admin.previewMemberFork(native
+        ? { ...common, kind: 'dsh', sessionId: sourceId }
+        : { ...common, kind: 'codex', transport: 'app-server', threadId: sourceId })
+      // Editing the ID, directory, route or selected room invalidates this particular read.
+      setForm(current => current.fork !== pending ? current : { ...current, provider: preview.provider,
+        fork: { sourceId, preview } })
+    } catch (cause) {
+      const message = t(errorCode(cause) === 'invalid-request' ? invalidId : memberErrorKey(cause) ?? 'fork.fork-unavailable')
+      setForm(current => current.fork !== pending ? current : { ...current, fork: { sourceId, error: message } })
+    }
+  }
+
+  const addMember = async (): Promise<void> => {
     if (selected === null || admin === undefined || backends === null) return
     if (selectedRoute(form, backends) === undefined) {
       setFormError(t('members.error.backend'))
@@ -269,18 +303,37 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
       setFormError(t(invalid))
       return
     }
+    const request = capabilityRequest.current
+    if (memberRequest.current === request) return
+    memberRequest.current = request
+    setSavingMember(true)
     try {
-      const request = capabilityRequest.current
-      admin.addMember(toMemberInput(form, selected.id)).then(() => {
-        if (request === capabilityRequest.current) closeForm()
-        feed.reload()
-      }).catch((cause: unknown) => {
-        if (request !== capabilityRequest.current) return
-        // The form stays open with its values so the refusal can be corrected.
-        setFormError(t(memberErrorKey(cause) ?? '') || errorText(cause))
-      })
+      const input = toMemberInput(form, selected.id)
+      if (form.fork) {
+        if (!canFork || !admin.addForkedMember || !form.fork.preview || !form.fork.confirmed ||
+            (input.kind !== 'dsh' && (input.kind !== 'codex' || input.transport !== 'app-server'))) {
+          setFormError(t('fork.fork-expired'))
+          return
+        }
+        const fork = {
+          previewId: form.fork.preview.previewId, history: form.fork.includeEarlier ? 'room' : 'since-join', confirmed: true,
+        } as const
+        await admin.addForkedMember(input.kind === 'dsh'
+          ? { ...input, preset: undefined, fork }
+          : { ...input, transport: 'app-server', fork })
+      } else await admin.addMember(input)
+      if (request === capabilityRequest.current) closeForm()
+      feed.reload()
     } catch (cause) {
-      setFormError(t(memberErrorKey(cause) ?? '') || errorText(cause))
+      if (request !== capabilityRequest.current) return
+      if (form.fork) {
+        setForm({ ...form, fork: { sourceId: form.fork.sourceId }, model: '', provider: '', reasoningEffort: '' })
+        feed.reload()
+      }
+      setFormError(t(memberErrorKey(cause) ?? '') || (form.fork ? t('fork.fork-uncertain') : errorText(cause)))
+    } finally {
+      if (memberRequest.current === request) memberRequest.current = null
+      if (request === capabilityRequest.current) setSavingMember(false)
     }
   }
 
@@ -575,6 +628,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                 capabilitiesLoading,
                 capabilitiesError,
                 roomCwd: room.cwd, roomId: room.id, loadModels, watchModels,
+                onCheckFork: canFork ? checkFork : undefined, fullRoom: room.contextMode === 'full', saving: savingMember,
                 error: formError,
                 onChange: next => { setFormError(null); setForm(next) },
                 onSubmit: addMember,

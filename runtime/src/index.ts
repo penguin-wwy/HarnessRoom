@@ -1,4 +1,7 @@
 export * from './contracts/agent.js'
+export { forkChoice, forkPreview, type ForkPreview, type ForkPreviewInput, type ForkChoice } from './contracts/fork.js'
+export type { NativeForkDriver, NativeForkPoint, NativeForkOrigin } from './contracts/fork.js'
+export { forkIntroduction } from './room/context.js'
 export * from './contracts/plan.js'
 export type * from './contracts/orchestration.js'
 export type { NodeView, NodeState, TaskFact } from './orchestration/engine.js'
