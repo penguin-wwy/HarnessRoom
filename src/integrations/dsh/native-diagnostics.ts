@@ -162,7 +162,8 @@ export function preparationFailure(logger: Logger | undefined, memberId: string,
   return { status: 'failed' as const, code, nativeFailure }
 }
 
-export function warnNative(logger: Logger | undefined, memberId: string, stage: 'dispose' | 'followup' | 'result-read' | 'inbox-remove', error: unknown,
+export function warnNative(logger: Logger | undefined, memberId: string | undefined,
+  stage: 'dispose' | 'followup' | 'result-read' | 'inbox-remove' | 'workspace-attach', error: unknown,
   request?: Pick<ExecutionRequest, 'taskId' | 'executionId'>) {
   try {
     logger?.warn('harness-room: DSH Native %s', JSON.stringify({

@@ -138,10 +138,15 @@ test('a native coordinator masks inherited tools and rejects direct calls withou
   const guards: Array<() => string> = []
   const tools = { restrict(filter: unknown) { filters.push(filter) }, guard(rule: () => string) { guards.push(rule) } }
   const host = fakeHost({ agentCtx: { tools } })
-  const svc = services(host, { agentPresets: { mount() { assert.fail('a coordinator must not mount a preset') } } })
+  let lookups = 0
+  const svc = services(host, {
+    agentPresets: { mount() { assert.fail('a coordinator must not mount a preset') } },
+    workspaceRegistry: { resolveByPath() { lookups++ } },
+  })
   const adapter = createNativeAdapter(svc, { ...member, coordinator: true })
   try {
     await adapter.connect()
+    assert.equal(lookups, 0, 'a private coordinator is not a workspace member')
     assert.deepEqual(filters, [{ allow: [] }])
     assert.match(guards[0]!(), /only propose/)
   } finally { await adapter.dispose() }
@@ -175,7 +180,7 @@ function services(host: ReturnType<typeof fakeHost>, overrides: Record<string, u
   }
 }
 
-function liveSession() {
+function liveSession(workspaceRegistry?: unknown) {
   const host = fakeHost({ manualClaim: true, persisted: true })
   const agent = host.make(savedBinding.sessionId!)
   // Version 0.1.0 did not put the member id on its persisted relays.
@@ -187,9 +192,110 @@ function liveSession() {
   )
   const agents = { ...host.agents, get: (_id: string): FakeAgent | undefined => agent }
   const sessionController = { resolveAgent: async (_id: string) => ({ agent }) }
-  const svc = services(host, { agents, sessionController })
+  const svc = services(host, { agents, sessionController, workspaceRegistry })
   return { host, agent, agents, sessionController, source, svc }
 }
+
+test('a member joins its existing workspace once per session, including after a reset', async () => {
+  const host = fakeHost({ persisted: true })
+  const sessionIds: string[] = []
+  const paths: string[] = []
+  const workspaceRegistry = {
+    async resolveByPath(cwd: string) {
+      paths.push(cwd)
+      return { sessionIds, async attachSession(id: string) { sessionIds.push(id) } }
+    },
+  }
+  const adapter = createNativeAdapter(services(host, { workspaceRegistry }), member)
+  assert.deepEqual(paths, [], 'registering a member does not open a session')
+  const first = adapter.execute(request('first'))
+  await tick()
+  const id = host.last().id
+  assert.deepEqual(sessionIds, [id])
+  endTurn(host.emit, host.last(), 1, { kind: 'cancelled' })
+  await first
+  await adapter.connect()
+  await adapter.reconnect()
+  assert.deepEqual(sessionIds, [id], 'a resume must preserve membership and ordering')
+  await adapter.reset()
+  await adapter.connect()
+  assert.notEqual(adapter.sessionId, id)
+  assert.deepEqual(sessionIds, [id, adapter.sessionId])
+  assert.ok(paths.every(cwd => cwd === member.cwd))
+  await adapter.dispose()
+})
+
+test('verified saved and live private sessions gain workspace membership without sending a prompt', async () => {
+  for (const live of [false, true]) {
+    const { host, agents, sessionController } = liveSession()
+    const sessionIds: string[] = []
+    const svc = services(host, {
+      ...(live && { agents, sessionController }),
+      workspaceRegistry: { resolveByPath: async () => ({ sessionIds, async attachSession(id: string) { sessionIds.push(id) } }) },
+    })
+    const adapter = createNativeAdapter(svc, member, savedBinding)
+    await adapter.connect()
+    assert.deepEqual(sessionIds, [savedBinding.sessionId])
+    await adapter.disconnect()
+    sessionIds.length = 0
+    await adapter.connect()
+    assert.deepEqual(sessionIds, [savedBinding.sessionId], 'the workspace could have been recreated while disconnected')
+    assert.equal(host.state.resumes, live ? 0 : 2)
+    assert.equal(host.state.creates + host.state.followups, 0)
+    await adapter.dispose()
+    assert.equal(host.state.disposes, live ? 0 : 2)
+  }
+})
+
+test('a private turn that starts during workspace registration keeps the room request queued', async () => {
+  const { host, agent, svc } = liveSession({
+    resolveByPath: async () => ({ async attachSession() { agent.status = 'running' } }),
+  })
+  const adapter = createNativeAdapter(svc, member, savedBinding)
+  assert.deepEqual(await adapter.execute(request('overlap')), { status: 'busy' })
+  assert.equal(host.state.followups, 0)
+  agent.status = 'idle'
+  const sent = adapter.execute(request('overlap'))
+  await tick()
+  assert.equal(host.state.followups, 1)
+  host.emit('agent/inbox/claimed', { agent, message: agent.messages[0], turn: 2 })
+  endTurn(host.emit, agent, 2, { kind: 'cancelled' })
+  assert.equal((await sent).status, 'cancelled')
+  await adapter.dispose()
+})
+
+test('workspace lookup and attachment can retry without interrupting delivery or leaking paths', async () => {
+  const host = fakeHost()
+  const joined: string[] = []
+  let attempts = 0
+  const failure = new Error('PRIVATE /folder/token')
+  const svc = services(host, { workspaceRegistry: {
+    async resolveByPath() {
+      if (++attempts === 1) return undefined
+      if (attempts === 2) throw failure
+      return { async attachSession(id: string) {
+        if (attempts === 3) throw failure
+        joined.push(id)
+      } }
+    },
+  } })
+  const adapter = createNativeAdapter(svc, member)
+  for (let turn = 1; turn <= 4; turn++) {
+    const running = adapter.execute(request(String(turn)))
+    await tick()
+    const agent = host.last()
+    agent.session.events.push({ type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text: 'reply' }] } } })
+    endTurn(host.emit, agent, turn)
+    assert.equal((await running).status, 'completed')
+  }
+  assert.equal(host.state.creates, 1)
+  assert.equal(host.state.followups, 4)
+  assert.deepEqual(joined, [adapter.sessionId])
+  assert.equal(svc.warnings.length, 2)
+  assert.ok(svc.warnings.every(line => line.includes('workspace-attach')))
+  assert.doesNotMatch(svc.warnings.join(' '), /PRIVATE|folder|token|harness-[a-f0-9]{8}-/)
+  await adapter.dispose()
+})
 
 test('shared DSH replies belong to the claimed room message, including a private steer in its turn', async () => {
   const { host, agent, svc } = liveSession()
@@ -261,7 +367,8 @@ test('shared DSH replies belong to the claimed room message, including a private
 
 test('the registry, ordinary session controller and prior relay must agree before sharing a live Agent', async () => {
   for (const conflict of ['room', 'member', 'cwd', 'missing', 'controller', 'replacement', 'fork'] as const) {
-    const { host, agent, agents, sessionController, source, svc } = liveSession()
+    let lookups = 0
+    const { host, agent, agents, sessionController, source, svc } = liveSession({ resolveByPath() { lookups++ } })
     if (conflict === 'room') source.roomId = 'other'
     if (conflict === 'member') Object.assign(source, { memberId: 'other' })
     if (conflict === 'cwd') agent.session.header.cwd = '/other'
@@ -276,6 +383,7 @@ test('the registry, ordinary session controller and prior relay must agree befor
     assert.deepEqual(await adapter.execute(request(conflict)), { status: 'failed', code: 'resume_failed',
       nativeFailure: { stage: 'session-open', reason: 'binding-mismatch' } }, conflict)
     await adapter.dispose()
+    assert.equal(lookups, 0, 'unverified sessions must not be registered in any workspace')
     assert.equal(host.state.creates + host.state.resumes + host.state.followups + host.state.disposes, 0)
     assert.doesNotMatch(svc.warnings.join(' '), /PRIVATE/)
   }

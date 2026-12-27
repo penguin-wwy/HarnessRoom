@@ -196,6 +196,29 @@ test('native fork pins the confirmed turn, drops inherited work and cold-starts 
   assert.equal(f.fake.dsh.disposes, 0)
 })
 
+test('only the verified fork joins the workspace, without duplicating an inherited membership', async t => {
+  for (const inherited of [false, true]) {
+    const f = await setup(t)
+    const prior = f.fake.ctx.get.bind(f.fake.ctx)
+    const sessionIds: string[] = inherited ? [source, child] : []
+    const writes: string[] = []
+    const workspaceRegistry = {
+      async resolveByPath(cwd: string) {
+        return cwd === f.dir ? { sessionIds, async attachSession(id: string) { writes.push(id); sessionIds.push(id) } } : undefined
+      },
+    }
+    f.fake.ctx.get = name => name === 'workspaceRegistry' ? workspaceRegistry : prior(name)
+    const preview = await f.preview()
+    assert.deepEqual(writes, [])
+    assert.equal((await f.add(preview.previewId)).status, 200)
+    assert.deepEqual(writes, inherited ? [] : [child])
+    assert.equal(f.prompts.length, 0)
+    await f.service.send('@review first')
+    await f.service.waitForIdle()
+    assert.deepEqual(sessionIds, inherited ? [source, child] : [child])
+  }
+})
+
 test('native fork rejects foreign IDs, archived sessions, invalid cuts, role spoofing and backend switches', async t => {
   const f = await setup(t)
   const inspect = (change = {}) => f.request('POST', '/v2/member/fork/preview', { ...f.input, ...change })

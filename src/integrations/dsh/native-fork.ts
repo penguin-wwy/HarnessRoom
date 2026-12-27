@@ -2,6 +2,7 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { publicChoice, type NativeForkDriver, type NativeForkOrigin, type NativeForkPoint } from '../../../vendor/agent-room-runtime/index.js'
+import { joinNativeWorkspace } from './native-workspace.js'
 
 interface Services { get(name: string): unknown }
 interface Header {
@@ -198,6 +199,9 @@ export function nativeForks(ctx: Services): NativeForkDriver {
         if (!prepared || !verified || prepared.id !== result.sessionId || api.agents.get(result.sessionId) !== prepared) {
           reject('fork-uncertain')
         }
+        // DSH inherits a grouped source's membership. A previously ungrouped
+        // source can also have a matching workspace now. Only attach the child.
+        await joinNativeWorkspace(ctx, point.cwd, result.sessionId)
         return result.sessionId
       } catch (error) {
         if (error instanceof ForkRefusal) throw error

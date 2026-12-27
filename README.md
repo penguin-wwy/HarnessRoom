@@ -161,6 +161,12 @@ replaying past requests.
 
 ### Chatting privately with a DSH Native member
 
+Unless you fork an existing session, the first task starts the member's
+session. The room adds it to the existing DSH workspace that matches the
+member's working directory. Leaving the directory blank uses the room
+directory. Without a match, the session stays under **Ungrouped**. Older
+sessions join on their next task or recovery. No member reset is needed.
+
 Open the member's original session in the same DSH instance. A private chat
 uses the context already in that session. The plugin adds no extra room
 history. Renaming the session is fine. The room verifies the binding and

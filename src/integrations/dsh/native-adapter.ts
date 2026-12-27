@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { forkIntroduction, unavailableAdapter } from '../../../vendor/agent-room-runtime/index.js'
 import { resolveForkAgent } from './native-fork.js'
+import { joinNativeWorkspace } from './native-workspace.js'
 import { NativeSetupError, preparationFailure, warnNative, type Preparation } from './native-diagnostics.js'
 import type {
   AdapterBinding, AdapterStatus, AgentAdapter, AgentEvent, AgentUpdate, DispatchResult, ExecutionRequest,
@@ -196,6 +197,7 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
   let generation = 0
   let handle: Handle | undefined
   let agent: AgentLike | undefined
+  let workspaceJoined = false
   let sessionId: string | undefined = binding?.sessionId
   let firstPrompt = binding?.firstTurnPending ?? true
   // An interrupted execution is a fence: nothing is sent until the binding is verified.
@@ -320,13 +322,15 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
     return live
   }
 
-  const ensure = async (prep: Preparation, selection?: ModelSelection): Promise<AgentLike> => {
+  const acquire = async (prep: Preparation, selection?: ModelSelection): Promise<AgentLike> => {
     if (disposed) throw new Error('Member disposed')
     prep.stage = 'agent-register'
     const agents = registry()
     // Borrowed handles can be retired independently by DSH.
     if (agent && !handle && sessionId && agents.get?.(sessionId) !== agent) agent = undefined
     if (agent) return agent
+    // A private Agent can outlive this room connection and its workspace.
+    workspaceJoined = false
     const saved = sessionId
     const id = saved ?? `harness-${randomUUID()}`
     prep.sessionId = id
@@ -397,11 +401,22 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
     return owned.agent
   }
 
+  const ensure = async (prep: Preparation, selection?: ModelSelection): Promise<AgentLike> => {
+    const source = await acquire(prep, selection)
+    verifyAgent(source, prep)
+    if (!spec.coordinator && !workspaceJoined) {
+      const joined = await joinNativeWorkspace(ctx, spec.cwd, source.id, memberId, services.logger)
+      if (agent === source) workspaceJoined = joined
+      // A private turn may have started while the registry was writing.
+      verifyAgent(source, prep)
+    }
+    return source
+  }
+
   const connect = async (): Promise<void> => {
     const prep: Preparation = { stage: 'session-init', sessionId }
     try {
-      const source = await ensure(prep)
-      verifyAgent(source, prep)
+      await ensure(prep)
     } catch (error) {
       const failed = preparationFailure(services.logger, memberId, prep, error, uncertain ? { executionId: uncertain } : undefined)
       throw Object.assign(new Error(failed.code), failed)
@@ -685,7 +700,6 @@ export function createNativeAdapter(services: NativeServices, spec: NativeAgentS
       let source: AgentLike
       try {
         source = await ensure(prep, request.selection)
-        verifyAgent(source, prep)
         prep.stage = 'model-select'
         let selection = fields(source.model?.current?.() ?? source.options)
         if (request.selection || spec.reasoningEffort || (!handle && (spec.provider || spec.model))) {
