@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -97,6 +97,34 @@ test('the plugin and Runtime lockfiles use immutable npm registry tarballs', () 
       assert.match(pkg.integrity, /^sha512-\S+$/, key)
     }
   }
+})
+
+test('release archives ignore checkout permissions and preserve the source modes', { skip: process.platform === 'win32' }, async t => {
+  const cwd = temp(t, 'room-release-files-')
+  const env = { ...process.env, npm_config_offline: 'true', npm_config_cache: join(cwd, 'cache') }
+  copyFileSync(join(root, 'dist/scripts/pack-release.js'), join(cwd, 'pack-release.js'))
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({
+    name: 'release-fixture', version: '1.0.0', type: 'module', files: ['index.js', 'bin.js'],
+    bin: { doctor: 'bin.js' }, scripts: { 'release:pack': 'node pack-release.js' },
+  }))
+  const entry = join(cwd, 'index.js')
+  const bin = join(cwd, 'bin.js')
+  writeFileSync(entry, 'export const name = "example"\n')
+  writeFileSync(bin, '#!/usr/bin/env node\n')
+  writeFileSync(join(cwd, 'CHANGELOG.md'), '# Changes\n\n## 1.0.0 (2026-01-01)\n\nFirst release.\n\n## 0.9.0 (2025-12-01)\n')
+  const release = join(cwd, '.local/releases/v1.0.0')
+  const build = async (entryMode: number, binMode: number) => {
+    chmodSync(entry, entryMode)
+    chmodSync(bin, binMode)
+    await run('npm', ['run', 'release:pack'], { cwd, env, timeout: 60_000 })
+    assert.equal(statSync(entry).mode & 0o777, entryMode)
+    assert.equal(statSync(bin).mode & 0o777, binMode)
+    return readFileSync(join(release, 'release-fixture-1.0.0.tgz'))
+  }
+  const privateCopy = await build(0o600, 0o644)
+  const linkedCopy = await build(0o644, 0o755)
+  assert.ok(privateCopy.equals(linkedCopy), 'release tarballs should be byte-identical')
+  assert.equal(readFileSync(join(release, 'RELEASE_NOTES.md'), 'utf8'), '# release-fixture v1.0.0 (2026-01-01)\n\nFirst release.\n')
 })
 
 test('strict TypeScript consumers can use the installed plugin and RoomHost v2', async t => {
