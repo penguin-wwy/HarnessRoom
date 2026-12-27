@@ -1,7 +1,7 @@
 /** Host capability projection and shared panel/tool member validation. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RoomApplication } from '../../src/integrations/dsh/application.js'
 import { projectRemoteBackend } from '../../src/integrations/dsh/backends.js'
@@ -11,6 +11,21 @@ import { waitUntil } from './helpers.js'
 
 const sample = (name: string): unknown =>
   JSON.parse(readFileSync(join(process.cwd(), 'contracts/room-ui/m4', name), 'utf8')) as unknown
+
+const privateFields = new Set([
+  'ownership', 'workerKey', 'serverKey', 'command', 'env', 'home',
+  'profileRef', 'sessionId', 'bindingKey', 'firstTurnPending',
+])
+
+// Public values such as room.cwd can contain words like "home".
+function assertPublicPayload(value: unknown): void {
+  if (typeof value === 'string') assert.ok(!value.includes('PRIVATE'), 'Private fixture value in response')
+  if (value === null || typeof value !== 'object') return
+  for (const [key, child] of Object.entries(value)) {
+    assert.ok(!privateFields.has(key), `Private field in response: ${key}`)
+    assertPublicPayload(child)
+  }
+}
 
 test('the host lists Native plus the Runtime catalog without starting work or exposing private fields', async t => {
   const { dir, fake, plugin, request } = await mountHost(t)
@@ -23,8 +38,7 @@ test('the host lists Native plus the Runtime catalog without starting work or ex
   assert.equal(projectRemoteBackend(live).permissionFields[0]?.updateAt, 'immediate')
   assert.equal(plugin.runtime.listRemoteBackends().some(backend => backend.kind === 'mcode'), true)
   assert.equal((result.payload.backends as unknown[]).length, 7)
-  assert.doesNotMatch(JSON.stringify(result.payload),
-    /\b(ownership|workerKey|serverKey|command|env|home|profileRef|sessionId|bindingKey|firstTurnPending)\b/)
+  assertPublicPayload(result.payload)
   assert.deepEqual(plugin.runtime.servers(), [])
   assert.equal(fake.dsh.creates + fake.dsh.resumes + fake.dsh.followups, 0)
 
@@ -85,8 +99,10 @@ test('only the owner panel can check fork sources and native identifiers cannot 
 })
 
 test('HTTP and the add-member tool reject the same unsupported selections and private fields', async t => {
-  const { fake, plugin, request } = await mountHost(t)
-  const created = await request('POST', '/v2/room', { name: 'Inputs' })
+  const { dir, fake, plugin, request } = await mountHost(t)
+  const cwd = join(dir, 'home', 'runner', 'work')
+  mkdirSync(cwd, { recursive: true })
+  const created = await request('POST', '/v2/room', { name: 'Inputs', cwd })
   const room = (created.payload.room as { id: string }).id
   const inputs = sample('inputs.json') as { rejected: Array<Record<string, unknown> & { code: string }> }
   for (const { code, ...selection } of inputs.rejected) {
@@ -129,8 +145,9 @@ test('HTTP and the add-member tool reject the same unsupported selections and pr
   }) as { member?: { adapter?: unknown } }
   assert.deepEqual(mini.member?.adapter, { kind: 'mcode', transport: 'acp' })
   const state = await request('GET', '/v2/state?room=' + room)
+  assert.equal((state.payload.room as { cwd: string }).cwd, cwd)
   assert.equal((state.payload.members as unknown[]).length, 7)
-  assert.doesNotMatch(JSON.stringify(state.payload), /PRIVATE|sessionId|bindingKey|profileRef|command|home/)
+  assertPublicPayload(state.payload)
   assert.deepEqual(plugin.runtime.servers(), [])
   assert.equal(fake.dsh.creates + fake.dsh.resumes + fake.dsh.followups, 0)
 })
@@ -211,7 +228,7 @@ test('the public projection drops Runtime ownership and unknown permission field
       defaultValue: 'reject',
     }],
   })
-  assert.doesNotMatch(JSON.stringify(projected), /PRIVATE|ownership|workerKey|sessionId/)
+  assertPublicPayload(projected)
 })
 
 test('only an opted-in host announces Kimi Web sharing, and only for Kimi ACP', async t => {
