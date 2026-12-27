@@ -49,9 +49,11 @@ Restart that profile and open **Squad rooms** in the sidebar. For help, run `npm
 
 ## Your first handoff
 
-1. Create a **group** room. Add a DSH Native member and set its handle to `dev`.
-2. Type `@`, select `dev` from the list and send “The page times out after a customer pays. What could go wrong if they retry? Answer in one sentence without using tools.” Check the task status below your message. Pasting `@dev` inserts plain text.
-3. Add a second member with the handle `review`. You can use DSH Native again. In **AI orchestration**, choose a backend and enable the coordinator. Select both members and send “A payment succeeds, but the page times out and the customer resubmits the order. Have dev design a test for duplicate charges, then ask review to define the pass criteria. Discuss only, without tools.” Open **Plans** to follow the handoff.
+1. Click **New room** and set **Context mode** to **full**. Add two DSH Native members with the handles `dev` and `review`.
+2. Type `@`, select only `dev` and send “A payment succeeds but the page times out. What could go wrong if the customer retries? Answer in one sentence without using tools.” Pasting `@dev` inserts plain text.
+3. Once `dev` replies, select only `review` and send “Design a regression test for that risk. What counts as a pass? No tools.” In Full mode, `review` receives the earlier question and reply automatically, so you can skip the recap.
+
+**Want the team to handle the handoff?** In **AI orchestration**, choose a backend and enable the coordinator. Select both members and send “Have dev propose a fix, then ask review to check it against the test we just discussed. No tools.” Open **Plans** to follow each step.
 
 Pausing a plan stops new assignments. Running tasks can still finish. An ordinary `@` mention in a reply is just text. Members use [`/delegate`](docs/rooms.md#delegation-and-one-round-replies) to assign work. **One round only** limits further delegation and leaves tool permissions in effect.
 
