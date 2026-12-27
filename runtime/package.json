@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/penguin-wwy/HarnessRoom.git",
+    "directory": "runtime"
+  },
+  "homepage": "https://github.com/penguin-wwy/HarnessRoom/tree/main/runtime#readme",
+  "bugs": { "url": "https://github.com/penguin-wwy/HarnessRoom/issues" },
   "type": "module",
   "description": "Standalone multi-agent runtime and room host",
   "engines": {

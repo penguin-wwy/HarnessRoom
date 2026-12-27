@@ -88,6 +88,17 @@ async function install(t: { after(fn: () => void): void }): Promise<{ dir: strin
   return { dir, consumer }
 }
 
+test('the plugin and Runtime lockfiles use immutable npm registry tarballs', () => {
+  for (const dir of [root, join(root, 'runtime')]) {
+    const lock = JSON.parse(readFileSync(join(dir, 'package-lock.json'), 'utf8'))
+    for (const [key, pkg] of Object.entries<{ resolved: string; integrity: string }>(lock.packages)) {
+      if (key === '') continue
+      assert.equal(new URL(pkg.resolved).origin, 'https://registry.npmjs.org', key)
+      assert.match(pkg.integrity, /^sha512-\S+$/, key)
+    }
+  }
+})
+
 test('the tarball installs outside the repository with its vendored Runtime', async t => {
   const { dir, consumer } = await install(t)
   const installed = join(consumer, 'node_modules', 'dsh-harness-room')

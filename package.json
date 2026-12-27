@@ -4,6 +4,12 @@
   "description": "Group chat for DSH Native, Codex, Kimi and MiniMax with persistent sessions, one-shot CLI tasks and per-member permissions.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/penguin-wwy/HarnessRoom.git"
+  },
+  "homepage": "https://github.com/penguin-wwy/HarnessRoom#readme",
+  "bugs": { "url": "https://github.com/penguin-wwy/HarnessRoom/issues" },
   "bin": { "dsh-harness-room-doctor": "dist/src/integrations/dsh/doctor.js" },
   "icon": "icon.svg",
   "keywords": [
