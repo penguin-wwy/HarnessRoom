@@ -54,6 +54,8 @@ function project(r: Row): HistoryEntry {
     if (m.from.kind === 'member') {
       item.memberName = m.from.name
       if (m.from.role) item.message.role = m.from.role
+    }
+    if (m.from.kind === 'member' || (m.coordinator && m.from.kind === 'system')) {
       if (m.from.modelInfo?.model) item.message.model = m.from.modelInfo.model
       if (m.from.modelInfo?.reasoningEffort) item.message.reasoningEffort = m.from.modelInfo.reasoningEffort
     }

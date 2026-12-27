@@ -12,7 +12,8 @@ type Runtime = Pick<ReturnType<typeof createRuntime>, 'inspect'> & Partial<Pick<
 const encode = (data: unknown) => JSON.stringify(data)
 
 export function formatMessage(message: Message): string {
-  const info = message.from.kind === 'member' ? message.from.modelInfo : undefined
+  const info = message.from.kind === 'member' || (message.coordinator && message.from.kind === 'system')
+    ? message.from.modelInfo : undefined
   const label = info ? ' [' + [info.model, info.reasoningEffort, info.source === 'configured' ? 'unconfirmed' : '']
     .filter(Boolean).join(' · ') + ']' : ''
   return '#' + message.seq + ' ' + message.from.name + label + (message.singleRound ? ' [one round]' : '') + ' > ' + message.text

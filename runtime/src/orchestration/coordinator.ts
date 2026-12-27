@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { AgentAdapter, AgentSpec, DispatchResult } from '../contracts/agent.js'
+import type { AgentAdapter, AgentSpec, DispatchResult, ModelInfo } from '../contracts/agent.js'
 import type { CoordinatorConfig, OrchestrationView } from '../contracts/orchestration.js'
 import type { Room } from '../contracts/room.js'
+import { configuredModel, projectModel, reportedModel } from '../contracts/model.js'
 import { modelValues } from '../contracts/models.js'
 import { bindingOwner } from '../storage/records.js'
 import { Acknowledgements } from '../room/acknowledgements.js'
@@ -21,7 +22,7 @@ interface Host {
   flush(): Promise<void>
   changed(save: boolean): void
   frame(request: TurnRecord): Frame
-  finish(request: TurnRecord, frame: Frame, result: DispatchResult): void
+  finish(request: TurnRecord, frame: Frame, result: DispatchResult, modelInfo?: ModelInfo): void
   idle(): void
 }
 
@@ -53,6 +54,7 @@ interface Attempt {
   request: TurnRecord
   binding: CoordinatorBinding
   grant: Grant
+  modelInfo?: ModelInfo
 }
 
 /** One private, lazy conversation. It has no member mailbox or public tool identity. */
@@ -124,8 +126,12 @@ export class Coordinator {
     if (!binding || !config) return
     if (binding.config.kind !== config.kind || binding.config.provider !== config.provider) {
       this.retire()
-    } else if (binding.config.model !== config.model || binding.config.reasoningEffort !== config.reasoningEffort) {
-      binding.config = config
+      return
+    }
+    // A rename must reach the next reply without changing the adapter or its selection.
+    const previous = binding.config
+    binding.config = config
+    if (previous.model !== config.model || previous.reasoningEffort !== config.reasoningEffort) {
       binding.modelOverride = true
       this.client?.adapter.stageModel?.(modelValues(config))
     }
@@ -239,6 +245,8 @@ export class Coordinator {
       if (event.sequence <= sequence) return
       if (event.sequence !== sequence + 1) gap = true
       sequence = event.sequence
+      if (event.name === 'model.reported') turn.modelInfo = reportedModel(event.model, event.reasoningEffort)
+      if (event.restoredModel) turn.modelInfo = projectModel(event.restoredModel)
       if (event.name !== 'text.replace' && event.name !== 'text.delta') return
       if (event.name === 'text.replace') {
         // A restored snapshot may start halfway through the control block.
@@ -300,7 +308,10 @@ export class Coordinator {
       this.delay = setTimeout(() => { this.delay = undefined; this.pump() }, 250)
       this.host.changed(true)
     } else {
-      this.host.finish(request, frame, result)
+      // Read from this execution's binding. Settings may have changed while the model was responding.
+      const modelInfo = result.status === 'completed' ? projectModel(result.modelInfo) ?? turn.modelInfo ??
+        projectModel(client?.adapter.modelInfo) ?? configuredModel(binding.config.model, binding.config.reasoningEffort) : undefined
+      this.host.finish(request, frame, result, modelInfo)
     }
     await this.host.flush()
     ack?.()

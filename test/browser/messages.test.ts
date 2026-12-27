@@ -189,6 +189,35 @@ test('the formal reply appears once whatever the order of completion and message
   assert.deepEqual(ui.messages(), ['msg-1', 'msg-2'])
 })
 
+test('coordinator cards use the saved name, model and effort without labelling ordinary system notices', async t => {
+  const script = scripted()
+  const ui = await open(script)
+  const from = { kind: 'system' as const, name: '排期员' }
+  const actual = { model: 'routed-model', reasoningEffort: 'high', source: 'reported' as const }
+  const configured = { model: 'configured-model', reasoningEffort: 'off', source: 'configured' as const }
+  await run(() => {
+    script.emit({ type: 'message', message: message('first', 1, { coordinator: true, from: { ...from, modelInfo: actual } }) })
+    script.emit({ type: 'message', message: message('next', 2, { coordinator: true,
+      from: { ...from, name: '调度', modelInfo: configured } }) })
+    script.emit({ type: 'message', message: message('old', 3, { coordinator: true, from: { ...from, name: 'Coordinator' } }) })
+    script.emit({ type: 'message', message: message('notice', 4, { kind: 'system', from: { ...from, modelInfo: actual } }) })
+  })
+  const verify = (view: typeof ui) => {
+    const cards = view.page.container.querySelectorAll('.sqr-coordinator .sqr-message-from')
+    assert.deepEqual(Array.from(cards, element => element.textContent), ['排期员', '调度', '协调员'])
+    assert.deepEqual(view.tags('first'), ['routed-model', 'high'])
+    assert.deepEqual(view.tags('next'), ['configured-model', 'off'])
+    assert.ok(view.page.container.querySelector('[data-message="next"] .sqr-configured'))
+    assert.deepEqual(view.tags('old'), [])
+    assert.deepEqual(view.tags('notice'), [])
+  }
+  verify(ui)
+  await ui.page.unmount()
+  const reopened = await open(script)
+  t.after(() => reopened.page.unmount())
+  verify(reopened)
+})
+
 test('labels follow the member for drafts and stay per reply in history, also after a reload', async t => {
   const script = scripted()
   const ui = await open(script)

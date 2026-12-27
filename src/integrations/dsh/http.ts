@@ -153,15 +153,16 @@ export function memberView(raw: unknown): Record<string, unknown> {
   return view
 }
 
-function fromView(raw: unknown): Record<string, unknown> {
+function fromView(raw: unknown, coordinator: boolean): Record<string, unknown> {
   const from = fields(raw)
-  if (from.kind === 'member') {
-    const view: Record<string, unknown> = { kind: 'member', id: str(from.id), handle: str(from.handle), name: str(from.name), role: str(from.role) }
+  const view: Record<string, unknown> = from.kind === 'member'
+    ? { kind: 'member', id: str(from.id), handle: str(from.handle), name: str(from.name), role: str(from.role) }
+    : { kind: from.kind === 'system' ? 'system' : 'human', name: str(from.name) }
+  if (from.kind === 'member' || coordinator) {
     const info = modelView(from.modelInfo)
     if (info !== null) view.modelInfo = info
-    return view
   }
-  return { kind: from.kind === 'system' ? 'system' : 'human', name: str(from.name) }
+  return view
 }
 
 function segmentView(raw: unknown): Record<string, unknown> {
@@ -191,12 +192,13 @@ function sourceView(raw: unknown): Record<string, unknown> | null {
 
 export function messageView(raw: unknown): Record<string, unknown> {
   const message = fields(raw)
+  const coordinator = message.coordinator === true && fields(message.from).kind === 'system'
   return {
     id: str(message.id),
     seq: typeof message.seq === 'number' ? message.seq : 0,
     kind: message.kind === 'system' ? 'system' : 'chat',
-    from: fromView(message.from),
-    ...(message.coordinator === true && fields(message.from).kind === 'system' && { coordinator: true }),
+    from: fromView(message.from, coordinator),
+    ...(coordinator && { coordinator: true }),
     text: str(message.text),
     ...(message.singleRound === true && { singleRound: true }),
     ...(message.delegationBlocked === true && { delegationBlocked: true }),

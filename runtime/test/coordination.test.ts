@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sqlRoom, until } from './fixtures/sql-room.js'
-import type { RoomService, Plan } from '../src/index.js'
+import { createRuntime, type RoomService, type Plan } from '../src/index.js'
+import type { AgentEvent } from '../src/contracts/agent.js'
 
 const a = { agent: 'a', prompt: 'repair S3' }
 const b = { agent: 'b', prompt: 'review S3' }
@@ -117,6 +118,96 @@ test('S09. changing the model does not reroute an active turn, stale commands ca
   assert.equal(f.specs.get(f.calls[1]!.member)?.model, 'new')
   f.finish(f.calls[1]!.member, decision({ action: 'reply' }))
   await f.room.waitForIdle()
+})
+
+test('coordinator replies keep their own name and model across renames, model edits and reopening', bounds, async t => {
+  const f = await sqlRoom(t)
+  const config = { kind: 'dsh' as const, provider: 'example', model: 'configured', reasoningEffort: 'high' }
+  const configure = async (name?: string, model = config.model) => f.room.orchestrate('owner', {
+    ...await command(f.room), action: 'configure', config: { ...config, name, model }
+  })
+  const ask = async (requestId: string) => {
+    await f.room.askCoordinator({ room: f.room.id, text: 'hello', requestId })
+    await until(() => f.pending.size === 1)
+    return f.calls.at(-1)!
+  }
+  for (const name of ['  ', 'line\nbreak', 'a'.repeat(257)]) await assert.rejects(configure(name), /invalid-request/)
+  await configure('  排期员  ')
+  const first = await ask('one')
+  await configure('小组长')
+  const running = (await f.room.getState(f.room.id)).orchestration!
+  assert.equal(running.config?.name, '小组长')
+  assert.equal(running.activeConfig?.name, '排期员')
+  f.finish(first.member, decision({ action: 'reply' }))
+  await f.room.waitForIdle()
+  const second = await ask('two')
+  assert.equal(second.member, first.member)
+  assert.equal(second.selection, undefined, 'a rename alone never stages a model change')
+  assert.doesNotMatch(second.input, /小组长|排期员/)
+  await configure(undefined, 'next-model')
+  const reported = { model: 'actual', reasoningEffort: 'off', source: 'reported' as const, privateKey: 'PRIVATE' }
+  f.finish(second.member, { ...decision({ action: 'reply' }), modelInfo: reported })
+  await f.room.waitForIdle()
+  const third = await ask('three')
+  assert.equal(third.member, first.member)
+  assert.equal(third.selection?.model, 'next-model')
+  f.finish(third.member, decision({ action: 'reply' }))
+  await f.room.waitForIdle()
+  await configure('调度', 'next-model')
+  const state = await f.room.getState(f.room.id)
+  const senders = state.messages.filter(m => m.coordinator).map(m => m.from)
+  assert.deepEqual(senders, [
+    { kind: 'system', name: '排期员', modelInfo: { model: 'configured', reasoningEffort: 'high', source: 'configured' } },
+    { kind: 'system', name: '小组长', modelInfo: { model: 'actual', reasoningEffort: 'off', source: 'reported' } },
+    { kind: 'system', name: 'Coordinator', modelInfo: { model: 'next-model', reasoningEffort: 'high', source: 'configured' } }
+  ])
+  assert.equal(state.members.length, 3)
+  await f.rt.dispose()
+  const rt = await f.start()
+  const restored = await rt.rooms.open(f.room.id).getState(f.room.id)
+  assert.deepEqual(restored.messages, state.messages)
+  assert.equal(restored.orchestration?.config?.name, '调度')
+  assert.equal(restored.orchestration?.activeConfig?.name, '调度')
+  const history = await rt.application.getTimeline({ ...owner, principalId: 'test', permissions: ['read', 'history'] },
+    { room: f.room.id, view: 'messages' })
+  assert.deepEqual(history.items.filter(row => row.kind === 'message.coordinator')
+    .map(({ message: m }) => [m?.sender, m?.model, m?.reasoningEffort]), [
+    ['排期员', 'configured', 'high'], ['小组长', 'actual', 'off'], ['Coordinator', 'next-model', 'high']
+  ])
+  assert.equal(f.calls.length, 3)
+})
+
+test('coordinator model reports are scoped to the current execution and do not change the next turn', async t => {
+  const session = { model: 'session', reasoningEffort: 'low', source: 'reported' as const }
+  let emit: (event: AgentEvent) => void
+  let previous: AgentEvent | undefined
+  const rt = createRuntime({
+    nativeFactory: spec => ({
+      memberId: spec.memberId, status: 'ready', usesSessionInstructions: true, modelInfo: session,
+      async connect() {}, async disconnect() {}, async reconnect() {}, async reset() {}, async ack() {},
+      async recover() { return false }, async snapshot() { return null }, async cancel() { return false }, async dispose() {},
+      subscribe(listener) { emit = listener; return () => {} },
+      async execute({ taskId, executionId }) {
+        if (previous) emit({ ...previous, sequence: 2 })
+        else {
+          previous = { memberId: spec.memberId, taskId, executionId, sequence: 1,
+            name: 'model.reported', scope: 'turn', model: 'routed', reasoningEffort: 'medium' }
+          emit(previous)
+        }
+        return decision({ action: 'reply' })
+      },
+    })
+  })
+  t.after(() => rt.dispose())
+  const room = rt.rooms.create({ name: 'demo', cwd: process.cwd() })
+  await enable(room)
+  for (const requestId of ['one', 'two']) {
+    await room.askCoordinator({ room: room.id, requestId, text: 'status?' })
+    await room.waitForIdle()
+  }
+  const { messages } = await room.getState(room.id)
+  assert.deepEqual(messages.flatMap(m => m.coordinator && m.from.kind === 'system' ? [m.from.modelInfo] : []),
+    [{ model: 'routed', reasoningEffort: 'medium', source: 'reported' }, session])
 })
 
 test('S11. explicit requests through both the tool and reply coordinate once and send B then A', bounds, async t => {

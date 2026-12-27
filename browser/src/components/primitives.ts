@@ -29,6 +29,11 @@ export function ModelTags({ info }: { info?: ModelInfo | null }): ReactElement |
   )
 }
 
+/** Older messages also used the canonical English name for the built-in coordinator. */
+export function coordinatorLabel(name?: string): string {
+  return name && name !== 'Coordinator' ? name : t('coord.name')
+}
+
 export function memberLabel(from: { name?: string; handle?: string }): string {
   const { name, handle } = from
   return name !== undefined && handle !== undefined && name.toLowerCase() !== handle

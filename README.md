@@ -49,6 +49,10 @@ orchestration**, choose a backend, model and reasoning effort, then enable
 it. This requires a compatible host with SQLite storage or a temporary
 Runtime. Direct rooms keep their existing routing.
 
+- Give the coordinator a display name in **Settings** or clear it to restore
+  the default. Renaming preserves the session and adds no `@` recipient.
+  Replies retain the name, model and reasoning effort from their own turn.
+  A dashed model tag indicates a configured value. Unknown effort is hidden.
 - Address one member to send directly. Tag multiple members to request a
   plan, for example “Have Codex fix the bug, then have Kimi review it once.”
   Send plain text to the coordinator to ask about progress or change future steps.

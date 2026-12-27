@@ -1,6 +1,7 @@
 const labels: Record<string, [string, string]> = {
   title: ['编排', 'Plans'],
   name: ['协调员', 'Coordinator'],
+  displayName: ['协调员名称（可选）', 'Coordinator name (optional)'],
   hint: ['未点名时询问协调员，@ 一人直接发送，@ 多人由协调员安排。', 'Ask the coordinator, or @ one member directly. Multiple recipients use a plan.'],
   placeholder: ['询问协调员，或用 @ 指派成员…', 'Ask the coordinator or use @ to assign work…'],
   ask: ['询问协调员', 'Ask coordinator'],

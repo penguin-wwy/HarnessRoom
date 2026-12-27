@@ -40,7 +40,8 @@ export function mockOrchestration(phase: PlanExample): OrchestrationView {
     changes: inserted ? [{ revision: 2, messageId: 'M3', added: ['N4', 'N5'], removed: ['N3'] }] : []
   }
   const view: OrchestrationView = {
-    revision: 3, enabled: true, config: { kind: 'codex' }, status: recovering ? 'error' : 'idle',
+    revision: 3, enabled: true, status: recovering ? 'error' : 'idle',
+    config: { kind: 'codex', name: '项目管家', model: 'gpt-6.3-astra', reasoningEffort: 'high' },
     requests: [{ id: 'Q1', messageId: 'M1', responseId: 'M2', action: 'create_plan', planId: 'P1', state: 'applied', createdAt: 1 }],
     plans: [plan]
   }
@@ -84,7 +85,12 @@ export function withOrchestration<T extends PanelHost>(host: T, example: PlanExa
           createdAt: new Date(Date.UTC(2026, 11, 25, 10, 32 + i)).toISOString(),
           ...(coordinator && { coordinator: true }),
           from: member ? { kind: 'member', id: member.id, name: member.name, handle: member.handle, role: member.role } :
-            coordinator ? { kind: 'system', name: 'Coordinator' } : { kind: 'human', name: 'User' }
+            coordinator ? {
+              kind: 'system', name: view.config?.name ?? 'Coordinator',
+              ...(view.config?.model && { modelInfo: {
+                model: view.config.model, reasoningEffort: view.config.reasoningEffort ?? null, source: 'reported' as const
+              } })
+            } : { kind: 'human', name: 'User' }
         }
       })
       row = { view, messages }

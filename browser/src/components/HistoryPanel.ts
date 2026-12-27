@@ -1,6 +1,6 @@
 import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
-import { RoundBadge } from './primitives.js'
+import { coordinatorLabel, RoundBadge } from './primitives.js'
 import { useMessageBody } from './ReplyMarkdown.js'
 import { errorCode, type HistoryEntry, type HistoryHost, type HistoryRoom, type TimelineQuery } from '../types.js'
 
@@ -34,7 +34,8 @@ function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages:
   ].filter((item): item is [string, string] => !!item[1])
   const warning = ['execution.interrupted', 'execution.failed', 'interaction.unknown', 'task.full', 'ack.detached'].includes(row.kind)
   const at = m?.createdAt ?? row.recordedAt
-  const actor = m?.sender === 'User' ? t('chat.you') : m?.sender ?? row.memberName
+  const actor = row.kind === 'message.coordinator' ? coordinatorLabel(m?.sender)
+    : m?.sender === 'User' ? t('chat.you') : m?.sender ?? row.memberName
   const link = !!m || row.kind === 'task.queued' || row.kind === 'task.retry' || row.kind === 'task.full'
   return el('li', { className: 'sqr-history-row' + (m ? ' sqr-history-message' : '') + (warning ? ' sqr-history-warning' : ''),
     'data-event': String(row.roomEventSeq), 'data-kind': row.kind },

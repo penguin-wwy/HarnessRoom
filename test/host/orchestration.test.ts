@@ -23,7 +23,7 @@ test('panel orchestration uses the dedicated native adapter, authenticated comma
   const state = await read()
   assert.equal(state.capabilities?.orchestration, true, JSON.stringify(state))
   assert.equal(state.orchestration?.enabled, false)
-  const setup = { room, action: 'configure', config: { kind: 'dsh' }, streamId: state.streamId, expectedRevision: 0, requestId: 'setup' }
+  const setup = { room, action: 'configure', config: { kind: 'dsh', name: '排期员' }, streamId: state.streamId, expectedRevision: 0, requestId: 'setup' }
   assert.equal((await request('POST', '/v2/orchestration', setup, undefined, null)).status, 401)
   assert.equal((await request('POST', '/v2/orchestration', { ...setup, config: { kind: 'dsh', sessionId: 'PRIVATE' } })).status, 400)
   assert.equal((await request('POST', '/v2/orchestration', setup)).status, 200)
@@ -37,6 +37,14 @@ test('panel orchestration uses the dedicated native adapter, authenticated comma
   assert.equal(after.orchestration?.plans[0]?.state, 'completed', JSON.stringify(after.orchestration))
   assert.equal(after.messages[1]?.coordinator, true)
   assert.equal(after.messages[1]!.text, 'Coordinator message')
+  assert.equal(after.orchestration?.config?.name, '排期员')
+  assert.equal(after.orchestration?.activeConfig?.name, '排期员')
+  assert.deepEqual(after.messages[1]!.from, {
+    kind: 'system', name: '排期员', modelInfo: { model: 'native-model', reasoningEffort: null, source: 'reported' }
+  })
+  const live = stream.events.find(e => e.type === 'message' && e.message.coordinator)
+  assert.ok(live?.type === 'message')
+  assert.deepEqual(live.message.from, after.messages[1]!.from)
   assert.deepEqual(after.deliveries.map(d => d.handle), ['a', 'b'])
   assert.equal(fake.dsh.creates, 3)
   assert.equal(fake.dsh.followups, 3)
@@ -53,6 +61,7 @@ test('panel orchestration uses the dedicated native adapter, authenticated comma
   assert.equal(receipt.payload.known, true)
   const history = await request('GET', '/v2/timeline?room=' + room + '&view=messages')
   assert.match(JSON.stringify(history.payload), /message.coordinator/)
+  assert.match(JSON.stringify(history.payload), /"sender":"排期员"/)
   assert.doesNotMatch(JSON.stringify(history.payload), /\x60{3}decision/)
 })
 
@@ -68,4 +77,16 @@ test('old capabilities and extra private fields cannot leak through orchestratio
   assert.equal(snapshotView({ ...snapshot, capabilities: { actions: [] } }).orchestration, undefined)
   assert.equal(snapshotView({ ...snapshot, room: { contextMode: 'direct' } }).orchestration, undefined)
   assert.equal(eventView({ type: 'orchestration', orchestration: { ...orchestration, plans: [null] } }).type, 'invalidate')
+})
+
+test('coordinator cards expose only the public model fields and never tag unrelated system notices', () => {
+  const info = { model: 'actual', reasoningEffort: 'high', source: 'reported' }
+  const from = { kind: 'system', name: 'Lead', modelInfo: { ...info, token: 'PRIVATE' }, sessionId: 'PRIVATE' }
+  const messages = [{ coordinator: true, from }, { from }, { coordinator: true, from: { ...from, kind: 'human' } }]
+  const snapshot = snapshotView({ messages }) as unknown as Snapshot
+  assert.deepEqual(snapshot.messages[0]?.from, { kind: 'system', name: 'Lead', modelInfo: info })
+  assert.deepEqual(snapshot.messages[1]?.from, { kind: 'system', name: 'Lead' })
+  assert.deepEqual(snapshot.messages[2]?.from, { kind: 'human', name: 'Lead' })
+  assert.equal(snapshot.messages[2]?.coordinator, undefined)
+  assert.doesNotMatch(JSON.stringify(snapshot.messages), /PRIVATE/)
 })

@@ -34,7 +34,8 @@ export const memberOptions = z.strictObject({
 }) satisfies z.ZodType<MemberOptions>
 
 const from = z.union([
-  z.object({ kind: z.enum(['human', 'system']), name: z.string() }),
+  z.object({ kind: z.literal('human'), name: z.string() }),
+  z.object({ kind: z.literal('system'), name: z.string(), modelInfo: selection.optional() }),
   z.object({ kind: z.literal('member'), id, handle: id, name: z.string(), role: z.string(), modelInfo: selection.optional() }),
 ])
 const message = z.object({

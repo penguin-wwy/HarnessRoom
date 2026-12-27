@@ -32,7 +32,7 @@ type Props = {
 const label = (id: string) => t('coord.' + id)
 const backendLabels = { kimi: 'Kimi ACP', mcode: 'MiniMax ACP', codex: 'Codex App Server', dsh: 'DSH Native' }
 const describe = (config: CoordinatorConfig) =>
-  [backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(' · ')
+  [config.name || label('name'), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(' · ')
 
 function friendly(code: string | undefined) {
   if (code === 'invalid-target' || code === 'stale-control' || code === 'stale-stream') return label('invalidTarget')
@@ -51,6 +51,7 @@ function settingsOf(config?: CoordinatorConfig): PickerValue {
 
 function Settings({ view, room, admin, loadModels, watchModels, state, run, busy, select }: Props & { run: Run; busy: boolean }): ReactElement {
   const [catalog, setCatalog] = hooks.useState<readonly Backend[] | null>(null)
+  const [name, setName] = hooks.useState(view.config?.name ?? '')
   const [kind, setKind] = hooks.useState<CoordinatorConfig['kind']>(view.config?.kind ?? 'codex')
   const [settings, setSettings] = hooks.useState<PickerValue>(settingsOf(view.config))
   const [interrupt, setInterrupt] = hooks.useState(false)
@@ -75,6 +76,7 @@ function Settings({ view, room, admin, loadModels, watchModels, state, run, busy
   async function save() {
     const config: CoordinatorConfig = {
       kind,
+      ...(name.trim() && { name: name.trim() }),
       ...(settings.provider.trim() && { provider: settings.provider.trim() }),
       ...(settings.model.trim() && { model: settings.model.trim() }),
       ...(settings.reasoningEffort && { reasoningEffort: settings.reasoningEffort })
@@ -87,6 +89,10 @@ function Settings({ view, room, admin, loadModels, watchModels, state, run, busy
     el('p', null, label('intro')),
     catalog === null ? el('p', null, t('loading')) : !catalog.length ? el('p', { role: 'alert' }, label('noBackend')) :
       h(Fragment, null,
+        h(Field, { label: label('displayName') }, el('input', {
+          className: 'sqr-input', 'data-field': 'coord-name', type: 'text', value: name, maxLength: 256,
+          placeholder: label('name'), disabled: busy, onChange: e => setName(e.currentTarget.value)
+        })),
         members.length ? h(Field, { label: label('copy') }, el('select', {
           className: 'sqr-input', 'data-field': 'coord-copy', value: '',
           onChange: e => copy(members.find(m => m.id === e.currentTarget.value))
@@ -303,7 +309,8 @@ export function OrchestrationPanel(props: Props): ReactElement {
     if (receipt.requestId !== requestId) throw new Error(label('failed'))
     receipts.current.delete(key)
   })
-  const badge = label('name') + (view.config ? ' · ' + describe(view.config) : '')
+  const current = view.status === 'running' ? view.activeConfig ?? view.config : view.config
+  const badge = current ? describe(current) : label('name')
   return h(Fragment, null,
     announced ? el('div', { className: 'sqr-plan-bar', 'data-warning': failed || pending.length ? 'yes' : 'no' },
       el('button', { type: 'button', className: 'sqr-plan-open', 'data-action': 'show-plans', onClick: () => select('plans') },

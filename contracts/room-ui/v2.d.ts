@@ -280,7 +280,8 @@ export interface Message {
   /** Strictly increasing within the selected room. */
   seq: number
   kind: 'chat' | 'system'
-  from: {kind: 'human' | 'system', name?: string}
+  from: {kind: 'human', name?: string}
+    | {kind: 'system', name?: string, modelInfo?: ModelInfo}
     | {kind: 'member', id: string, handle: string, name: string, role: string, modelInfo?: ModelInfo }
   text: string
   segments: MessageSegment[]
@@ -574,6 +575,8 @@ export interface NodeView {
 /** Host-readable orchestration data. Internal task bindings and backend session IDs are private. */
 export interface CoordinatorConfig {
   kind: 'kimi' | 'codex' | 'mcode' | 'dsh'
+  /** Optional display name. A coordinator has no mention handle. */
+  name?: string
   provider?: string
   model?: string
   reasoningEffort?: string

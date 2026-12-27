@@ -15,7 +15,7 @@ export const PLAN_CSS = `
   cursor: pointer; background: transparent; font: inherit; color: inherit; border: none; padding: 0;
 }
 .sqr-plan-open { display: flex; align-items: center; gap: 5px 10px; flex-wrap: wrap; width: 100%; color: var(--coord-quiet); }
-.sqr-plan-open strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(34ch, 70%); color: var(--dsw-alias-label-primary); }
+.sqr-plan-open strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(64ch, calc(100% - 18px)); color: var(--dsw-alias-label-primary); }
 .sqr-plan-more { margin-left: auto; color: var(--coord); }
 .sqr-plan-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--coord); flex: none; }
 .sqr-plan-bar[data-warning=yes] .sqr-plan-dot { background: var(--dsw-alias-state-error-primary, #c16235); }

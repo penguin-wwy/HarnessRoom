@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import type { AgentEvent, DispatchResult, ExecutionResult } from '../contracts/agent.js'
+import type { AgentEvent, DispatchResult, ExecutionResult, ModelInfo } from '../contracts/agent.js'
 import { nativeFailure } from '../contracts/native-failure.js'
 import { historyPolicy, historyPolicyUpdate, type HistoryPolicyUpdate } from '../contracts/history-policy.js'
 import { permissionUpdate, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
@@ -132,7 +132,7 @@ export class RoomService {
       available: () => !this.stopped && !this.storageFailed && !this.archiving && !this.sealed,
       flush: () => this.flush(), changed: save => this.coordinationChanged(save), idle: () => this.notifyIdle(),
       frame: r => coordinationFrame(this.planning, r, this.messages, this.roster, this.planSnapshot().plans, lockedTasks(this.jobs.values())),
-      finish: (r, frame, result) => this.finishCoordination(r, frame, result),
+      finish: (r, frame, result, modelInfo) => this.finishCoordination(r, frame, result, modelInfo),
     })
     const inputs = (restored?.members.map(m => m.options) ?? options.members).map(config => this.normalize(config))
     for (const [i, config] of inputs.entries()) this.roster.push(this.describe(config, restored?.members[i]))
@@ -1318,7 +1318,7 @@ export class RoomService {
     }
   }
 
-  private finishCoordination(turn: TurnRecord, frame: Frame, result: DispatchResult) {
+  private finishCoordination(turn: TurnRecord, frame: Frame, result: DispatchResult, modelInfo?: ModelInfo) {
     if (turn.state !== 'running') return
     const parsed = result.status === 'completed' && parseCoordinatorReply(result.text)
     const source = this.messages.find(m => m.id === turn.messageId)
@@ -1356,7 +1356,8 @@ export class RoomService {
       turn.options = decision.options
       const m: Message = {
         id: randomUUID(), seq: this.room.nextSeq++, createdAt: timestamp(), kind: 'chat', coordinator: true,
-        from: { kind: 'system', name: 'Coordinator' }, text, segments: [], source: null, hop: 0
+        from: { kind: 'system', name: binding.config.name ?? 'Coordinator', ...(modelInfo && { modelInfo }) },
+        text, segments: [], source: null, hop: 0
       }
       this.messages.push(m)
       this.journal?.message(m, 'coordinator', turn.root)

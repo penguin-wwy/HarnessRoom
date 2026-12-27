@@ -148,7 +148,8 @@ export interface Message {
   id: string
   seq: number
   kind: 'chat' | 'system'
-  from: {kind: 'human' | 'system'; name: string}
+  from: {kind: 'human'; name: string}
+    | {kind: 'system'; name: string; modelInfo?: ModelInfo}
     | {kind: 'member'; id: string; handle: string; name: string; role: string; modelInfo?: ModelInfo}
   text: string
   segments: Segment[]

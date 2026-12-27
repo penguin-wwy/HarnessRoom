@@ -6,7 +6,7 @@ import { InteractionCard } from './InteractionCard.js'
 import { PermissionConflict } from './CodexPermissions.js'
 import { useMessageBody } from './ReplyMarkdown.js'
 import { Inspection, nativeHint, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
-import { memberLabel, ModelTags, RoundBadge } from './primitives.js'
+import { coordinatorLabel, memberLabel, ModelTags, RoundBadge } from './primitives.js'
 
 /** A task control the user has requested and the host has not yet reflected in an event. */
 export interface PendingTask {
@@ -212,21 +212,25 @@ interface MessageItemProps {
 }
 
 function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }: MessageItemProps): ReactElement {
-  const system = message.from.kind === 'system'
-  const mine = message.from.kind === 'human'
-  const body = useMessageBody(message.text, message.from.kind === 'member' || message.coordinator === true)
-  const label = message.coordinator ? t('coord.name') : mine ? t('chat.you') : system ? t('chat.system') : memberLabel(message.from)
+  const { from } = message
+  const system = from.kind === 'system'
+  const mine = from.kind === 'human'
+  const coordinator = system && message.coordinator === true
+  const agent = from.kind === 'member' || coordinator
+  const body = useMessageBody(message.text, agent)
+  const label = coordinator ? coordinatorLabel(from.name)
+    : mine ? t('chat.you') : system ? t('chat.system') : memberLabel(from)
   return el('div', {
-    className: `sqr-message ${mine ? 'sqr-mine' : ''} ${message.coordinator ? 'sqr-coordinator' : system ? 'sqr-system' : ''}`,
+    className: `sqr-message ${mine ? 'sqr-mine' : ''} ${coordinator ? 'sqr-coordinator' : system ? 'sqr-system' : ''}`,
     'data-message': message.id,
   },
   el('div', { className: 'sqr-message-meta' },
     el('span', { className: 'sqr-message-from' }, label),
     // Historical labels come from the message itself, so a removed member still shows its own.
     h(RoundBadge, { message }),
-    message.from.kind === 'member' ? h(ModelTags, { info: message.from.modelInfo }) : null,
-    message.from.kind === 'member' && message.from.role
-      ? el('span', { className: 'sqr-message-role' }, message.from.role)
+    agent ? h(ModelTags, { info: from.modelInfo }) : null,
+    from.kind === 'member' && from.role
+      ? el('span', { className: 'sqr-message-role' }, from.role)
       : null,
     h(ReplyLink, { message, messages, deliveries }),
     el('span', { className: 'sqr-message-time' }, time(message.createdAt)),

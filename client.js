@@ -181,6 +181,7 @@
   var labels3 = {
     title: ["编排", "Plans"],
     name: ["协调员", "Coordinator"],
+    displayName: ["协调员名称（可选）", "Coordinator name (optional)"],
     hint: ["未点名时询问协调员，@ 一人直接发送，@ 多人由协调员安排。", "Ask the coordinator, or @ one member directly. Multiple recipients use a plan."],
     placeholder: ["询问协调员，或用 @ 指派成员…", "Ask the coordinator or use @ to assign work…"],
     ask: ["询问协调员", "Ask coordinator"],
@@ -1109,6 +1110,9 @@
       el("span", { className: "sqr-model" + (configured ? " sqr-configured" : ""), title }, info.model),
       info.reasoningEffort ? el("span", { className: "sqr-effort", title: `${t("model.reasoning")} · ${info.reasoningEffort}` }, info.reasoningEffort) : null
     );
+  }
+  function coordinatorLabel(name) {
+    return name && name !== "Coordinator" ? name : t("coord.name");
   }
   function memberLabel(from) {
     const { name, handle } = from;
@@ -4345,7 +4349,7 @@ Please report this to https://github.com/markedjs/marked.`;
     ].filter((item) => !!item[1]);
     const warning = ["execution.interrupted", "execution.failed", "interaction.unknown", "task.full", "ack.detached"].includes(row.kind);
     const at2 = m?.createdAt ?? row.recordedAt;
-    const actor = m?.sender === "User" ? t("chat.you") : m?.sender ?? row.memberName;
+    const actor = row.kind === "message.coordinator" ? coordinatorLabel(m?.sender) : m?.sender === "User" ? t("chat.you") : m?.sender ?? row.memberName;
     const link2 = !!m || row.kind === "task.queued" || row.kind === "task.retry" || row.kind === "task.full";
     return el(
       "li",
@@ -6188,14 +6192,17 @@ Please report this to https://github.com/markedjs/marked.`;
     return el("span", { className: "sqr-reply" }, `${t("reply.to")} #${trigger.seq}${group === 0 ? "" : ` · G${group}`}`);
   }
   function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }) {
-    const system = message.from.kind === "system";
-    const mine = message.from.kind === "human";
-    const body = useMessageBody(message.text, message.from.kind === "member" || message.coordinator === true);
-    const label2 = message.coordinator ? t("coord.name") : mine ? t("chat.you") : system ? t("chat.system") : memberLabel(message.from);
+    const { from } = message;
+    const system = from.kind === "system";
+    const mine = from.kind === "human";
+    const coordinator = system && message.coordinator === true;
+    const agent = from.kind === "member" || coordinator;
+    const body = useMessageBody(message.text, agent);
+    const label2 = coordinator ? coordinatorLabel(from.name) : mine ? t("chat.you") : system ? t("chat.system") : memberLabel(from);
     return el(
       "div",
       {
-        className: `sqr-message ${mine ? "sqr-mine" : ""} ${message.coordinator ? "sqr-coordinator" : system ? "sqr-system" : ""}`,
+        className: `sqr-message ${mine ? "sqr-mine" : ""} ${coordinator ? "sqr-coordinator" : system ? "sqr-system" : ""}`,
         "data-message": message.id
       },
       el(
@@ -6204,8 +6211,8 @@ Please report this to https://github.com/markedjs/marked.`;
         el("span", { className: "sqr-message-from" }, label2),
         // Historical labels come from the message itself, so a removed member still shows its own.
         h(RoundBadge, { message }),
-        message.from.kind === "member" ? h(ModelTags, { info: message.from.modelInfo }) : null,
-        message.from.kind === "member" && message.from.role ? el("span", { className: "sqr-message-role" }, message.from.role) : null,
+        agent ? h(ModelTags, { info: from.modelInfo }) : null,
+        from.kind === "member" && from.role ? el("span", { className: "sqr-message-role" }, from.role) : null,
         h(ReplyLink, { message, messages, deliveries }),
         el("span", { className: "sqr-message-time" }, time(message.createdAt)),
         body.toggle
@@ -6257,7 +6264,7 @@ Please report this to https://github.com/markedjs/marked.`;
   // browser/src/components/OrchestrationPanel.ts
   var label = (id) => t("coord." + id);
   var backendLabels = { kimi: "Kimi ACP", mcode: "MiniMax ACP", codex: "Codex App Server", dsh: "DSH Native" };
-  var describe2 = (config) => [backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(" · ");
+  var describe2 = (config) => [config.name || label("name"), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(" · ");
   function friendly(code) {
     if (code === "invalid-target" || code === "stale-control" || code === "stale-stream") return label("invalidTarget");
     if (code === "invalid-decision") return label("invalid");
@@ -6273,6 +6280,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   function Settings({ view, room, admin, loadModels, watchModels, state, run, busy, select }) {
     const [catalog, setCatalog] = hooks.useState(null);
+    const [name, setName] = hooks.useState(view.config?.name ?? "");
     const [kind, setKind] = hooks.useState(view.config?.kind ?? "codex");
     const [settings, setSettings] = hooks.useState(settingsOf(view.config));
     const [interrupt, setInterrupt] = hooks.useState(false);
@@ -6301,6 +6309,7 @@ Please report this to https://github.com/markedjs/marked.`;
     async function save() {
       const config = {
         kind,
+        ...name.trim() && { name: name.trim() },
         ...settings.provider.trim() && { provider: settings.provider.trim() },
         ...settings.model.trim() && { model: settings.model.trim() },
         ...settings.reasoningEffort && { reasoningEffort: settings.reasoningEffort }
@@ -6316,6 +6325,16 @@ Please report this to https://github.com/markedjs/marked.`;
       catalog === null ? el("p", null, t("loading")) : !catalog.length ? el("p", { role: "alert" }, label("noBackend")) : h(
         Fragment,
         null,
+        h(Field, { label: label("displayName") }, el("input", {
+          className: "sqr-input",
+          "data-field": "coord-name",
+          type: "text",
+          value: name,
+          maxLength: 256,
+          placeholder: label("name"),
+          disabled: busy,
+          onChange: (e) => setName(e.currentTarget.value)
+        })),
         members.length ? h(Field, { label: label("copy") }, el(
           "select",
           {
@@ -6649,7 +6668,8 @@ Please report this to https://github.com/markedjs/marked.`;
       if (receipt.requestId !== requestId) throw new Error(label("failed"));
       receipts.current.delete(key);
     });
-    const badge = label("name") + (view.config ? " · " + describe2(view.config) : "");
+    const current2 = view.status === "running" ? view.activeConfig ?? view.config : view.config;
+    const badge = current2 ? describe2(current2) : label("name");
     return h(
       Fragment,
       null,
@@ -7187,7 +7207,7 @@ Please report this to https://github.com/markedjs/marked.`;
   cursor: pointer; background: transparent; font: inherit; color: inherit; border: none; padding: 0;
 }
 .sqr-plan-open { display: flex; align-items: center; gap: 5px 10px; flex-wrap: wrap; width: 100%; color: var(--coord-quiet); }
-.sqr-plan-open strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(34ch, 70%); color: var(--dsw-alias-label-primary); }
+.sqr-plan-open strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(64ch, calc(100% - 18px)); color: var(--dsw-alias-label-primary); }
 .sqr-plan-more { margin-left: auto; color: var(--coord); }
 .sqr-plan-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--coord); flex: none; }
 .sqr-plan-bar[data-warning=yes] .sqr-plan-dot { background: var(--dsw-alias-state-error-primary, #c16235); }
