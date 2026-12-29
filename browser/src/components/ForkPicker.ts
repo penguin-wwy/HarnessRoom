@@ -14,10 +14,11 @@ export interface ForkDraft {
 
 const label = (key: string) => t('fork.' + key)
 
-export function ForkPicker({ draft, full, native, change, check }: {
+export function ForkPicker({ draft, full, native, agy, change, check }: {
   draft?: ForkDraft
   full: boolean
   native: boolean
+  agy?: boolean
   change(draft?: ForkDraft): void
   check(): void
 }): ReactElement {
@@ -31,11 +32,12 @@ export function ForkPicker({ draft, full, native, change, check }: {
       el('span', { className: 'sqr-field-label' }, label('source')),
       el('div', { role: 'group', 'aria-label': label('source') }, choice(false), choice(true))),
     draft ? el('div', { className: 'sqr-fork-body' },
+      agy ? el('div', { className: 'sqr-fork-notice' }, label('copyAgy')) :
       native ? el('div', { className: 'sqr-fork-notice' }, label('copySession')) : null,
       el('div', { className: 'sqr-fork-input' },
-        h(Field, { label: label(native ? 'session' : 'id') }, el('input', {
-          className: 'sqr-input', 'data-field': native ? 'fork-session' : 'fork-thread', value: draft.sourceId, maxLength: 256,
-          autoComplete: 'off', autoCapitalize: 'none', spellCheck: false, placeholder: label(native ? 'pasteSession' : 'paste'),
+        h(Field, { label: label(agy ? 'agy' : native ? 'session' : 'id') }, el('input', {
+          className: 'sqr-input', 'data-field': native || agy ? 'fork-session' : 'fork-thread', value: draft.sourceId, maxLength: 256,
+          autoComplete: 'off', autoCapitalize: 'none', spellCheck: false, placeholder: label(native || agy ? 'pasteSession' : 'paste'),
           onChange: e => change({ sourceId: e.currentTarget.value }),
         })),
         el('button', { type: 'button', className: 'sqr-ghost-button', 'data-action': 'check-fork',
@@ -43,7 +45,7 @@ export function ForkPicker({ draft, full, native, change, check }: {
         }, label(draft.checking ? 'checking' : point ? 'checked' : 'check'))),
       draft.error ? el('div', { className: 'sqr-form-error', role: 'alert' }, draft.error) : null,
       point ? el('div', { className: 'sqr-fork-preview', role: 'status' },
-        el('strong', null, label('through') + ' ' + new Date(point.completedAt).toLocaleString()),
+        el('strong', null, label(agy ? 'updated' : 'through') + ' ' + new Date(point.completedAt).toLocaleString()),
         el('span', null, [point.provider, point.model, point.reasoningEffort].filter(Boolean).join(' · ')),
         native ? el('span', null, label('preset') + ' · ' + (point.preset || label('defaultPreset'))) : null,
         point.active ? el('span', null, label('active')) : null,

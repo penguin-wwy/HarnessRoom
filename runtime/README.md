@@ -35,7 +35,7 @@ cannot establish what work was pending.
 Run `agent-room --doctor` on its own, or call `await inspectEnvironment()`.
 The report includes Node, SQLite API support, default backend command
 versions and Codex daemon availability. The check invokes only fixed
-version queries and Codex login status, and may connect to the existing
+version queries and Codex and Antigravity login status, and may connect to the existing
 local App Server for its handshake and a non-refreshing account read.
 It opens no room or agent session and sends no prompt. A missing tool
 does not affect another route. An unknown login is inconclusive.
@@ -143,14 +143,14 @@ change increments `configRevision`. A stale write fails with
 An empty map means the driver omitted the override. It cannot reveal an
 inherited option that the backend did not report.
 
-- Kimi ACP updates its local policy immediately. Existing approval decisions
+- Kimi and Antigravity ACP update their local policies immediately. Existing approval decisions
   stay unchanged.
 - Codex App Server reopens only the member's thread before the next turn.
   MiniMax ACP reloads its own conversation in a dedicated process. Both
   require the backend to confirm the requested option before dispatch.
 - CLI flags take effect on the next invocation. The Runtime records them
   as applied only when that process returns a valid successful result.
-  Kimi prompt mode has no editable permission field.
+  Kimi and Antigravity CLI have no editable permission field.
 - A rejected change or an unknown result with an error holds new work for
   that member. Submit a corrected value or an explicit reset. Other members
   remain available. A new backend with no observations yet may have
@@ -233,7 +233,7 @@ member, task and execution. Submitted decisions are never auto-replayed.
 
 ## Single-command backends
 
-Use `transport: 'cli'` explicitly on a Codex, Kimi or MiniMax member.
+Use `transport: 'cli'` explicitly on a Codex, Kimi, MiniMax or Antigravity member.
 For example, `agent-room --member build=codex:cli --member check=kimi:acp`
 creates a mixed room. Each one-shot worker owns a new process group per
 execution. An idle connection runs no CLI command. The Runtime publishes
@@ -244,6 +244,7 @@ It keeps a confirmed native conversation ID for subsequent invocations.
 | --- | --- | --- |
 | Codex | `codex exec`, stdin and JSON events | `sandbox` accepts `read-only`, `workspace-write` or `danger-full-access` |
 | Kimi | `kimi --prompt` with stream-json output | No selectable permission |
+| Antigravity | `agy`, one stream-json message on stdin and a final result event | No selectable permission |
 | MiniMax | `mcode exec`, stdin and JSON ExecResult | `permission` accepts `smart`, `full` or `off` |
 
 Omitting a CLI permission leaves the product's own settings in effect.
@@ -292,6 +293,27 @@ a recovery error. Only a confirmed end_turn can produce a routable answer.
 Kimi receives the role prefix on its first prompt. Opening an empty
 conversation and reconnecting before that prompt preserves the pending
 role, including after a worker restart.
+
+## Antigravity CLI
+
+Run `agy login` under the host account and check `agy acp --help`.
+Use `--member dev=agy:acp` for streaming or `--member dev=agy:cli` for
+one-shot execution. Both keep a private conversation ID. The CLI driver
+sends one NDJSON user message, closes stdin and resumes later turns with
+`--conversation`. It requires support for `--input-format stream-json`.
+
+The ACP driver launches a dedicated `agy acp` process. It uses
+`thought_level` for reasoning effort and defaults to rejecting permission
+requests. Choose `ask` for supported one-time reads and edits. Local
+Antigravity settings may already permit other tools.
+
+Use `previewMemberFork` with `{ room, kind: 'agy', transport: 'acp', sessionId }`
+for a CLI conversation in the same working directory. Keep the source idle.
+Only the confirmed preview can create a branch with `addForkedMember`.
+ACP copies the current head. The worker checks the source update time
+before and after the fork and binds only the returned child ID.
+See the [ACP reference](https://antigravity.google/docs/ide/extensions/acp/)
+and [headless mode](https://antigravity.google/docs/cli/headless/).
 
 ## MiniMax Code ACP
 
@@ -367,7 +389,7 @@ commands. Sending a message or explicitly opening a connection uses the
 local backend. Session controls on their own do not send model prompts.
 The two default members use your local Kimi login and Codex daemon respectively.
 Prompts and room context go to the selected agents, which may use paid
-model quota. The runtime does not forward interactive approvals.
+model quota. Use `/requests` to inspect pending approvals.
 
 ```text
 /once @all Introduce yourselves.
@@ -436,8 +458,8 @@ such as `{"decision":false}`. Missing judgments and exhausted loops block
 progress. Members publish final replies to the room. A later task reads
 its own visible increment through the assignment boundary.
 
-To opt into AI coordination use `/coordinator codex`, `/coordinator kimi`
-or `/coordinator mcode`. A JSON configuration can include `kind`, `model`,
+To opt into AI coordination use `/coordinator codex`, `/coordinator kimi`,
+`/coordinator mcode` or `/coordinator agy`. A JSON configuration can include `kind`, `model`,
 `provider` and `reasoningEffort` where supported. A native adapter requires
 a host that supplies it. The selected model receives room history since
 activation, including single-recipient messages, the current request and
@@ -506,8 +528,8 @@ Examples have labels so quoting the full template cannot assign work.
 | Adapter | Delivery of fixed instructions |
 | --- | --- |
 | Codex App Server | `developerInstructions` on `thread/start` |
-| Kimi and MiniMax ACP | Prefix of the first `session/prompt` |
-| Codex, Kimi and MiniMax CLI | Prefix of the first prompt for the logical conversation |
+| Kimi, MiniMax and Antigravity ACP | Prefix of the first `session/prompt` |
+| Codex, Kimi, MiniMax and Antigravity CLI | Prefix of the first prompt for the logical conversation |
 | DSH Native | Prefix of the first user followup, owned by the adapter |
 
 Each admitted turn carries a short context policy, visible incremental
@@ -648,9 +670,9 @@ including simultaneous turns, process loss and resistant descendants.
 
 On macOS and Linux, `npm run test:package` builds a real tarball and
 installs it with its production dependencies from local archives into a
-temporary consumer directory. It exercises all six production routes with
+temporary consumer directory. It exercises all eight production routes with
 local fixture backends in one room, checks delegation and permission
-updates, verifies group and ACK counts, and resumes all six conversations
+updates, verifies group and ACK counts, and resumes all eight conversations
 after reopening the room. It also tests the installed terminal entry.
 No DSH checkout, account or network connection is required.
 
@@ -674,7 +696,7 @@ the overrides while keeping a bound Codex provider. `/reset @dev` separately
 abandons that conversation. A new Codex thread binds its provider on the
 next use. Select the provider before sending a task.
 
-For Kimi or MiniMax, `/models @dev {"model":"ID"}` queries model-specific
+For Kimi, MiniMax or Antigravity, `/models @dev {"model":"ID"}` queries model-specific
 choices. Explicit discovery can create a short-lived ACP preview session,
 which never receives a prompt. Kimi uses `thinking` on ACP, MiniMax uses
 `thinkingEffort` on ACP and `--effort` on CLI. Kimi CLI has no effort option.
@@ -904,6 +926,7 @@ for supported transport and permission values. Native members use the host-provi
 
 | Driver | Default | Explicit settings |
 | --- | --- | --- |
+| Antigravity ACP | `reject` | `ask` offers a choice on supported read and edit requests. |
 | MiniMax ACP | inherited | `default`, `auto` or `bypassPermissions`, checked against the session options |
 | Kimi ACP | `reject` | `read-only` grants read, search and think once. `allow` permits a one-time grant for other tools as well. `ask` offers a choice on supported requests. A persistent-only offer is declined. |
 | Codex app-server | `read-only`, `never` | Choose `read-only`, `workspace-write` or `danger-full-access` for `sandbox`, and `never` or `on-request` for `approvalPolicy`. The server must confirm both settings before a turn. |

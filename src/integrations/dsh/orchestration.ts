@@ -6,7 +6,7 @@ import type { OrchestrationView } from '../../../contracts/room-ui/v2.js'
 const id = z.string().min(1).max(256)
 const revision = z.int().nonnegative()
 const config = z.object({
-  kind: z.enum(['codex', 'kimi', 'mcode', 'dsh']), name: id.optional(),
+  kind: z.enum(['codex', 'kimi', 'mcode', 'agy', 'dsh']), name: id.optional(),
   model: id.optional(), provider: id.optional(), reasoningEffort: id.optional(),
 })
 const task = z.object({

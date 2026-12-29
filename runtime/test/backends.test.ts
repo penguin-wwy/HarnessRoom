@@ -17,7 +17,7 @@ test('route discovery is read-only, non-probing and detached from private profil
   const catalog = runtime.listRemoteBackends()
   assert.deepEqual(catalog, listRemoteBackends())
   assert.deepEqual(catalog.map(d => serverKey(d.kind, d.mode)).sort(), [
-    'codex:oneshot', 'codex:persistent', 'kimi:oneshot', 'kimi:persistent', 'mcode:oneshot', 'mcode:persistent',
+    'agy:oneshot', 'agy:persistent', 'codex:oneshot', 'codex:persistent', 'kimi:oneshot', 'kimi:persistent', 'mcode:oneshot', 'mcode:persistent',
   ])
   assert.doesNotMatch(JSON.stringify(catalog), /PRIVATE|profileRef|sessionId|command|bindingKey/)
   assert.equal(new Set(catalog.map(b => serverKey(b.kind, b.mode))).size, catalog.length)

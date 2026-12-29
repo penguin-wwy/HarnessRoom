@@ -4,7 +4,7 @@
 
 **老板从来都只需要一个群聊，从不多开窗口**
 
-小队群聊是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）Web 的社区插件，目前处于开发预览阶段。你可以让多种 Agent（Codex、DSH Native、Kimi Code、MiniMax Code）在同一个群里聊天、安排任务，相互评审、提醒。就像一个真正的老板那样，只需要一个群聊就可以完成所有任务。
+小队群聊是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）Web 的社区插件，目前处于开发预览阶段。你可以让多种 Agent（Codex、DSH Native、Kimi Code、MiniMax Code、Antigravity CLI）在同一个群里聊天、安排任务，相互评审、提醒。就像一个真正的老板那样，只需要一个群聊就可以完成所有任务。
 
 ![全量房间“五点立项，六点发布”。老板用一条消息让 Kimi 调研竞品、Codex 开发原型、MiniMax 写发布稿。右侧执行计划显示三步均已完成。](docs/assets/room.zh.png)
 
@@ -64,7 +64,7 @@ dsh plugin --profile web add "$PWD"
 **独立**模式只补充直接点名该成员的片段。
 三种模式都按成员进度增量发送。
 
-可以从已有的 [DSH Native 或 Codex 会话创建分支](docs/rooms.zh.md#从已有会话分支)。分支会继承原对话，模型可能在群聊回复中引用它。
+可以从已有的 [DSH Native、Codex 或 Antigravity CLI 会话创建分支](docs/rooms.zh.md#从已有会话分支)。分支会继承原对话，模型可能在群聊回复中引用它。
 
 ## 进一步了解
 

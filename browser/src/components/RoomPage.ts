@@ -7,7 +7,7 @@ import { defaultSources } from '../host/sources.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
 import {
   errorCode, errorText, permitted, TASK_ACTIONS,
-  type Backend, type ContextMode, type CreateRoomInput, type FeedDelivery, type Member, type PanelSources,
+  type Backend, type ContextMode, type DirectoryCapabilities, type CreateRoomInput, type FeedDelivery, type Member, type PanelSources,
   type RoomRef, type SegmentInput,
 } from '../types.js'
 import { Banner } from './primitives.js'
@@ -20,7 +20,7 @@ import { ModelPanel } from './ModelPicker.js'
 import { MemberBar } from './MemberBar.js'
 import { PermissionPanel } from './PermissionPanel.js'
 import {
-  EMPTY_FORM, ensureSelection, memberErrorKey, MemberForm, selectedRoute, toMemberInput, validateMember,
+  EMPTY_FORM, ensureSelection, forkKind, memberErrorKey, MemberForm, selectedRoute, toMemberInput, validateMember,
   type MemberFormState,
 } from './MemberForm.js'
 import { MessageList, type PendingTask } from './MessageList.js'
@@ -51,7 +51,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const [modelMember, setModelMember] = useState<string | null>(null)
   const [canCheck, setCanCheck] = useState(false)
   const [hasLimits, setHasLimits] = useState(false)
-  const [forkSupport, setForkSupport] = useState<{ codex?: true; dsh?: true }>()
+  const [forkSupport, setForkSupport] = useState<DirectoryCapabilities['memberFork']>()
   const [savingMember, setSavingMember] = useState(false)
   const memberRequest = useRef<number | null>(null)
   const [editingLimits, setEditingLimits] = useState(false)
@@ -263,13 +263,13 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     admin.setContextMode({ room: selected.id, contextMode }).then(() => feed.reload()).catch(fail)
   }
 
-  const canFork = !!admin?.previewMemberFork && !!admin.addForkedMember &&
-    (form.kind === 'dsh' ? !!forkSupport?.dsh : form.kind === 'codex' && form.transport === 'app-server' && !!forkSupport?.codex)
+  const forkBackend = forkKind(form)
+  const canFork = !!admin?.previewMemberFork && !!admin.addForkedMember && !!forkBackend && !!forkSupport?.[forkBackend]
   const checkFork = async (): Promise<void> => {
     if (!canFork || !selected || !admin?.previewMemberFork || !form.fork || form.fork.checking) return
     const sourceId = form.fork.sourceId.trim()
     const native = form.kind === 'dsh'
-    const invalidId = native ? 'fork.invalidSession' : 'fork.invalid'
+    const invalidId = native ? 'fork.invalidSession' : form.kind === 'agy' ? 'fork.invalidAgy' : 'fork.invalid'
     const format = native ? /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$/ : /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
     if (!format.test(sourceId)) {
       setFormError(t(invalidId))
@@ -282,9 +282,10 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
       const common = { room: selected.id, ...(form.cwd.trim() && { cwd: form.cwd.trim() }) }
       const { preview } = await admin.previewMemberFork(native
         ? { ...common, kind: 'dsh', sessionId: sourceId }
+        : form.kind === 'agy' ? { ...common, kind: 'agy', transport: 'acp', sessionId: sourceId }
         : { ...common, kind: 'codex', transport: 'app-server', threadId: sourceId })
       // Editing the ID, directory, route or selected room invalidates this particular read.
-      setForm(current => current.fork !== pending ? current : { ...current, provider: preview.provider,
+      setForm(current => current.fork !== pending ? current : { ...current, provider: current.kind === 'agy' ? '' : preview.provider,
         fork: { sourceId, preview } })
     } catch (cause) {
       const message = t(errorCode(cause) === 'invalid-request' ? invalidId : memberErrorKey(cause) ?? 'fork.fork-unavailable')
@@ -311,7 +312,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
       const input = toMemberInput(form, selected.id)
       if (form.fork) {
         if (!canFork || !admin.addForkedMember || !form.fork.preview || !form.fork.confirmed ||
-            (input.kind !== 'dsh' && (input.kind !== 'codex' || input.transport !== 'app-server'))) {
+            forkKind(input) !== forkBackend) {
           setFormError(t('fork.fork-expired'))
           return
         }
@@ -320,7 +321,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
         } as const
         await admin.addForkedMember(input.kind === 'dsh'
           ? { ...input, preset: undefined, fork }
-          : { ...input, transport: 'app-server', fork })
+          : input.kind === 'agy' ? { ...input, kind: 'agy', transport: 'acp', provider: undefined, fork }
+          : { ...input, kind: 'codex', transport: 'app-server', fork })
       } else await admin.addMember(input)
       if (request === capabilityRequest.current) closeForm()
       feed.reload()

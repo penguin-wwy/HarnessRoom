@@ -154,7 +154,7 @@ test('the member form auto-selects a single available transport and sends native
   await ui.openForm()
   await setValue(ui.field('名字'), 'Codex')
   await setValue(ui.field('后端'), 'codex')
-  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value), ['dsh', 'kimi', 'codex', 'mcode'])
+  assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value), ['dsh', 'kimi', 'codex', 'mcode', 'agy'])
   assert.equal(ui.hasField('连接方式'), false)
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.value), ['', 'read-only', 'workspace-write', 'danger-full-access'])
   assert.deepEqual(Array.from((ui.field('权限') as HTMLSelectElement).options, o => o.textContent),
@@ -361,7 +361,7 @@ test('the host catalog supplies connection choices, and route switches clear rou
   await ui.openForm()
   await page.settle()
   assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, o => o.value),
-    ['dsh', 'kimi', 'codex', 'mcode'])
+    ['dsh', 'kimi', 'codex', 'mcode', 'agy'])
   assert.equal(ui.hasField('连接方式'), false)
 
   await setValue(ui.field('后端'), 'codex')
@@ -478,11 +478,11 @@ test('a late capability answer for another room never replaces the open room cat
   await ui.openForm()
   await page.settle()
   assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, option => option.value),
-    ['dsh', 'kimi', 'codex', 'mcode'])
+    ['dsh', 'kimi', 'codex', 'mcode', 'agy'])
   release?.()
   await page.settle()
   assert.deepEqual(Array.from((ui.field('后端') as HTMLSelectElement).options, option => option.value),
-    ['dsh', 'kimi', 'codex', 'mcode'], 'the stale room A answer is ignored')
+    ['dsh', 'kimi', 'codex', 'mcode', 'agy'], 'the stale room A answer is ignored')
 })
 
 test('Codex creation can opt into structured questions and choose two independent native fields',async t=>{

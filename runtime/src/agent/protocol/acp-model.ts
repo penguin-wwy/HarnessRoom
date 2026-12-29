@@ -24,7 +24,7 @@ export class AcpModels extends SessionModels {
   read(response: Fields) {
     const config = Array.isArray(response.configOptions) ? response.configOptions.map(fields) : []
     const model = config.find(o => o.id === 'model' || o.category === 'model')
-    const effort = config.find(o => o.id === 'thinking' || o.id === 'thinkingEffort')
+    const effort = config.find(o => o.id === 'thinking' || o.id === 'thinkingEffort' || o.id === 'thought_level')
     const mode = config.find(o => o.id === 'permissionMode')
     if (mode) this.permissionMode = mode
     // A category-only report can be displayed but never authorizes a config setter.

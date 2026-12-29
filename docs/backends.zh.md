@@ -14,7 +14,8 @@
 | Codex App Server | 流式 | Thread ID | 可选的单次审批和非敏感追问 |
 | Kimi Code ACP | 流式 | 不支持 | 选择 `ask` 后可审批部分读写请求 |
 | MiniMax Code ACP | 流式 | 不支持 | 使用后端权限模式 |
-| Codex、Kimi Code 或 MiniMax Code CLI | 仅最终结果 | 不支持 | 无交互卡片 |
+| Antigravity CLI ACP | 流式 | CLI 会话 ID | 选择 `ask` 后可审批部分读写请求 |
+| Codex、Kimi Code、MiniMax Code 或 Antigravity CLI 单次执行 | 仅最终结果 | 不支持 | 无交互卡片 |
 
 插件声明的 DSH 版本范围是 `^0.2.3-alpha.4 || ^0.3.0-rc.3 || ^0.4.0-alpha.1 || ^0.4.1-alpha.1`，最低版本仍为 `0.2.3-alpha.4`。在 macOS ARM64 和 Node.js 24.24.0 上，已用 DSH `0.2.3-alpha.4`、`0.3.0-rc.3`、`0.4.0-alpha.1`、`0.4.0-rc.1`、`0.4.0-rc.2` 和 `0.4.1-alpha.1` 验证安装及 Native 会话恢复。这些版本要求 Node.js `^24.22.3 || >=26.13.1`。其他版本请核对相应 DSH 的运行要求。
 
@@ -22,11 +23,11 @@
 
 ## 环境检查
 
-从已构建的源码目录运行 `npm run doctor`，安装插件包后也可使用 `dsh-harness-room-doctor`。命令会检查当前终端里的 DSH、Node.js、SQLite、三种外部命令和 Codex 共享服务。找不到 DSH 或已知 DSH 版本与当前 Node 不兼容时返回非零退出码。不同连接可以独立使用，缺少某个可选后端不会阻止其他后端。
+从已构建的源码目录运行 `npm run doctor`，安装插件包后也可使用 `dsh-harness-room-doctor`。命令会检查当前终端里的 DSH、Node.js、SQLite、四种外部命令和 Codex 共享服务。找不到 DSH 或已知 DSH 版本与当前 Node 不兼容时返回非零退出码。不同连接可以独立使用，缺少某个可选后端不会阻止其他后端。
 
 在房间侧栏点击**环境检查**可查看实际 Web 宿主的环境、当前存储和 Native 服务注册情况。桌面启动的进程可能使用不同的 PATH。此检查仅供已登录的 owner 主动运行，不创建成员、会话或模型请求。
 
-Codex CLI 和 App Server 分别报告默认账号状态。自定义 Provider 可能不需要此账号。Kimi 和 MiniMax 缺少独立的只读登录检查时显示“未确认”，由正常连接报告是否需要登录。检查不会读取或复制凭证文件，也不会尝试替用户登录。
+Codex CLI 和 App Server 分别报告默认账号状态。自定义 Provider 可能不需要此账号。Antigravity 使用 `agy login --status` 检查登录。Kimi 和 MiniMax 缺少独立的只读登录检查时显示“未确认”，由正常连接报告是否需要登录。检查不会读取或复制凭证文件，也不会尝试替用户登录。
 
 ## 后端
 
@@ -36,6 +37,8 @@ Codex CLI 和 App Server 分别报告默认账号状态。自定义 Provider 可
 | Codex | 连接已有 App Server，每名成员独立使用一条 Thread | 确保宿主可访问 `CODEX_HOME` 或 `~/.codex` 下的服务。沙箱默认 `read-only`，可选 `workspace-write` 或 `danger-full-access` |
 | Kimi Code | 每名成员独占一个 `kimi acp` 进程 | 确保宿主能找到 `kimi` 并已使用对应账号登录。工具请求默认 `reject`，可选 `ask` 逐次确认，或用 `read-only`、`allow` 对符合条件的请求单次授权 |
 | MiniMax Code | 每名成员独占一个 `mcode acp` 进程 | `permissionMode` 可选 `default`、`auto` 或 `bypassPermissions`。留空沿用后端配置 |
+| Antigravity CLI | 每名成员独占一个 `agy acp` 进程 | 在运行 DSH 的账号下执行 `agy login`。默认拒绝 ACP 审批请求，选择 `ask` 可逐次确认部分读写。后端自行允许的操作仍可能执行。 |
+| Antigravity CLI | CLI | 通过标准输入传入一条消息，后续用 `--conversation` 续聊。沿用本机权限配置。 |
 | Codex | CLI | `sandbox` 可选 `read-only`、`workspace-write` 或 `danger-full-access` |
 | Kimi Code | CLI | 无可选权限。提示词通过进程参数传递，本机用户可能看到这些参数 |
 | MiniMax Code | CLI | `permission` 可选 `smart`、`full` 或 `off` |
@@ -54,7 +57,7 @@ Runtime 通过独立 Worker 管理各类外部后端。移除成员会释放其�
 
 - **DSH Native** 使用宿主目录。Provider 和模型需要一起指定或一起留空。更改只影响这名成员。
 - **Codex** 从现有 App Server 读取目录，CLI 也可使用该目录。私有网关的模型可能未列出，可点 **自定义 ID** 手填。未验证的 ID 会保留原值。会话绑定后可切换模型和强度。要更换 Provider，请等队列清空后确认重置会话，再于下一次任务前选择。重置会开始一段新对话。
-- **Kimi Code 和 MiniMax Code** 可点击 **读取模型**。已有的 ACP 会话可提供当前选项。需要预览其他选项时，插件会复用临时 ACP 会话，不发送提示词。后端可能保留空会话记录。Kimi CLI 不提供推理强度选择。
+- **Kimi Code、MiniMax Code 和 Antigravity CLI** 可点击 **读取模型**。已有的 ACP 会话可提供当前选项。需要预览其他选项时，插件会复用临时 ACP 会话，不发送提示词。后端可能保留空会话记录。Kimi CLI 不提供推理强度选择。
 
 已有成员可点名字旁的 **模型**，修改后点 **保存模型设置**。新设置从下一次任务开始生效。当前任务和历史回复保持原样，失败的任务需手动重试。成员标签优先显示后端报告值，只有配置值时会标记为未确认。目录中的模型是否可用仍取决于宿主的账号和服务配置。
 
@@ -75,7 +78,7 @@ Kimi Code 2.10.1 默认仅向 ACP 客户端列出 ACP 会话。需要在 Kimi We
 
 ### 修改成员权限
 
-点击成员旁的**权限**可修改设置或恢复默认。对照**期望设置**和**上次确认生效**，可以查看后端是否已经应用变更。Kimi ACP 的本地审批策略立即生效。Codex App Server 会在下一轮开始前重新连接该成员的会话并应用设置。MiniMax ACP 和可改权的 CLI 从下一轮开始应用。当前任务会继续执行。
+点击成员旁的**权限**可修改设置或恢复默认。对照**期望设置**和**上次确认生效**，可以查看后端是否已经应用变更。Kimi 和 Antigravity ACP 的本地审批策略立即生效。Codex App Server 会在下一轮开始前重新连接该成员的会话并应用设置。MiniMax ACP 和可改权的 CLI 从下一轮开始应用。当前任务会继续执行。
 
 **Codex 完整访问有风险。** 新建或编辑 App Server 成员时，可以一起选择沙箱和审批策略。默认组合为 `read-only` 和 `never`。选择 `danger-full-access` 会移除 Codex 的沙箱限制，成员可访问网络并修改工作区外的文件。搭配 `never` 时不会请求审批。仅在信任该成员及其接收的任务时勾选确认。此设置只针对该成员的线程，不修改共享服务的全局配置。
 
@@ -116,7 +119,7 @@ HTTP 控制操作包括 `/task/cancel`、`/task/retry`、`/member/recover` 和 `
 
 点击回执的**详情**查看当前执行和最近的尝试。工具、工作区相对路径和用量只在后端提供可核对信息时显示。后端报告重试时间后才显示倒计时。连续两分钟没有业务活动会显示提示，不会自动取消或重发任务。
 
-- Kimi ACP 可选择 `ask` 本地策略。对能确认工作区目标且包含单次授权选项的读取和编辑请求，面板提供**允许一次**和**拒绝**。默认策略仍为 `reject`。此设置只处理后端实际发给 ACP 客户端的审批请求。Kimi 的原生模式可能直接执行工作目录内的操作。请使用可信的工作区。
+- Kimi 和 Antigravity ACP 可选择 `ask` 本地策略。对能确认工作区目标且包含单次授权选项的读取和编辑请求，面板提供**允许一次**和**拒绝**。默认策略仍为 `reject`。此设置只处理后端实际发给 ACP 客户端的审批请求。Kimi 的原生模式可能直接执行工作目录内的操作。请使用可信的工作区。
 - Codex App Server 的 `approvalPolicy` 默认 `never`。选择 `on-request` 后，仅对能核实范围的文件变更和少量可明确描述的查询命令开放一次性审批。成员创建时可另行打开非敏感追问，仅对该成员的 Thread 请求启用。支持范围取决于本机 Codex 版本和后端实际发出的结构化请求。
 - 通过请求卡片回答。普通聊天、点名或修改成员权限不会代替你批准请求。无法明确授权范围、需要持久授权或涉及机密输入的请求会被拒绝。不要在回答中填写密码或密钥。
 - 离开面板不会终止任务。重新登录后按快照查看仍有效的请求。若显示送达不明，请先核对原始执行，系统不会自动重新授权。

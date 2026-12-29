@@ -1,4 +1,5 @@
 import { canShareKimiSession, type KimiImporter } from './kimi-web.js'
+import { agyForks } from './agy-fork.js'
 import { acpApproval } from './prompts.js'
 import type { Interactions } from '../server/interactions.js'
 import type { ExecutionResult, RemoteAgentSpec } from '../../contracts/agent.js'
@@ -27,7 +28,7 @@ function contentText(content: unknown): string {
 }
 
 /** A retired connection can never collect updates for another execution. */
-export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider, share?: KimiImporter): OpenSession {
+export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: BackendProvider, share?: KimiImporter): OpenSession {
   if (provider.ownership !== 'dedicated') throw new SessionError('unsupported')
   async function open(spec: RemoteAgentSpec, resumeId: string | undefined, signal: AbortSignal,
     firstTurnPending = !resumeId): Promise<AcpSession> {
@@ -42,13 +43,16 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
     rpc.onRequest = (method, request, native) => {
       if (method !== 'session/request_permission') return undefined
       const deny = { outcome: { outcome: 'cancelled' } }
-      if (product !== 'kimi' || !activeSession || request.sessionId !== activeSession) return deny
+      if (product === 'mcode' || !activeSession || request.sessionId !== activeSession) return deny
       const call = fields(request.toolCall)
       const priorKind = typeof call.toolCallId === 'string' ? kinds.get(call.toolCallId) : undefined
       if (priorKind && call.kind !== undefined && priorKind !== call.kind) return deny
       const kind = call.kind ?? priorKind
       const options = Array.isArray(request.options) ? request.options.map(fields) : []
-      if (policy === 'ask') return current ? acpApproval(current, native, { ...call, kind }, options, spec.cwd, deny) : deny
+      if (policy === 'ask') {
+        const title = product === 'agy' ? 'Antigravity ACP' : 'Kimi ACP'
+        return current ? acpApproval(current, native, { ...call, kind }, options, spec.cwd, deny, title) : deny
+      }
       const read = call.kind === 'read' || call.kind === 'search' || call.kind === 'think'
       if (policy !== 'allow' && !(read && policy === 'read-only')) return deny
       const once = options.find(option => option.kind === 'allow_once')
@@ -145,8 +149,8 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
           }
           await lease.release()
         },
-        get permission() { return product === 'kimi' ? policy : confirmed },
-        setLocalPermission: product === 'kimi' ? value => { policy = value ?? 'reject' } : undefined,
+        get permission() { return product === 'mcode' ? confirmed : policy },
+        setLocalPermission: product !== 'mcode' ? value => { policy = value ?? 'reject' } : undefined,
         get closed() { return lease.closed },
         dispose: () => lease.release(),
         async execute(request, abort, emit, interactions) {
@@ -239,6 +243,6 @@ export function acpProvider(product: 'kimi' | 'mcode', provider: BackendProvider
       throw error
     }
   }
-  return Object.assign(open, acpCatalog((query, signal) =>
+  return Object.assign(open, product === 'agy' ? { forks: agyForks(provider) } : {}, acpCatalog((query, signal) =>
     open({ kind: product, transport: 'acp', memberId: 'model-catalog', cwd: query.cwd, profileRef: query.profileRef }, undefined, signal)))
 }

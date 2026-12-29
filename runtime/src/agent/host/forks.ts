@@ -1,4 +1,4 @@
-import type { ForkOperation, ForkResult, NativeForkDriver } from '../../contracts/fork.js'
+import { isAgyFork, type ForkOperation, type ForkResult, type NativeForkDriver } from '../../contracts/fork.js'
 import type { PrepareRemoteMember } from '../../contracts/configuration.js'
 import type { RemoteConfiguration } from './configuration.js'
 import type { Supervisor } from './supervisor.js'
@@ -9,22 +9,24 @@ export interface ForkGateway {
   run(operation: ForkOperation): Promise<ForkResult>
 }
 
-/** Keep source lookup and the only writable Codex connection in the persistent Worker. */
+/** Keep source lookup and branch creation in the persistent Worker. */
 export function forkGateway(supervisor: Supervisor, configuration: RemoteConfiguration, lifetime: AbortSignal,
   native: () => NativeForkDriver | undefined): ForkGateway {
   return {
     native,
     prepare: configuration.prepare.bind(configuration),
     async run(operation) {
-      const current = () => !lifetime.aborted && configuration.current('codex')
+      const kind = isAgyFork(operation) ? 'agy' : 'codex'
+      const current = () => !lifetime.aborted && configuration.current(kind)
       if (!current()) return { type: 'failed', code: 'fork-unavailable' }
       try {
-        const worker = await supervisor.acquire('codex')
+        const worker = await supervisor.acquire(kind)
         if (!current()) return { type: 'failed', code: 'fork-unavailable' }
         const result = await worker.call({ method: 'server.fork', operation }, 30_000)
         if (current() && result.status === 'fork') return result.result
       } catch { /* A lost reply cannot prove that a branch was not created. */ }
-      return { type: 'failed', code: operation.action === 'preview' ? 'fork-unavailable' : 'fork-uncertain' }
+      const preview = operation.action === 'preview' || operation.action === 'agy-preview'
+      return { type: 'failed', code: preview ? 'fork-unavailable' : 'fork-uncertain' }
     },
   }
 }

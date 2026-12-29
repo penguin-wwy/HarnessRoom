@@ -5,7 +5,7 @@ import type { NodeView } from '../orchestration/engine.js'
 
 /** Host-readable orchestration data. Internal task bindings and backend session IDs are private. */
 export interface CoordinatorConfig {
-  kind: 'kimi' | 'codex' | 'mcode' | 'dsh'
+  kind: 'kimi' | 'codex' | 'mcode' | 'agy' | 'dsh'
   /** Room-local display name. It never identifies a session or a recipient. */
   name?: string
   provider?: string
@@ -67,7 +67,7 @@ export interface CoordinatorInput {
 
 const id = z.string().trim().min(1).max(256)
 export const coordinatorConfig = selection.extend({
-  kind: z.enum(['codex', 'kimi', 'mcode', 'dsh']),
+  kind: z.enum(['codex', 'kimi', 'mcode', 'agy', 'dsh']),
   name: id.regex(/^[^\u0000-\u001f\u007f]+$/).optional(),
 }).refine(c => c.kind === 'dsh' ? !!c.model === !!c.provider : c.kind === 'codex' || !c.provider)
 

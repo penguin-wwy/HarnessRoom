@@ -29,6 +29,13 @@
     },
     {
       "room": "demo",
+      "name": "Agy",
+      "kind": "agy",
+      "transport": "acp",
+      "permission": "ask"
+    },
+    {
+      "room": "demo",
       "name": "CodexCLI",
       "kind": "codex",
       "transport": "cli",
@@ -46,6 +53,12 @@
       "kind": "mcode",
       "transport": "cli",
       "permission": "smart"
+    },
+    {
+      "room": "demo",
+      "name": "AgyCLI",
+      "kind": "agy",
+      "transport": "cli"
     }
   ],
   "rejected": [
@@ -58,6 +71,27 @@
       "kind": "missing",
       "transport": "acp",
       "code": "unsupported-backend"
+    },
+    {
+      "kind": "agy",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "agy",
+      "transport": "app-server",
+      "code": "unsupported-transport"
+    },
+    {
+      "kind": "agy",
+      "transport": "acp",
+      "permission": "allow",
+      "code": "unsupported-permission"
+    },
+    {
+      "kind": "agy",
+      "transport": "cli",
+      "permission": "ask",
+      "code": "unsupported-permission"
     },
     {
       "kind": "mcode",

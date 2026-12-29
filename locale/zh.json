@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "小队群聊",
-    "description": "在一个群聊中与 DSH Native、Codex、Kimi Code 和 MiniMax Code 协作。用 @ 分配任务，选择每个成员能看到的讨论，跟踪从开发到评审的进度。",
+    "description": "在一个群聊中与 DSH Native、Codex、Kimi Code、MiniMax Code 和 Antigravity CLI 协作。用 @ 分配任务，选择每个成员能看到的讨论，跟踪从开发到评审的进度。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

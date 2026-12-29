@@ -59,13 +59,18 @@ to bring previous work into a room.
   instructions accompany the first actual assignment.
 - **Codex App Server**. Choose **Add member → Codex → App Server** and
   use the original **Thread ID** (`thread.id`).
+- **Antigravity CLI**. Run `agy conversations list --limit 0` and choose
+  **Add member → Antigravity CLI → ACP**. Use an ID listed by the current
+  CLI account. App and IDE conversations are unavailable. Wait for any
+  running turn to finish and keep the source idle until the fork completes.
 
 1. Set the member’s working directory to the original thread’s directory.
    Leave it blank to use the room directory.
-2. Paste the ID and choose **Check thread**. This pins the last
-   successfully completed turn for five minutes. The source can
-   continue independently without moving the selected cut.
-3. Review the timestamp, model and permissions. The provider stays fixed.
+2. Paste the ID and choose **Check thread**. The check expires
+   after five minutes. DSH and Codex pin the last completed turn.
+   Antigravity shows the last update time and copies the current session.
+   A change to that timestamp before or during creation blocks the join.
+3. Review the timestamp, model and permissions. DSH and Codex retain the provider.
    You can change the model and effort. Full rooms start at the join point
    by default. You can include earlier visible messages under the room's
    history limits.
@@ -82,7 +87,7 @@ Removal and archiving leave the original and fork in the source client.
 Use an unarchived conversation accessible to the current host. DSH shows
 the fork option only when it can fork at a specific event and resume the
 child. Hosts without those APIs can still start new DSH Native sessions.
-Subagents, side conversations and room-managed sessions are excluded. Codex requires an
+DSH and Codex exclude subagents, side conversations and room-managed sessions. Codex requires an
 App Server supporting a pinned fork and context injection (tested on
 0.180.0). A failed fork never resumes the source. If creation is uncertain,
 check the roster and original client for a new fork before trying again.
@@ -117,7 +122,7 @@ The selected backend can receive room messages since activation, including
 individual requests, plans and execution status. Changing backends can share
 this context with another provider. Both planner and member calls may use
 quota. Codex uses a read-only sandbox. The ACP client declines approval
-requests from Kimi and MiniMax. Native backends may still read data or run
+requests from Kimi, MiniMax and Antigravity. Native backends may still read data or run
 tools under their own policies. The DSH Native coordinator restricts tools
 within its own session. Use trusted workspaces and avoid sending credentials.
 

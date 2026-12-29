@@ -35,7 +35,7 @@ export function createMockPanelHost(options: {
   let nextRoom = 0
   let nextMember = 0
   let nextFork = 0
-  const forkChecks = new Map<string, { room: string; cwd?: string; kind: 'dsh' | 'codex' }>()
+  const forkChecks = new Map<string, { room: string; cwd?: string; kind: 'dsh' | 'codex' | 'agy' }>()
   const ok = <T extends object>(data: T) => ({ version: 2, ok: true, ...data } as const)
   const refuse = (code: string): never => { throw Object.assign(new Error(code), { code }) }
   const find = (id: string) => rooms.get(id) ?? refuse('unknown-room')
@@ -123,7 +123,7 @@ export function createMockPanelHost(options: {
     } else if (route.kind === 'kimi') {
       adapter = { kind: 'kimi', transport: route.transport, ...common }
     } else {
-      adapter = { kind: 'mcode', transport: route.transport, ...common }
+      adapter = { kind: route.kind, transport: route.transport, ...common }
     }
     const member: Member = { id: 'm' + ++nextMember, roomId: room, handle, role, brief, name,
       status: 'idle', lastError: null, createdAt: new Date(Date.UTC(2026, 0, 1) + nextMember).toISOString(),
@@ -153,7 +153,7 @@ export function createMockPanelHost(options: {
   }
   return {
     async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })),
-      capabilities: { memberFork: { codex: true as const, dsh: true as const }, diagnostics: true as const, historyPolicy: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
+      capabilities: { memberFork: { codex: true as const, agy: true as const, dsh: true as const }, diagnostics: true as const, historyPolicy: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
     async listModels(input) {
       find(input.room)
       return ok({ catalog: mockModels(input) })
@@ -181,6 +181,7 @@ export function createMockPanelHost(options: {
         commands: {
           codex: { status: 'available', version: '0.178.0', login: 'authenticated' },
           kimi: { status: 'available', version: '2.9.0', login: 'unknown' },
+          agy: { status: 'available', version: '1.6.5', login: 'authenticated' },
           mcode: { status: 'missing', login: 'unknown' },
         },
         daemon: { status: 'available', login: 'authenticated' },
@@ -208,19 +209,20 @@ export function createMockPanelHost(options: {
     async previewMemberFork(input) {
       const { room, cwd, kind } = input
       find(room)
-      if (kind === 'dsh' ? !input.sessionId : input.transport !== 'app-server' || !input.threadId) refuse('invalid-request')
+      if (kind !== 'codex' ? !input.sessionId : input.transport !== 'app-server' || !input.threadId) refuse('invalid-request')
       const previewId = '00000000-0000-4000-8000-' + String(++nextFork).padStart(12, '0')
       forkChecks.set(previewId, { room, cwd, kind })
       return ok({ preview: { previewId, active: false,
-        ...(kind === 'dsh' ? { provider: 'demo', model: 'demo-chat', preset: 'standard' }
+        ...(kind === 'agy' ? { provider: 'Antigravity CLI' } : kind === 'dsh' ? { provider: 'demo', model: 'demo-chat', preset: 'standard' }
           : { provider: 'openai', model: 'gpt-6.3-astra' }),
-        reasoningEffort: 'high', completedAt: Date.UTC(2026, 11, 25, 10, 32), expiresAt: Date.now() + 300_000 } })
+        ...(kind !== 'agy' && { reasoningEffort: 'high' }), completedAt: Date.UTC(2026, 11, 25, 10, 32), expiresAt: Date.now() + 300_000 } })
     },
     async addForkedMember({ fork, ...input }) {
       const checked = forkChecks.get(fork.previewId)
       if (!checked || !fork.confirmed || checked.room !== input.room || checked.cwd !== input.cwd ||
           input.kind !== checked.kind) refuse('fork-expired')
       forkChecks.delete(fork.previewId)
+      if (input.kind === 'agy') return ok({ member: add(input, true) })
       if (input.kind === 'dsh') return ok({ member: add({ ...input, preset: 'standard', provider: 'demo',
         model: input.model || 'demo-chat' }, true) })
       return ok({ member: add({ ...input, provider: 'openai', model: input.model || 'gpt-6.3-astra' }, true) })

@@ -30,7 +30,7 @@ type Props = {
 }
 
 const label = (id: string) => t('coord.' + id)
-const backendLabels = { kimi: 'Kimi ACP', mcode: 'MiniMax ACP', codex: 'Codex App Server', dsh: 'DSH Native' }
+const backendLabels = { kimi: 'Kimi ACP', mcode: 'MiniMax ACP', agy: 'Antigravity ACP', codex: 'Codex App Server', dsh: 'DSH Native' }
 const describe = (config: CoordinatorConfig) =>
   [config.name || label('name'), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(' · ')
 

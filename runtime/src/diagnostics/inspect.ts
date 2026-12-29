@@ -51,8 +51,8 @@ async function daemon(signal: AbortSignal): Promise<EnvironmentReport['daemon']>
 export async function inspectEnvironment(signal?: AbortSignal): Promise<EnvironmentReport> {
   const deadline = AbortSignal.timeout(6000)
   const abort = signal ? AbortSignal.any([signal, deadline]) : deadline
-  const [store, external, codex, kimi, mcode] = await Promise.all([
-    sqlite(), daemon(abort), checkCommand('codex', abort), checkCommand('kimi', abort), checkCommand('mcode', abort),
+  const [store, external, codex, kimi, mcode, agy] = await Promise.all([
+    sqlite(), daemon(abort), checkCommand('codex', abort), checkCommand('kimi', abort), checkCommand('mcode', abort), checkCommand('agy', abort),
   ])
-  return { node: process.versions.node, sqlite: store, commands: { codex, kimi, mcode }, daemon: external }
+  return { node: process.versions.node, sqlite: store, commands: { codex, kimi, mcode, agy }, daemon: external }
 }

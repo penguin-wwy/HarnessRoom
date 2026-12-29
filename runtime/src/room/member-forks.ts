@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { ForkGateway } from '../agent/host/forks.js'
-import { nativeForkPoint, nativeSessionId, type ForkChoice, type ForkIntent, type ForkOrigin, type ForkPoint,
+import { nativeForkPoint, nativeSessionId, type AgyPoint, type ForkChoice, type ForkIntent, type ForkOrigin, type ForkPoint,
   type ForkPreview, type ForkPreviewInput, type NativeForkPoint } from '../contracts/fork.js'
 import { codexPermissions } from '../contracts/permissions.js'
 import type { Member, MemberOptions, Room } from '../contracts/room.js'
@@ -24,7 +24,7 @@ interface Ticket {
   actor: string
   cwd: string
   expiresAt: number
-  point: ForkPoint | NativeForkPoint
+  point: ForkPoint | NativeForkPoint | AgyPoint
   previous?: string
   use?: { key: string; result: Promise<Member> }
 }
@@ -54,6 +54,11 @@ export class MemberForks {
         const checked = nativeForkPoint.safeParse(await driver.preview(input.sessionId, cwd))
         if (!checked.success || checked.data.source !== input.sessionId) invalid('fork-unavailable')
         point = checked.data
+      } else if (input.kind === 'agy') {
+        const result = await this.gateway.run({ action: 'agy-preview', sessionId: input.sessionId, cwd })
+        if (result.type === 'failed') invalid(result.code)
+        if (result.type !== 'agy-preview' || result.point.sessionId !== input.sessionId) invalid('fork-unavailable')
+        point = result.point
       } else {
         const result = await this.gateway.run({ action: 'preview', threadId: input.threadId, cwd })
         if (result.type === 'failed') invalid(result.code)
@@ -68,6 +73,9 @@ export class MemberForks {
       const nowPending = this.pending?.previewId
       const expiresAt = now + 5 * 60_000
       this.tickets.set(previewId, { actor, cwd, expiresAt, point, previous: nowPending })
+      // ACP lists the last update, not a completed turn or the original model.
+      if ('sessionId' in point) return { previewId, provider: 'Antigravity CLI', active: false,
+        completedAt: Date.parse(point.updatedAt), expiresAt, ...(nowPending && { checkPrevious: true as const }) }
       const { provider, model, reasoningEffort, completedAt, active } = point
       return { previewId, provider, model, reasoningEffort, completedAt, active, expiresAt,
         ...('preset' in point && point.preset && { preset: point.preset }),
@@ -81,11 +89,14 @@ export class MemberForks {
     const ticket = this.tickets.get(choice.previewId)
     if (!ticket || ticket.actor !== actor || ticket.expiresAt <= Date.now() ||
         ticket.cwd !== (input.cwd ?? this.host.room.cwd)) invalid('fork-expired')
-    const native = 'source' in ticket.point
+    const { point } = ticket
+    const native = 'source' in point
+    const agy = 'sessionId' in point
     if (input.profileRef || input.preset || (native
       ? input.kind !== 'dsh' || input.transport !== undefined || input.permission !== undefined
+      : agy ? input.kind !== 'agy' || input.transport !== 'acp' || input.provider !== undefined
       : input.kind !== 'codex' || input.transport !== 'app-server')) invalid('unsupported-action')
-    if (input.provider && input.provider !== ticket.point.provider) invalid('fork-provider')
+    if (!agy && input.provider && input.provider !== point.provider) invalid('fork-provider')
     const key = JSON.stringify([input, choice.history])
     if (ticket.use) {
       if (ticket.use.key !== key) invalid('request-conflict')
@@ -93,11 +104,11 @@ export class MemberForks {
     }
     if (this.reserved) invalid('member-busy')
     if (ticket.previous !== this.pending?.previewId) invalid('fork-expired')
-    const config = { ...input, provider: ticket.point.provider, model: input.model || ticket.point.model }
-    if ('source' in ticket.point) {
-      config.cwd = ticket.point.cwd
-      config.preset = ticket.point.preset
-      if (config.model === ticket.point.model) config.reasoningEffort ??= ticket.point.reasoningEffort
+    const config = agy ? { ...input } : { ...input, provider: point.provider, model: input.model || point.model }
+    if (native) {
+      config.cwd = point.cwd
+      config.preset = point.preset
+      if (config.model === point.model) config.reasoningEffort ??= point.reasoningEffort
     }
     const member = this.host.describe(config)
     this.reserved = member.handle
@@ -130,6 +141,17 @@ export class MemberForks {
       await this.persist({ ...origin, target: id.data })
       return this.publish(member, config, choice, origin, id.data)
     }
+    if ('sessionId' in point) {
+      const { bindingKey } = gateway.prepare({ memberId: member.id, cwd, kind: 'agy', transport: 'acp',
+        model: config.model, reasoningEffort: config.reasoningEffort, permission: config.permission })
+      const origin = { kind: 'agy' as const, previewId, source: point.sessionId, updatedAt: point.updatedAt }
+      await this.persist(origin)
+      const result = await gateway.run({ action: 'agy-create', cwd, point })
+      if (result.type === 'failed') invalid(result.code)
+      if (result.type !== 'created' || result.target === point.sessionId) invalid('fork-uncertain')
+      await this.persist({ ...origin, target: result.target })
+      return this.publish(member, config, choice, origin, result.target, bindingKey)
+    }
     const rules = forkIntroduction + '\n\n' + instructions(room.name, member)
     const { bindingKey } = gateway.prepare({
       memberId: member.id, cwd, kind: 'codex', transport: 'app-server', modelProvider: config.provider,
@@ -160,7 +182,7 @@ export class MemberForks {
   }
 
   /** Publish the member and retire the intent in the same storage commit.
-   * Native sends its one-time introduction with the first actual room followup. */
+   * Native and Antigravity send their one-time introduction with the first actual room followup. */
   private async publish(member: Member, config: MemberOptions, choice: ForkChoice,
     origin: ForkOrigin, target: string, bindingKey?: string) {
     const { host } = this
@@ -169,7 +191,7 @@ export class MemberForks {
       fork: origin, id: member.id, createdAt: member.createdAt, options: config, paused: false,
       instructionVersion: ROOM_INSTRUCTION_VERSION, lastSeq: choice.history === 'room' ? 0 : room.nextSeq - 1,
       binding: { memberId: member.id, roomId: room.id, kind: config.kind, cwd: config.cwd ?? room.cwd, bindingKey,
-        sessionId: target, owner: bindingOwner(config, host.identityRef), firstTurnPending: config.kind === 'dsh' },
+        sessionId: target, owner: bindingOwner(config, host.identityRef), firstTurnPending: config.kind !== 'codex' },
     }
     this.pending = undefined
     try {

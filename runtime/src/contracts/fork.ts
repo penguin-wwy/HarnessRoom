@@ -10,6 +10,8 @@ export const nativeSessionId = id.regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/)
 export const forkPreviewInput = z.discriminatedUnion('kind', [
   z.strictObject({ room: id, kind: z.literal('codex'), transport: z.literal('app-server'),
     threadId: z.string().trim().pipe(threadId), cwd: directory.optional() }),
+  z.strictObject({ room: id, kind: z.literal('agy'), transport: z.literal('acp'),
+    sessionId: z.string().trim().pipe(threadId), cwd: directory.optional() }),
   z.strictObject({ room: id, kind: z.literal('dsh'), sessionId: nativeSessionId, cwd: directory.optional() }),
 ])
 export type ForkPreviewInput = z.infer<typeof forkPreviewInput>
@@ -45,9 +47,15 @@ export const nativeForkPoint = z.strictObject({
 export type NativeForkPoint = z.infer<typeof nativeForkPoint>
 const nativeOrigin = z.strictObject({ kind: z.literal('dsh'), previewId: z.uuid(), ...nativeCut })
 export type NativeForkOrigin = z.infer<typeof nativeOrigin>
-export const forkOrigin = z.union([codexOrigin, nativeOrigin])
+// Keep the exact RFC 3339 value so a sub-millisecond change also invalidates the preview.
+const updatedAt = z.iso.datetime({ offset: true }).max(64).refine(value => Date.parse(value) > 0)
+export const agyPoint = z.strictObject({ sessionId: threadId, updatedAt })
+export type AgyPoint = z.infer<typeof agyPoint>
+const agyOrigin = z.strictObject({ kind: z.literal('agy'), previewId: z.uuid(), source: threadId, updatedAt })
+export const forkOrigin = z.union([codexOrigin, nativeOrigin, agyOrigin])
 export type ForkOrigin = z.infer<typeof forkOrigin>
 export const forkIntent = z.union([
+  agyOrigin.extend({ target: threadId.optional() }),
   codexOrigin.extend({ target: threadId.optional() }),
   nativeOrigin.extend({ target: nativeSessionId.optional() }),
 ]).refine(value => value.target !== value.source)
@@ -61,6 +69,8 @@ export interface NativeForkDriver {
 }
 
 export const forkOperation = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('agy-preview'), cwd: directory, sessionId: threadId }),
+  z.strictObject({ action: z.literal('agy-create'), cwd: directory, point: agyPoint }),
   z.strictObject({ action: z.literal('preview'), cwd: directory, threadId }),
   z.strictObject({
     action: z.literal('create'), previewId: z.uuid(), cwd: directory, point: forkPoint,
@@ -73,12 +83,17 @@ export const forkOperation = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('release'), previewId: z.uuid() }),
 ])
 export type ForkOperation = z.infer<typeof forkOperation>
+export function isAgyFork(op: ForkOperation): op is Extract<ForkOperation, { action: 'agy-preview' | 'agy-create' }> {
+  return op.action === 'agy-preview' || op.action === 'agy-create'
+}
+
 export const forkFailure = z.enum([
   'fork-unavailable', 'fork-not-found', 'fork-workspace', 'fork-no-turn', 'fork-changed',
   'fork-permissions', 'fork-provider', 'fork-expired', 'fork-uncertain',
 ])
 export type ForkFailure = z.infer<typeof forkFailure>
 export const forkResult = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('agy-preview'), point: agyPoint }),
   z.strictObject({ type: z.literal('preview'), point: forkPoint }),
   z.strictObject({ type: z.literal('created'), target: threadId }),
   z.strictObject({ type: z.literal('done') }),

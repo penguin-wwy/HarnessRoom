@@ -192,6 +192,7 @@
     privacy: ["启用后，所选模型会收到房间新增消息（含单独点名的消息）、当前计划和执行状态。切换后端时，新会话会读取启用以来的记录。", "The model receives new room messages, including individually addressed messages, plans and execution status. A replacement session can read messages since activation."],
     "access.codex": ["使用只读沙箱，不申请提权。仍可通过后端工具读取工作区。", "Uses a read-only sandbox with no escalation requests. Backend tools may still read the workspace."],
     "access.kimi": ["拒绝 Kimi 提交给 ACP 的审批请求。后端自行允许的工具仍可能运行。", "Declines Kimi ACP approvals. Tools permitted directly by the backend may still run."],
+    "access.agy": ["拒绝 ACP 审批请求。Antigravity 自行允许的工具仍可能运行。", "Declines ACP approvals. Antigravity may still run tools permitted by its settings."],
     "access.mcode": ["使用默认权限并拒绝 ACP 审批请求。后端自行允许的工具仍可能运行。", "Uses default permissions and declines ACP approvals. Tools permitted directly by the backend may still run."],
     "access.dsh": ["独立会话会拒绝工具执行，需宿主支持会话级限制。", "The dedicated session denies tool execution and requires scoped host controls."],
     backend: ["管理员后端", "Coordinator backend"],
@@ -282,6 +283,10 @@
     badge: ["分支", "Fork"],
     badgeHint: ["以独立分支加入，后续对话与原会话分开保存。", "Joined from a fork. New replies stay separate from the source."],
     id: ["Codex Thread ID", "Codex Thread ID"],
+    agy: ["Antigravity CLI 会话 ID", "Antigravity CLI conversation ID"],
+    copyAgy: ["运行 agy conversations list 查找 CLI 会话。请先等原会话结束当前任务，检查后不要继续操作原会话。", "Find a CLI conversation with agy conversations list. Wait for the current turn to finish and leave the source idle until the fork completes."],
+    invalidAgy: ["请输入完整的 Antigravity CLI 会话 ID。", "Enter the full Antigravity CLI conversation ID."],
+    updated: ["原会话更新时间", "Source last updated"],
     session: ["DSH Session ID", "DSH Session ID"],
     copySession: ["在 DSH 侧栏打开原会话的「…」菜单，选择「复制 Session ID」。", "Open the source conversation’s … menu in the DSH sidebar and choose Copy Session ID."],
     pasteSession: ["粘贴原会话的 Session ID", "Paste the source session ID"],
@@ -418,7 +423,7 @@
     "page.subtitle": "把不同后端放进同一个房间，用 @ 点名让谁回复",
     "rooms.title": "房间",
     "rooms.empty": "暂无活动房间",
-    "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi 或 MiniMax 成员。",
+    "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi、MiniMax 或 Antigravity 成员。",
     "rooms.new": "新建房间",
     "rooms.namePlaceholder": "房间名字，例如 发布评审",
     "rooms.create": "创建",
@@ -700,6 +705,7 @@
     "kind.codex": "Codex",
     "kind.kimi": "Kimi Code",
     "kind.mcode": "MiniMax Code",
+    "kind.agy": "Antigravity CLI",
     "status.idle": "空闲",
     "status.running": "运行中",
     "status.error": "失败",
@@ -807,7 +813,7 @@
     "page.subtitle": "One room for different backends; @-mention the members that should answer",
     "rooms.title": "Rooms",
     "rooms.empty": "No active rooms",
-    "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi or MiniMax members.",
+    "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi, MiniMax or Antigravity members.",
     "rooms.new": "New room",
     "rooms.namePlaceholder": "Room name, such as release review",
     "rooms.create": "Create",
@@ -1089,6 +1095,7 @@
     "kind.codex": "Codex",
     "kind.kimi": "Kimi Code",
     "kind.mcode": "MiniMax Code",
+    "kind.agy": "Antigravity CLI",
     "status.idle": "idle",
     "status.running": "running",
     "status.error": "failed",
@@ -1589,9 +1596,10 @@
         "dl",
         null,
         line("Codex App Server", daemon.status === "available" ? label3("connected") + " · " + account(daemon.login) : label3(daemon.status), daemon.status === "available" && daemon.login !== "not-logged-in" ? "ok" : "attention"),
-        ...["codex", "kimi", "mcode"].map((product) => {
+        ...["codex", "kimi", "mcode", "agy"].map((product) => {
           const check = commands[product];
-          const name = { codex: "Codex CLI", kimi: "Kimi Code", mcode: "MiniMax Code" }[product];
+          if (!check) return null;
+          const name = { codex: "Codex CLI", kimi: "Kimi Code", mcode: "MiniMax Code", agy: "Antigravity CLI" }[product];
           const value = check.status === "available" ? [check.version, account(check.login)].filter(Boolean).join(" · ") : label3(check.status);
           return line(name, value, check.status !== "available" || check.login === "not-logged-in" ? "attention" : check.login === "unknown" ? "unknown" : "ok");
         })
@@ -4741,7 +4749,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   function ModelPicker({ room, kind, transport, memberId, value, locked, inherited, disabled, load, watch, change }) {
     const { useState, useEffect } = hooks;
-    const acp = kind === "kimi" || kind === "mcode";
+    const acp = kind === "kimi" || kind === "mcode" || kind === "agy";
     const [discover, setDiscover] = useState(false);
     const [refresh, setRefresh] = useState(0);
     const [custom, setCustom] = useState(false);
@@ -4802,7 +4810,7 @@ Please report this to https://github.com/markedjs/marked.`;
       setCustom(false);
       if (acp) {
         setSelectedAcp(id);
-        if (models.length && (transport !== "cli" || kind === "mcode")) setDiscover(true);
+        if (models.length && (transport !== "cli" || kind !== "kimi")) setDiscover(true);
       }
       const pin = kind === "dsh" || kind === "codex" && !locked;
       let nextProvider = value.provider;
@@ -5109,7 +5117,7 @@ Please report this to https://github.com/markedjs/marked.`;
 
   // browser/src/components/ForkPicker.ts
   var label = (key) => t("fork." + key);
-  function ForkPicker({ draft, full, native, change, check }) {
+  function ForkPicker({ draft, full, native, agy, change, check }) {
     const point = draft?.preview;
     const choice = (fork) => el("button", {
       type: "button",
@@ -5131,19 +5139,19 @@ Please report this to https://github.com/markedjs/marked.`;
       draft ? el(
         "div",
         { className: "sqr-fork-body" },
-        native ? el("div", { className: "sqr-fork-notice" }, label("copySession")) : null,
+        agy ? el("div", { className: "sqr-fork-notice" }, label("copyAgy")) : native ? el("div", { className: "sqr-fork-notice" }, label("copySession")) : null,
         el(
           "div",
           { className: "sqr-fork-input" },
-          h(Field, { label: label(native ? "session" : "id") }, el("input", {
+          h(Field, { label: label(agy ? "agy" : native ? "session" : "id") }, el("input", {
             className: "sqr-input",
-            "data-field": native ? "fork-session" : "fork-thread",
+            "data-field": native || agy ? "fork-session" : "fork-thread",
             value: draft.sourceId,
             maxLength: 256,
             autoComplete: "off",
             autoCapitalize: "none",
             spellCheck: false,
-            placeholder: label(native ? "pasteSession" : "paste"),
+            placeholder: label(native || agy ? "pasteSession" : "paste"),
             onChange: (e) => change({ sourceId: e.currentTarget.value })
           })),
           el("button", {
@@ -5158,7 +5166,7 @@ Please report this to https://github.com/markedjs/marked.`;
         point ? el(
           "div",
           { className: "sqr-fork-preview", role: "status" },
-          el("strong", null, label("through") + " " + new Date(point.completedAt).toLocaleString()),
+          el("strong", null, label(agy ? "updated" : "through") + " " + new Date(point.completedAt).toLocaleString()),
           el("span", null, [point.provider, point.model, point.reasoningEffort].filter(Boolean).join(" · ")),
           native ? el("span", null, label("preset") + " · " + (point.preset || label("defaultPreset"))) : null,
           point.active ? el("span", null, label("active")) : null,
@@ -5286,8 +5294,14 @@ Please report this to https://github.com/markedjs/marked.`;
   function effectiveHandle(form) {
     return (form.handle.trim() === "" ? form.name.trim() : form.handle.trim()).replace(/^@+/, "").toLowerCase();
   }
+  function forkKind({ kind, transport }) {
+    if (kind === "dsh" && !transport) return kind;
+    if (kind === "codex" && transport === "app-server") return kind;
+    if (kind === "agy" && transport === "acp") return kind;
+    return void 0;
+  }
   function validateMember(form, members) {
-    if (form.fork && (!form.fork.preview || !form.fork.confirmed || form.kind !== "dsh" && (form.kind !== "codex" || form.transport !== "app-server"))) return "fork.confirm";
+    if (form.fork && (!form.fork.preview || !form.fork.confirmed || !forkKind(form))) return "fork.confirm";
     if (form.name.trim() === "") return "members.error.name";
     const handle = effectiveHandle(form);
     if (handle === "all") return "members.error.reserved";
@@ -5360,9 +5374,9 @@ Please report this to https://github.com/markedjs/marked.`;
       return { ...common, kind: "kimi", transport: form.transport, ...permission === void 0 ? {} : { permission } };
     }
     if (form.transport !== "acp" && form.transport !== "cli") {
-      throw new Error("mcode requires an explicit connection");
+      throw new Error(form.kind + " requires an explicit connection");
     }
-    return { ...common, kind: "mcode", transport: form.transport, ...permission === void 0 ? {} : { permission } };
+    return { ...common, kind: form.kind, transport: form.transport, ...permission === void 0 ? {} : { permission } };
   }
   function createPermissionField(field, value, onChange, label3 = t("members.fieldPermission")) {
     const defaultOption = field.defaultValue === void 0 ? void 0 : field.options.find((option2) => JSON.stringify(option2.value) === JSON.stringify(field.defaultValue));
@@ -5446,7 +5460,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const transports = transportsForKind(backends, form.kind);
     const permissionFields = route?.permissionFields.filter((field) => field.onCreate) ?? [];
     const danger = fullAccess(form);
-    const supportsFork = !!onCheckFork && (route?.kind === "dsh" || route?.kind === "codex" && route.transport === "app-server");
+    const supportsFork = !!onCheckFork && !!route && !!forkKind(route);
     const canSubmit = !saving && route !== void 0 && (!danger || form.confirmedFullAccess === true) && (!form.fork || supportsFork && !!form.fork.preview && form.fork.confirmed);
     const routeNote = route === void 0 ? null : [
       route.transport === void 0 ? null : transportLabel(route.transport),
@@ -5531,6 +5545,7 @@ Please report this to https://github.com/markedjs/marked.`;
           draft: form.fork,
           full: !!fullRoom,
           native: form.kind === "dsh",
+          agy: form.kind === "agy",
           check: onCheckFork,
           change: (fork) => set({ fork, ...!fork?.preview && { provider: "", model: "", reasoningEffort: "" } })
         }) : null,
@@ -5545,7 +5560,7 @@ Please report this to https://github.com/markedjs/marked.`;
         ) : loadModels && roomId && route ? h(ModelPicker, {
           key: [roomId, form.kind, form.transport, form.fork?.preview?.previewId].join("/"),
           inherited: form.fork?.preview,
-          locked: !!form.fork,
+          locked: !!form.fork && form.kind !== "agy",
           room: roomId,
           kind: form.kind,
           transport: route.transport,
@@ -6415,7 +6430,7 @@ Please report this to https://github.com/markedjs/marked.`;
 
   // browser/src/components/OrchestrationPanel.ts
   var label2 = (id) => t("coord." + id);
-  var backendLabels = { kimi: "Kimi ACP", mcode: "MiniMax ACP", codex: "Codex App Server", dsh: "DSH Native" };
+  var backendLabels = { kimi: "Kimi ACP", mcode: "MiniMax ACP", agy: "Antigravity ACP", codex: "Codex App Server", dsh: "DSH Native" };
   var describe2 = (config) => [config.name || label2("name"), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(" · ");
   function friendly(code) {
     if (code === "invalid-target" || code === "stale-control" || code === "stale-stream") return label2("invalidTarget");
@@ -7913,12 +7928,13 @@ ${PLAN_CSS}
       if (selected === null || admin?.setContextMode === void 0) return;
       admin.setContextMode({ room: selected.id, contextMode }).then(() => feed.reload()).catch(fail);
     };
-    const canFork = !!admin?.previewMemberFork && !!admin.addForkedMember && (form.kind === "dsh" ? !!forkSupport?.dsh : form.kind === "codex" && form.transport === "app-server" && !!forkSupport?.codex);
+    const forkBackend = forkKind(form);
+    const canFork = !!admin?.previewMemberFork && !!admin.addForkedMember && !!forkBackend && !!forkSupport?.[forkBackend];
     const checkFork = async () => {
       if (!canFork || !selected || !admin?.previewMemberFork || !form.fork || form.fork.checking) return;
       const sourceId = form.fork.sourceId.trim();
       const native = form.kind === "dsh";
-      const invalidId = native ? "fork.invalidSession" : "fork.invalid";
+      const invalidId = native ? "fork.invalidSession" : form.kind === "agy" ? "fork.invalidAgy" : "fork.invalid";
       const format = native ? /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$/ : /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
       if (!format.test(sourceId)) {
         setFormError(t(invalidId));
@@ -7929,10 +7945,10 @@ ${PLAN_CSS}
       setForm({ ...form, fork: pending2, provider: "", model: "", reasoningEffort: "" });
       try {
         const common = { room: selected.id, ...form.cwd.trim() && { cwd: form.cwd.trim() } };
-        const { preview } = await admin.previewMemberFork(native ? { ...common, kind: "dsh", sessionId: sourceId } : { ...common, kind: "codex", transport: "app-server", threadId: sourceId });
+        const { preview } = await admin.previewMemberFork(native ? { ...common, kind: "dsh", sessionId: sourceId } : form.kind === "agy" ? { ...common, kind: "agy", transport: "acp", sessionId: sourceId } : { ...common, kind: "codex", transport: "app-server", threadId: sourceId });
         setForm((current2) => current2.fork !== pending2 ? current2 : {
           ...current2,
-          provider: preview.provider,
+          provider: current2.kind === "agy" ? "" : preview.provider,
           fork: { sourceId, preview }
         });
       } catch (cause) {
@@ -7958,7 +7974,7 @@ ${PLAN_CSS}
       try {
         const input = toMemberInput(form, selected.id);
         if (form.fork) {
-          if (!canFork || !admin.addForkedMember || !form.fork.preview || !form.fork.confirmed || input.kind !== "dsh" && (input.kind !== "codex" || input.transport !== "app-server")) {
+          if (!canFork || !admin.addForkedMember || !form.fork.preview || !form.fork.confirmed || forkKind(input) !== forkBackend) {
             setFormError(t("fork.fork-expired"));
             return;
           }
@@ -7967,7 +7983,7 @@ ${PLAN_CSS}
             history: form.fork.includeEarlier ? "room" : "since-join",
             confirmed: true
           };
-          await admin.addForkedMember(input.kind === "dsh" ? { ...input, preset: void 0, fork } : { ...input, transport: "app-server", fork });
+          await admin.addForkedMember(input.kind === "dsh" ? { ...input, preset: void 0, fork } : input.kind === "agy" ? { ...input, kind: "agy", transport: "acp", provider: void 0, fork } : { ...input, kind: "codex", transport: "app-server", fork });
         } else await admin.addMember(input);
         if (request === capabilityRequest.current) closeForm();
         feed.reload();

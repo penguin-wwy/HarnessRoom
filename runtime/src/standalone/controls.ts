@@ -146,7 +146,7 @@ export async function controlCommand(
         const { kind, transport } = target.adapter
         return encode(await runtime.application.listModels(caller, {
           room: room.id, memberId, kind, transport, provider: provider ?? saved.provider,
-          model: model ?? saved.model, ...((kind === 'kimi' || kind === 'mcode') && { discover: true }),
+          model: model ?? saved.model, ...((kind === 'kimi' || kind === 'mcode' || kind === 'agy') && { discover: true }),
         }))
       }
       const { settings } = await runtime.application.setModel(caller, {

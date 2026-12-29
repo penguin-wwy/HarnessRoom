@@ -331,3 +331,41 @@ test('the host opt-in notice follows the Kimi ACP route and never becomes a memb
   await setValue(ui.byLabel('连接方式'), 'cli')
   assert.doesNotMatch(page.container.textContent!, /Kimi CLI 和 Kimi Web/)
 })
+
+test('Antigravity forks use ACP and only pass a confirmed preview on commit', async t => {
+  const host = createMockPanelHost({ empty: true })
+  const { room } = await host.createRoom({ name: 'Antigravity' })
+  const check = host.previewMemberFork!
+  const add = host.addForkedMember!
+  const submitted: ForkMemberInput[] = []
+  const checks: unknown[] = []
+  host.previewMemberFork = input => {
+    checks.push(structuredClone(input))
+    return check(input)
+  }
+  host.addForkedMember = input => { submitted.push(input); return add(input) }
+  const { page } = await mount(defaultSources(host))
+  t.after(() => page.unmount())
+  const ui = controls(page.container)
+  await ui.open()
+  await setValue(ui.byLabel('名字'), 'review')
+  await setValue(ui.byLabel('后端'), 'agy')
+  await setValue(ui.byLabel('连接方式'), 'cli')
+  assert.equal(ui.action('use-fork'), null)
+  await setValue(ui.byLabel('连接方式'), 'acp')
+  await setValue(ui.byLabel('权限'), 'ask')
+  await click(ui.action('use-fork'))
+  await setValue(ui.field('fork-session'), sourceId)
+  await click(ui.action('check-fork'))
+  assert.deepEqual(checks, [{ room: room.id, kind: 'agy', transport: 'acp', sessionId: sourceId }])
+  assert.match(page.container.querySelector('.sqr-fork-preview')!.textContent!, /原会话更新时间/)
+  await click(ui.field('fork-confirm'))
+  await click(page.container.querySelector<HTMLButtonElement>('.sqr-add .sqr-button')!)
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0]?.kind, 'agy')
+  assert.equal(submitted[0]?.transport, 'acp')
+  assert.equal(submitted[0]?.permission, 'ask')
+  assert.equal(submitted[0]?.provider, undefined)
+  assert.ok(!JSON.stringify(submitted).includes(sourceId))
+  assert.equal(page.container.querySelector('[data-forked]')?.textContent, '分支')
+})

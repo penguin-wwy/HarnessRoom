@@ -44,7 +44,7 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
 
     const fake = readFileSync(new URL('./fixtures/fake-cli.js', import.meta.url), 'utf8')
     writeFileSync(join(bin, 'package.json'), '{"type":"module"}')
-    for (const product of ['codex', 'kimi', 'mcode']) {
+    for (const product of ['codex', 'kimi', 'mcode', 'agy']) {
       writeFileSync(join(bin, product), '#!/usr/bin/env node\n' + fake, { mode: 0o700 })
     }
     copyFileSync(new URL('./fixtures/fake-kimi.js', import.meta.url), join(bin, 'fake-kimi.js'))
@@ -69,7 +69,7 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
     assert.throws(() => cli('', '--doctor', '--data-dir', 'diagnostic'), /Use --doctor alone/)
     assert(!existsSync(join(consumer, 'diagnostic')))
     const catalog = JSON.parse(cli('', '--backends'))
-    assert.equal(catalog.length, 6)
+    assert.equal(catalog.length, 8)
     const config = ['--member', 'dev=codex:app-server', '--questions', 'dev']
     const ready = cli('/status\n/requests\n/servers\n', ...config, '--max-running', '4', '--max-running-per-room', '2')
     assert.match(ready, /"capacity":\{"running":0,"waiting":0,"uncertain":0\}/)
@@ -116,7 +116,7 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
     const saved = ['--data-dir', 'saved']
     const report = JSON.parse(cli('', ...saved, '--preflight'))
     assert.equal(report.rooms, 1)
-    assert.equal(report.members, 6)
+    assert.equal(report.members, 8)
     assert.equal(JSON.parse(cli('', ...saved, '--migrate')).status, 'imported')
     assert.equal(JSON.parse(cli('', ...saved, '--migrate')).status, 'unchanged')
     assert.deepEqual(JSON.parse(cli('', ...saved, '--list')), listing)
@@ -124,7 +124,7 @@ test('an offline tarball runs all six routes outside the checkout and reopens th
     assert.equal(after, output)
     const backup = JSON.parse(cli('', ...saved, '--backup', 'backup'))
     assert.equal(backup.format, 'sqlite')
-    assert.equal(backup.members, 6)
+    assert.equal(backup.members, 8)
     assert.deepEqual(JSON.parse(cli('', '--verify-backup', 'backup')), { ...backup, status: 'verified' })
     const target = ['--data-dir', 'restored']
     assert.deepEqual(JSON.parse(cli('', '--restore', 'backup', ...target)), { ...backup, status: 'restored' })

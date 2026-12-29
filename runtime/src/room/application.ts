@@ -194,6 +194,7 @@ export class RoomApplication {
     const selected = forkChoice.safeParse(fork)
     if (!selected.success) invalid('invalid-request')
     const supported = config.kind === 'dsh' ? !config.transport && config.permission === undefined && !config.preset
+      : config.kind === 'agy' ? config.transport === 'acp' && !config.provider
       : config.kind === 'codex' && config.transport === 'app-server'
     if (!supported || config.profileRef !== undefined) invalid('unsupported-action')
     return { member: await this.rooms.open(room).addForkedMember(caller.principalId ?? 'owner', config, selected.data,

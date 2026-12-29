@@ -43,7 +43,7 @@ Use a trusted workspace. Server processes start lazily.
   /requests                         list open approvals and questions
   /respond ID allow_once|deny|JSON  answer one request with a decision or answer list
   /tasks [TASK-ID]                  list tasks or check live progress and past attempts
-  /coordinator [codex|kimi|mcode|JSON|off]  read or set the private planner (group/full)
+  /coordinator [codex|kimi|mcode|agy|JSON|off]  read or set the private planner (group/full)
     Enabling sends room history from this point and plan state to the selected model.
   /ask TEXT   /answer QUESTION-ID TEXT     talk to the planner or answer a question
   /plans    /plan JSON              inspect the room or submit an explicit plan

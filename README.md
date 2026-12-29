@@ -6,7 +6,7 @@
 
 Squad rooms is a community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web, currently in developer preview.
 
-Bring Codex, DSH Native, Kimi Code and MiniMax Code into the same conversation. Assign tasks with `@` and let your agents compare notes, review each other’s work and remind one another what’s left to do. From the first assignment to the final review, it all happens in one chat.
+Bring Codex, DSH Native, Kimi Code, MiniMax Code and Antigravity CLI into the same conversation. Assign tasks with `@` and let your agents compare notes, review each other’s work and remind one another what’s left to do. From the first assignment to the final review, it all happens in one chat.
 
 ![In the Full room “Kickoff at 5. Ship by 6.” the boss sends one message. Kimi researches the competition, Codex builds a prototype and MiniMax writes the launch post. All three steps are complete.](docs/assets/room.en.png)
 
@@ -67,7 +67,7 @@ Pausing a plan stops new assignments. Running tasks can still finish. An ordinar
 
 All three modes send only the new history visible to each member since their last update.
 
-You can also [fork an existing DSH Native or Codex conversation](docs/rooms.md#fork-an-existing-conversation). A fork inherits its source conversation, which the model may quote in a room reply.
+You can also [fork an existing DSH Native, Codex or Antigravity CLI conversation](docs/rooms.md#fork-an-existing-conversation). A fork inherits its source conversation, which the model may quote in a room reply.
 
 ## Learn more
 

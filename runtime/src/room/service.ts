@@ -26,7 +26,7 @@ import type { PostCommitAck } from './acknowledgements.js'
 import { readable, RoomWaiters, validateRange } from './reads.js'
 import { memberOptions } from '../storage/records.js'
 import { MemberLane as Lane, type Job, type RoomAdapters } from './lane.js'
-import { buildInput, instructions, peers, roomRules, ROOM_INSTRUCTION_VERSION } from './context.js'
+import { buildInput, forkIntroduction, instructions, peers, roomRules, ROOM_INSTRUCTION_VERSION } from './context.js'
 import { invalid, parseDelegations, parseMentions, planSegments, type Group } from './segments.js'
 import type { Plan } from '../contracts/plan.js'
 import {
@@ -211,7 +211,7 @@ export class RoomService {
       status: 'idle', lastError: null,
       ...(config.interactions && { interactions: { ...config.interactions } }),
       adapter: config.kind !== 'dsh' && config.transport === 'cli' ? { kind: config.kind, transport: 'cli' }
-        : config.kind === 'kimi' || config.kind === 'mcode' ? { kind: config.kind, transport: 'acp' }
+        : config.kind === 'kimi' || config.kind === 'mcode' || config.kind === 'agy' ? { kind: config.kind, transport: 'acp' }
         : config.kind === 'codex' ? { kind: 'codex', transport: 'app-server' }
           : { kind: 'dsh', provider: config.provider, preset: config.preset, permission: config.permission },
     }
@@ -1750,10 +1750,12 @@ export class RoomService {
     let confirm: PostCommitAck | undefined
     let requiresAck = false
     try {
-      const prefix = member.adapter.kind === 'dsh' && !adapter.usesSessionInstructions && lane.firstTurnPending
-        ? instructions(this.room.name, member) + '\n\n'
-        : lane.instructionVersion < ROOM_INSTRUCTION_VERSION
-          ? 'Updated room rules (replace earlier collaboration and delegation rules):\n' + roomRules + '\n\n' : ''
+      const prefix = member.adapter.kind === 'agy' && lane.fork && lane.firstTurnPending
+        ? forkIntroduction + '\n\n'
+        : member.adapter.kind === 'dsh' && !adapter.usesSessionInstructions && lane.firstTurnPending
+          ? instructions(this.room.name, member) + '\n\n'
+          : lane.instructionVersion < ROOM_INSTRUCTION_VERSION
+            ? 'Updated room rules (replace earlier collaboration and delegation rules):\n' + roomRules + '\n\n' : ''
       const verified = member.adapter.kind !== 'dsh' || !lane.priorSession || await lane.verifyNative()
       if (this.stopped || lane.retired || this.storageFailed) return
       if (job.cancelling) outcome = { status: 'cancelled' }

@@ -7,7 +7,7 @@ export type { Activity } from './observation.js'
 import type { PermissionChange, PermissionMismatch, PermissionReceipt } from './permissions.js'
 
 /** Public contracts. A member owns one logical conversation across executions. */
-export type RemoteKind = 'kimi' | 'codex' | 'mcode'
+export type RemoteKind = 'kimi' | 'codex' | 'mcode' | 'agy'
 export type AgentKind = RemoteKind | 'dsh'
 export type Mode = 'persistent' | 'oneshot'
 export type RemoteTransport = 'acp' | 'app-server' | 'cli'
@@ -223,7 +223,7 @@ export type AdapterFactory = (spec: AgentSpec, binding?: AdapterBinding) => Agen
 export type NativeFactory = (spec: NativeAgentSpec, binding?: AdapterBinding) => AgentAdapter
 
 export function serverKey(kind: RemoteKind, mode: Mode = 'persistent'): ServerKey {
-  if (kind !== 'kimi' && kind !== 'codex' && kind !== 'mcode') throw new Error('Unsupported worker kind')
+  if (kind !== 'kimi' && kind !== 'codex' && kind !== 'mcode' && kind !== 'agy') throw new Error('Unsupported worker kind')
   if (mode !== 'persistent' && mode !== 'oneshot') throw new Error('Unsupported worker mode')
   return `${kind}:${mode}`
 }

@@ -1,3 +1,4 @@
+import { isAgyFork } from '../../contracts/fork.js'
 import type { ModelSelection } from '../../contracts/models.js'
 import { supportedSelection } from '../../contracts/configuration.js'
 import { Interactions } from './interactions.js'
@@ -391,14 +392,15 @@ export class AgentServer {
         this.ready = true
         return { status: 'ready', kind: this.kind, mode: this.mode, pid: process.pid, capabilities:
           this.mode === 'persistent' && this.kind === 'codex' ? ['observation','interaction','turn-reference'] :
-          this.mode === 'persistent' && this.kind === 'kimi' ? ['observation','interaction'] : ['observation'] }
+          this.mode === 'persistent' && (this.kind === 'kimi' || this.kind === 'agy') ? ['observation','interaction'] : ['observation'] }
       }
       if (!this.ready) return { status: 'rejected', code: 'invalid_request' }
       switch (command.method) {
         case 'server.initialize': return { status: 'rejected', code: 'invalid_request' }
         case 'server.ping': return { status: 'ok' }
         case 'server.fork': {
-          if (this.kind !== 'codex' || this.mode !== 'persistent' || typeof this.open !== 'function' || !this.open.forks) {
+          const kind = isAgyFork(command.operation) ? 'agy' : 'codex'
+          if (this.kind !== kind || this.mode !== 'persistent' || typeof this.open !== 'function' || !this.open.forks) {
             return { status: 'rejected', code: 'unsupported' }
           }
           return { status: 'fork', result: await this.open.forks.run(command.operation) }

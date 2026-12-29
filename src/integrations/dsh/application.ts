@@ -25,7 +25,7 @@ const roomInput = z.strictObject({
 const memberInput = z.strictObject({
   room: value, name: value, handle: value.optional(),
   role: z.string().trim().max(256).optional(), brief: z.string().trim().max(4000).optional(),
-  kind: z.enum(['dsh', 'kimi', 'codex', 'mcode']), cwd: directory.optional(),
+  kind: z.enum(['dsh', 'kimi', 'codex', 'mcode', 'agy']), cwd: directory.optional(),
   reasoningEffort: value.optional(), model: value.optional(), provider: value.optional(), preset: value.optional(),
   permissionValues: z.record(z.string().min(1).max(256), z.json()).optional(),
   interactions: z.strictObject({input:z.boolean()}).optional(),

@@ -15,7 +15,7 @@ export function cliWorld(t: TestContext, shareKimiWithWeb?: boolean) {
     copyFileSync(new URL(file, import.meta.url), join(bin, file))
   }
   const cli = readFileSync(new URL('./fake-cli.js', import.meta.url), 'utf8')
-  for (const product of ['kimi', 'codex', 'mcode']) {
+  for (const product of ['kimi', 'codex', 'mcode', 'agy']) {
     writeFileSync(join(bin, product), '#!/usr/bin/env node\n' + cli, { mode: 0o700 })
   }
   const previous = process.env.PATH

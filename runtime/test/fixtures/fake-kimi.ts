@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { appendFileSync, existsSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -8,8 +8,9 @@ const mini = process.argv[2] === 'mcode' || /[/\\]mcode$/.test(process.argv[1]!)
 let permissionMode = 'default'
 let model = 'mock/minimax'
 const catalog = existsSync('catalog-options')
-const effortKey = mini ? 'thinkingEffort' : 'thinking'
-let effort = mini ? 'low' : 'off'
+const agy = process.argv[2] === 'agy' || process.argv[1]?.endsWith('/agy')
+const effortKey = agy ? 'thought_level' : mini ? 'thinkingEffort' : 'thinking'
+let effort = mini || agy ? 'low' : 'off'
 function settings() {
   if (catalog) return { configOptions: [
     { id: 'model', currentValue: model, options: [{ group: 'private', options: [
@@ -18,7 +19,7 @@ function settings() {
     { id: 'permissionMode', category: 'thought_level', currentValue: permissionMode,
       options: ['default', 'auto', 'bypassPermissions'].map(value => ({ value })) },
     ...(model === 'alternate' ? [{ id: effortKey, currentValue: effort,
-      options: (mini ? ['low', 'max'] : ['off', 'on']).map(value => ({ value, name: value, description: 'PRIVATE' })) }] : []),
+      options: (mini || agy ? ['low', 'max'] : ['off', 'on']).map(value => ({ value, name: value, description: 'PRIVATE' })) }] : []),
   ] }
   return { configOptions: [
     { id: 'model', currentValue: model }, { id: 'thinkingEffort', currentValue: 'high' },
@@ -28,6 +29,7 @@ function settings() {
 }
 const web = existsSync('web-test')
 let sessionId: string = (web ? 'session_' : '') + randomUUID()
+let changedSource: string | undefined
 let stubborn = false
 let approvalPrompt: number | undefined
 let checking: { id: number; results: string[] } | undefined
@@ -63,8 +65,23 @@ lines.on('line', raw => {
   switch (method) {
     case 'initialize':
       reply({ protocolVersion: 1, agentCapabilities: { loadSession: true,
+        ...(agy && !existsSync('no-fork') && { sessionCapabilities: { list: {}, fork: {}, close: {} } }),
         ...(web && { sessionCapabilities: { close: {} } }) },
         ...(web && { agentInfo: { name: 'Kimi Code CLI', version: existsSync('old-kimi') ? '2.1.1' : '2.10.1' } }) })
+      return
+    case 'session/list': {
+      if (!agy) return void deny()
+      if (!params.cursor) return void reply({ sessions: [], nextCursor: 'next' })
+      const source = JSON.parse(readFileSync('source.json', 'utf8'))
+      if (existsSync('change-during-fork') && source.sessionId === changedSource) source.updatedAt = '2026-12-01T00:00:00Z'
+      reply({ sessions: [source] })
+      return
+    }
+    case 'session/fork':
+      if (!agy || params.sessionId !== JSON.parse(readFileSync('source.json', 'utf8')).sessionId) return void deny()
+      changedSource = params.sessionId
+      if (existsSync('same-id')) sessionId = params.sessionId
+      reply({ sessionId })
       return
     case 'session/close':
       if (params.sessionId !== sessionId || existsSync('reject-close')) return void deny()

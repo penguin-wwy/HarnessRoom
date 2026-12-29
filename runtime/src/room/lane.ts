@@ -142,7 +142,7 @@ export class MemberLane {
           ...(config.kind === 'kimi' && config.transport !== 'cli' && hooks.shareKimiWithWeb === true &&
             { shareKimiWithWeb: true as const }),
           approvalPolicy: config.approvalPolicy, interactions: config.interactions }
-    const binding = prior?.binding && config.kind === 'dsh' && this.fork && 'kind' in this.fork
+    const binding = prior?.binding && config.kind === 'dsh' && this.fork && 'kind' in this.fork && this.fork.kind === 'dsh'
       ? { ...prior.binding, nativeFork: this.fork } : prior?.binding
     const adapter = this.adapter = adapters.register(spec, binding)
     this.policy = new MemberPolicy(member, config, adapter, prior?.permissions)

@@ -43,9 +43,9 @@ The panel and the seven `harness_room_*` tools use the same Runtime.
 Room management requires a trusted human caller. A member's tool messages
 are bound to its active execution. Member calls to `harness_room_say` use
 the same `/delegate @handle task` syntax. A human caller can set `singleRound: true` for one message. Archiving is available in the panel.
-When adding members through a tool, use `kind` of `dsh`, `codex`, `kimi` or
-`mcode`. Omit `transport` for DSH. Use `app-server` for persistent Codex,
-`acp` for persistent Kimi or MiniMax, and `cli` for one-shot commands.
+When adding members through a tool, use `kind` of `dsh`, `codex`, `kimi`,
+`mcode` or `agy`. Omit `transport` for DSH. Use `app-server` for persistent Codex,
+`acp` for persistent Kimi, MiniMax or Antigravity, and `cli` for one-shot commands.
 
 When the room advertises `capabilities.orchestration`, the panel can use
 `POST /coordinator/ask` for a question or clarification and

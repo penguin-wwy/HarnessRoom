@@ -8,6 +8,6 @@ export interface CommandCheck {
 export interface EnvironmentReport {
   node: string
   sqlite: { supported: boolean; version?: string }
-  commands: Record<'codex' | 'kimi' | 'mcode', CommandCheck>
+  commands: Record<'codex' | 'kimi' | 'mcode' | 'agy', CommandCheck>
   daemon: { status: 'available' | 'missing' | 'unavailable' | 'timeout'; login: LoginStatus }
 }

@@ -35,7 +35,7 @@ function memberFields(backends: readonly Backend[]): Record<string, Field> {
     ...MEMBER_FIELDS,
     kind: {
       type: 'string', required: true, enum: [...new Set(backends.map(row => row.kind))],
-      description: 'Backend for the member. MiniMax Code uses mcode.',
+      description: 'Backend for the member. MiniMax Code uses mcode. Antigravity CLI uses agy.',
     },
     transport: {
       type: 'string', enum: [...new Set(remote.map(row => row.transport))],
@@ -97,7 +97,7 @@ export function createRoomTools(options: {
   })
   return [
     tool('harness_room_create',
-      'Create a group chat for DSH, Codex, Kimi and MiniMax members. Only the room administrator may create rooms. Rooms appear in the Squad rooms panel.',
+      'Create a group chat for DSH, Codex, Kimi, MiniMax and Antigravity members. Only the room administrator may create rooms. Rooms appear in the Squad rooms panel.',
       schema({
         name: { type: 'string', required: true, description: 'Room display name.' },
         cwd: { type: 'string', description: 'Default working directory for members; defaults to the Host process directory.' },

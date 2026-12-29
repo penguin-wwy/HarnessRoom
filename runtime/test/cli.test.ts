@@ -25,7 +25,7 @@ const gone = (pid: number) => {
   try { process.kill(pid, 0); return false } catch (cause) { return (cause as NodeJS.ErrnoException).code === 'ESRCH' }
 }
 
-for (const kind of ['kimi', 'codex', 'mcode'] as const) {
+for (const kind of ['kimi', 'codex', 'mcode', 'agy'] as const) {
   test(kind + ' CLI executes once per turn, retains a private conversation and never streams', bounds, async t => {
     const { runtime, cwd, calls } = cliWorld(t)
     const permission = kind === 'codex' ? 'read-only' : kind === 'mcode' ? 'smart' : undefined
@@ -50,6 +50,7 @@ for (const kind of ['kimi', 'codex', 'mcode'] as const) {
     assert.equal(trace[1]!.resume, trace[0]!.sessionId)
     assert.equal(adapter.sessionId, trace[1]!.sessionId)
     assert(trace.every(c => c.args.includes('--model=private/alias')))
+    if (kind === 'agy') assert(trace.every(c => c.args.includes('--disable-slash-commands') && !c.args.join(' ').includes('injected')))
     if (permission) assert(trace.every(c => c.args.includes(permission)))
     if (kind === 'codex') assert(trace[1]!.args.indexOf('--sandbox') < trace[1]!.args.indexOf('resume'))
     assert(!existsSync(join(cwd, 'injected')))
@@ -182,7 +183,7 @@ test('Kimi CLI returns an explicit error before launch when the OS rejects the a
 
 test('room prompts on CLI supply fixed instructions once per conversation and visibility every turn', bounds, async t => {
   const { runtime, cwd, calls } = cliWorld(t)
-  const kinds = ['kimi', 'codex', 'mcode'] as const
+  const kinds = ['kimi', 'codex', 'mcode', 'agy'] as const
   const room = runtime.rooms.create({ name: 'CLI', cwd, mode: 'direct',
     members: kinds.map(kind => ({ handle: kind, kind, transport: 'cli' })) })
   await room.send('@all introduce', { singleRound: true })

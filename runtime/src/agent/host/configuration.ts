@@ -25,7 +25,7 @@ const hostSettings = z.strictObject({
 function environment(kind: RemoteKind): string {
   return JSON.stringify([process.getuid?.(), homedir(),
     kind === 'mcode' ? [process.env.MINIMAX_DATA_DIR, process.env.MINIMAX_PROFILE] :
-    kind === 'kimi' ? process.env.KIMI_CODE_HOME : process.env.CODEX_HOME])
+    kind === 'kimi' ? process.env.KIMI_CODE_HOME : kind === 'codex' ? process.env.CODEX_HOME : undefined])
 }
 
 function matches(profile: KimiProfile, input: RemoteMemberInput): boolean {
@@ -42,7 +42,7 @@ function profileRequired(input: RemoteMemberInput): boolean {
 export class RemoteConfiguration {
   readonly #profiles: KimiProfiles
   readonly #identity: string
-  readonly #initial = { kimi: environment('kimi'), codex: environment('codex'), mcode: environment('mcode') }
+  readonly #initial = { kimi: environment('kimi'), codex: environment('codex'), mcode: environment('mcode'), agy: environment('agy') }
 
   constructor(profiles: KimiProfiles = {}, identityRef = '') {
     this.#profiles = validateProfiles(profiles)
@@ -68,7 +68,7 @@ export class RemoteConfiguration {
     }
     if (!this.current(kind)) throw new RemoteConfigurationError('binding-mismatch')
     const custom = home !== undefined || command !== undefined || !!Object.keys(env ?? {}).length || args !== undefined
-    if ((caps.transport === 'cli' || kind === 'mcode') && (custom || profileRef !== undefined)) throw new RemoteConfigurationError('unmatched-profile')
+    if ((caps.transport === 'cli' || kind === 'mcode' || kind === 'agy') && (custom || profileRef !== undefined)) throw new RemoteConfigurationError('unmatched-profile')
     if (kind === 'codex' && (custom || profileRef !== undefined)) throw new RemoteConfigurationError('external-override')
     let ref = profileRef
     if (caps.supportsProfiles) {
@@ -102,7 +102,7 @@ export class RemoteConfiguration {
             (typeof id !== 'string' || !id.trim() || id.length > 256))) {
         throw new RemoteConfigurationError('binding-mismatch')
       }
-      if (prior.sessionId && !prior.bindingKey && (kind === 'mcode' || caps.transport === 'cli' || ref || this.#identity || common.approvalPolicy || common.interactions || (permission && permission !== caps.defaultPermission))) {
+      if (prior.sessionId && !prior.bindingKey && (kind === 'mcode' || kind === 'agy' || caps.transport === 'cli' || ref || this.#identity || common.approvalPolicy || common.interactions || (permission && permission !== caps.defaultPermission))) {
         throw new RemoteConfigurationError('binding-key-required')
       }
     }

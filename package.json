@@ -1,7 +1,7 @@
 {
   "name": "dsh-harness-room",
   "version": "0.1.0",
-  "description": "Group chat for DSH Native, Codex, Kimi and MiniMax with persistent sessions, one-shot CLI tasks and per-member permissions.",
+  "description": "Group chat for DSH Native, Codex, Kimi, MiniMax and Antigravity with persistent sessions, one-shot CLI tasks and per-member permissions.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -20,7 +20,8 @@
     "group-chat",
     "codex",
     "kimi-code",
-    "minimax-code"
+    "minimax-code",
+    "antigravity-cli"
   ],
   "engines": {
     "dsh": "^0.2.3-alpha.4 || ^0.3.0-rc.3 || ^0.4.0-alpha.1 || ^0.4.1-alpha.1"

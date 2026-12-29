@@ -45,7 +45,7 @@ export function modelError(cause: unknown) {
 /** Never carry options across a room, backend, identity, provider or dependent ACP selection. */
 export function ModelPicker({ room, kind, transport, memberId, value, locked, inherited, disabled, load, watch, change }: Props): ReactElement {
   const { useState, useEffect } = hooks
-  const acp = kind === 'kimi' || kind === 'mcode'
+  const acp = kind === 'kimi' || kind === 'mcode' || kind === 'agy'
   const [discover, setDiscover] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [custom, setCustom] = useState(false)
@@ -100,7 +100,7 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, in
     setCustom(false)
     if (acp) {
       setSelectedAcp(id)
-      if (models.length && (transport !== 'cli' || kind === 'mcode')) setDiscover(true)
+      if (models.length && (transport !== 'cli' || kind !== 'kimi')) setDiscover(true)
     }
     const pin = kind === 'dsh' || (kind === 'codex' && !locked)
     let nextProvider = value.provider

@@ -14,7 +14,7 @@ export const modelUpdate = selection.extend({
 })
 export type ModelUpdate = z.infer<typeof modelUpdate>
 export const modelQuery = z.strictObject({
-  room: modelId, kind: z.enum(['dsh', 'codex', 'kimi', 'mcode']),
+  room: modelId, kind: z.enum(['dsh', 'codex', 'kimi', 'mcode', 'agy']),
   memberId: modelId.optional(), transport: z.enum(['app-server', 'acp', 'cli']).optional(),
   provider: modelId.optional(), model: modelId.optional(), discover: z.literal(true).optional(),
 })

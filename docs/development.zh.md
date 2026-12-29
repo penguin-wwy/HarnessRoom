@@ -41,7 +41,7 @@ export async function snapshot(host: RoomHost, room: string): Promise<Snapshot> 
 
 房间管理需要可信的人类调用身份。成员调用 `harness_room_say` 时绑定到当前执行，文本同样使用 `/delegate @成员 任务`。人类调用者可通过 `singleRound: true` 限制本次回复。归档入口位于面板中。
 
-工具添加成员时，`kind` 可选 `dsh`、`codex`、`kimi` 或 `mcode`。DSH 省略 `transport`。Codex 长连接使用 `app-server`，Kimi 和 MiniMax 长连接使用 `acp`，单次执行使用 `cli`。
+工具添加成员时，`kind` 可选 `dsh`、`codex`、`kimi`、`mcode` 或 `agy`。DSH 省略 `transport`。Codex 长连接使用 `app-server`，Kimi、MiniMax 和 Antigravity 长连接使用 `acp`，单次执行使用 `cli`。
 
 [RoomHost v2 契约](../contracts/room-ui/v2.d.ts) 定义了面板使用的数据。HTTP 前缀为 `/dsh-harness-room/api/v2`。面板通过 GET 读取 `/rooms`、`/backends?room=…`、`/state`、`/history` 和 `/events`（SSE），通过 GET 查询 `/task` 的受控详情，通过 POST 调用 `/room`、`/room/archive`、`/member`、`/member/remove`、`/member/permissions`、`/task/cancel`、`/task/retry`、`/member/recover`、`/member/reset`、`/interaction/respond` 和 `/say`。宿主声明能力后，可通过 GET 读取 `/archives` 和 `/timeline`，通过 POST `/member/continue` 继续确认过的队列。发送消息时提交房间 ID 和带收件人 ID 的结构化片段。支持发送回执时可附带 `requestId`，丢失响应后使用 GET `/send-receipt` 核对。修改权限时提交成员的 `expectedRevision`，通过快照或成员事件确认生效结果。
 

@@ -22,6 +22,7 @@ test('the host check is explicit, refreshable and leaves the room open', async t
   assert.match(details.textContent!, /0.3.0-rc.3/)
   assert.match(details.textContent!, /Kimi Code.*未确认/)
   assert.match(details.textContent!, /MiniMax Code.*未找到/)
+  assert.match(details.textContent!, /Antigravity CLI.*1\.6\.5/)
   assert.equal(checks, 1)
   await click(action('environment-refresh'))
   assert.equal(checks, 2)

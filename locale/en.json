@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Squad rooms",
-    "description": "Bring DSH Native, Codex, Kimi Code and MiniMax Code into one chat. Use @ to assign tasks, choose what each member sees and follow the plan from implementation to review.",
+    "description": "Bring DSH Native, Codex, Kimi Code, MiniMax Code and Antigravity CLI into one chat. Use @ to assign tasks, choose what each member sees and follow the plan from implementation to review.",
     "detail": "docs/DETAIL.md"
   }
 }

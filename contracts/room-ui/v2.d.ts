@@ -2,7 +2,7 @@
 export type ContextMode = 'full' | 'group' | 'direct'
 
 /** Backend capability catalog. Native permission names and JSON values are preserved. */
-export type Product = 'codex' | 'kimi' | 'mcode'
+export type Product = 'codex' | 'kimi' | 'mcode' | 'agy'
 export type BackendKind = 'dsh' | Product
 export type Mode = 'persistent' | 'oneshot'
 export type BackendTransport = 'acp' | 'app-server' | 'cli'
@@ -200,7 +200,7 @@ export type MemberBackend =
   | { kind: 'dsh', transport?: never }
   | { kind: 'codex', transport?: 'app-server' | 'cli' }
   | { kind: 'kimi', transport?: 'acp' | 'cli' }
-  | { kind: 'mcode', transport: 'acp' | 'cli' }
+  | { kind: 'mcode' | 'agy', transport: 'acp' | 'cli' }
 
 export type MemberInput = MemberBackend & {
   reasoningEffort?: string
@@ -221,6 +221,7 @@ export type MemberInput = MemberBackend & {
 /** Owner-only, read-only check. A confirmation is valid only for the inspected room and working directory. */
 export type ForkPreviewInput = { room: string; cwd?: string } & (
   | { kind: 'codex'; transport: 'app-server'; threadId: string }
+  | { kind: 'agy'; transport: 'acp'; sessionId: string }
   | { kind: 'dsh'; sessionId: string; transport?: never }
 )
 export interface ForkPreview {
@@ -229,7 +230,7 @@ export interface ForkPreview {
   preset?: string
   model?: string
   reasoningEffort?: string
-  /** Cut and expiration are Unix timestamps in milliseconds. */
+  /** Unix milliseconds. For Antigravity completedAt is the source's last update time. */
   completedAt: number
   active: boolean
   expiresAt: number
@@ -237,6 +238,7 @@ export interface ForkPreview {
 }
 export type ForkMemberInput = MemberInput & (
   | { kind: 'codex'; transport: 'app-server' }
+  | { kind: 'agy'; transport: 'acp'; provider?: never }
   | { kind: 'dsh'; transport?: never; preset?: never }
 ) & {
   fork: { previewId: string; history: 'since-join' | 'room'; confirmed: true }
@@ -246,7 +248,7 @@ export type ForkMemberInput = MemberInput & (
 export type BackendRoute =
   | { kind: 'dsh', mode: 'native', transport?: never }
   | { kind: 'codex', mode: 'persistent', transport: 'app-server' }
-  | { kind: 'kimi' | 'mcode', mode: 'persistent', transport: 'acp' }
+  | { kind: 'kimi' | 'mcode' | 'agy', mode: 'persistent', transport: 'acp' }
   | { kind: Product, mode: 'oneshot', transport: 'cli' }
 
 export type Backend = BackendRoute & {
@@ -264,7 +266,8 @@ export type AddNow = MemberInput & (
   | { kind: 'codex', transport?: 'app-server', permission?: 'read-only' | 'workspace-write' | 'danger-full-access' }
   | { kind: 'mcode', transport: 'acp', permission?: 'default' | 'auto' | 'bypassPermissions' }
   | { kind: 'codex', transport: 'cli', permission?: 'read-only' | 'workspace-write' | 'danger-full-access' }
-  | { kind: 'kimi', transport: 'cli', permission?: never }
+  | { kind: 'agy', transport: 'acp', permission?: 'reject' | 'ask' }
+  | { kind: 'kimi' | 'agy', transport: 'cli', permission?: never }
   | { kind: 'mcode', transport: 'cli', permission?: 'smart' | 'full' | 'off' }
 )
 
@@ -543,7 +546,7 @@ export interface ModelUpdate extends ModelSelection {
 }
 
 export interface DirectoryCapabilities {
-  memberFork?: { codex?: true; dsh?: true }
+  memberFork?: { codex?: true; dsh?: true; agy?: true }
   historyPolicy?: true
   models?: { list: boolean; update: boolean }
   diagnostics?: true
@@ -603,7 +606,7 @@ export interface NodeView {
 
 /** Host-readable orchestration data. Internal task bindings and backend session IDs are private. */
 export interface CoordinatorConfig {
-  kind: 'kimi' | 'codex' | 'mcode' | 'dsh'
+  kind: 'kimi' | 'codex' | 'mcode' | 'agy' | 'dsh'
   /** Optional display name. A coordinator has no mention handle. */
   name?: string
   provider?: string

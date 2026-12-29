@@ -15,7 +15,7 @@ import { assignment, planningState } from '../orchestration/records.js'
 import { forkOrigin, forkIntent, nativeSessionId, threadId } from '../contracts/fork.js'
 
 const id = z.string().min(1).max(256)
-const kind = z.enum(['codex', 'kimi', 'mcode', 'dsh'])
+const kind = z.enum(['codex', 'kimi', 'mcode', 'agy', 'dsh'])
 const cwd = z.string().min(1).max(4096).refine(isAbsolute)
 const handle = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).refine(h => h !== 'all')
 const stamp = z.string().min(1)
@@ -124,7 +124,12 @@ export function validateRecord(input: unknown): RoomRecord {
     const { binding, pending, options, permissions } = member
     if (member.fork) {
       if (!binding?.sessionId) throw new Error('Invalid fork binding')
-      if ('kind' in member.fork) {
+      if ('kind' in member.fork && member.fork.kind === 'agy') {
+        if (options.kind !== 'agy' || options.transport !== 'acp' || !binding.bindingKey ||
+            !threadId.safeParse(binding.sessionId).success || member.fork.source === binding.sessionId.toLowerCase()) {
+          throw new Error('Invalid Antigravity fork binding')
+        }
+      } else if ('kind' in member.fork) {
         if (options.kind !== 'dsh' || options.transport || options.permission || binding.bindingKey ||
             !nativeSessionId.safeParse(binding.sessionId).success || member.fork.source === binding.sessionId) {
           throw new Error('Invalid native fork binding')

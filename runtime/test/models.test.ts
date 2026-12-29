@@ -42,7 +42,7 @@ test('changes affect only future dispatches, keep old replies intact and survive
   assert.deepEqual(reset.settings, { revision: 3 })
 })
 
-for (const kind of ['kimi', 'mcode'] as const) {
+for (const kind of ['kimi', 'mcode', 'agy'] as const) {
   test(kind + ' reads one scoped ACP catalog on demand and selects native options before prompting', { timeout: 20_000 }, async t => {
     const cwd = mkdtempSync(join(tmpdir(), 'acp-picker-'))
     const rt = await openRuntime({ entry })
@@ -98,7 +98,7 @@ for (const kind of ['kimi', 'mcode'] as const) {
     })
     const changes = trace().filter(m => m.method === 'session/set_config_option')
     assert.deepEqual(changes.map(m => [m.params.configId, m.params.value]),
-      [[kind === 'kimi' ? 'thinking' : 'thinkingEffort', options[1]]])
+      [[kind === 'agy' ? 'thought_level' : kind === 'kimi' ? 'thinking' : 'thinkingEffort', options[1]]])
     await rt.application.setModel(user, {
       room: room.id, memberId: member.id, expectedRevision: 0, model: 'alternate', reasoningEffort: options[0],
     })

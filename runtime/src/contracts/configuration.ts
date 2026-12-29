@@ -53,7 +53,7 @@ export interface PermissionField {
 
 export type RemoteRoute =
   | { kind: 'codex'; transport: 'app-server'; mode: 'persistent' }
-  | { kind: 'kimi' | 'mcode'; transport: 'acp'; mode: 'persistent' }
+  | { kind: 'kimi' | 'mcode' | 'agy'; transport: 'acp'; mode: 'persistent' }
   | { kind: RemoteKind; transport: 'cli'; mode: 'oneshot' }
 
 export type RemoteBackend = RemoteRoute & {
@@ -87,6 +87,9 @@ const drivers: readonly RemoteBackend[] = [
   { kind: 'mcode', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
     permissionFields: [{ name: 'permissionMode', source: 'native', onCreate: true, updateAt: 'next-turn',
       options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }] }] },
+  { kind: 'agy', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
+    interactions: { approval: true, input: false },
+    permissionFields: [choice('permission', 'local-policy', 'immediate', 'reject', 'ask')] },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [{ name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-turn',
       options: codexSandboxes.map(value => ({ value })) }] },
@@ -94,6 +97,8 @@ const drivers: readonly RemoteBackend[] = [
     permissionFields: [] },
   { kind: 'mcode', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [choice('permission', 'native', 'next-turn', 'smart', 'full', 'off')] },
+  { kind: 'agy', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
+    permissionFields: [] },
 ]
 
 export function listRemoteBackends(): readonly RemoteBackend[] {

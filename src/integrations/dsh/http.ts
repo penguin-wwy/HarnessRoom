@@ -133,7 +133,8 @@ export function memberView(raw: unknown): Record<string, unknown> {
     createdAt: str(member.createdAt),
     adapter: { kind: str(adapter.kind) },
     modelInfo: modelView(member.modelInfo),
-    ...(member.forked === true && (adapter.kind === 'dsh' || adapter.kind === 'codex' && adapter.transport === 'app-server') &&
+    ...(member.forked === true && (adapter.kind === 'dsh' || adapter.kind === 'agy' && adapter.transport === 'acp' ||
+      adapter.kind === 'codex' && adapter.transport === 'app-server') &&
       { forked: true }),
     ...(adapter.kind === 'kimi' && adapter.transport === 'acp' && typeof member.kimiWebShared === 'boolean' &&
       { kimiWebShared: member.kimiWebShared }),
@@ -536,7 +537,7 @@ export function createRoomHttp(options: HttpOptions): {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
           const features = {
             ...(admin.previewMemberFork && admin.addForkedMember &&
-              { memberFork: { codex: true, ...(admin.supportsNativeFork && { dsh: true }) } }),
+              { memberFork: { codex: true, agy: true, ...(admin.supportsNativeFork && { dsh: true }) } }),
             ...(admin.hasHistory && { history: { archives: !!admin.listArchives, timeline: !!admin.getTimeline } }),
             ...(options.checkEnvironment && { diagnostics: true }),
             ...(admin.setHistoryPolicy && { historyPolicy: true }),

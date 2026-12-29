@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add Antigravity CLI (`agy`) as a persistent ACP member or coordinator and
+  a one-shot CLI member. ACP supports forking saved CLI conversations,
+  streaming replies and reviewing eligible one-time tool requests.
+
 ## 0.1.0 (2026-12-27)
 
 ### Developer preview

@@ -12,6 +12,7 @@ const labels: Record<string, [string, string]> = {
   privacy: ['启用后，所选模型会收到房间新增消息（含单独点名的消息）、当前计划和执行状态。切换后端时，新会话会读取启用以来的记录。', 'The model receives new room messages, including individually addressed messages, plans and execution status. A replacement session can read messages since activation.'],
   'access.codex': ['使用只读沙箱，不申请提权。仍可通过后端工具读取工作区。', 'Uses a read-only sandbox with no escalation requests. Backend tools may still read the workspace.'],
   'access.kimi': ['拒绝 Kimi 提交给 ACP 的审批请求。后端自行允许的工具仍可能运行。', 'Declines Kimi ACP approvals. Tools permitted directly by the backend may still run.'],
+  'access.agy': ['拒绝 ACP 审批请求。Antigravity 自行允许的工具仍可能运行。', 'Declines ACP approvals. Antigravity may still run tools permitted by its settings.'],
   'access.mcode': ['使用默认权限并拒绝 ACP 审批请求。后端自行允许的工具仍可能运行。', 'Uses default permissions and declines ACP approvals. Tools permitted directly by the backend may still run.'],
   'access.dsh': ['独立会话会拒绝工具执行，需宿主支持会话级限制。', 'The dedicated session denies tool execution and requires scoped host controls.'],
   backend: ['管理员后端', 'Coordinator backend'],

@@ -37,7 +37,7 @@ test('the host lists Native plus the Runtime catalog without starting work or ex
   assert.equal(live.permissionFields[0]?.updateAt, 'immediate')
   assert.equal(projectRemoteBackend(live).permissionFields[0]?.updateAt, 'immediate')
   assert.equal(plugin.runtime.listRemoteBackends().some(backend => backend.kind === 'mcode'), true)
-  assert.equal((result.payload.backends as unknown[]).length, 7)
+  assert.equal((result.payload.backends as unknown[]).length, 9)
   assertPublicPayload(result.payload)
   assert.deepEqual(plugin.runtime.servers(), [])
   assert.equal(fake.dsh.creates + fake.dsh.resumes + fake.dsh.followups, 0)
@@ -158,12 +158,13 @@ test('CLI routes are explicit and the add-member tool uses the public catalog', 
   await room.flush()
   const tool = fake.tool('harness_room_add_member')
   const { properties } = tool.parameters as { properties: Record<string, { enum: string[], description: string }> }
-  assert.deepEqual(properties.kind!.enum, ['dsh', 'kimi', 'codex', 'mcode'])
+  assert.deepEqual(properties.kind!.enum, ['dsh', 'kimi', 'codex', 'mcode', 'agy'])
   assert.deepEqual(properties.transport!.enum, ['acp', 'app-server', 'cli'])
   assert.match(properties.permission!.description, /mcode\/cli \(permission\) = smart, full, off/)
   assert.doesNotMatch(properties.permission!.description, /kimi\/cli/)
   for (const adapter of [
     { kind: 'mcode', transport: 'cli', permission: 'off' },
+    { kind: 'agy', transport: 'cli' },
     { kind: 'codex', transport: 'cli', permission: 'danger-full-access' },
     { kind: 'kimi', transport: 'cli' },
   ]) {
@@ -180,12 +181,12 @@ test('CLI routes are explicit and the add-member tool uses the public catalog', 
   assert.deepEqual(plugin.runtime.servers(), [])
 })
 
-test('three persistent products keep independent sessions across two panel and tool turns', async t => {
+test('four persistent products keep independent sessions across two panel and tool turns', async t => {
   const { dir, fake, plugin, request } = await mountHost(t)
   const room = plugin.runtime.rooms.create({ name: 'Persistent', cwd: dir })
   await room.flush()
   const ids: string[] = []
-  for (const [kind, transport] of [['mcode', 'acp'], ['codex', 'app-server'], ['kimi', 'acp']]) {
+  for (const [kind, transport] of [['mcode', 'acp'], ['codex', 'app-server'], ['kimi', 'acp'], ['agy', 'acp']]) {
     const result = await request('POST', '/v2/member', { room: room.id, name: kind, kind, transport, model: 'stress' })
     assert.equal(result.status, 200)
     ids.push((result.payload.member as { id: string }).id)
@@ -196,12 +197,12 @@ test('three persistent products keep independent sessions across two panel and t
   await room.waitForIdle()
   const initial = sessions()
   assert.ok(initial.every(Boolean))
-  assert.equal(new Set(initial).size, 3)
+  assert.equal(new Set(initial).size, 4)
   await fake.tool('harness_room_say').execute({ room: room.id, text: '@all second' })
   await room.waitForIdle()
   assert.deepEqual(sessions(), initial)
   const snapshot = await room.getState(room.id)
-  assert.equal(snapshot.deliveries.length, 6)
+  assert.equal(snapshot.deliveries.length, 8)
   assert.ok(snapshot.deliveries.every(row => row.state === 'replied'))
   for (const id of ids) {
     const replies = snapshot.messages.filter(row => row.from.kind === 'member' && row.from.id === id)

@@ -45,7 +45,7 @@ test('S16. a manager chooses a persistent model, asks without addressing and dis
   t.after(() => page.unmount())
   const view = ui(page.container)
   await click(view.action('toggle-plans'))
-  assert.equal(view.field('coord-backend').options.length, 4)
+  assert.equal(view.field('coord-backend').options.length, 5)
   assert.equal(view.field('coord-backend').value, 'codex')
   await setValue(view.field('coord-name'), '  排期员  ')
   await setValue(view.field('model'), 'gpt-6.3-astra')

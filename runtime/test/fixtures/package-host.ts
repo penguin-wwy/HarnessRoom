@@ -61,6 +61,8 @@ try {
   const room = initial.rooms.create({ name: 'package', cwd, members: [
     { kind: 'kimi', handle: 'kimi' }, { kind: 'codex', handle: 'codex', model: 'custom/alias' },
     { kind: 'mcode', handle: 'mini', transport: 'acp' },
+    { kind: 'agy', handle: 'agy', transport: 'acp' },
+    { kind: 'agy', handle: 'acli', transport: 'cli' },
     { kind: 'kimi', handle: 'kcli', transport: 'cli' },
     { kind: 'codex', handle: 'ccli', transport: 'cli' },
     { kind: 'mcode', handle: 'mcli', transport: 'cli' },
@@ -71,18 +73,18 @@ try {
   assert.deepEqual(state.deliveries.map(d => d.state), ['replied', 'replied'])
   assert.equal(state.messages.at(-1)?.text, 'checked')
   const routes = initial.listRemoteBackends()
-  assert.equal(routes.length, 6)
+  assert.equal(routes.length, 8)
   const bindings = (rt: typeof initial) => state.members.map(m => rt.adapters.get(m.id).sessionId)
   const countCalls = () => readFileSync('calls', 'utf8').trim().split('\n').length
   const changes: Record<string, Record<string, string>> = {
     kimi: { permission: 'read-only' }, codex: { sandbox: 'danger-full-access', approvalPolicy: 'never' },
-    mini: { permissionMode: 'auto' }, ccli: { sandbox: 'read-only' }, mcli: { permission: 'smart' },
+    agy: { permission: 'ask' }, mini: { permissionMode: 'auto' }, ccli: { sandbox: 'read-only' }, mcli: { permission: 'smart' },
   }
   await room.send('@all end_turn')
   await room.waitForIdle()
   const references = bindings(initial)
   assert(references.every(Boolean))
-  assert.equal(new Set(references).size, 6)
+  assert.equal(new Set(references).size, 8)
   for (const member of state.members) {
     const values = changes[member.handle]
     if (!values) continue
@@ -91,11 +93,11 @@ try {
     })
     assert.equal(permissions.configRevision, 1)
   }
-  assert.equal(countCalls(), 3)
+  assert.equal(countCalls(), 4)
   await room.send('@all end_turn')
   await room.waitForIdle()
   const twoRounds = await room.getState(room.id)
-  assert.equal(twoRounds.deliveries.length, 14)
+  assert.equal(twoRounds.deliveries.length, 18)
   assert.ok(twoRounds.deliveries.every(d => d.state === 'replied' && !!d.replyMessageId))
   for (const member of twoRounds.members) {
     const changesForMember = changes[member.handle]
@@ -104,11 +106,11 @@ try {
     assert.deepEqual(member.permissions?.effective, changesForMember)
   }
   assert.deepEqual(bindings(initial), references)
-  assert.equal(countCalls(), 6)
+  assert.equal(countCalls(), 8)
   const workers = await initial.inspect()
-  assert.equal(workers.length, 6)
+  assert.equal(workers.length, 8)
   for (const worker of workers) {
-    assert.equal(worker.ownedGroups, ['kimi:persistent', 'mcode:persistent'].includes(worker.key) ? 1 : 0)
+    assert.equal(worker.ownedGroups, ['kimi:persistent', 'mcode:persistent', 'agy:persistent'].includes(worker.key) ? 1 : 0)
     assert.equal(worker.worker?.awaitingAck, 0)
     assert.equal(worker.worker?.running, 0)
     pids.push(worker.pid!)
@@ -121,17 +123,17 @@ try {
     assert.equal(restored.getTasks().length, 0)
     assert.equal(reopened.servers().length, 0)
     assert.equal(prompts, 3)
-    assert.equal(countCalls(), 6)
+    assert.equal(countCalls(), 8)
     assert.deepEqual(bindings(reopened), references)
     const snapshot = await restored.getState(room.id)
     assert.deepEqual(snapshot.messages, twoRounds.messages)
     assert.deepEqual(snapshot.members.map(m => m.permissions), twoRounds.members.map(m => m.permissions))
     await restored.send('@all end_turn')
     await restored.waitForIdle()
-    assert.equal(restored.getTasks().length, 6)
+    assert.equal(restored.getTasks().length, 8)
     assert(restored.getTasks().every(task => task.state === 'completed'))
     assert.equal(prompts, 4)
-    assert.equal(countCalls(), 9)
+    assert.equal(countCalls(), 12)
     assert.deepEqual(bindings(reopened), references)
     assert.equal(methods.filter(method => method === 'thread/start').length, 1)
     assert.equal(methods.filter(method => method === 'thread/resume').length, 2)

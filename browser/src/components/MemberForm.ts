@@ -133,10 +133,16 @@ export function effectiveHandle(form: MemberFormState): string {
   return (form.handle.trim() === '' ? form.name.trim() : form.handle.trim()).replace(/^@+/, '').toLowerCase()
 }
 
+export function forkKind({ kind, transport }: { kind: MemberKind; transport?: BackendTransport | '' }) {
+  if (kind === 'dsh' && !transport) return kind
+  if (kind === 'codex' && transport === 'app-server') return kind
+  if (kind === 'agy' && transport === 'acp') return kind
+  return undefined
+}
+
 /** Local checks that need no request. Returns a locale key, or null when the form can be sent. */
 export function validateMember(form: MemberFormState, members: readonly Member[]): string | null {
-  if (form.fork && (!form.fork.preview || !form.fork.confirmed ||
-      (form.kind !== 'dsh' && (form.kind !== 'codex' || form.transport !== 'app-server')))) return 'fork.confirm'
+  if (form.fork && (!form.fork.preview || !form.fork.confirmed || !forkKind(form))) return 'fork.confirm'
   if (form.name.trim() === '') return 'members.error.name'
   const handle = effectiveHandle(form)
   if (handle === 'all') return 'members.error.reserved'
@@ -211,9 +217,9 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
     return { ...common, kind: 'kimi', transport: form.transport, ...(permission === undefined ? {} : { permission }) }
   }
   if (form.transport !== 'acp' && form.transport !== 'cli') {
-    throw new Error('mcode requires an explicit connection')
+    throw new Error(form.kind + ' requires an explicit connection')
   }
-  return { ...common, kind: 'mcode', transport: form.transport, ...(permission === undefined ? {} : { permission }) }
+  return { ...common, kind: form.kind, transport: form.transport, ...(permission === undefined ? {} : { permission }) }
 }
 
 export interface MemberFormProps {
@@ -303,7 +309,7 @@ export function MemberForm({
   const transports = transportsForKind(backends, form.kind)
   const permissionFields = route?.permissionFields.filter(field => field.onCreate) ?? []
   const danger = fullAccess(form)
-  const supportsFork = !!onCheckFork && (route?.kind === 'dsh' || route?.kind === 'codex' && route.transport === 'app-server')
+  const supportsFork = !!onCheckFork && !!route && !!forkKind(route)
   const canSubmit = !saving && route !== undefined && (!danger || form.confirmedFullAccess === true) &&
     (!form.fork || (supportsFork && !!form.fork.preview && form.fork.confirmed))
   const routeNote = route === undefined ? null : [
@@ -367,14 +373,14 @@ export function MemberForm({
           ...(form.fork && { fork: { sourceId: form.fork.sourceId }, provider: '', model: '', reasoningEffort: '' }) }),
       })),
       supportsFork && onCheckFork ? h(ForkPicker, {
-        draft: form.fork, full: !!fullRoom, native: form.kind === 'dsh', check: onCheckFork,
+        draft: form.fork, full: !!fullRoom, native: form.kind === 'dsh', agy: form.kind === 'agy', check: onCheckFork,
         change: fork => set({ fork, ...(!fork?.preview && { provider: '', model: '', reasoningEffort: '' }) }),
       }) : null,
       form.fork && !form.fork.preview ? null : loadModels && !route ? h(Field, { label: t('members.fieldModel') },
         el('select', { className: 'sqr-input', disabled: true },
           el('option', { value: '' }, t('members.connectionPlaceholder'))))
       : loadModels && roomId && route ? h(ModelPicker, { key: [roomId, form.kind, form.transport, form.fork?.preview?.previewId].join('/'),
-        inherited: form.fork?.preview, locked: !!form.fork,
+        inherited: form.fork?.preview, locked: !!form.fork && form.kind !== 'agy',
         room: roomId, kind: form.kind, transport: route.transport, value: form, load: loadModels, watch: watchModels, change: set,
       }) : h(Field, { label: modelLabel }, el('input', {
         className: 'sqr-input',

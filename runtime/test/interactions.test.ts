@@ -39,14 +39,14 @@ test('asynchronous inbound RPC does not block outbound replies, duplicate IDs or
   assert.equal(written.length,2)
 })
 
-for (const action of ['approve','disable','cancel'] as const) {
-  test('Kimi ask isolates duplicate requests and handles '+action,{timeout:12000},async t=>{
+for (const kind of ['kimi', 'agy'] as const) for (const action of ['approve','disable','cancel'] as const) {
+  test(kind + ' ask isolates duplicate requests and handles '+action,{timeout:12000},async t=>{
     const cwd=mkdtempSync(join(tmpdir(),'room-ask-'))
     writeFileSync(join(cwd,'guide.md'),'example')
     const rt=createRuntime({entry:new URL('./fixtures/protocol-worker.js',import.meta.url), dataDir:cwd, storage:'sqlite'})
     await rt.ready
     t.after(async()=>{try {await rt.dispose()}finally{rmSync(cwd,{recursive:true,force:true})}})
-    const room=rt.rooms.create({name:'Ask',cwd,members:[{kind:'kimi',handle:'a',permission:'ask'}]})
+    const room=rt.rooms.create({name:'Ask',cwd,members:[{kind,transport:'acp',handle:'a',permission:'ask'}]})
     const cards=new Map<string,Interaction>()
     room.subscribe(room.id,e=>{
       if(e.type==='delivery')for(const card of e.delivery.interactions??[])cards.set(card.interactionId,card)
@@ -56,6 +56,7 @@ for (const action of ['approve','disable','cancel'] as const) {
     assert.equal(cards.size,1)
     const card=[...cards.values()][0]!
     assert.equal(card.kind,'approval')
+    assert.equal(card.title, kind === 'agy' ? 'Antigravity ACP' : 'Kimi ACP')
     assert.match(card.scope,/guide.md/)
     const state=await room.getState(room.id)
     assert.equal(state.deliveries[0]?.progress?.activity,'waiting_approval')
@@ -76,7 +77,7 @@ for (const action of ['approve','disable','cancel'] as const) {
       const results=await Promise.all([rt.application.respond(trusted,input),rt.application.respond(trusted,input)])
       assert.deepEqual(results[0],results[1])
     }else if(action==='disable'){
-      await room.setPermissions({room:room.id,memberId:card.memberId,expectedRevision:0,action:'set',values:{permission:'allow'}})
+      await room.setPermissions({room:room.id,memberId:card.memberId,expectedRevision:0,action:'set',values:{permission:kind === 'agy' ? 'reject' : 'allow'}})
     }else{
       assert.ok(await room.cancel(card.taskId))
     }

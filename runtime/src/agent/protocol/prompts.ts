@@ -29,7 +29,7 @@ function inside(cwd: string, raw: unknown, creating = false): string | undefined
 }
 
 export function acpApproval(port: Interactions, native: IncomingRequest, call: Fields,
-  options: Fields[], cwd: string, fallback: unknown): unknown {
+  options: Fields[], cwd: string, fallback: unknown, title = 'Kimi ACP'): unknown {
   const once = options.filter(o => o.kind === 'allow_once')
   const grant = once[0]?.optionId
   const deny = options.find(o => o.kind === 'reject_once')?.optionId
@@ -59,7 +59,7 @@ export function acpApproval(port: Interactions, native: IncomingRequest, call: F
     } catch { return }
   })
   if (paths.some(path => !path)) return fallback
-  return port.offer(native, { kind: 'approval', blocking: true, title: 'Kimi ACP',
+  return port.offer(native, { kind: 'approval', blocking: true, title,
     scope: (call.kind === 'read' ? 'Read' : 'Edit') + ' · ' + paths.join(', '), options: ['allow_once','deny'] },
     choice => {
       const optionId = choice.kind === 'approval' && choice.decision === 'allow_once' ? grant : deny

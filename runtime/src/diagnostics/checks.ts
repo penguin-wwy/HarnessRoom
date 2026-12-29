@@ -6,7 +6,7 @@ import { workerEnvironment } from '../agent/transport/launch-profiles.js'
 import { terminateGroup } from '../agent/transport/process-manager.js'
 import type { CommandCheck, LoginStatus } from '../contracts/environment.js'
 
-type Product = 'codex' | 'kimi' | 'mcode'
+type Product = 'codex' | 'kimi' | 'mcode' | 'agy'
 type Output = { stdout: string; stderr: string; code: number | null }
 const limit = 8192
 
@@ -82,8 +82,13 @@ export async function checkCommand(product: Product, signal: AbortSignal): Promi
     if (signal.aborted) return { status: 'timeout', ...unknown }
     // A numeric version is the only command output that can leave the probe.
     const version = output?.code === 0
-      ? /^(?:(?:codex(?:-cli)?|kimi(?: code)?|mcode|minimax code)\s+)?v?(\d{1,5}\.\d{1,5}\.\d{1,5})(?:[-+][\w.-]+)?$/i.exec(output.stdout || output.stderr)?.[1]
+      ? /^(?:(?:codex(?:-cli)?|kimi(?: code)?|agy|antigravity cli|mcode|minimax code)\s+)?v?(\d{1,5}\.\d{1,5}\.\d{1,5})(?:[-+][\w.-]+)?$/i.exec(output.stdout || output.stderr)?.[1]
       : undefined
+    if (version && product === 'agy') {
+      const status = await read(path, ['login', '--status'], signal)
+      return { status: 'available', version, login: status?.code === 0 ? 'authenticated' :
+        status?.code === 1 ? 'not-logged-in' : 'unknown' }
+    }
     if (version) return { status: 'available', version, login: product === 'codex' ? await login(path, signal) : 'unknown' }
   } catch { /* Native error text can contain paths, account names or tool output. */ }
   return { status: 'failed', ...unknown }

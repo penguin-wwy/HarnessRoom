@@ -226,8 +226,8 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   assert.equal(unsigned.status, 401, 'the installed route also requires a verified DSH owner')
   const catalog = (await request('GET', '/v2/backends?room=' + room)).payload.backends as Backend[]
   assert.deepEqual(catalog.map(row => [row.kind, row.transport]), [
-    ['dsh', undefined], ['kimi', 'acp'], ['codex', 'app-server'], ['mcode', 'acp'],
-    ['codex', 'cli'], ['kimi', 'cli'], ['mcode', 'cli'],
+    ['dsh', undefined], ['kimi', 'acp'], ['codex', 'app-server'], ['mcode', 'acp'], ['agy', 'acp'],
+    ['codex', 'cli'], ['kimi', 'cli'], ['mcode', 'cli'], ['agy', 'cli'],
   ])
   const stream = await request('GET', '/v2/events?room=' + room)
   for (const { kind, transport, permissionFields } of catalog) {
@@ -256,7 +256,7 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   assert.deepEqual(snapshot.capabilities?.actions, ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'])
   assert.equal(stream.events.every(event => event.streamId === snapshot.streamId), true)
   const before = snapshot.members
-  assert.equal(before.filter(member => member.permissions?.configRevision === 1).length, 5)
+  assert.equal(before.filter(member => member.permissions?.configRevision === 1).length, 6)
   assert.equal(before.filter(member => member.permissions?.applyState === 'pending').length, 4)
   stream.close()
   await dispose()

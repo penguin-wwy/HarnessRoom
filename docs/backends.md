@@ -16,7 +16,8 @@ You can install just the one you want to try.
 | Codex App Server | Streaming | Thread ID | Optional one-time approvals and non-sensitive questions |
 | Kimi Code ACP | Streaming | Unavailable | Select `ask` to review eligible reads and edits |
 | MiniMax Code ACP | Streaming | Unavailable | Uses the backend's permission mode |
-| Codex, Kimi Code or MiniMax Code CLI | Final result only | Unavailable | No interactive cards |
+| Antigravity CLI over ACP | Streaming | CLI conversation ID | Select `ask` to review eligible reads and edits |
+| Codex, Kimi Code, MiniMax Code or Antigravity in CLI mode | Final result only | Unavailable | No interactive cards |
 
 The plugin declares DSH `^0.2.3-alpha.4 || ^0.3.0-rc.3 || ^0.4.0-alpha.1 || ^0.4.1-alpha.1`.
 The minimum remains `0.2.3-alpha.4`. Installation and Native session
@@ -33,7 +34,7 @@ and permissions depend on your local configuration.
 ## Environment checks
 
 Run `npm run doctor` in a built checkout or `dsh-harness-room-doctor`
-from an installed package to check DSH, Node.js, SQLite, the three local
+from an installed package to check DSH, Node.js, SQLite, the four local
 commands and the shared Codex server. A missing DSH CLI or incompatible
 Node version for a known DSH release gives a nonzero exit status. An
 unavailable optional backend does not block the others.
@@ -44,7 +45,7 @@ active store and Native service registration. Only a signed-in
 owner can request it. No session, thread or model turn is created.
 
 Codex CLI and App Server report their default account status separately.
-Custom providers may not need that account. Kimi and MiniMax logins stay
+Custom providers may not need that account. Antigravity reports login status through `agy login --status`. Kimi and MiniMax logins stay
 unverified until normal use when no read-only status command is available.
 Neither check copies credentials or starts a sign-in flow.
 
@@ -56,6 +57,8 @@ Neither check copies credentials or starts a sign-in flow.
 | Codex | Existing App Server, one thread per member | Run an accessible server under `CODEX_HOME` or `~/.codex`. The default sandbox is `read-only`. You may select `workspace-write` or `danger-full-access`. |
 | Kimi Code | Dedicated `kimi acp` process per member | Make `kimi` available on the host path and sign in under the host account. Tool requests default to `reject`. Select `ask` to review requests individually. `read-only` and `allow` grant eligible requests once. |
 | MiniMax Code | Dedicated `mcode acp` process per member | Choose `default`, `auto` or `bypassPermissions` for `permissionMode`. Leave it unset to inherit the backend configuration. |
+| Antigravity CLI | Dedicated `agy acp` process per member | Run `agy login` under the DSH account. ACP permission requests default to `reject`. Use `ask` for eligible reads and edits. Tools already permitted by the backend may still run. |
+| Antigravity CLI | CLI | Sends one message over stdin and resumes with `--conversation`. Uses local permissions. |
 | Codex | CLI | `sandbox` accepts `read-only`, `workspace-write` or `danger-full-access`. |
 | Kimi Code | CLI | No permission selector. The prompt is a process argument and may be visible to local users. |
 | MiniMax Code | CLI | `permission` accepts `smart`, `full` or `off`. |
@@ -100,7 +103,7 @@ blank to use the backend defaults.
   To change providers, wait for an empty queue, confirm a session reset,
   then choose the provider before the next task. A reset starts a new
   conversation.
-- **Kimi Code and MiniMax Code** offer **Load models**. An existing ACP
+- **Kimi Code, MiniMax Code and Antigravity CLI** offer **Load models**. An existing ACP
   session can supply its current choices. When a preview is necessary,
   the plugin reuses a temporary ACP session without sending a prompt.
   The backend may keep an empty session record. Kimi CLI has no effort
@@ -143,7 +146,7 @@ lag, so keep sending from the room to avoid concurrent edits.
 
 Select **Permission** beside a configurable member to change its settings
 or restore the backend defaults. Compare **Requested** and **Last confirmed**
-to check whether a change took effect. Kimi ACP applies its local approval
+to check whether a change took effect. Kimi and Antigravity ACP apply their local approval
 policy immediately. Codex App Server applies the change when the member
 reopens its session before the next turn. MiniMax ACP and editable CLI
 members apply changes on their next turn. Existing tasks keep running.
@@ -228,10 +231,10 @@ Open **Details** on a receipt for observations and recent attempts. The
 panel displays a countdown only for a reported retry deadline. Two minutes
 without activity triggers a hint. No idle duration cancels or replays work.
 
-- Choose the Kimi ACP local policy `ask` to review one-time read and edit
+- Choose `ask` on Kimi or Antigravity ACP to review one-time read and edit
   requests with verifiable workspace targets. The default remains `reject`.
-  Kimi can perform operations in the working directory without issuing an
-  ACP request. This policy handles only requests Kimi sends. Use a trusted
+  The backend can perform operations in the working directory without issuing an
+  ACP request. This policy handles only requests sent to the client. Use a trusted
   workspace.
 - Codex App Server defaults to `approvalPolicy=never`. Use `on-request`
   for scoped file changes and supported status queries. Opt into

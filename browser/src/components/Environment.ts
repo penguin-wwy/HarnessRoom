@@ -31,9 +31,10 @@ function Report({ report }: { report: EnvironmentReport }): ReactElement {
     el('dl', null,
       line('Codex App Server', daemon.status === 'available' ? label('connected') + ' · ' + account(daemon.login)
         : label(daemon.status), daemon.status === 'available' && daemon.login !== 'not-logged-in' ? 'ok' : 'attention'),
-      ...(['codex', 'kimi', 'mcode'] as const).map(product => {
+      ...(['codex', 'kimi', 'mcode', 'agy'] as const).map(product => {
         const check = commands[product]
-        const name = { codex: 'Codex CLI', kimi: 'Kimi Code', mcode: 'MiniMax Code' }[product]
+        if (!check) return null
+        const name = { codex: 'Codex CLI', kimi: 'Kimi Code', mcode: 'MiniMax Code', agy: 'Antigravity CLI' }[product]
         const value = check.status === 'available' ? [check.version, account(check.login)].filter(Boolean).join(' · ')
           : label(check.status)
         return line(name, value, check.status !== 'available' || check.login === 'not-logged-in' ? 'attention'

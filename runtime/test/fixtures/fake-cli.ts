@@ -15,8 +15,12 @@ const print = (event: object) => process.stdout.write(JSON.stringify(event) + '\
 async function run() {
   let input = option('--prompt') ?? ''
   for await (const chunk of process.stdin) input += chunk.toString()
+  if (kind === 'agy') {
+    if (option('--input-format') !== 'stream-json' || option('--output-format') !== 'stream-json') throw new Error('format')
+    input = JSON.parse(input).message.content
+  }
   const flag = input.split('\n').at(-1)
-  const resume = option('--session') ?? option('resume')
+  const resume = option('--session') ?? option('--conversation') ?? option('resume')
   const sessionId = flag === 'mismatch' ? 'other' : resume ?? randomUUID()
   appendFileSync('calls', JSON.stringify({ kind, args, input, resume, sessionId, pid: process.pid }) + '\n')
   const text = flag === 'delegate' ? '/delegate @peer ok' : flag === 'nonzero' || flag === 'hang'
@@ -32,6 +36,10 @@ async function run() {
     print({ role: 'assistant', content: 'ignored', tool_calls: [{ id: 'test' }] })
     print({ role: 'assistant', content: text })
     if (flag !== 'incomplete') print({ type: 'session.resume_hint', session_id: sessionId })
+  } else if (kind === 'agy') {
+    print({ event: 'init', conversation_id: sessionId, init: {} })
+    print({ event: 'step_update', step_update: { text_delta: 'PRIVATE_PARTIAL' } })
+    print({ event: 'result', result: { status: flag === 'incomplete' ? 'ERROR' : 'SUCCESS', conversation_id: sessionId, response: text } })
   } else if (kind === 'mcode') {
     print({ status: flag === 'incomplete' ? 'failed' : 'succeeded', output: text, sessionId,
       model: { providerId: 'test', modelId: 'selected' } })

@@ -33,17 +33,19 @@ test('diagnostics never use a session to check login or return raw command outpu
   else
     echo "Logged in using PRIVATE_ACCOUNT" >&2
   fi`)
+  install('agy', 'if [ "$1" = --version ]; then echo 1.6.5; else echo PRIVATE_ACCOUNT; fi')
   install('kimi', 'echo 2.9.0')
   install('mcode', 'echo PRIVATE_FAILURE >&2; exit 1')
   const result = await inspectEnvironment()
   assert.equal(result.sqlite.supported, true)
   assert.deepEqual(result.commands.codex, { status: 'available', version: '0.178.0', login: 'authenticated' })
   assert.deepEqual(result.commands.kimi, { status: 'available', version: '2.9.0', login: 'unknown' })
+  assert.deepEqual(result.commands.agy, { status: 'available', version: '1.6.5', login: 'authenticated' })
   assert.deepEqual(result.commands.mcode, { status: 'failed', login: 'unknown' })
   assert.equal(result.daemon.status, 'missing')
   assert.deepEqual(readFileSync(join(dir, 'trace'), 'utf8').trim().split('\n').sort(),
-    ['codex --version', 'codex login status', 'kimi --version', 'mcode --version'])
-  assert.deepEqual(readdirSync(dir).sort(), ['codex', 'kimi', 'mcode', 'trace'])
+    ['agy --version', 'agy login --status', 'codex --version', 'codex login status', 'kimi --version', 'mcode --version'])
+  assert.deepEqual(readdirSync(dir).sort(), ['agy', 'codex', 'kimi', 'mcode', 'trace'])
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE|\/tmp|commandLine|sessionId/)
 })
 

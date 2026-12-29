@@ -20,7 +20,7 @@ test('the public catalog and its JSON sample agree on transports, modes and prod
   const permissions = sample('permissions.json') as { updates?: unknown; states?: unknown }
   assert.deepEqual({ updates: permissionUpdates, states: permissionStates },
     { updates: permissions.updates, states: permissions.states })
-  assert.deepEqual(todayBackends.filter(row => !row.streaming).map(row => row.kind), ['codex', 'kimi', 'mcode'])
+  assert.deepEqual(todayBackends.filter(row => !row.streaming).map(row => row.kind), ['codex', 'kimi', 'mcode', 'agy'])
   assert.ok(todayBackends.every(row => (row.transport === 'cli') === !row.streaming))
   const mcodeMode = todayBackends.find(backend => backend.kind === 'mcode' && backend.mode === 'persistent')!
   assert.equal(mcodeMode.permissionFields[0]?.name, 'permissionMode')
@@ -74,7 +74,7 @@ test('the default mock selects persistent and one-shot transports independently'
     assert.equal(member.adapter.transport, input.transport)
   }
   assert.deepEqual((await host.listBackends({ room })).backends.map(backend => backend.mode + ':' + backend.kind),
-    ['native:dsh', 'persistent:kimi', 'persistent:codex', 'persistent:mcode', 'oneshot:codex', 'oneshot:kimi', 'oneshot:mcode'])
+    ['native:dsh', 'persistent:kimi', 'persistent:codex', 'persistent:mcode', 'persistent:agy', 'oneshot:codex', 'oneshot:kimi', 'oneshot:mcode', 'oneshot:agy'])
 })
 
 test('native permission names and JSON value types survive the public projection', async () => {

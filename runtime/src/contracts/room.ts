@@ -105,8 +105,8 @@ export interface Member {
   role: string
   brief: string
   createdAt: string
-  adapter: ({ kind: 'kimi' | 'mcode'; transport: 'acp' } | { kind: 'codex'; transport: 'app-server' } |
-    { kind: 'kimi' | 'codex' | 'mcode'; transport: 'cli' } |
+  adapter: ({ kind: 'kimi' | 'mcode' | 'agy'; transport: 'acp' } | { kind: 'codex'; transport: 'app-server' } |
+    { kind: 'kimi' | 'codex' | 'mcode' | 'agy'; transport: 'cli' } |
     { kind: 'dsh'; transport?: never }) & { model?: string; provider?: string; preset?: string; permission?: string }
   status: 'idle' | 'running' | 'error'
   lastError: string | null

@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { forkPoint, threadId as codexThreadId, type ForkFailure, type ForkOperation, type ForkPoint, type ForkResult } from '../../contracts/fork.js'
+import { forkPoint, isAgyFork, threadId as codexThreadId, type ForkFailure, type ForkOperation, type ForkPoint, type ForkResult } from '../../contracts/fork.js'
 import { effortId, publicChoice } from '../../contracts/models.js'
 import type { PermissionMismatch } from '../../contracts/permissions.js'
 import { fields, RpcPeer, type Fields } from '../transport/json-rpc.js'
@@ -101,6 +101,7 @@ export class CodexForks {
   }
 
   async run(op: ForkOperation): Promise<ForkResult> {
+    if (isAgyFork(op)) return { type: 'failed', code: 'fork-unavailable' }
     if (op.action === 'create') {
       if (this.creating.has(op.previewId) || this.held.has(op.previewId) ||
           this.creating.size + this.held.size >= 16) return { type: 'failed', code: 'fork-unavailable' }

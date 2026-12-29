@@ -135,7 +135,7 @@ async function setup(t: TestContext) {
 test('native fork pins the confirmed turn, drops inherited work and cold-starts only the child', async t => {
   const f = await setup(t)
   const directory = await f.request('GET', '/v2/rooms')
-  assert.deepEqual((directory.payload.capabilities as { memberFork: object }).memberFork, { codex: true, dsh: true })
+  assert.deepEqual((directory.payload.capabilities as { memberFork: object }).memberFork, { codex: true, agy: true, dsh: true })
   const checked = await f.preview()
   assert.deepEqual(checked, { previewId: checked.previewId, ...route, preset: 'standard',
     completedAt: stamp + 5, active: true, expiresAt: checked.expiresAt })

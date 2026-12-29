@@ -104,7 +104,31 @@ const mcode: CliDriver = {
   },
 }
 
-const products: Record<RemoteKind, CliDriver> = { kimi, codex, mcode }
+const agy: CliDriver = {
+  command({ model, reasoningEffort }, resume, prompt) {
+    // One NDJSON user message followed by EOF keeps room history out of argv.
+    const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands']
+    if (model) args.push('--model=' + model)
+    if (reasoningEffort) args.push('--effort=' + reasoningEffort)
+    if (resume) args.push('--conversation', resume)
+    return { args, stdin: JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n' }
+  },
+  parse(output, resume) {
+    let answer: Answer | undefined
+    let id = resume
+    for (const event of events(output)) {
+      if (answer || event.event === 'error' || event.error) invalid()
+      if (event.event === 'init') id = session(event.conversation_id, id)
+      if (event.event !== 'result') continue
+      const result = fields(event.result)
+      if (result.status !== 'SUCCESS' || result.error || typeof result.response !== 'string') invalid()
+      answer = { text: result.response, sessionId: session(result.conversation_id, id) }
+    }
+    return answer ?? invalid()
+  },
+}
+
+const products: Record<RemoteKind, CliDriver> = { kimi, codex, mcode, agy }
 const outputLimit = 8 * 1024 * 1024
 
 /** A CLI exit is a prerequisite for settlement. Reap descendants even if they retain stdout. */

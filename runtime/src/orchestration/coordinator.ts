@@ -35,6 +35,7 @@ function spec(room: Room, binding: CoordinatorBinding): AgentSpec {
       ...common, kind, modelProvider: provider, transport: 'app-server',
       permission: 'read-only', approvalPolicy: 'never'
     }
+    case 'agy':
     case 'kimi': return { ...common, kind, transport: 'acp', permission: 'reject' }
     case 'mcode': return { ...common, kind, transport: 'acp', permission: 'default' }
   }

@@ -51,9 +51,13 @@ export const codexBackend: Backend = {
 export const todayBackends: readonly Backend[] = [
   dshBackend, kimiBackend, codexBackend,
   { kind: 'mcode', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [mcodeModePermission] },
+  { kind: 'agy', mode: 'persistent', transport: 'acp', streaming: true,
+    permissionFields: [{ ...kimiPermission, options: [{ value: 'reject' }, { value: 'ask' }] }],
+    interactions: { approval: true, input: false } },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [codexCliPermission] },
   { kind: 'kimi', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
   { kind: 'mcode', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [mcodeCliPermission] },
+  { kind: 'agy', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
 ]
 export const todayCatalog: ListBackends = { version: 2, ok: true, backends: todayBackends }
 
@@ -62,9 +66,11 @@ export const sampleAdds: readonly AddNow[] = [
   { room: 'demo', name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' },
   { room: 'demo', name: 'Codex', kind: 'codex', transport: 'app-server', permission: 'read-only' },
   { room: 'demo', name: 'MiniMax', kind: 'mcode', transport: 'acp', permission: 'auto' },
+  { room: 'demo', name: 'Agy', kind: 'agy', transport: 'acp', permission: 'ask' },
   { room: 'demo', name: 'CodexCLI', kind: 'codex', transport: 'cli', permission: 'read-only' },
   { room: 'demo', name: 'KimiCLI', kind: 'kimi', transport: 'cli' },
   { room: 'demo', name: 'MiniCLI', kind: 'mcode', transport: 'cli', permission: 'smart' },
+  { room: 'demo', name: 'AgyCLI', kind: 'agy', transport: 'cli' },
 ]
 
 export interface RejectedSelection {
@@ -77,6 +83,10 @@ export interface RejectedSelection {
 export const sampleRejects: readonly RejectedSelection[] = [
   { kind: 'dsh', permission: 'read-only', code: 'unsupported-permission' },
   { kind: 'missing', transport: 'acp', code: 'unsupported-backend' },
+  { kind: 'agy', code: 'unsupported-transport' },
+  { kind: 'agy', transport: 'app-server', code: 'unsupported-transport' },
+  { kind: 'agy', transport: 'acp', permission: 'allow', code: 'unsupported-permission' },
+  { kind: 'agy', transport: 'cli', permission: 'ask', code: 'unsupported-permission' },
   { kind: 'mcode', code: 'unsupported-transport' },
   { kind: 'mcode', transport: 'app-server', code: 'unsupported-transport' },
   { kind: 'mcode', transport: 'acp', permission: 'smart', code: 'unsupported-permission' },
