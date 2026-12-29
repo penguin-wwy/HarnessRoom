@@ -5,8 +5,13 @@ import type { EnvironmentReport } from '../../../contracts/room-ui/v2.js'
 import type { PluginContext } from './plugin.js'
 import type { Runtime } from './runtime.js'
 
-// The two verified CLI releases declare the same Node range. A different DSH build may change it.
-const known = new Set(['0.2.3-alpha.4', '0.3.0-rc.3'])
+// Only report a Node requirement for releases whose CLI manifests declare this range.
+const known = new Set([
+  '0.2.3-alpha.4',
+  '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5',
+  '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.3',
+  '0.4.0-rc.1', '0.4.0-rc.2', '0.4.1-alpha.1',
+])
 
 export function dshVersion(value: unknown): string | undefined {
   return typeof value === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-(?:alpha|beta|rc)\.\d{1,5})?$/.test(value)

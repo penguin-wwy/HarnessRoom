@@ -23,7 +23,9 @@ npm run preview:ui
 
 ## 安装到 DSH
 
-使用已配置模型的 DSH Web 即可开始，外部助手可以之后再加。以下示例使用 Node.js 24.24.0、DSH 0.3.0-rc.3 和名为 `web` 的 profile。若你的 profile 名称不同，请替换命令中的 `web`。从开发版升级前请先[备份房间数据](docs/context.zh.md#离线备份还原与迁移)。
+使用已配置模型的 DSH Web 即可开始，外部助手可以之后再加。以下示例使用 Node.js 24.24.0 和名为 `web` 的 profile。若你的 profile 名称不同，请替换命令中的 `web`。从开发版升级前请先[备份房间数据](docs/context.zh.md#离线备份还原与迁移)。
+
+**使用 DSH 0.4 时请从源码安装。** 原 `v0.1.0` 发布包尚未包含此次兼容更新。[最低支持版本](docs/backends.zh.md#连接方式对照)仍是 DSH `0.2.3-alpha.4`。
 
 **使用安装包。** 将[同一版本](CHANGELOG.md)的 `dsh-harness-room-0.1.0.tgz` 和 `SHA256SUMS` 放在同一个目录，在该目录运行以下命令。安装包已包含构建好的插件和 Runtime，首次安装时 DSH 需要从 npm 获取依赖。
 

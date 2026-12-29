@@ -171,6 +171,9 @@ test('the tarball installs outside the repository with its vendored Runtime', as
     assert.doesNotMatch(file, /mock|scenarios|\.test\.|\.spec\.|DESIGN|REVIEW|ARCHITECTURE/, file)
   }
   const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  for (const page of ['docs/rooms.md', 'docs/rooms.zh.md', 'docs/backends.md', 'docs/backends.zh.md']) {
+    assert.ok(readFileSync(join(installed, page), 'utf8').includes(manifest.engines.dsh), `stale DSH range in ${page}`)
+  }
   assert.equal(manifest.license, 'SEE LICENSE IN LICENSE')
   const license = readFileSync(join(installed, 'LICENSE'), 'utf8')
   assert.match(license, /^SPDX-License-Identifier: LicenseRef-MITNC-1\.1$/m)

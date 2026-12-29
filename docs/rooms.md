@@ -14,7 +14,7 @@ and model calls may incur charges. **One round only** limits delegation
 but leaves tool permissions in effect.
 
 Use a DSH Web profile with `@deepseek-ai/dsh-web-app`. The supported DSH
-version range is `^0.2.3-alpha.4 || ^0.3.0-rc.3`.
+version range is `^0.2.3-alpha.4 || ^0.3.0-rc.3 || ^0.4.0-alpha.1 || ^0.4.1-alpha.1`.
 For a source checkout, [build the project](../README.md#install-in-dsh) before adding it.
 In **Plugins** → **Add plugin**, select the local bundle and enable **Squad
 rooms**. You can also run the following command from the built repository
@@ -79,9 +79,10 @@ The threads share a working directory and can change the same files. Keep
 other clients off the room's branch. A member reset starts a clean thread.
 Removal and archiving leave the original and fork in the source client.
 
-Use an unarchived conversation accessible to the current host. DSH requires
-native fork and resume support (tested on 0.3.0-rc.3). Subagents, side
-conversations and room-managed sessions are excluded. Codex requires an
+Use an unarchived conversation accessible to the current host. DSH shows
+the fork option only when it can fork at a specific event and resume the
+child. Hosts without those APIs can still start new DSH Native sessions.
+Subagents, side conversations and room-managed sessions are excluded. Codex requires an
 App Server supporting a pinned fork and context injection (tested on
 0.180.0). A failed fork never resumes the source. If creation is uncertain,
 check the roster and original client for a new fork before trying again.
@@ -167,10 +168,12 @@ replaying past requests.
 ### Chatting privately with a DSH Native member
 
 Unless you fork an existing session, the first task starts the member's
-session. The room adds it to the existing DSH workspace that matches the
-member's working directory. Leaving the directory blank uses the room
-directory. Without a match, the session stays under **Ungrouped**. Older
-sessions join on their next task or recovery. No member reset is needed.
+session. The room keeps any workspace already assigned by DSH. Otherwise,
+it looks up the member's working directory, using the room directory
+when left blank. Only a unique match adds the session to a workspace.
+If no workspace matches or several share that directory, the session
+stays under **Ungrouped**. Older sessions are checked on their next
+task or recovery. No member reset is needed.
 
 Open the member's original session in the same DSH instance. A private chat
 uses the context already in that session. The plugin adds no extra room

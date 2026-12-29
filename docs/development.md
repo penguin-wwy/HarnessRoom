@@ -127,7 +127,8 @@ The release notes come from the first entry in the changelog.
 
 The second command is an opt-in check using DSH Web and pnpm on your
 PATH. It needs registry access to install dependencies. It verifies the
-checksum, installs the archive into a temporary Web profile, sends one
-message to a local model stub, restarts DSH, checks for replay and removes
-the plugin. No model credentials are needed. Tested on macOS ARM64 with
-Node.js 24.24.0, DSH 0.3.0-rc.3 and pnpm 11.21.0.
+checksum, installs the archive into a temporary Web profile and checks
+the reported DSH version. It sends a message to a local model stub,
+restarts DSH and verifies that the next turn retains the first reply
+without replaying the request. It then removes the plugin. No model
+credentials are needed. See the [tested DSH versions](backends.md#compare-connections).

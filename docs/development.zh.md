@@ -76,4 +76,4 @@ npm run test:release
 
 第一条命令重新构建 Runtime、宿主和浏览器端，在 `.local/releases/v<版本号>/` 生成插件压缩包、`SHA256SUMS` 和 `RELEASE_NOTES.md`。发布说明取自变更记录的首个版本。打包不会自动发布或创建 Git 标签。
 
-第二条命令按需执行，需要能在 PATH 中找到 DSH Web 和 pnpm，并能从 npm 下载依赖。它会校验压缩包，在全新的临时 Web profile 中安装插件，给本地模拟模型发一条消息，重启 DSH 检查是否重复发送，再卸载插件。无需模型凭证。已在 macOS ARM64、Node.js 24.24.0、DSH 0.3.0-rc.3 和 pnpm 11.21.0 环境验证。
+第二条命令按需执行，需要能在 PATH 中找到 DSH Web 和 pnpm，并能从 npm 下载依赖。它会校验压缩包，在全新的临时 Web profile 中安装插件并核对 DSH 版本，给本地模拟模型发一条消息。重启 DSH 后再次发送，检查原回复是否保留在会话里、旧请求是否被重复执行，最后卸载插件。无需模型凭证。参见[已验证的 DSH 版本](backends.zh.md#连接方式对照)。

@@ -18,12 +18,15 @@ You can install just the one you want to try.
 | MiniMax Code ACP | Streaming | Unavailable | Uses the backend's permission mode |
 | Codex, Kimi Code or MiniMax Code CLI | Final result only | Unavailable | No interactive cards |
 
-The installation example was tested on macOS ARM64 with DSH 0.3.0-rc.3
-and Node.js 24.24.0. The plugin declares DSH `^0.2.3-alpha.4 || ^0.3.0-rc.3`.
-DSH 0.2.3-alpha.4 and 0.3.0-rc.3 require Node.js `^24.22.3 || >=26.13.1`.
-Check your DSH release for its own Node.js requirements.
+The plugin declares DSH `^0.2.3-alpha.4 || ^0.3.0-rc.3 || ^0.4.0-alpha.1 || ^0.4.1-alpha.1`.
+The minimum remains `0.2.3-alpha.4`. Installation and Native session
+recovery were tested on macOS ARM64 with Node.js 24.24.0 and DSH
+`0.2.3-alpha.4`, `0.3.0-rc.3`, `0.4.0-alpha.1`, `0.4.0-rc.1`,
+`0.4.0-rc.2` and `0.4.1-alpha.1`. These DSH releases require Node.js
+`^24.22.3 || >=26.13.1`. Check other releases for their own requirements.
 
-Forking was tested with DSH 0.3.0-rc.3 and Codex 0.180.0. The Kimi Web
+Forking depends on host capabilities. It was tested with DSH
+`0.4.0-rc.1` and `0.4.1-alpha.1`, and Codex 0.180.0. The Kimi Web
 visibility notes below cover Kimi Code 2.10.1. Available models, tools
 and permissions depend on your local configuration.
 

@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import type { Member, Room, Snapshot } from '../../contracts/room-ui/v2.js'
+import type { EnvironmentReport, Member, ModelCatalog, Room, Snapshot } from '../../contracts/room-ui/v2.js'
 
 const run = promisify(execFile)
 type Call = <T>(path: string, input?: unknown) => Promise<T>
@@ -64,7 +64,7 @@ async function withWeb<T>(cwd: string, env: NodeJS.ProcessEnv, patch: string, us
   }
 }
 
-test('install the release, send a Native turn, restart and remove it from an empty DSH profile', async t => {
+test('install the release, resume a Native conversation after restart and remove it from an empty DSH profile', async t => {
   const { name, version } = JSON.parse(readFileSync('package.json', 'utf8'))
   const folder = resolve('.local', 'releases', 'v' + version)
   const filename = `${name}-${version}.tgz`
@@ -85,17 +85,22 @@ test('install the release, send a Native turn, restart and remove it from an emp
     cwd, timeout: 120_000, env: { ...env, HTTPS_PROXY: process.env.HTTPS_PROXY, HTTP_PROXY: process.env.HTTP_PROXY },
   })).stdout
   const config = () => cli('web', '--dump-config')
+  const hostVersion = (await cli('--version')).trim()
   const before = await config()
   assert.ok(!before.includes(name))
   await cli('plugin', '--profile', 'web', 'add', archive)
   assert.ok((await config()).includes(name), 'DSH did not load the release bundle')
 
-  let turns = 0
-  const answer = 'Local release check complete.'
-  const model = createServer((req, res) => {
-    req.resume()
+  const answer = 'Local release check ' + randomUUID()
+  const previousAnswers: boolean[] = []
+  const model = createServer(async (req, res) => {
     if (req.url !== '/v1/chat/completions') return res.writeHead(404).end()
-    turns++
+    const body: Buffer[] = []
+    for await (const chunk of req) body.push(chunk)
+    const { messages } = JSON.parse(Buffer.concat(body).toString('utf8')) as {
+      messages: { role: string; content: unknown }[]
+    }
+    previousAnswers.push(messages.some(m => m.role === 'assistant' && JSON.stringify(m.content)?.includes(answer)))
     const chunk = { id: randomUUID(), model: 'fixture', object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000) }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.write('data: ' + JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { role: 'assistant', content: answer }, finish_reason: null }] }) + '\n\n')
@@ -117,25 +122,41 @@ test('install the release, send a Native turn, restart and remove it from an emp
     } } } },
   ]))
 
-  const saved = await withWeb(cwd, env, patch, async call => {
-    assert.equal((await call<{ rooms: Room[] }>('rooms')).rooms.length, 0)
-    const { room } = await call<{ room: Room }>('room', { name: 'Release', cwd, contextMode: 'full' })
-    const { member } = await call<{ member: Member }>('member', {
-      room: room.id, name: 'dev', kind: 'dsh', provider: 'localtest', model: 'fixture',
-    })
+  const send = async (call: Call, room: Room, member: Member, index: number) => {
     await call('say', { room: room.id, requestId: randomUUID(), segments: [{ to: [member.id], text: 'Check the release.' }] })
     return waitFor(async () => {
       const state = await call<Snapshot>('state?room=' + room.id)
-      const task = state.deliveries[0]
+      const task = state.deliveries[index]
       assert.notEqual(task?.state, 'failed', task?.error ?? 'Native turn failed')
       return task?.state === 'replied' ? state : undefined
     }, 'the simulated reply')
+  }
+  const saved = await withWeb(cwd, env, patch, async call => {
+    assert.equal((await call<{ rooms: Room[] }>('rooms')).rooms.length, 0)
+    const { report } = await call<{ report: EnvironmentReport }>('environment', {})
+    assert.equal(report.dsh.version, hostVersion)
+    assert.equal(report.dsh.native, true)
+    assert.equal(report.dsh.nodeCompatible, true)
+    const { room } = await call<{ room: Room }>('room', { name: 'Release', cwd, contextMode: 'full' })
+    const { catalog } = await call<{ catalog: ModelCatalog }>('models', {
+      room: room.id, kind: 'dsh', provider: 'localtest',
+    })
+    assert.ok(catalog.models.some(model => model.id === 'fixture'), 'DSH did not expose the test model')
+    const { member } = await call<{ member: Member }>('member', {
+      room: room.id, name: 'dev', kind: 'dsh', provider: 'localtest', model: 'fixture',
+    })
+    return send(call, room, member, 0)
   })
   assert.equal(saved.messages.at(-1)?.text, answer)
-  const reopened = await withWeb(cwd, env, patch, call => call<Snapshot>('state?room=' + saved.room.id))
-  assert.deepEqual(reopened.messages, saved.messages)
-  assert.deepEqual(reopened.deliveries.map(d => d.state), ['replied'])
-  assert.equal(turns, 1, 'restarting DSH must not replay the turn')
+  await withWeb(cwd, env, patch, async call => {
+    const reopened = await call<Snapshot>('state?room=' + saved.room.id)
+    assert.deepEqual(reopened.messages, saved.messages)
+    assert.deepEqual(reopened.deliveries.map(d => d.state), ['replied'])
+    assert.deepEqual(previousAnswers, [false], 'restarting DSH must not replay the turn')
+    const next = await send(call, reopened.room, reopened.members[0]!, 1)
+    assert.equal(next.messages.at(-1)?.text, answer)
+    assert.deepEqual(previousAnswers, [false, true], 'the second turn must retain the original Native session')
+  })
   await cli('plugin', '--profile', 'web', 'remove', name)
   assert.ok(await config() === before, 'the original DSH configuration should be restored')
 })

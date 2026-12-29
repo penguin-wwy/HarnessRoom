@@ -247,6 +247,34 @@ test('verified saved and live private sessions gain workspace membership without
   }
 })
 
+test('DSH 0.4 preserves workspace ownership and only attaches an unowned session to a unique match', async () => {
+  const host = fakeHost({ persisted: true })
+  const writes: string[] = []
+  const workspace = (name: string) => ({ async attachSession(id: string) { writes.push(name + ':' + id) } })
+  const first = workspace('first')
+  const second = workspace('second')
+  let owner: typeof first | undefined = second
+  let matches = [first, second]
+  const workspaceRegistry = {
+    resolveBySession: () => owner,
+    findByMainDirectory: async () => matches,
+    resolveByPath: async () => first,
+  }
+  const adapter = createNativeAdapter(services(host, { workspaceRegistry }), member, savedBinding)
+  await adapter.connect()
+  assert.deepEqual(writes, [], 'a workspace chosen by DSH takes precedence over the first path match')
+  owner = undefined
+  await adapter.reconnect()
+  assert.deepEqual(writes, [], 'never choose between two workspaces by list order')
+  matches = []
+  await adapter.connect()
+  assert.deepEqual(writes, [], 'an empty result must not fall back to a different lookup')
+  matches = [second]
+  await adapter.connect()
+  assert.deepEqual(writes, ['second:session-1'])
+  await adapter.dispose()
+})
+
 test('a private turn that starts during workspace registration keeps the room request queued', async () => {
   const { host, agent, svc } = liveSession({
     resolveByPath: async () => ({ async attachSession() { agent.status = 'running' } }),

@@ -9,8 +9,21 @@ import { fakeContext } from './fakes.js'
 import { clientFor } from './mount.js'
 import type { EnvironmentReport } from '../../contracts/room-ui/v2.js'
 
+test('the plugin and lockfile keep the DSH 0.2 and 0.3 floors alongside 0.4 prereleases', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'))
+  const lock = JSON.parse(readFileSync(new URL('../../../package-lock.json', import.meta.url), 'utf8'))
+  assert.equal(lock.packages[''].engines.dsh, manifest.engines.dsh)
+  // Standard semver tools can exclude 0.4.1 prereleases from a 0.4.0 range.
+  assert.deepEqual(manifest.engines.dsh.split(' || '), [
+    '^0.2.3-alpha.4', '^0.3.0-rc.3', '^0.4.0-alpha.1', '^0.4.1-alpha.1',
+  ])
+})
+
 test('DSH diagnostics distinguish known Node ranges and unverified releases', () => {
-  for (const version of ['0.2.3-alpha.4', '0.3.0-rc.3']) {
+  for (const version of [
+    '0.2.3-alpha.4', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5',
+    '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.3', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.1-alpha.1',
+  ]) {
     for (const node of ['22.24.0', '24.22.2', '25.4.0', '26.5.0', '26.13.0']) {
       assert.equal(compatibleNode(version, node), false)
     }
@@ -19,6 +32,8 @@ test('DSH diagnostics distinguish known Node ranges and unverified releases', ()
     }
   }
   assert.equal(compatibleNode('0.4.0', '24.0.0'), null)
+  assert.equal(compatibleNode('0.4.1-alpha.2', '24.0.0'), null)
+  assert.equal(compatibleNode('0.5.0', '24.0.0'), null)
   assert.equal(dshVersion('0.3.0-rc.3 private'), undefined)
 })
 
@@ -32,7 +47,7 @@ test('environment checks are owner-only, coalesced and independent of rooms', { 
   })
   const fake = fakeContext()
   const get = fake.ctx.get
-  fake.ctx.get = key => key === 'profileContext' ? { runtimeVersion: '0.3.0-rc.3', home: 'PRIVATE' } : get(key)
+  fake.ctx.get = key => key === 'profileContext' ? { runtimeVersion: '0.4.1-alpha.1', home: 'PRIVATE' } : get(key)
   const plugin = await mountRoomPlugin({ ctx: fake.ctx, config: { dataDir: join(dir, 'data'), storage: 'sqlite' } })
   t.after(() => plugin.dispose())
   const request = clientFor(fake)
@@ -55,7 +70,8 @@ test('environment checks are owner-only, coalesced and independent of rooms', { 
   assert.equal(one.status, 200)
   const report = one.payload.report as EnvironmentReport
   assert.equal(report.storage, 'sqlite')
-  assert.equal(report.dsh.version, '0.3.0-rc.3')
+  assert.equal(report.dsh.version, '0.4.1-alpha.1')
+  assert.equal(report.dsh.nodeCompatible, compatibleNode('0.4.1-alpha.1', report.node))
   assert.equal(report.dsh.native, true)
   assert.equal(report.commands.kimi.version, '2.9.0')
   assert.doesNotMatch(JSON.stringify(one.payload), /PRIVATE|\/tmp|room-diagnostic/)

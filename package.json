@@ -23,7 +23,7 @@
     "minimax-code"
   ],
   "engines": {
-    "dsh": "^0.2.3-alpha.4 || ^0.3.0-rc.3"
+    "dsh": "^0.2.3-alpha.4 || ^0.3.0-rc.3 || ^0.4.0-alpha.1 || ^0.4.1-alpha.1"
   },
   "types": "./dist/src/integrations/dsh/entry.d.ts",
   "exports": {
