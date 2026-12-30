@@ -87,6 +87,9 @@ function failureHint(error: string): string {
   if (error === 'authentication_required') return t('delivery.signIn')
   if (error === 'resume_failed') return t('delivery.resumeFailed')
   if (error === 'unsupported') return t('delivery.unsupported')
+  if (error === 'tool_permission_denied') return t('delivery.toolPermissionDenied')
+  if (error === 'tool_approval_unavailable') return t('delivery.toolApprovalUnavailable')
+  if (error === 'empty_response') return t('delivery.emptyResponse')
   if (error === 'permission_mismatch') return t('permission.mismatch')
   if (error === 'unavailable') return t('delivery.unavailable')
   return error

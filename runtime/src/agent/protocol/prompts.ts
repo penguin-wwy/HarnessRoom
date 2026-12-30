@@ -1,5 +1,6 @@
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
+import { agyReview, type ApprovalReview } from './agy-approval.js'
 import { workspaceKey } from '../../workspace.js'
 import { fields, type Fields, type IncomingRequest } from '../transport/json-rpc.js'
 import type { Interactions } from '../server/interactions.js'
@@ -12,12 +13,19 @@ function label(value: unknown, limit = 320): string | undefined {
   return value
 }
 
-function inside(cwd: string, raw: unknown, creating = false): string | undefined {
+function filePath(cwd: string, raw: unknown) {
   if (typeof raw !== 'string' || !raw || raw.length > 4096 || /[\\\x00-\x1f]/.test(raw)) return
   if (raw.split(sep).includes('..')) return
   const target = resolve(cwd,raw)
   const name = relative(cwd,target)
   if (isAbsolute(name) || !name || name.split(sep).some(part => !part || part.startsWith('.'))) return
+  return { name, target }
+}
+
+function inside(cwd: string, raw: unknown, creating = false): string | undefined {
+  const path = filePath(cwd, raw)
+  if (!path) return
+  const { name, target } = path
   try {
     const canonical = realpathSync(cwd)
     const entry = lstatSync(target, { throwIfNoEntry: false })
@@ -28,43 +36,60 @@ function inside(cwd: string, raw: unknown, creating = false): string | undefined
   } catch { return }
 }
 
+function workspaceTarget(cwd: string, raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return
+  const local = inside(cwd, raw)
+  if (local || !isAbsolute(raw)) return local
+  // A target elsewhere in the same Git worktree must be named explicitly.
+  try {
+    const canonical = realpathSync(cwd)
+    const direct = inside(canonical,raw)
+    if (direct) return direct
+    const root = workspaceKey(canonical)
+    if (root === canonical || workspaceKey(dirname(raw)) !== root) return
+    // Preserve the caller's spelling of the root (e.g. macOS /var vs /private/var).
+    // Do not canonicalize the leaf or any intervening link to make it pass.
+    const alias = resolve(cwd, ...relative(root,canonical).split(sep).map(() => '..'))
+    const target = inside(root,raw) ?? (realpathSync(alias) === root ? inside(alias,raw) : undefined)
+    if (!target) return
+    return 'Git worktree root / ' + target + ' (outside member directory)'
+  } catch { return }
+}
+
+function onceOption(options: Fields[], kind: 'allow_once' | 'reject_once'): string | undefined {
+  const matches = options.filter(option => option.kind === kind)
+  const id = matches[0]?.optionId
+  if (matches.length === 1 && typeof id === 'string' && id && options.filter(option => option.optionId === id).length === 1) return id
+}
+
+// Antigravity treats a cancelled permission request as cancellation of the entire turn.
+export function acpRejection(options: Fields[]) {
+  const optionId = onceOption(options, 'reject_once')
+  return optionId ? { outcome: { outcome: 'selected', optionId } } : { outcome: { outcome: 'cancelled' } }
+}
+
+function kimiReview(call: Fields, cwd: string): ApprovalReview | undefined {
+  if ((call.kind !== 'read' && call.kind !== 'edit') || !Array.isArray(call.locations) ||
+      !call.locations.length || call.locations.length > 4) return
+  const paths = call.locations.map(location => workspaceTarget(cwd, fields(location).path))
+  if (paths.every(Boolean)) return { scope: (call.kind === 'read' ? 'Read' : 'Edit') + ' · ' + paths.join(', ') }
+}
+
 export function acpApproval(port: Interactions, native: IncomingRequest, call: Fields,
-  options: Fields[], cwd: string, fallback: unknown, title = 'Kimi ACP'): unknown {
-  const once = options.filter(o => o.kind === 'allow_once')
-  const grant = once[0]?.optionId
-  const deny = options.find(o => o.kind === 'reject_once')?.optionId
-  if (typeof grant !== 'string' || !grant || once.length !== 1 ||
-      options.filter(o => o.optionId === grant).length !== 1 ||
-      (call.kind !== 'read' && call.kind !== 'edit') || !Array.isArray(call.locations) ||
-      !call.locations.length || call.locations.length > 4) return fallback
-  const paths = call.locations.map(location => {
-    const raw = fields(location).path
-    if (typeof raw !== 'string') return
-    const local = inside(cwd, raw)
-    if (local || !isAbsolute(raw)) return local
-    // Kimi may ask only outside its immediate cwd. Name a target under the same
-    // worktree explicitly. A different worktree or an ambiguous link is refused.
-    try {
-      const canonical = realpathSync(cwd)
-      const direct = inside(canonical,raw)
-      if (direct) return direct
-      const root = workspaceKey(canonical)
-      if (root === canonical || workspaceKey(dirname(raw)) !== root) return
-      // Preserve the caller's spelling of the root (e.g. macOS /var vs /private/var).
-      // Do not canonicalize the leaf or any intervening link to make it pass.
-      const alias = resolve(cwd, ...relative(root,canonical).split(sep).map(() => '..'))
-      const target = inside(root,raw) ?? (realpathSync(alias) === root ? inside(alias,raw) : undefined)
-      if (!target) return
-      return 'Git worktree root / ' + target + ' (outside member directory)'
-    } catch { return }
-  })
-  if (paths.some(path => !path)) return fallback
-  return port.offer(native, { kind: 'approval', blocking: true, title,
-    scope: (call.kind === 'read' ? 'Read' : 'Edit') + ' · ' + paths.join(', '), options: ['allow_once','deny'] },
+  options: Fields[], cwd: string, fallback: unknown, product: 'kimi' | 'agy' = 'kimi'): unknown {
+  const grant = onceOption(options, 'allow_once')
+  if (!grant) return fallback
+  const review = product === 'agy' ? agyReview(call, cwd) : kimiReview(call, cwd)
+  if (!review) return fallback
+  const { scope, verify } = review
+  const title = product === 'agy' ? 'Antigravity ACP' : 'Kimi ACP'
+  return port.offer(native, { kind: 'approval', blocking: true, title, scope, options: ['allow_once','deny'] },
     choice => {
-      const optionId = choice.kind === 'approval' && choice.decision === 'allow_once' ? grant : deny
-      if (typeof optionId !== 'string' || !optionId || options.filter(o => o.optionId === optionId).length !== 1) return fallback
-      return { outcome: { outcome: 'selected', optionId } }
+      if (choice.kind !== 'approval' || choice.decision !== 'allow_once') {
+        return product === 'agy' ? fallback : acpRejection(options)
+      }
+      if (verify && !verify()) return fallback
+      return { outcome: { outcome: 'selected', optionId: grant } }
     }, fallback)
 }
 

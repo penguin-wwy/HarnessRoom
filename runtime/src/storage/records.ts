@@ -61,7 +61,7 @@ const pending = z.object({
 const outcome = z.enum(['completed','cancelled','failed','interrupted','truncated','refused'])
 const failure = z.enum(['unavailable','invalid_request','input_too_large','authentication_required','resume_failed','rejected',
   'session_busy','native_preparation_failed',
-  'backend_failure','unsupported','permission_mismatch','busy','disposed','interrupted','workspace_unavailable','member_removing','queue_full'])
+  'backend_failure','tool_permission_denied','tool_approval_unavailable','empty_response','unsupported','permission_mismatch','busy','disposed','interrupted','workspace_unavailable','member_removing','queue_full'])
 const storedTask = z.strictObject({
   assignment: assignment.optional(),
   delivery: pending.extend({

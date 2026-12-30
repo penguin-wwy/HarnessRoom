@@ -14,7 +14,7 @@
 | Codex App Server | 流式 | Thread ID | 可选的单次审批和非敏感追问 |
 | Kimi Code ACP | 流式 | 不支持 | 选择 `ask` 后可审批部分读写请求 |
 | MiniMax Code ACP | 流式 | 不支持 | 使用后端权限模式 |
-| Antigravity CLI ACP | 流式 | CLI 会话 ID | 选择 `ask` 后可审批部分读写请求 |
+| Antigravity CLI ACP | 流式 | CLI 会话 ID | 选择 `ask` 后可逐次审批命令、文件操作及其他工具 |
 | Codex、Kimi Code、MiniMax Code 或 Antigravity CLI 单次执行 | 仅最终结果 | 不支持 | 无交互卡片 |
 
 插件声明的 DSH 版本范围是 `^0.2.3-alpha.4 || ^0.3.0-rc.3 || ^0.4.0-alpha.1 || ^0.4.1-alpha.1`，最低版本仍为 `0.2.3-alpha.4`。在 macOS ARM64 和 Node.js 24.24.0 上，已用 DSH `0.2.3-alpha.4`、`0.3.0-rc.3`、`0.4.0-alpha.1`、`0.4.0-rc.1`、`0.4.0-rc.2` 和 `0.4.1-alpha.1` 验证安装及 Native 会话恢复。这些版本要求 Node.js `^24.22.3 || >=26.13.1`。其他版本请核对相应 DSH 的运行要求。
@@ -37,7 +37,7 @@ Codex CLI 和 App Server 分别报告默认账号状态。自定义 Provider 可
 | Codex | 连接已有 App Server，每名成员独立使用一条 Thread | 确保宿主可访问 `CODEX_HOME` 或 `~/.codex` 下的服务。沙箱默认 `read-only`，可选 `workspace-write` 或 `danger-full-access` |
 | Kimi Code | 每名成员独占一个 `kimi acp` 进程 | 确保宿主能找到 `kimi` 并已使用对应账号登录。工具请求默认 `reject`，可选 `ask` 逐次确认，或用 `read-only`、`allow` 对符合条件的请求单次授权 |
 | MiniMax Code | 每名成员独占一个 `mcode acp` 进程 | `permissionMode` 可选 `default`、`auto` 或 `bypassPermissions`。留空沿用后端配置 |
-| Antigravity CLI | 每名成员独占一个 `agy acp` 进程 | 在运行 DSH 的账号下执行 `agy login`。默认拒绝 ACP 审批请求，选择 `ask` 可逐次确认部分读写。后端自行允许的操作仍可能执行。 |
+| Antigravity CLI | 每名成员独占一个 `agy acp` 进程 | 在运行 DSH 的账号下执行 `agy login`。默认拒绝 ACP 审批请求，选择 `ask` 可逐次确认工具操作。后端自行允许的操作仍可能执行。 |
 | Antigravity CLI | CLI | 通过标准输入传入一条消息，后续用 `--conversation` 续聊。沿用本机权限配置。 |
 | Codex | CLI | `sandbox` 可选 `read-only`、`workspace-write` 或 `danger-full-access` |
 | Kimi Code | CLI | 无可选权限。提示词通过进程参数传递，本机用户可能看到这些参数 |
@@ -119,7 +119,9 @@ HTTP 控制操作包括 `/task/cancel`、`/task/retry`、`/member/recover` 和 `
 
 点击回执的**详情**查看当前执行和最近的尝试。工具、工作区相对路径和用量只在后端提供可核对信息时显示。后端报告重试时间后才显示倒计时。连续两分钟没有业务活动会显示提示，不会自动取消或重发任务。
 
-- Kimi 和 Antigravity ACP 可选择 `ask` 本地策略。对能确认工作区目标且包含单次授权选项的读取和编辑请求，面板提供**允许一次**和**拒绝**。默认策略仍为 `reject`。此设置只处理后端实际发给 ACP 客户端的审批请求。Kimi 的原生模式可能直接执行工作目录内的操作。请使用可信的工作区。
+- Kimi 和 Antigravity ACP 默认使用 `reject`。选择 `ask` 后，可在卡片上点击**允许一次**或**拒绝**。只有后端实际向 ACP 客户端发起的请求才会进入审批，后端自行允许的工具仍可能运行。Kimi 的审批范围限于可核对工作区目标的读写请求。
+- Antigravity 支持命令、文件操作、搜索及其他工具的单次审批。命令卡片显示工作目录和完整命令。批准一次会授权整条命令，包括管道、串联命令及远程操作。请逐项核对。文件卡片可显示工作区外的路径及链接指向的真实目标，插件会在批准前重新核对目标。其他工具会显示工具名和可展示的参数。
+- 如果 Antigravity 未提供明确的单次授权选项，或者命令不完整、过长、包含明显的凭据或控制字符，插件会拒绝该请求。若成员因此停止回复，回执会提示未能生成审批卡。重试前请先核对已经完成的操作，避免重复执行。
 - Codex App Server 的 `approvalPolicy` 默认 `never`。选择 `on-request` 后，仅对能核实范围的文件变更和少量可明确描述的查询命令开放一次性审批。成员创建时可另行打开非敏感追问，仅对该成员的 Thread 请求启用。支持范围取决于本机 Codex 版本和后端实际发出的结构化请求。
 - 通过请求卡片回答。普通聊天、点名或修改成员权限不会代替你批准请求。无法明确授权范围、需要持久授权或涉及机密输入的请求会被拒绝。不要在回答中填写密码或密钥。
 - 离开面板不会终止任务。重新登录后按快照查看仍有效的请求。若显示送达不明，请先核对原始执行，系统不会自动重新授权。

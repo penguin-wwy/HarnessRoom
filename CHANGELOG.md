@@ -5,6 +5,10 @@
 - Add Antigravity CLI (`agy`) as a persistent ACP member or coordinator and
   a one-shot CLI member. ACP supports forking saved CLI conversations,
   streaming replies and reviewing eligible one-time tool requests.
+- Extend Antigravity ACP one-time approval to commands, external files
+  and other tools. Show full commands and working directories, verify link
+  targets again before granting, and distinguish unavailable approvals
+  from denied tools and empty replies.
 
 ## 0.1.0 (2026-12-27)
 

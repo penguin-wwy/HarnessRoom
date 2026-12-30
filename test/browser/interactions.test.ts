@@ -28,7 +28,7 @@ test('the mounted client responds once to the right card, leaves chat alone and 
   t.after(()=>page.unmount())
   const ref={taskId:'task',executionId:'e1',memberId:'m1',state:'pending',revision:0,openedAt:1,
     title:'test',blocking:true,allowedActions:['respond'] as 'respond'[]} as const
-  const approval:Interaction={...ref,kind:'approval',interactionId:'approve',scope:'Read guide.md',options:['allow_once','deny']}
+  const approval:Interaction={...ref,kind:'approval',interactionId:'approve',scope:'Read via directory link · docs/guide.md → ~/notes/guide.md',options:['allow_once','deny']}
   const question:Interaction={...ref,kind:'input',interactionId:'ask',questions:[
     {format:'choice',questionId:'q1',prompt:'Test priority',options:[{label:'First',id:'one'},{label:'Second',id:'two'}]},
     {format:'text',questionId:'q2',prompt:'Note',maxLength:30},
@@ -41,6 +41,7 @@ test('the mounted client responds once to the right card, leaves chat alone and 
   })
   const root=page.container
   assert.equal(root.querySelectorAll('.sqr-interaction').length,2)
+  assert.ok(root.querySelector('[data-interaction="approve"]')?.textContent?.includes('通过目录链接读取文件 · docs/guide.md → ~/notes/guide.md'))
   await doubleClick(root.querySelector('[data-action="allow_once"]')!)
   assert.equal(log.length,1)
   assert.match(log[0]!.requestId, uuidV4)
@@ -58,6 +59,19 @@ test('the mounted client responds once to the right card, leaves chat alone and 
   const answer=log[1]!
   assert.ok(answer.kind==='input')
   assert.deepEqual(answer.answers,[{questionId:'q1',optionId:'two'},{questionId:'q2',text:'@all literal'}])
+  assert.equal(script.sent.length,0)
+  const command = 'scp docs/notes.md demo:/tmp/notes.md && ssh demo "sha256sum /tmp/notes.md"\n' +
+    'echo "<script>not html</script>" # ' + 'x'.repeat(600)
+  await run(()=>send([{...approval,interactionId:'command',scope:'Run command · /tmp/my work\n'+command}]))
+  const review=root.querySelector('[data-interaction="command"]')!
+  assert.match(review.textContent!,/工作目录 · \/tmp\/my work/)
+  assert.equal(review.querySelector('.sqr-command-text')?.textContent,command)
+  assert.equal(review.querySelector('script'),null)
+  await doubleClick(review.querySelector('[data-action=deny]')!)
+  assert.equal(log.length,3)
+  assert.equal(log.at(-1)?.interactionId,'command')
+  assert.ok(log[2]?.kind==='approval' && log[2].decision==='deny')
+  assert.doesNotMatch(JSON.stringify(log),/demo:|my work/)
   assert.equal(script.sent.length,0)
   await run(()=>script.emit({type:'delivery',delivery:delivery('task',{state:'cancelled',executionId:'e1'})}))
   assert.equal(root.querySelector('.sqr-interaction'),null)

@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -32,12 +33,22 @@ let sessionId: string = (web ? 'session_' : '') + randomUUID()
 let changedSource: string | undefined
 let stubborn = false
 let approvalPrompt: number | undefined
+let silentPrompt: number | undefined
+let sequence: { prompt: number; count: number } | undefined
 let checking: { id: number; results: string[] } | undefined
 const lines = createInterface({ input: process.stdin })
 const send = (frame: object) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
 function chunk(text: string, session = sessionId) {
   send({ method: 'session/update', params: { sessionId: session,
     update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+}
+
+function requestRead(index: number) {
+  const input = { Path: resolve('docs', 'guide.md') }
+  const toolCall = { toolCallId: 'read-' + index, kind: 'read', name: 'read_file',
+    rawInput: input, args: input, locations: [{ path: realpathSync(input.Path) }] }
+  send({ id: 'permission-' + index, method: 'session/request_permission', params: { sessionId, toolCall,
+    options: [{ kind: 'allow_once', optionId: 'once' }, { kind: 'reject_once', optionId: 'denied' }] } })
 }
 
 lines.on('line', raw => {
@@ -59,6 +70,22 @@ lines.on('line', raw => {
     chunk(action === 'once' ? 'one grant' : 'declined')
     send({id:approvalPrompt,result:{stopReason:'end_turn'}})
     approvalPrompt = undefined
+    return
+  }
+  if (sequence && id === 'permission-' + sequence.count) {
+    const approved = result?.outcome?.optionId === 'once'
+    send({ method: 'session/update', params: { sessionId, update: {
+      sessionUpdate: 'tool_call_update', toolCallId: 'read-' + sequence.count, status: approved ? 'completed' : 'failed',
+    } } })
+    if (approved && ++sequence.count < 9) return requestRead(sequence.count)
+    chunk(approved ? 'nine grants' : 'denied')
+    send({ id: sequence.prompt, result: { stopReason: 'end_turn' } })
+    sequence = undefined
+    return
+  }
+  if (id === 'silent' && silentPrompt !== undefined) {
+    send({ id: silentPrompt, result: { stopReason: 'end_turn' } })
+    silentPrompt = undefined
     return
   }
   if (id === 800) return
@@ -138,6 +165,43 @@ lines.on('line', raw => {
       if (mini && command === 'settings') {
         chunk(model + ' ' + permissionMode)
         reply({ stopReason: 'end_turn' })
+        break
+      }
+      if (agy && command === 'linked-reads') {
+        sequence = { prompt: id, count: 0 }
+        requestRead(0)
+        break
+      }
+      if (agy && command === 'empty-turn') {
+        chunk('   ')
+        reply({ stopReason: 'end_turn' })
+        break
+      }
+      if (agy && (command === 'approve-command' || command === 'approve-partial' || command === 'approve-search')) {
+        approvalPrompt = id
+        const rawInput = { CommandLine: 'scp docs/guide.md test-host:/docs/guide.md && ssh test-host ' +
+          '"sha256sum /docs/guide.md" # ' + 'x'.repeat(540), WaitMsBeforeAsync: 5000, toolSummary: 'PRIVATE_SUMMARY' }
+        const request = command === 'approve-search'
+          ? { name: 'search_files', kind: 'search', rawInput: { Pattern: 'sample query' } }
+          : { name: 'run_command', kind: 'execute', rawInput, args: rawInput }
+        const toolCallId = 'tool-' + id
+        send({ method: 'session/update', params: { sessionId, update: {
+          sessionUpdate: 'tool_call', toolCallId, ...request, status: 'pending', title: 'PRIVATE_TITLE',
+        } } })
+        send({ id: 'approval', method: 'session/request_permission', params: { sessionId,
+          toolCall: command === 'approve-partial' ? { toolCallId } : { toolCallId, ...request },
+          options: [{ kind: 'allow_always', optionId: 'permanent' }, { kind: 'allow_once', optionId: 'once' },
+            { kind: 'reject_once', optionId: 'denied' }] } })
+        break
+      }
+      if (agy && (command === 'denied-tool' || command === 'denied-read')) {
+        silentPrompt = id
+        const read = command === 'denied-read'
+        if (read) chunk('I will read the file.')
+        const toolCall = read ? { kind: 'read', name: 'read_file', rawInput: { Path: 'guide.md' },
+          locations: [{ path: 'guide.md' }] } : { kind: 'execute', name: 'run_command' }
+        send({ id: 'silent', method: 'session/request_permission', params: { sessionId, toolCall,
+          options: [{ kind: 'allow_once', optionId: 'once' }, { kind: 'reject_once', optionId: 'denied' }] } })
         break
       }
       if (command === 'approve-read') {

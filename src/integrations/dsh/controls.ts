@@ -40,6 +40,6 @@ export const taskDetail = taskQuery.extend({
     nativeFailure: nativeFailure.optional(),
     error: z.enum(['unavailable','invalid_request','input_too_large','authentication_required','resume_failed','rejected',
       'session_busy','native_preparation_failed',
-      'backend_failure','unsupported','permission_mismatch','busy','disposed','interrupted']).nullable(),
+      'backend_failure','tool_permission_denied','tool_approval_unavailable','empty_response','unsupported','permission_mismatch','busy','disposed','interrupted']).nullable(),
   })).max(20),
 })

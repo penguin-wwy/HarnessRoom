@@ -16,7 +16,7 @@ You can install just the one you want to try.
 | Codex App Server | Streaming | Thread ID | Optional one-time approvals and non-sensitive questions |
 | Kimi Code ACP | Streaming | Unavailable | Select `ask` to review eligible reads and edits |
 | MiniMax Code ACP | Streaming | Unavailable | Uses the backend's permission mode |
-| Antigravity CLI over ACP | Streaming | CLI conversation ID | Select `ask` to review eligible reads and edits |
+| Antigravity CLI over ACP | Streaming | CLI conversation ID | Select `ask` to review commands, file operations and other tools |
 | Codex, Kimi Code, MiniMax Code or Antigravity in CLI mode | Final result only | Unavailable | No interactive cards |
 
 The plugin declares DSH `^0.2.3-alpha.4 || ^0.3.0-rc.3 || ^0.4.0-alpha.1 || ^0.4.1-alpha.1`.
@@ -57,7 +57,7 @@ Neither check copies credentials or starts a sign-in flow.
 | Codex | Existing App Server, one thread per member | Run an accessible server under `CODEX_HOME` or `~/.codex`. The default sandbox is `read-only`. You may select `workspace-write` or `danger-full-access`. |
 | Kimi Code | Dedicated `kimi acp` process per member | Make `kimi` available on the host path and sign in under the host account. Tool requests default to `reject`. Select `ask` to review requests individually. `read-only` and `allow` grant eligible requests once. |
 | MiniMax Code | Dedicated `mcode acp` process per member | Choose `default`, `auto` or `bypassPermissions` for `permissionMode`. Leave it unset to inherit the backend configuration. |
-| Antigravity CLI | Dedicated `agy acp` process per member | Run `agy login` under the DSH account. ACP permission requests default to `reject`. Use `ask` for eligible reads and edits. Tools already permitted by the backend may still run. |
+| Antigravity CLI | Dedicated `agy acp` process per member | Run `agy login` under the DSH account. ACP permission requests default to `reject`. Use `ask` to review individual tool calls. Tools already permitted by the backend may still run. |
 | Antigravity CLI | CLI | Sends one message over stdin and resumes with `--conversation`. Uses local permissions. |
 | Codex | CLI | `sandbox` accepts `read-only`, `workspace-write` or `danger-full-access`. |
 | Kimi Code | CLI | No permission selector. The prompt is a process argument and may be visible to local users. |
@@ -231,11 +231,21 @@ Open **Details** on a receipt for observations and recent attempts. The
 panel displays a countdown only for a reported retry deadline. Two minutes
 without activity triggers a hint. No idle duration cancels or replays work.
 
-- Choose `ask` on Kimi or Antigravity ACP to review one-time read and edit
-  requests with verifiable workspace targets. The default remains `reject`.
-  The backend can perform operations in the working directory without issuing an
-  ACP request. This policy handles only requests sent to the client. Use a trusted
-  workspace.
+- Kimi and Antigravity ACP default to `reject`. Select `ask` to choose
+  **Allow once** or **Deny** for requests the backend sends to the ACP
+  client. The backend may run other tools without asking. Kimi cards cover
+  reads and edits with verifiable workspace targets.
+- Antigravity can request one-time approval for commands, file operations,
+  searches and other tools. Review the working directory and full command.
+  A single grant covers the entire invocation, including pipes, chained
+  commands and remote operations. File cards can show external paths and
+  resolved links. The plugin checks the targets again before granting.
+  Other tools show the tool name and reviewable arguments.
+- The plugin declines requests that lack an unambiguous one-time option
+  and commands that are incomplete, too long or contain apparent credentials
+  or unsafe control characters. If this ends the turn without a reply, the
+  receipt explains that no approval card could be shown. Check what the
+  member already completed before retrying.
 - Codex App Server defaults to `approvalPolicy=never`. Use `on-request`
   for scoped file changes and supported status queries. Opt into
   non-sensitive structured questions when creating the member. The plugin

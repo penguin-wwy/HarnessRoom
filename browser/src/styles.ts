@@ -163,6 +163,10 @@ ${PLAN_CSS}
 .sqr-receipt:has(.sqr-interaction) { flex-basis: 100%; padding: 7px; }
 .sqr-interaction, .sqr-questions { display: grid; min-width: 0; gap: 8px; }
 .sqr-interaction { flex-basis: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 10px; border-radius: 8px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
+.sqr-interaction, .sqr-command-review { grid-template-columns: minmax(0, 1fr); }
+.sqr-command-review { display: grid; gap: 5px; overflow-wrap: anywhere; }
+.sqr-command-text, .sqr-approval-scope { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; }
+.sqr-command-text { padding: 8px 10px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); font: 12px/1.55 ui-monospace, monospace; user-select: text; }
 .sqr-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sqr-receipt-exec { opacity: .7; font-family: ui-monospace, monospace; }
 .sqr-receipt-cancelling { border-style: dashed; }

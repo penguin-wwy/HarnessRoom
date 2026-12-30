@@ -304,8 +304,21 @@ sends one NDJSON user message, closes stdin and resumes later turns with
 
 The ACP driver launches a dedicated `agy acp` process. It uses
 `thought_level` for reasoning effort and defaults to rejecting permission
-requests. Choose `ask` for supported one-time reads and edits. Local
-Antigravity settings may already permit other tools.
+requests. Choose `ask` to review one-time tool requests across ACP tool kinds.
+Command cards include the working directory and the entire command, including
+pipelines and remote operations. File operations may target external paths.
+The worker displays both sides of a link and verifies file identity again
+before granting. Other tools show the tool name and filtered arguments.
+The approval scope is limited to 65,536 UTF-16 code units. Commands are
+never truncated for approval. Local Antigravity settings may permit other
+tools without sending an ACP request.
+
+The driver chooses `reject_once` when available so a declined request can
+be reported to the model. If the turn ends without further text after a
+denial, the receipt reports `tool_permission_denied`. A request that cannot
+be presented in `ask` mode reports `tool_approval_unavailable` if the turn
+ends without further text. Other empty `end_turn` replies report
+`empty_response`. These failures produce no room reply.
 
 Use `previewMemberFork` with `{ room, kind: 'agy', transport: 'acp', sessionId }`
 for a CLI conversation in the same working directory. Keep the source idle.
@@ -926,7 +939,7 @@ for supported transport and permission values. Native members use the host-provi
 
 | Driver | Default | Explicit settings |
 | --- | --- | --- |
-| Antigravity ACP | `reject` | `ask` offers a choice on supported read and edit requests. |
+| Antigravity ACP | `reject` | `ask` offers a one-time choice for commands, file operations and other tool requests. |
 | MiniMax ACP | inherited | `default`, `auto` or `bypassPermissions`, checked against the session options |
 | Kimi ACP | `reject` | `read-only` grants read, search and think once. `allow` permits a one-time grant for other tools as well. `ask` offers a choice on supported requests. A persistent-only offer is declined. |
 | Codex app-server | `read-only`, `never` | Choose `read-only`, `workspace-write` or `danger-full-access` for `sandbox`, and `never` or `on-request` for `approvalPolicy`. The server must confirm both settings before a turn. |

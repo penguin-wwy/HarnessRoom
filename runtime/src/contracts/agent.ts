@@ -93,7 +93,7 @@ export interface ExecutionRequest {
 }
 
 export type FailureCode = 'unavailable' | 'invalid_request' | 'input_too_large' | 'authentication_required'
-  | 'session_busy' | 'native_preparation_failed'
+  | 'session_busy' | 'native_preparation_failed' | 'tool_permission_denied' | 'tool_approval_unavailable' | 'empty_response'
   | 'resume_failed' | 'rejected' | 'backend_failure' | 'unsupported' | 'permission_mismatch' | 'busy' | 'disposed'
 
 export type ExecutionResult =

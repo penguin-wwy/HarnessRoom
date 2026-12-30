@@ -510,6 +510,9 @@
     "delivery.signIn": "需要登录。请在运行 DSH 的环境中登录对应的 Agent 后重试。",
     "delivery.resumeFailed": "无法恢复原会话。请检查登录账号和会话是否仍可用。",
     "delivery.unsupported": "后端不支持当前配置，请核对模型 ID、大小写和权限。",
+    "delivery.toolPermissionDenied": "工具请求未获批准，成员未能继续回复。请检查成员权限和工作目录。",
+    "delivery.toolApprovalUnavailable": "未能生成审批卡。请检查工具是否提供了完整、可安全展示的操作信息和单次授权选项。",
+    "delivery.emptyResponse": "后端结束了本轮，但没有返回正文。",
     "delivery.unavailable": "无法连接。请检查本机的 Agent 程序或服务是否可用。",
     "members.fieldPermission": "权限",
     "permission.defaultDeny": "默认（拒绝工具请求）",
@@ -657,6 +660,11 @@
     "permission.restoreAll": "全部恢复默认",
     "interaction.optIn": "接收后端非敏感追问",
     "interaction.approval": "工具审批",
+    "interaction.linkedRead": "通过目录链接读取文件",
+    "interaction.linkedEdit": "通过目录链接编辑文件",
+    "interaction.command": "将执行以下完整命令",
+    "interaction.cwd": "工作目录",
+    "interaction.tool": "工具",
     "interaction.input": "用户追问",
     "interaction.allow_once": "允许一次",
     "interaction.deny": "拒绝",
@@ -900,6 +908,9 @@
     "delivery.signIn": "Sign in to this agent in the environment running DSH, then retry.",
     "delivery.resumeFailed": "Could not resume the session. Check the account and the saved session.",
     "delivery.unsupported": "Unsupported configuration. Check the exact model ID, capitalization and permissions.",
+    "delivery.toolPermissionDenied": "A tool request was denied and the agent stopped replying. Check member permissions and the working directory.",
+    "delivery.toolApprovalUnavailable": "No approval card could be shown. Check whether the tool supplied a complete, safe description and a one-time approval option.",
+    "delivery.emptyResponse": "The backend ended the turn without a reply.",
     "delivery.unavailable": "Could not connect. Check the local agent installation or service.",
     "members.fieldPermission": "Permission",
     "permission.defaultDeny": "Default (deny tool requests)",
@@ -1047,6 +1058,11 @@
     "permission.restoreAll": "Restore all defaults",
     "interaction.optIn": "Accept non-sensitive questions",
     "interaction.approval": "Tool approval",
+    "interaction.linkedRead": "Read via directory link",
+    "interaction.linkedEdit": "Edit via directory link",
+    "interaction.command": "Full command to run",
+    "interaction.cwd": "Working directory",
+    "interaction.tool": "Tool",
     "interaction.input": "Question",
     "interaction.allow_once": "Allow once",
     "interaction.deny": "Deny",
@@ -5973,6 +5989,19 @@ Please report this to https://github.com/markedjs/marked.`;
   }
 
   // browser/src/components/InteractionCard.ts
+  function approvalScope(scope) {
+    const start = scope.indexOf("\n");
+    if (scope.startsWith("Run command · ") && start !== -1) {
+      return el(
+        "span",
+        { className: "sqr-command-review" },
+        el("span", null, t("interaction.cwd"), " · ", el("code", { dir: "ltr" }, scope.slice("Run command · ".length, start))),
+        el("strong", null, t("interaction.command")),
+        el("code", { dir: "ltr", className: "sqr-command-text", tabIndex: 0 }, scope.slice(start + 1))
+      );
+    }
+    return el("span", { dir: "auto", className: "sqr-approval-scope" }, scope.replace(/^Read via directory link · /, () => t("interaction.linkedRead") + " · ").replace(/^Edit via directory link · /, () => t("interaction.linkedEdit") + " · ").replace(/^Tool · /, () => t("interaction.tool") + " · ").replace(/\nWorking directory · /, () => "\n" + t("interaction.cwd") + " · "));
+  }
   function InteractionCard({ room, card, display }) {
     const { useState, useRef, useEffect } = hooks;
     const [values, setValues] = useState({});
@@ -6038,7 +6067,7 @@ Please report this to https://github.com/markedjs/marked.`;
         el("strong", null, t("interaction." + card.kind) + " · " + card.title),
         el("span", { role: "status" }, card.state === "pending" && notice ? notice : t("interaction." + card.state))
       ),
-      card.kind === "approval" ? el("span", { dir: "auto" }, card.scope) : null,
+      card.kind === "approval" ? approvalScope(card.scope) : null,
       allowed && !sending ? card.kind === "approval" ? el("span", { className: "sqr-actions" }, card.options.map((option2) => el("button", {
         key: option2,
         type: "button",
@@ -6254,6 +6283,9 @@ Please report this to https://github.com/markedjs/marked.`;
     if (error === "authentication_required") return t("delivery.signIn");
     if (error === "resume_failed") return t("delivery.resumeFailed");
     if (error === "unsupported") return t("delivery.unsupported");
+    if (error === "tool_permission_denied") return t("delivery.toolPermissionDenied");
+    if (error === "tool_approval_unavailable") return t("delivery.toolApprovalUnavailable");
+    if (error === "empty_response") return t("delivery.emptyResponse");
     if (error === "permission_mismatch") return t("permission.mismatch");
     if (error === "unavailable") return t("delivery.unavailable");
     return error;
@@ -7615,6 +7647,10 @@ ${PLAN_CSS}
 .sqr-receipt:has(.sqr-interaction) { flex-basis: 100%; padding: 7px; }
 .sqr-interaction, .sqr-questions { display: grid; min-width: 0; gap: 8px; }
 .sqr-interaction { flex-basis: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 10px; border-radius: 8px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
+.sqr-interaction, .sqr-command-review { grid-template-columns: minmax(0, 1fr); }
+.sqr-command-review { display: grid; gap: 5px; overflow-wrap: anywhere; }
+.sqr-command-text, .sqr-approval-scope { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; }
+.sqr-command-text { padding: 8px 10px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); font: 12px/1.55 ui-monospace, monospace; user-select: text; }
 .sqr-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sqr-receipt-exec { opacity: .7; font-family: ui-monospace, monospace; }
 .sqr-receipt-cancelling { border-style: dashed; }

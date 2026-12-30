@@ -33,6 +33,8 @@ export type ResponseInput = Mutation & InteractionRef & Decision
 
 const id = z.string().min(1).max(256)
 const label = z.string().min(1).max(512)
+// A command is a single approval scope, including every line and chained operation.
+export const MAX_APPROVAL_SCOPE = 65_536
 const question = z.discriminatedUnion('format', [
   z.strictObject({ questionId: id, prompt: label, format: z.literal('choice'),
     options: z.array(z.strictObject({ id, label })).min(1).max(12) }),
@@ -50,7 +52,7 @@ const card = {
   allowedActions: z.array(z.literal('respond')).max(1),
 }
 export const interaction = z.discriminatedUnion('kind', [
-  z.strictObject({ ...card, kind: z.literal('approval'), scope: label, options: z.array(option).min(1).max(2) }),
+  z.strictObject({ ...card, kind: z.literal('approval'), scope: z.string().min(1).max(MAX_APPROVAL_SCOPE), options: z.array(option).min(1).max(2) }),
   z.strictObject({ ...card, kind: z.literal('input'), questions: z.array(question).min(1).max(8) }),
 ]) satisfies z.ZodType<Interaction>
 export const decision = z.discriminatedUnion('kind', [

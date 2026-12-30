@@ -4,6 +4,21 @@ import { t } from '../locale.js'
 import { errorCode, type Answer, type Interaction, type ResponseInput } from '../types.js'
 import type { Display } from './TaskProgress.js'
 
+function approvalScope(scope: string): ReactElement {
+  const start = scope.indexOf('\n')
+  if (scope.startsWith('Run command · ') && start !== -1) {
+    return el('span', { className: 'sqr-command-review' },
+      el('span', null, t('interaction.cwd'), ' · ', el('code', { dir: 'ltr' }, scope.slice('Run command · '.length, start))),
+      el('strong', null, t('interaction.command')),
+      el('code', { dir: 'ltr', className: 'sqr-command-text', tabIndex: 0 }, scope.slice(start + 1)))
+  }
+  return el('span', { dir: 'auto', className: 'sqr-approval-scope' }, scope
+    .replace(/^Read via directory link · /, () => t('interaction.linkedRead') + ' · ')
+    .replace(/^Edit via directory link · /, () => t('interaction.linkedEdit') + ' · ')
+    .replace(/^Tool · /, () => t('interaction.tool') + ' · ')
+    .replace(/\nWorking directory · /, () => '\n' + t('interaction.cwd') + ' · '))
+}
+
 /** A controlled answer is never passed through the composer or stored as a room draft. */
 export function InteractionCard({ room, card, display }: {
   room: string; card: Interaction; display: Display
@@ -58,7 +73,7 @@ export function InteractionCard({ room, card, display }: {
     el('span',{className:'sqr-between'},
       el('strong',null,t('interaction.'+card.kind)+' · '+card.title),
       el('span',{role:'status'},card.state==='pending' && notice ? notice : t('interaction.'+card.state))),
-    card.kind==='approval' ? el('span', { dir:'auto' },card.scope) : null,
+    card.kind==='approval' ? approvalScope(card.scope) : null,
     allowed && !sending ? card.kind==='approval'
       ? el('span',{className:'sqr-actions'},card.options.map(option=>el('button',{
         key:option, type:'button', className:option==='allow_once'?'sqr-button':'sqr-ghost-button',

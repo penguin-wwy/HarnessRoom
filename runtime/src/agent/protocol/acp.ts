@@ -1,6 +1,6 @@
 import { canShareKimiSession, type KimiImporter } from './kimi-web.js'
 import { agyForks } from './agy-fork.js'
-import { acpApproval } from './prompts.js'
+import { acpApproval, acpRejection } from './prompts.js'
 import type { Interactions } from '../server/interactions.js'
 import type { ExecutionResult, RemoteAgentSpec } from '../../contracts/agent.js'
 import { toolInfo, tokenUsage } from './telemetry.js'
@@ -10,9 +10,18 @@ import { AcpModels, acpCatalog, type AcpSession } from './acp-model.js'
 import { supportedSelection } from '../../contracts/configuration.js'
 import type { BackendProvider } from '../server/backend.js'
 
-function classify(stopReason: unknown, text: string): ExecutionResult {
+type Denial = { offset: number; unavailable: boolean }
+
+function classify(stopReason: unknown, text: string, agy: boolean, denial?: Denial): ExecutionResult {
   switch (stopReason) {
-    case 'end_turn': return { status: 'completed', text }
+    case 'end_turn':
+      // AGY may end a turn on a declined tool. Pre-tool commentary alone
+      // must not become a routable reply.
+      if (denial && !text.slice(denial.offset).trim()) {
+        return { status: 'failed', code: denial.unavailable ? 'tool_approval_unavailable' : 'tool_permission_denied' }
+      }
+      if (agy && !text) return { status: 'failed', code: 'empty_response' }
+      return { status: 'completed', text }
     case 'cancelled': return { status: 'cancelled' }
     case 'max_tokens':
     case 'max_turn_requests': return { status: 'truncated', reason: stopReason, text }
@@ -39,19 +48,42 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
     let policy = spec.permission ?? 'reject'
     let activeSession: string | undefined
     let current: Interactions | undefined
-    const kinds = new Map<string,string>()
+    let onDenial: ((unavailable: boolean) => void) | undefined
+    // Permission RPCs can be partial tool updates. Keep the matching fields
+    // only for this live execution, never from a session/load replay.
+    const tools = new Map<string, Fields>()
     rpc.onRequest = (method, request, native) => {
       if (method !== 'session/request_permission') return undefined
       const deny = { outcome: { outcome: 'cancelled' } }
       if (product === 'mcode' || !activeSession || request.sessionId !== activeSession) return deny
       const call = fields(request.toolCall)
-      const priorKind = typeof call.toolCallId === 'string' ? kinds.get(call.toolCallId) : undefined
-      if (priorKind && call.kind !== undefined && priorKind !== call.kind) return deny
+      const prior = typeof call.toolCallId === 'string' ? tools.get(call.toolCallId) : undefined
+      const priorKind = prior?.kind
+      const conflict = priorKind && call.kind !== undefined && priorKind !== call.kind
       const kind = call.kind ?? priorKind
       const options = Array.isArray(request.options) ? request.options.map(fields) : []
+      if (product === 'agy') {
+        const refusal = acpRejection(options)
+        // Record both immediate refusals and deferred card answers, including policy changes.
+        const denied = onDenial
+        const observe = (result: unknown, unavailable = false) => {
+          if (result === refusal) denied?.(unavailable)
+          return result
+        }
+        if (policy !== 'ask' || !current) return observe(refusal)
+        if (conflict) return observe(refusal, true)
+        // AGY confirms completion by tool ID. Keep RPC correlation inside native.send.
+        const key = call.toolCallId
+        const id = typeof key === 'string' && key && key.length <= 1024
+          ? 'tool:' + key : 'rpc:' + typeof native.id + ':' + native.id
+        const tracked = { ...native, id, send: (result: unknown) => native.send(observe(result)) }
+        // An immediate fallback here means no card was shown. Deferred answers
+        // use tracked.send and are attributed to the actual decision.
+        return observe(acpApproval(current, tracked, { ...prior, ...call, kind }, options, spec.cwd, refusal, product), true)
+      }
+      if (conflict) return deny
       if (policy === 'ask') {
-        const title = product === 'agy' ? 'Antigravity ACP' : 'Kimi ACP'
-        return current ? acpApproval(current, native, { ...call, kind }, options, spec.cwd, deny, title) : deny
+        return current ? acpApproval(current, native, { ...call, kind }, options, spec.cwd, deny) : deny
       }
       const read = call.kind === 'read' || call.kind === 'search' || call.kind === 'think'
       if (policy !== 'allow' && !(read && policy === 'read-only')) return deny
@@ -171,6 +203,8 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
           abort.throwIfAborted()
           current = interactions
           let draft = ''
+          let denial: Denial | undefined
+          onDenial = unavailable => { denial = { offset: draft.length, unavailable } }
           let generating = false
           let overflow = false
           activeSession = id
@@ -184,10 +218,23 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
             if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
               generating = false
               const key = update.toolCallId
-              if (typeof key === 'string' && key && key.length <= 256 && typeof update.kind === 'string'
-                  && update.kind.length <= 64 && kinds.size < 64) kinds.set(key,update.kind)
-              const tool = toolInfo(key,update.kind ?? (typeof key === 'string' && kinds.get(key)),update.status)
-              if (typeof key === 'string' && (update.status === 'completed' || update.status === 'failed')) kinds.delete(key)
+              const prior = typeof key === 'string' ? tools.get(key) : undefined
+              if (typeof key === 'string' && key && key.length <= 1024 && (prior || tools.size < 64)) {
+                const info: Fields = update.sessionUpdate === 'tool_call' ? {} : prior ?? {}
+                if (typeof update.kind === 'string' && update.kind.length <= 64) info.kind = update.kind
+                if (product === 'agy' && policy === 'ask') {
+                  for (const field of ['name', 'toolName', 'rawInput', 'args', 'locations']) {
+                    if (update[field] !== undefined) info[field] = update[field]
+                  }
+                }
+                tools.set(key, info)
+              }
+              const tool = toolInfo(key, update.kind ?? prior?.kind, update.status)
+              if (typeof key === 'string' && (update.status === 'completed' || update.status === 'failed')) {
+                tools.delete(key)
+                // Free a submitted card when its tool settles, even on a long multi-file turn.
+                if (product === 'agy') current?.resolve('tool:' + key)
+              }
               if (tool) emit({ name: 'tool.changed', tool })
               emit({ name: 'activity.changed', activity: tool && ['completed','failed'].includes(tool.state) ? 'unknown' : 'executing_tool' })
             }
@@ -210,7 +257,7 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
             needsInstructions = false
             const usage = tokenUsage(response.usage,'execution')
             if (usage) emit({ name: 'usage.updated', usage })
-            const outcome = classify(response.stopReason, draft.trimEnd())
+            const outcome = classify(response.stopReason, draft.trimEnd(), product === 'agy', denial)
             if (abort.aborted || outcome.status === 'cancelled' || outcome.status === 'failed') {
               // ACP session/update identifies only the session, not the turn.
               await lease.invalidate()
@@ -233,7 +280,8 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
             activeSession = undefined
             activeUpdate = undefined
             current = undefined
-            kinds.clear()
+            onDenial = undefined
+            tools.clear()
             abort.removeEventListener('abort', cancel)
           }
         },
