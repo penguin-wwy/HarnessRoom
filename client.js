@@ -7670,7 +7670,7 @@ Please report this to https://github.com/markedjs/marked.`;
 .sqr-plan-side, .sqr-plan-side * { box-sizing: border-box; }
 .sqr-plan-side {
   position: absolute; z-index: 12; inset: 0 0 0 auto; width: min(390px,100%);
-  display: flex; flex-direction: column; background: var(--dsw-alias-bg-base);
+  display: flex; flex-direction: column; background: var(--sqr-solid, var(--dsw-alias-bg-base));
   border-left: 1px solid var(--coord-line); line-height: 1.55; outline: 0;
 }
 .sqr-plan-backdrop { position: absolute; z-index: 11; inset: 0; cursor: pointer; border: 0; background: #10203329; }
@@ -7689,7 +7689,12 @@ Please report this to https://github.com/markedjs/marked.`;
 .sqr-plan-side button:disabled { opacity: .5; cursor: default; }
 .sqr-plan-side button:focus-visible, .sqr-plan-bar button:focus-visible, .sqr-plan-side summary:focus-visible { outline: 2px solid var(--coord); outline-offset: 3px; }
 .sqr-plan-settings { display: flex; flex-direction: column; gap: 12px; }
-.sqr-plan-settings > .sqr-plan-buttons { position: sticky; bottom: 0; padding: 8px 0; background: var(--dsw-alias-bg-base); z-index:1; }
+.sqr-plan-body:has(.sqr-plan-settings) { padding-bottom: 0; scroll-padding-bottom: 72px; }
+.sqr-plan-settings > .sqr-plan-buttons:has(+ .sqr-plan-confirm) { display: none; }
+.sqr-plan-settings > :is(.sqr-plan-buttons, .sqr-plan-confirm) {
+  position: sticky; bottom: 0; z-index: 1; margin-inline: -16px; padding: 12px 16px;
+  background: var(--sqr-solid, var(--dsw-alias-bg-base)); border-top: 1px solid var(--coord-line); border-radius: 0;
+}
 .sqr-plan-change div { margin: 4px 0; padding: 6px 8px; border-radius: 5px; font-size: 12px; white-space: pre-wrap; }
 .sqr-plan-added { background: color-mix(in srgb,#279870 14%,transparent); }
 .sqr-plan-removed { background: color-mix(in srgb,#d24849 10%,transparent); }
@@ -7745,6 +7750,68 @@ Please report this to https://github.com/markedjs/marked.`;
 .sqr-plan-decisions p { margin-top:8px; white-space:pre-wrap; }
 .sqr-message.sqr-coordinator { border-left:3px solid var(--coord); background:var(--coord-soft); }
 .sqr-coordinator .sqr-message-from { color:var(--coord); }
+`;
+
+  // browser/src/skin-styles.ts
+  var skin = ":where([data-dsh-skin], [data-dsh-custom-theme], [data-dsh-backdrop-active], [data-we-wallpaper])";
+  var SKIN_CSS = `
+${skin} .sqr-root {
+  /* bg-base may be fully transparent. Use a surface paired with the skin's text colors. */
+  --sqr-solid: Canvas;
+  --sqr-glass: color-mix(in srgb, var(--sqr-solid) 84%, transparent);
+  --sqr-raised: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, var(--sqr-solid));
+  --sqr-line: color-mix(in srgb, var(--dsw-alias-label-primary) 21%, transparent);
+  --sqr-accent: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, var(--sqr-solid));
+  --sqr-input: var(--dsw-specific-input-major, var(--dsw-alias-specific-input-major, var(--sqr-solid)));
+}
+${skin} :is(.sqr-sidebar, .sqr-header, .sqr-members, .sqr-history, .sqr-center, .sqr-offline) {
+  background-color: var(--sqr-glass);
+}
+${skin} .sqr-center { flex: none; margin: auto; border-radius: 10px; padding: 12px 16px; }
+${skin} .sqr-plan-bar { background-color: var(--sqr-accent); }
+${skin} :is(.sqr-room-active, .sqr-room:hover, .sqr-chip, .sqr-model-picker, .sqr-plan-card, .sqr-plan-question,
+            .sqr-inspection, .sqr-interaction, .sqr-markdown pre, .sqr-table-scroll) {
+  background-color: var(--sqr-raised);
+}
+/* These can cover other text. They must stay opaque even at zero scrim and bubble alpha. */
+${skin} :is(.sqr-options, .sqr-probe, .sqr-add, .sqr-add:has(.sqr-fork-body) > .sqr-create-actions, .sqr-permissions,
+            .sqr-banner, .sqr-queue-review, .sqr-input option) {
+  background-color: var(--sqr-solid);
+}
+${skin} :is(.sqr-input, .sqr-textarea, .sqr-editor) {
+  background-color: var(--sqr-raised);
+  border-color: var(--sqr-line);
+}
+${skin} .sqr-composer {
+  background-color: var(--sqr-glass);
+  -webkit-backdrop-filter: blur(var(--dsh-input-card-blur, 0px));
+  backdrop-filter: blur(var(--dsh-input-card-blur, 0px));
+}
+${skin} .sqr-editor { background-color: color-mix(in srgb, var(--sqr-raised) 45%, transparent); }
+
+${skin} .sqr-message {
+  --sqr-bubble: var(--dsw-specific-bubble, var(--dsw-alias-specific-bubble, var(--sqr-solid)));
+  background-color: var(--sqr-glass);
+  -webkit-backdrop-filter: blur(var(--dsh-skin-bubble-blur, 0px));
+  backdrop-filter: blur(var(--dsh-skin-bubble-blur, 0px));
+}
+${skin} .sqr-mine { --sqr-bubble: var(--dsw-alias-bg-layer-2, var(--sqr-raised)); }
+${skin} .sqr-message.sqr-coordinator { --sqr-bubble: var(--sqr-accent); background-color: var(--sqr-accent); }
+
+/* Replace the skin's original alpha once. Text, receipts and controls stay at full strength. */
+@supports (color: rgb(from red r g b / 1)) {
+  ${skin} .sqr-root {
+    --sqr-solid: rgb(from var(--dsw-alias-bg-layer-1, Canvas) r g b / 1);
+    --sqr-scrim: rgb(from var(--sqr-solid) r g b / var(--dsw-skin-scrim));
+    background-color: var(--sqr-scrim, var(--dsw-alias-bg-base));
+  }
+  ${skin} .sqr-composer {
+    background-color: rgb(from var(--sqr-input) r g b / clamp(0.68, alpha, 0.86));
+  }
+  ${skin} .sqr-root .sqr-message {
+    background-color: rgb(from var(--sqr-bubble) r g b / var(--dsh-skin-bubble-alpha, 0.84));
+  }
+}
 `;
 
   // browser/src/styles.ts
@@ -8024,6 +8091,7 @@ ${PLAN_CSS}
   .sqr-add-grid { grid-template-columns: minmax(0, 1fr); }
   .sqr-create-actions { flex-wrap: wrap; }
 }
+${SKIN_CSS}
 `;
 
   // browser/src/components/RoomPage.ts

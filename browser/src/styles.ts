@@ -1,4 +1,5 @@
 import { PLAN_CSS } from './plan-styles.js'
+import { SKIN_CSS } from './skin-styles.js'
 
 /** Component-local styles. Containers and controls inherit the host theme variables. */
 export const CSS = `
@@ -277,4 +278,5 @@ ${PLAN_CSS}
   .sqr-add-grid { grid-template-columns: minmax(0, 1fr); }
   .sqr-create-actions { flex-wrap: wrap; }
 }
+${SKIN_CSS}
 `

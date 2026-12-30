@@ -24,7 +24,7 @@ export const PLAN_CSS = `
 .sqr-plan-side, .sqr-plan-side * { box-sizing: border-box; }
 .sqr-plan-side {
   position: absolute; z-index: 12; inset: 0 0 0 auto; width: min(390px,100%);
-  display: flex; flex-direction: column; background: var(--dsw-alias-bg-base);
+  display: flex; flex-direction: column; background: var(--sqr-solid, var(--dsw-alias-bg-base));
   border-left: 1px solid var(--coord-line); line-height: 1.55; outline: 0;
 }
 .sqr-plan-backdrop { position: absolute; z-index: 11; inset: 0; cursor: pointer; border: 0; background: #10203329; }
@@ -43,7 +43,12 @@ export const PLAN_CSS = `
 .sqr-plan-side button:disabled { opacity: .5; cursor: default; }
 .sqr-plan-side button:focus-visible, .sqr-plan-bar button:focus-visible, .sqr-plan-side summary:focus-visible { outline: 2px solid var(--coord); outline-offset: 3px; }
 .sqr-plan-settings { display: flex; flex-direction: column; gap: 12px; }
-.sqr-plan-settings > .sqr-plan-buttons { position: sticky; bottom: 0; padding: 8px 0; background: var(--dsw-alias-bg-base); z-index:1; }
+.sqr-plan-body:has(.sqr-plan-settings) { padding-bottom: 0; scroll-padding-bottom: 72px; }
+.sqr-plan-settings > .sqr-plan-buttons:has(+ .sqr-plan-confirm) { display: none; }
+.sqr-plan-settings > :is(.sqr-plan-buttons, .sqr-plan-confirm) {
+  position: sticky; bottom: 0; z-index: 1; margin-inline: -16px; padding: 12px 16px;
+  background: var(--sqr-solid, var(--dsw-alias-bg-base)); border-top: 1px solid var(--coord-line); border-radius: 0;
+}
 .sqr-plan-change div { margin: 4px 0; padding: 6px 8px; border-radius: 5px; font-size: 12px; white-space: pre-wrap; }
 .sqr-plan-added { background: color-mix(in srgb,#279870 14%,transparent); }
 .sqr-plan-removed { background: color-mix(in srgb,#d24849 10%,transparent); }
