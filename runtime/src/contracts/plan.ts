@@ -46,15 +46,18 @@ const node: z.ZodType<Plan> = z.union([
 
 export const planSchema = z.unknown().refine(bounded, 'plan-too-large').pipe(node)
 const update = z.literal('update_plan')
+export const planDecision = z.union([
+  z.strictObject({ action: z.literal('create_plan'), plan: planSchema }),
+  z.strictObject({ action: update, replace: reference, plan: planSchema }),
+  z.strictObject({ action: update, remove: reference }),
+])
 export const coordinatorDecision = z.union([
   z.strictObject({ action: z.literal('reply') }),
   z.strictObject({
     action: z.literal('ask_user'),
     options: z.array(z.string().regex(/\S/).max(512)).min(2).max(12).optional()
   }),
-  z.strictObject({ action: z.literal('create_plan'), plan: planSchema }),
-  z.strictObject({ action: update, replace: reference, plan: planSchema }),
-  z.strictObject({ action: update, remove: reference }),
+  planDecision,
   z.strictObject({ action: z.literal('pause_plan'), target: reference }),
 ])
 export type CoordinatorDecision = z.infer<typeof coordinatorDecision>

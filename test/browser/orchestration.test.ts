@@ -47,6 +47,12 @@ test('S16. a manager chooses a persistent model, asks without addressing and dis
   await click(view.action('toggle-plans'))
   assert.equal(view.field('coord-backend').options.length, 5)
   assert.equal(view.field('coord-backend').value, 'codex')
+  const approval = view.field('coord-approval')
+  assert.deepEqual(Array.from(approval.options).map(option => option.value), ['auto', 'review', 'strict'])
+  assert.equal(approval.value, 'review')
+  await setValue(approval, 'auto')
+  assert.match(page.container.textContent!, /跳过计划校验/)
+  await setValue(approval, 'strict')
   await setValue(view.field('coord-name'), '  排期员  ')
   await setValue(view.field('model'), 'gpt-6.3-astra')
   await setValue(view.field('effort'), 'high')
@@ -55,6 +61,7 @@ test('S16. a manager chooses a persistent model, asks without addressing and dis
   if (changes[0]!.action === 'configure') {
     assert.equal(changes[0]!.config.kind, 'codex')
     assert.equal(changes[0]!.config.name, '排期员')
+    assert.equal(changes[0]!.config.planApproval, 'strict')
     assert.equal(changes[0]!.config.model, 'gpt-6.3-astra')
     assert.equal(changes[0]!.config.reasoningEffort, 'high')
   }
@@ -136,6 +143,38 @@ test('S16. a choice and a free answer carry a question reference, while stale cl
     assert.equal(sent[0]?.questionId, 'Q2')
     assert.equal(sent[0]?.text, typed ? '只修复第一项' : '再修一轮')
     assert.ok(!page.container.querySelector('.sqr-plan-question'))
+  }
+})
+
+test('a pending amendment announces missing recipients and submits only the single chosen control', async t => {
+  for (const action of ['approve', 'reject'] as const) {
+    const host = withOrchestration(createMockPanelHost(), 'approval')
+    const commands: OrchestrationCommand[] = []
+    const apply = host.orchestrate!
+    host.orchestrate = input => { commands.push(input); return apply(input) }
+    host.askCoordinator = async () => { throw new Error('unexpected model request') }
+    const { page } = await mount(defaultSources(host))
+    t.after(() => page.unmount())
+    const panel = ui(page.container)
+    assert.match(panel.action('show-plans').textContent!, /计划待审批/)
+    assert.match(panel.action('review-plan').textContent!, /未获派任务 @kimi/)
+    await click(panel.action('review-plan'))
+    const card = page.container.querySelector('.sqr-plan-review')!
+    assert.match(card.textContent!, /计划变更待审批/)
+    assert.match(card.textContent!, /原计划 · v1/)
+    assert.match(card.textContent!, /#1 串行 · 从 #3 到末尾/)
+    assert.match(card.textContent!, /@kimi 复审本次修复/)
+    assert.match(card.textContent!, /@tester 执行回归测试/)
+    const button = panel.action('coord-' + action)
+    await run(() => { button.click(); button.click() })
+    assert.equal(commands.length, 1)
+    assert.ok(commands[0]?.requestId)
+    assert.deepEqual({ ...commands[0] }, {
+      action, coordinationId: 'Q2', room: 'room-1', expectedRevision: 3,
+      streamId: 'stream-room-1', requestId: commands[0].requestId
+    })
+    assert.equal(page.container.querySelector('.sqr-plan-review'), null)
+    assert.match(page.container.textContent!, action === 'approve' ? /已更新计划/ : /已拒绝/)
   }
 })
 

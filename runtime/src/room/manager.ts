@@ -246,7 +246,8 @@ export class RoomManager {
         delete archived.orchestration.binding
         archived.orchestration.enabled = false
         for (const turn of archived.orchestration.requests) {
-          if (turn.state !== 'applied') turn.state = 'abandoned'
+          if (turn.state !== 'applied' && turn.state !== 'rejected') turn.state = 'abandoned'
+          delete turn.review
         }
       }
       await this.store?.save(structuredClone(archived))

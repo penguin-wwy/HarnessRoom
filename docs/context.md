@@ -29,14 +29,16 @@ your questions sent only to it stay out of members’ shared history,
 even in Full mode. Each assigned member receives the instructions for
 its own step. The complete plan stays with the coordinator and the panel.
 
-User messages that require coordination appear in the chat immediately.
+Messages that require coordination appear in the chat immediately.
 Members can read them through history and room tools once the decision
-takes effect, subject to the room's visibility rules. Pending, failed,
-interrupted and dismissed requests consume no member history budget and
-stay out of the history attached to other coordination requests.
+takes effect, subject to the room's visibility rules. Pending reviews, manual
+and automatic rejections, failures, interruptions and dismissed requests
+consume no member history budget and stay out of other coordination requests.
+This covers the original message, clarifications, member replies requesting
+work and related tool transfers. Only admitted proposals enter the plan.
 
 The coordinator reads the original request to make its decision. After
-coordination fails for a user request, the next decision uses a fresh
+a failure, rejection or request for approval, the next decision uses a fresh
 coordinator session with eligible room history. **Retry decision** sends
 that request and the relevant clarifications again. The plugin cannot
 recall content already sent to a model.

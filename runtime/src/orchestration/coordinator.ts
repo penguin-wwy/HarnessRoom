@@ -11,6 +11,8 @@ import type { Grant, Scheduler } from '../room/scheduler.js'
 import { decisionPreview } from './output.js'
 import { coordinatorInstructions, type Frame } from './prompt.js'
 import type { CoordinatorBinding, PlanningState, TurnRecord } from './records.js'
+import { reviewView } from './review.js'
+import { priorQuestions, withheldMessages } from './turns.js'
 
 interface Host {
   room: Room
@@ -80,14 +82,24 @@ export class Coordinator {
         request.error = 'recovery-required'
       }
     }
-    // Older rooms may still point at a conversation containing a rejected user turn.
+    // Older rooms may still point at a conversation containing a discarded turn.
     if (this.hasDiscardedRequest()) delete this.state.binding
   }
 
   private hasDiscardedRequest() {
     const id = this.state.binding?.id
-    return !!id && this.state.requests.some(r => r.bindingId === id && !r.sourceMember &&
-      (r.state === 'failed' || r.state === 'interrupted' || r.state === 'abandoned'))
+    return !!id && this.state.requests.some(r => r.bindingId === id &&
+      ['failed', 'interrupted', 'abandoned', 'awaiting_approval', 'rejected'].includes(r.state))
+  }
+
+  private hasUnrelatedQuestion(next: TurnRecord | undefined) {
+    const id = this.state.binding?.id
+    if (!id || !next) return false
+    const questions = this.state.requests.filter(r => r.bindingId === id && r.action === 'ask_user')
+    if (!questions.length) return false
+    const hidden = withheldMessages(this.state)
+    const related = new Set(priorQuestions(this.state.requests, next))
+    return questions.some(q => hidden.has(q.messageId) && !related.has(q))
   }
 
   private next() {
@@ -106,8 +118,11 @@ export class Coordinator {
       status: !enabled ? 'off' : this.active?.request.state === 'running' ? 'running' :
         error ? 'error' : binding?.sessionId ? 'idle' : 'configured',
       ...(this.preview && { preview: this.preview }),
-      requests: requests.map(({ id, messageId, createdAt, state, action, responseId, planId, options, error }) =>
-        ({ id, messageId, createdAt, state, action, responseId, planId, options, error }))
+      requests: requests.map(turn => {
+        const { id, messageId, createdAt, state, action, responseId, planId, options, error } = turn
+        const review = reviewView(turn, requests)
+        return { id, messageId, createdAt, state, action, responseId, planId, options, error, ...(review && { review }) }
+      })
     }
   }
 
@@ -150,14 +165,16 @@ export class Coordinator {
     if (this.active?.request === request) this.retire()
   }
 
+  discardConversation(request: TurnRecord) {
+    // Filtering room history cannot remove a prompt from the backend conversation.
+    // Fence it in the failure checkpoint, then dispose the adapter after commit and ACK.
+    if (this.state.binding?.id === request.bindingId) delete this.state.binding
+  }
+
   reject(request: TurnRecord, error: string, interrupted = false) {
     request.state = interrupted ? 'interrupted' : 'failed'
     request.error = error
-    // Filtering room history cannot remove a prompt from the backend conversation.
-    // Fence it in the failure checkpoint, then dispose the adapter after commit and ACK.
-    if ((interrupted || !request.sourceMember) && this.state.binding?.id === request.bindingId) {
-      delete this.state.binding
-    }
+    this.discardConversation(request)
     this.host.changed(true)
   }
 
@@ -193,8 +210,9 @@ export class Coordinator {
 
   pump() {
     if (this.active || this.retiring || this.stopped || this.delay) return
-    // The user can dismiss a clarification while another decision is in flight.
-    if (this.hasDiscardedRequest()) this.retire()
+    // The backend still remembers an unanswered clarification. Only its own
+    // answer may continue that conversation before the request is admitted.
+    if (this.hasDiscardedRequest() || this.hasUnrelatedQuestion(this.next())) this.retire()
     this.applyConfig()
     if (this.retiring) return
     const request = this.next()

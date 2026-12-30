@@ -117,6 +117,31 @@ Runtime. Direct rooms keep their existing routing.
   **Retry decision** reconsiders the request. Dismissing a held request may
   allow the original plan to continue.
 
+**Plan approval**
+
+Choose **Settings → Plan approval** for new AI plans and later changes,
+including requests triggered by a member's work. Member tool permissions
+remain independent.
+
+| Setting | Behavior |
+| --- | --- |
+| Allow automatically | Skip plan checks. This can omit recipients, add other members or repeat work. |
+| Ask me when validation fails (default) | Run valid plans immediately and hold exceptions for review. Existing rooms without a setting use this mode. |
+| Reject when validation fails | Decline exceptions automatically and show the reason in **Recent decisions**. |
+
+If you address two members and only one receives an assignment, click
+**Review proposal** at the top of the room to see the missing recipient,
+tasks and execution order. Edits show the original revision, affected steps
+and removals. Checks also cover member requests for repeated assignments,
+replacements and loops.
+
+**Approve** applies the displayed proposal without another model call.
+**Reject** releases only this hold. Existing plans may continue and manual
+pauses remain in effect. Pending reviews survive reopening and changing the
+setting never approves an existing card. Every mode still checks plan
+syntax, member identity, edit boundaries, single-round limits and handoff
+budgets.
+
 **Data and access.** The coordinator uses a separate, on-demand session.
 The selected backend can receive room messages since activation, including
 individual requests, plans and execution status. Changing backends can share

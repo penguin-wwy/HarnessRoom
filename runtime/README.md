@@ -491,11 +491,20 @@ its own visible increment through the assignment boundary.
 
 To opt into AI coordination use `/coordinator codex`, `/coordinator kimi`,
 `/coordinator mcode` or `/coordinator agy`. A JSON configuration can include `kind`, `model`,
-`provider` and `reasoningEffort` where supported. A native adapter requires
+`provider`, `reasoningEffort` and `planApproval` where supported. A native adapter requires
 a host that supplies it. The selected model receives room history since
 activation, including single-recipient messages, the current request and
 execution state. Select a trusted provider and workspace. Coordinator calls
 are separate from member calls and can consume additional quota.
+
+`/coordinator {"kind":"codex","planApproval":"review"}` enables the default
+approval mode. Valid plans run immediately. Exceptions such as missing
+recipients, extra assignees or member requests for rework wait for a human
+decision. Choose `strict` to reject exceptions or `auto` to skip these
+checks. The setting applies to initial plans and future edits. Every mode
+enforces recipient identity, edit boundaries, single-round limits and
+handoff budgets. Pending and rejected requests remain outside member and
+coordinator history, including related tool transfers.
 
 | Command | Effect |
 | --- | --- |
@@ -504,6 +513,7 @@ are separate from member calls and can consume additional quota.
 | `/answer QUESTION-ID TEXT` | Answer the specified open question |
 | `/plan-pause ID`, `/plan-resume ID`, `/plan-cancel ID` | Control a plan listed by `/plans` |
 | `/coord-retry ID`, `/coord-abandon ID` | Reconsider or dismiss an unresolved coordination request |
+| `/coord-approve ID`, `/coord-reject ID` | Apply or decline a saved proposal from `/plans` without another model call |
 
 `RoomService.submitPlan(addressedText, plan)` is a trusted local entry.
 Use the authenticated `application.orchestrate` and

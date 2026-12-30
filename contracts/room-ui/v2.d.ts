@@ -616,6 +616,25 @@ export interface CoordinatorConfig {
   provider?: string
   model?: string
   reasoningEffort?: string
+  /** Applies to AI plan creation and edits. Older rooms default to review. */
+  planApproval?: 'auto' | 'review' | 'strict'
+}
+
+export interface PlanIssue {
+  code: 'incomplete-plan' | 'unrequested-recipient' | 'repeated-assignment' | 'replaced-assignment' | 'additional-round'
+  agents: string[]
+}
+
+export interface PlanReview {
+  text: string
+  relatedMessageIds?: string[]
+  issues: PlanIssue[]
+  steps: (Pick<NodeView, 'kind' | 'slot' | 'agent' | 'prompt' | 'maxIterations'> & { depth: number })[]
+  edit?: {
+    planId: string; revision: number; removed: string[]
+    kind: 'gap' | 'tail' | 'step' | 'template'
+    scope?: { parent: number; slot: NonNullable<NodeView['slot']>; node?: number; rounds: number[] }
+  }
 }
 
 export interface PlanView {
@@ -635,11 +654,12 @@ export interface PlanView {
 export interface CoordinationView {
   id: string
   messageId: string
-  state: 'pending' | 'running' | 'waiting' | 'failed' | 'interrupted' | 'applied' | 'abandoned'
+  state: 'pending' | 'running' | 'waiting' | 'awaiting_approval' | 'rejected' | 'failed' | 'interrupted' | 'applied' | 'abandoned'
   action?: 'reply' | 'ask_user' | 'create_plan' | 'update_plan' | 'pause_plan'
   responseId?: string
   planId?: string
   options?: string[]
+  review?: PlanReview
   error?: string
   createdAt: number
 }
@@ -659,7 +679,7 @@ export type OrchestrationCommand = Mutation & (
   | { action: 'configure'; config: CoordinatorConfig; interrupt?: boolean }
   | { action: 'disable' }
   | { action: 'pause' | 'resume' | 'cancel'; planId: string }
-  | { action: 'retry' | 'abandon'; coordinationId: string }
+  | { action: 'retry' | 'abandon' | 'approve' | 'reject'; coordinationId: string }
 )
 
 export interface CoordinatorInput {

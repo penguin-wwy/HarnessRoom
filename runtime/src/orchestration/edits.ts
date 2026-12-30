@@ -11,6 +11,7 @@ export interface EditPosition {
   key: string
   label: string
   kind: 'gap' | 'tail' | 'step' | 'template'
+  scope?: { parent: number; slot: 'sequence' | 'parallel' | 'then' | 'else' | 'repeat'; node?: number; rounds: number[] }
   removable: boolean
   apply(value?: Flow): Flow
 }
@@ -40,9 +41,10 @@ export function positions(plan: StoredPlan, view: PlanView, locked: ReadonlySet<
       view.nodes.every(child => child.parent !== id || mutable(child.id))
   }
 
-  function offer(kind: EditPosition['kind'], id: string, label: string, removable: boolean, write: (v?: Flow) => Flow) {
+  function offer(kind: EditPosition['kind'], id: string, label: string, removable: boolean, write: (v?: Flow) => Flow,
+    scope?: EditPosition['scope']) {
     result.push({
-      planId: plan.id, revision: plan.revision, kind, label, removable, key: id, apply: value => {
+      planId: plan.id, revision: plan.revision, kind, label, removable, key: id, scope, apply: value => {
         if (!value && !removable) invalid('invalid-target')
         const tree = write(value)
         if (!planSchema.safeParse(definition(tree)).success) invalid('invalid-plan')
@@ -51,7 +53,7 @@ export function positions(plan: StoredPlan, view: PlanView, locked: ReadonlySet<
     })
   }
 
-  function list(nodes: Flow[], owner: Flow, part: string, write: ListWrite, min: number, parallel = false) {
+  function list(nodes: Flow[], owner: Flow, part: NonNullable<EditPosition['scope']>['slot'], write: ListWrite, min: number, parallel = false) {
     const scope = rows.get(owner.id)!
     const context = part + ' of #' + number.get(owner.id) + (scope.rounds.length ? ' round ' + scope.rounds.join('.') : '')
     const key = [owner.id, part, ...scope.rounds].join('/')
@@ -60,20 +62,21 @@ export function positions(plan: StoredPlan, view: PlanView, locked: ReadonlySet<
     const end = nodes.length
     for (let i = 0; i <= end; i++) {
       const child = nodes[i]
+      const location = { parent: number.get(owner.id)!, slot: part, node: child && number.get(child.id), rounds: scope.rounds }
       const label = child ? '#' + number.get(child.id) : 'end'
       const prefix = nodes.slice(0, i)
       if (canFollow(i)) {
         offer('gap', key + '/gap/' + i, context + ' before ' + label, false,
-          value => write([...prefix, value!, ...suffix(i)]))
+          value => write([...prefix, value!, ...suffix(i)]), location)
         if (child && !parallel) {
           offer('tail', key + '/tail/' + i, context + ' from ' + label + ' through end', i >= min,
-            value => write(value ? [...prefix, value] : prefix))
+            value => write(value ? [...prefix, value] : prefix), location)
         }
       }
       if (!child || !canFollow(i + 1)) continue
       if (pending(child) && (parallel || i !== end - 1)) {
         offer('step', key + '/step/' + i, context + ' only ' + label, end > min,
-          value => write([...prefix, ...(value ? [value] : []), ...suffix(i + 1)]))
+          value => write([...prefix, ...(value ? [value] : []), ...suffix(i + 1)]), location)
       }
       descend(child, next => write([...prefix, next, ...suffix(i + 1)]))
     }
@@ -111,7 +114,8 @@ export function positions(plan: StoredPlan, view: PlanView, locked: ReadonlySet<
           const next = cycle(node, [...parents, index + 1])
           offer('template', [node.id, 'next', ...rounds].join('/'),
             'body of #' + number.get(node.id) + ' starting at round ' + (index + 1), false,
-            value => amend(index + 1, node.maxIterations, [value!], next.test))
+            value => amend(index + 1, node.maxIterations, [value!], next.test),
+            { parent: number.get(node.id)!, slot: 'repeat', rounds: [...parents, index + 1] })
         }
       }
     }

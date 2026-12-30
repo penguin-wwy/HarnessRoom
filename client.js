@@ -196,6 +196,40 @@
     "access.mcode": ["使用默认权限并拒绝 ACP 审批请求。后端自行允许的工具仍可能运行。", "Uses default permissions and declines ACP approvals. Tools permitted directly by the backend may still run."],
     "access.dsh": ["独立会话会拒绝工具执行，需宿主支持会话级限制。", "The dedicated session denies tool execution and requires scoped host controls."],
     backend: ["管理员后端", "Coordinator backend"],
+    planApproval: ["计划审批", "Plan approval"],
+    auto: ["直接放行", "Allow automatically"],
+    review: ["校验未通过时由我审批", "Ask me when validation fails"],
+    strict: ["校验未通过时拒绝", "Reject when validation fails"],
+    approvalHint: ["适用于新计划和后续变更，包括成员触发的改动。", "Applies to new plans and later edits, including member requests."],
+    autoHint: ["跳过计划校验，可能漏派、追加其他成员或重复派工。", "Skips plan checks. Tasks may be omitted, assigned to extra members or repeated."],
+    reviewHint: ["校验通过后直接执行。需要审批时，相关计划会暂缓派发。", "Valid plans run immediately. Affected plans wait while you review exceptions."],
+    strictHint: ["仅执行通过校验的方案。被拒绝的改动会保留原计划。", "Only valid proposals run. Rejected edits leave the original plan intact."],
+    awaiting_approval: ["计划待审批", "Plan awaiting approval"],
+    reviewChange: ["计划变更待审批", "Plan change awaiting approval"],
+    reviewOpen: ["查看方案", "Review proposal"],
+    reviewProposal: ["拟派发的任务", "Proposed assignments"],
+    reviewRemoved: ["将移除的任务", "Assignments to remove"],
+    reviewSource: ["本次请求", "Request"],
+    reviewTarget: ["原计划", "Current plan"],
+    appendPlan: ["追加到计划末尾", "Append to plan"],
+    replacePlan: ["替换整个未开始的计划", "Replace the entire unstarted plan"],
+    fromRound: ["从第 {round} 轮开始", "Starting at round {round}"],
+    tailFrom: ["从 {step} 到末尾", "From {step} through the end"],
+    onlyStep: ["仅调整 {step}", "Only {step}"],
+    beforeStep: ["在 {step} 之前插入", "Insert before {step}"],
+    appendStep: ["在末尾插入", "Insert at the end"],
+    approve: ["通过", "Approve"],
+    reject: ["拒绝", "Reject"],
+    rejected: ["已拒绝", "Rejected"],
+    rejectedByCheck: ["校验未通过，已拒绝", "Rejected by validation"],
+    reviewNotice: ["通过后按此方案执行。拒绝后原计划可继续，未放行的请求不进入后续上下文。", "Approval applies this proposal. Rejection lets existing work continue and keeps the request out of future context."],
+    "incomplete-plan": ["有收件人未获派任务", "Unassigned recipients"],
+    "unrequested-recipient": ["额外指派了未点名的成员", "Additional recipients"],
+    "repeated-assignment": ["成员请求重复派工", "Repeated assignment requested for"],
+    "replaced-assignment": ["成员请求变更已有任务", "Existing assignments changed for"],
+    "additional-round": ["成员请求增加循环或调整后续轮次", "A member requested a loop or changed a later round"],
+    "unknown-recipient": ["收件人不存在或已更换。", "A recipient is missing or has changed."],
+    "delegation-disabled": ["仅本轮回复不能重复派工或循环。", "Single-round requests cannot repeat assignments or use loops."],
     copy: ["沿用成员的模型配置", "Copy a member’s model settings"],
     custom: ["单独配置", "Configure separately"],
     noBackend: ["没有可用的持久连接后端。", "No persistent backend available."],
@@ -6560,6 +6594,15 @@ Please report this to https://github.com/markedjs/marked.`;
   var backendLabels = { kimi: "Kimi ACP", mcode: "MiniMax ACP", agy: "Antigravity ACP", codex: "Codex App Server", dsh: "DSH Native" };
   var describe2 = (config) => [config.name || label2("name"), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(" · ");
   function friendly(code) {
+    if (code && [
+      "incomplete-plan",
+      "unrequested-recipient",
+      "repeated-assignment",
+      "replaced-assignment",
+      "additional-round",
+      "unknown-recipient",
+      "delegation-disabled"
+    ].includes(code)) return label2(code);
     if (code === "invalid-target" || code === "stale-control" || code === "stale-stream") return label2("invalidTarget");
     if (code === "invalid-decision") return label2("invalid");
     if (code === "interrupted" || code === "recovery-required") return label2("interrupted");
@@ -6577,6 +6620,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const [name, setName] = hooks.useState(view.config?.name ?? "");
     const [kind, setKind] = hooks.useState(view.config?.kind ?? "codex");
     const [settings, setSettings] = hooks.useState(settingsOf(view.config));
+    const [planApproval, setPlanApproval] = hooks.useState(view.config?.planApproval ?? "review");
     const [interrupt, setInterrupt] = hooks.useState(false);
     const [disabling, setDisabling] = hooks.useState(false);
     hooks.useEffect(() => {
@@ -6603,6 +6647,7 @@ Please report this to https://github.com/markedjs/marked.`;
     async function save() {
       const config = {
         kind,
+        planApproval,
         ...name.trim() && { name: name.trim() },
         ...settings.provider.trim() && { provider: settings.provider.trim() },
         ...settings.model.trim() && { model: settings.model.trim() },
@@ -6629,6 +6674,14 @@ Please report this to https://github.com/markedjs/marked.`;
           disabled: busy,
           onChange: (e) => setName(e.currentTarget.value)
         })),
+        h(Field, { label: label2("planApproval") }, el("select", {
+          className: "sqr-input",
+          "data-field": "coord-approval",
+          value: planApproval,
+          disabled: busy,
+          onChange: (e) => setPlanApproval(e.currentTarget.value)
+        }, ["auto", "review", "strict"].map((mode) => el("option", { key: mode, value: mode }, label2(mode))))),
+        el("p", null, label2("approvalHint"), " ", label2(planApproval + "Hint")),
         members.length ? h(Field, { label: label2("copy") }, el(
           "select",
           {
@@ -6722,7 +6775,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const source = state.messages.find((m) => m.id === id);
     return source ? "#" + source.seq + "  " + source.text : label2("source") + " " + id.slice(0, 8);
   }
-  function Step({ node, depth, state }) {
+  function Step({ node, depth, state, number }) {
     const task = node.task;
     const delivery = task && state.deliveries.find((d) => d.id === task.taskId);
     const executionId = delivery ? delivery.executionId : task?.executionId;
@@ -6753,7 +6806,7 @@ Please report this to https://github.com/markedjs/marked.`;
         el(
           "div",
           { className: "sqr-step-head" },
-          el("strong", null, part, text, round),
+          el("strong", null, el("span", { className: "sqr-step-number" }, "#" + number + " "), part, text, round),
           el("span", { className: "sqr-phase" }, label2(phase))
         ),
         node.prompt ? el("div", { className: "sqr-step-prompt" }, node.prompt) : null,
@@ -6793,10 +6846,10 @@ Please report this to https://github.com/markedjs/marked.`;
       el(
         "ol",
         { className: "sqr-plan-steps" },
-        plan.nodes.map((node) => {
+        plan.nodes.map((node, index) => {
           const depth = node.parent ? (depths.get(node.parent) ?? 0) + 1 : 0;
           depths.set(node.id, depth);
-          return h(Step, { key: node.id, node, state, depth });
+          return h(Step, { key: node.id, node, state, depth, number: index + 1 });
         })
       ),
       plan.holds.includes("member-removed") ? el("p", { className: "sqr-form-error" }, label2("missing")) : null,
@@ -6841,6 +6894,100 @@ Please report this to https://github.com/markedjs/marked.`;
           void run({ action: "cancel", planId: plan.id });
         }
       }) : null
+    );
+  }
+  function issueText(issue) {
+    return [label2(issue.code), ...issue.agents.map((agent) => "@" + agent)].join(" ");
+  }
+  function reviewRange({ kind, scope }) {
+    if (!scope) return label2(kind === "gap" ? "appendPlan" : "replacePlan");
+    const parts = ["#" + scope.parent + " " + label2(scope.slot)];
+    if (scope.rounds.length) {
+      const rounds = scope.rounds.join(".");
+      parts.push(kind === "template" ? label2("fromRound").replace("{round}", rounds) : label2("round") + " " + rounds);
+    }
+    if (kind !== "template") {
+      const target = kind === "tail" ? "tailFrom" : kind === "step" ? "onlyStep" : scope.node ? "beforeStep" : "appendStep";
+      parts.push(label2(target).replace("{step}", "#" + scope.node));
+    }
+    return parts.join(" · ");
+  }
+  function Review({ request, state, view, run, busy }) {
+    const review = request.review;
+    const edit = review?.edit;
+    const plan = edit && view.plans.find((p) => p.id === edit.planId);
+    const stale = !review || !!edit && (!plan || plan.revision !== edit.revision || !plan.holds.includes(request.id));
+    return el(
+      "section",
+      { className: "sqr-plan-question sqr-plan-review", "data-coordination": request.id },
+      el("strong", null, label2(edit ? "reviewChange" : "awaiting_approval")),
+      review?.issues.map((issue) => el("div", { key: issue.code, className: "sqr-review-issue" }, issueText(issue))),
+      el(
+        "div",
+        { className: "sqr-review-source" },
+        label2("reviewSource"),
+        " · ",
+        [...review?.relatedMessageIds ?? [], request.messageId].map((id) => sourceLabel(state, id)).join("\n")
+      ),
+      review?.text ? el("p", { className: "sqr-review-text" }, review.text) : null,
+      edit ? el(
+        "div",
+        { className: "sqr-review-source" },
+        label2("reviewTarget"),
+        " · v",
+        edit.revision,
+        plan ? " · " + sourceLabel(state, plan.sourceMessageId) : "",
+        el("div", null, reviewRange(edit))
+      ) : null,
+      edit?.removed.length ? el(
+        "div",
+        { className: "sqr-plan-change" },
+        el("b", null, label2("reviewRemoved")),
+        edit.removed.map((step, i) => el("div", { key: i, className: "sqr-plan-removed" }, "− ", step))
+      ) : null,
+      review?.steps.length ? el(
+        "div",
+        { className: "sqr-plan-change" },
+        el("b", null, label2("reviewProposal")),
+        review.steps.map((step, i) => {
+          const part = step.slot && ["if", "then", "else", "until"].includes(step.slot) ? label2(step.slot) + " · " : "";
+          return el(
+            "div",
+            {
+              key: i,
+              className: step.kind === "call" ? "sqr-plan-added" : "sqr-review-group",
+              style: { marginInlineStart: Math.min(step.depth, 6) * 10 }
+            },
+            part,
+            step.kind === "call" ? "@" + step.agent + " " + step.prompt : label2(step.kind),
+            step.maxIterations ? " × " + step.maxIterations : ""
+          );
+        })
+      ) : null,
+      el("p", { className: "sqr-muted" }, label2("reviewNotice")),
+      stale ? el("p", { role: "alert", className: "sqr-form-error" }, label2("invalidTarget")) : !view.enabled ? el("p", null, label2("settingsOnly")) : null,
+      el(
+        "div",
+        { className: "sqr-plan-buttons" },
+        el("button", {
+          type: "button",
+          className: "sqr-button",
+          "data-action": "coord-approve",
+          disabled: busy || !view.enabled || stale,
+          onClick: () => {
+            void run({ action: "approve", coordinationId: request.id });
+          }
+        }, label2("approve")),
+        el("button", {
+          type: "button",
+          className: "sqr-ghost-button sqr-destructive",
+          "data-action": "coord-reject",
+          disabled: busy,
+          onClick: () => {
+            void run({ action: "reject", coordinationId: request.id });
+          }
+        }, label2("reject"))
+      )
     );
   }
   function Question({ request, state, view, run, busy, answer }) {
@@ -6911,7 +7058,7 @@ Please report this to https://github.com/markedjs/marked.`;
     );
   }
   function unresolved(request) {
-    return request.state === "waiting" || request.state === "failed" || request.state === "interrupted";
+    return request.state === "awaiting_approval" || request.state === "waiting" || request.state === "failed" || request.state === "interrupted";
   }
   function OrchestrationPanel(props) {
     const { room, streamId, state, admin, view, tab, select, online, reload } = props;
@@ -6921,11 +7068,14 @@ Please report this to https://github.com/markedjs/marked.`;
     const receipts = hooks.useRef(/* @__PURE__ */ new Map());
     const panel = hooks.useRef(null);
     const busy = sending || !online;
-    const pending = view.requests.filter(unresolved);
+    const reviews = view.requests.filter((r) => r.state === "awaiting_approval");
+    const pending = view.requests.filter((r) => r.state !== "awaiting_approval" && unresolved(r));
+    const count = reviews.length + pending.length;
+    const latest = view.requests.at(-1);
     const active = view.plans.filter((p) => p.state === "active" || p.state === "blocked");
     const failed = view.status === "error";
     const status = label2("status_" + view.status);
-    const announced = view.enabled || pending.length > 0 || active.length > 0;
+    const announced = view.enabled || count > 0 || active.length > 0;
     hooks.useEffect(() => {
       if (tab) panel.current?.focus();
     }, [tab]);
@@ -6969,23 +7119,32 @@ Please report this to https://github.com/markedjs/marked.`;
       null,
       announced ? el(
         "div",
-        { className: "sqr-plan-bar", "data-warning": failed || pending.length ? "yes" : "no" },
+        { className: "sqr-plan-bar", "data-warning": failed || count ? "yes" : "no" },
         el(
           "button",
           { type: "button", className: "sqr-plan-open", "data-action": "show-plans", onClick: () => select("plans") },
           el("span", { className: "sqr-plan-dot", "aria-hidden": "true" }),
           el("strong", { title: badge }, badge),
-          el("span", null, status),
+          el("span", null, reviews.length ? label2("awaiting_approval") : status),
           active.length ? el("span", null, active.length + " " + label2("activeCount")) : null,
-          pending.length ? el("b", null, pending.length + " " + label2("pendingCount")) : null,
+          count ? el("b", null, count + " " + label2("pendingCount")) : null,
           el("span", { className: "sqr-plan-more" }, label2("plans") + " ›")
         ),
         view.preview ? el("div", { className: "sqr-plan-preview", "data-coordinator-preview": "true" }, view.preview) : null,
-        pending.length && !tab ? el(
+        reviews.length && !tab ? el("button", {
+          type: "button",
+          className: "sqr-question-link",
+          "data-action": "review-plan",
+          onClick: () => select("plans")
+        }, label2("reviewOpen"), " › ", reviews[0].review?.issues.map(issueText).join(" · ")) : pending.length && !tab ? el(
           "button",
           { type: "button", className: "sqr-question-link", onClick: () => select("plans") },
           pending[0].state === "waiting" ? state.messages.find((m) => m.id === pending[0].responseId)?.text || label2("waiting") : friendly(pending[0].error)
-        ) : null
+        ) : !tab && latest?.state === "rejected" && latest.error ? el("button", {
+          type: "button",
+          className: "sqr-question-link",
+          onClick: () => select("plans")
+        }, label2("rejectedByCheck"), " · ", friendly(latest.error)) : null
       ) : null,
       tab ? h(
         Fragment,
@@ -7014,7 +7173,7 @@ Please report this to https://github.com/markedjs/marked.`;
               "aria-pressed": tab === name,
               "data-action": "tab-" + name,
               onClick: () => select(name)
-            }, label2(name))),
+            }, label2(name), name === "plans" && reviews.length ? " (" + reviews.length + ")" : "")),
             el("button", {
               className: "sqr-plan-close",
               type: "button",
@@ -7032,10 +7191,11 @@ Please report this to https://github.com/markedjs/marked.`;
             tab === "settings" ? h(Settings, { ...props, run, busy, key: JSON.stringify(view.config) }) : h(
               Fragment,
               null,
+              reviews.map((request) => h(Review, { key: request.id, request, view, state, busy, run })),
               pending.map((request) => h(Question, { key: request.id, request, view, state, busy, run, answer: (text) => {
                 void answer(request.id, text);
               } })),
-              !view.plans.length ? el("p", { className: "sqr-muted" }, label2("empty")) : null,
+              !view.plans.length && !reviews.length ? el("p", { className: "sqr-muted" }, label2("empty")) : null,
               active.length && view.enabled ? el("p", { className: "sqr-muted" }, label2("editHint")) : null,
               [...view.plans].reverse().map((plan) => h(PlanCard, { key: plan.id, plan, state, run, busy })),
               view.requests.length ? el(
@@ -7048,10 +7208,10 @@ Please report this to https://github.com/markedjs/marked.`;
                   el(
                     "summary",
                     null,
-                    el("strong", null, label2(r.state === "abandoned" ? "abandoned" : r.action === "ask_user" ? "answerSent" : r.action ?? "unknown")),
+                    el("strong", null, label2(r.state === "rejected" ? r.error ? "rejectedByCheck" : "rejected" : r.state === "abandoned" ? "abandoned" : r.action === "ask_user" ? "answerSent" : r.action ?? "unknown")),
                     el("span", { className: "sqr-plan-source" }, sourceLabel(state, r.messageId))
                   ),
-                  el("p", null, state.messages.find((m) => m.id === r.responseId)?.text ?? status)
+                  el("p", null, r.state === "rejected" ? r.error ? friendly(r.error) : label2("rejected") : state.messages.find((m) => m.id === r.responseId)?.text ?? status)
                 ))
               ) : null
             )
@@ -7549,6 +7709,7 @@ Please report this to https://github.com/markedjs/marked.`;
 .sqr-plan-card[open] .sqr-plan-overline::before { transform:rotate(90deg); }
 .sqr-plan-source { color:inherit; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:4px; }
 .sqr-phase { font-size:11px; font-weight:500; margin-left:auto; color:var(--coord-quiet); }
+.sqr-step-number { font-size:11px; font-weight:500; color:var(--coord-quiet); }
 .sqr-phase[data-phase=active], .sqr-plan-step[data-phase=running] .sqr-phase { color:var(--coord); }
 .sqr-phase[data-phase=held],.sqr-phase[data-phase=blocked], .sqr-plan-step[data-phase=blocked] .sqr-phase { color:var(--dsw-alias-state-error-primary); }
 .sqr-plan-steps { border-block: 1px solid var(--coord-line); padding: 10px 13px 8px; list-style:none; margin:0; }
@@ -7568,6 +7729,13 @@ Please report this to https://github.com/markedjs/marked.`;
 .sqr-plan-question { border-color:var(--coord); padding:12px; }
 .sqr-plan-question strong { display:block; color:var(--coord); margin-bottom:6px; }
 .sqr-plan-question .sqr-plan-source { color:var(--coord-quiet); font-size:12px; margin-bottom:10px; }
+.sqr-plan-review { display:flex; flex-direction:column; gap:8px; }
+.sqr-plan-review strong,.sqr-plan-review p { margin:0; }
+.sqr-review-issue { padding:7px 9px; border-radius:7px; background:var(--coord-soft); font-weight:550; }
+.sqr-review-source,.sqr-review-text { white-space:pre-wrap; max-height:12em; overflow:auto; }
+.sqr-review-source,.sqr-plan-review .sqr-muted { color:var(--coord-quiet); font-size:12px; }
+.sqr-plan-review .sqr-review-group { padding-block:0; color:var(--coord-quiet); font-weight:550; }
+.sqr-plan-review .sqr-plan-change { max-height:40vh; overflow:auto; }
 .sqr-plan-answer { display:flex; gap:6px; padding:8px 0; }
 .sqr-plan-answer input { flex:1; min-width:0; }
 .sqr-plan-link { color:var(--coord-quiet); font-size:12px; margin:5px; }

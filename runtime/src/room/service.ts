@@ -39,7 +39,7 @@ import { assignedCall, evaluatePlan, groupForPlan, newPlan, permitsDispatch, pla
 import { parseJudgment, parseCoordinatorReply } from '../orchestration/output.js'
 import { Coordinator } from '../orchestration/coordinator.js'
 import { coordinationFrame, type Frame } from '../orchestration/prompt.js'
-import { memberMap, priorQuestions, releaseRequest, requestDecision, targets, withheldUserMessages } from '../orchestration/turns.js'
+import { memberMap, priorQuestions, releaseRequest, requestDecision, targets, withheldMessages } from '../orchestration/turns.js'
 import { availableBudget, lockedTasks } from '../orchestration/changes.js'
 import { prepareDecision, type Resolution } from '../orchestration/admission.js'
 import { MemberForks } from './member-forks.js'
@@ -548,7 +548,7 @@ export class RoomService {
     this.check(this.id)
     validateRange(since, limit)
     const running = memberId === undefined ? undefined : this.memberLane(memberId).running
-    const hidden = memberId === undefined ? undefined : withheldUserMessages(this.planning.requests)
+    const hidden = memberId === undefined ? undefined : withheldMessages(this.planning)
     const messages: ReadableMessage[] = []
     for (let i = this.messages.length - 1; i >= 0 && messages.length < limit; i--) {
       const message = this.messages[i]!
@@ -1108,7 +1108,7 @@ export class RoomService {
 
   private releaseMessage(message: Message, work: Set<Lane>) {
     this.afterCommit(() => {
-      const held = message.from.kind === 'human' && withheldUserMessages(this.planning.requests).has(message.id)
+      const held = withheldMessages(this.planning).has(message.id)
       this.waiters.send(message, held ? 'owner' : 'all')
       for (const lane of work) {
         this.drain(lane)
@@ -1118,15 +1118,18 @@ export class RoomService {
     })
   }
 
-  /** A member already waiting for history should see an admitted request at
-   * the same time as a fresh read. Only the original addressed message is public. */
-  private releaseUserRequest(turn: TurnRecord, source: Message) {
-    if (turn.sourceMember || turn.state !== 'applied') return
-    const original = priorQuestions(this.planning.requests, turn).at(-1)
-    const message = original ? this.messages.find(m => m.id === original.messageId) : source
-    if (message?.from.kind === 'human' && message.segments.length) {
-      this.afterCommit(() => this.waiters.send(message, 'members'))
-    }
+  /** Wake existing readers only after the request and any associated tool
+   * transfers are visible to a fresh history read. */
+  private releaseRequestMessages(turn: TurnRecord) {
+    if (turn.state !== 'applied') return
+    const original = priorQuestions(this.planning.requests, turn).at(-1) ?? turn
+    const ids = new Set([...original.toolIds, original.messageId])
+    this.afterCommit(() => {
+      for (const id of ids) {
+        const message = this.messages.find(m => m.id === id)
+        if (message) this.waiters.send(message, 'members')
+      }
+    })
   }
 
   private recordMessage(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'],
@@ -1158,6 +1161,10 @@ export class RoomService {
         if (reply.text === undefined && !job.toolMessages?.some(m => m.id === message.id)) {
           job.toolMessages ??= []
           job.toolMessages.push(message)
+          // A tool can send long before its execution has a final reply.
+          // Keep the transfer private across concurrent reads and restarts.
+          this.planning.pendingTransfers ??= []
+          this.planning.pendingTransfers.push(message.id)
         }
         return message
       }
@@ -1274,7 +1281,6 @@ export class RoomService {
       this.check(cmd.room)
       if (this.archiving) invalid('room-closing')
       if (this.planning.revision !== cmd.expectedRevision) invalid('stale-control')
-      const work = new Set<Lane>()
       const cancel: string[] = []
       const affected: StoredPlan[] = []
       this.events.batch(() => {
@@ -1282,6 +1288,11 @@ export class RoomService {
         else if (cmd.action === 'disable') this.coordinator.configure(undefined)
         else if ('coordinationId' in cmd) {
           const turn = this.planning.requests.find(r => r.id === cmd.coordinationId)
+          if (cmd.action === 'approve' || cmd.action === 'reject') {
+            if (turn?.state !== 'awaiting_approval' || !turn.review) invalid('stale-control')
+            if (cmd.action === 'reject') return this.rejectPlan(turn)
+            return this.approvePlan(turn)
+          }
           if (!turn || !['waiting', 'failed', 'interrupted'].includes(turn.state)) invalid('stale-control')
           if (cmd.action === 'abandon') {
             turn.state = 'abandoned'
@@ -1300,14 +1311,19 @@ export class RoomService {
           else plan.paused = cmd.action === 'pause'
           if (cmd.action === 'resume') affected.push(plan)
         } else invalid('unsupported-action')
-        this.wakePlans(work, affected)
-        this.coordinationChanged(true)
-        this.afterCommit(() => { for (const lane of work) { this.drain(lane); this.refresh(lane) } })
+        this.commitPlanControl(affected)
       })
       await this.flush()
       for (const task of cancel) await this.cancel(task)
       this.coordinator.pump()
     })
+  }
+
+  private commitPlanControl(affected: StoredPlan[]) {
+    const work = new Set<Lane>()
+    this.wakePlans(work, affected)
+    this.coordinationChanged(true)
+    this.afterCommit(() => { for (const lane of work) { this.drain(lane); this.refresh(lane) } })
   }
 
   private spendReservation(job: Job) {
@@ -1348,12 +1364,14 @@ export class RoomService {
     plan.reservations = []
     for (const turn of this.planning.requests) {
       if (turn.sourcePlan !== plan.id && !plan.holds.includes(turn.id)) continue
-      if (turn.state === 'applied' || turn.state === 'abandoned') continue
-      if (turn.sourcePlan !== plan.id && this.planning.plans.some(other => other !== plan && other.holds.includes(turn.id))) {
+      if (turn.state === 'applied' || turn.state === 'abandoned' || turn.state === 'rejected') continue
+      if (turn.sourcePlan !== plan.id && turn.review?.edit?.planId !== plan.id &&
+        this.planning.plans.some(other => other !== plan && other.holds.includes(turn.id))) {
         plan.holds = plan.holds.filter(id => id !== turn.id)
         continue
       }
       turn.state = 'abandoned'
+      delete turn.review
       this.coordinator.abandonActive(turn)
       releaseRequest(this.planning, turn.id)
     }
@@ -1373,7 +1391,6 @@ export class RoomService {
     const source = this.messages.find(m => m.id === turn.messageId)
     const budget = this.budgets.get(turn.root)
     const binding = this.planning.binding
-    const work = new Set<Lane>()
     this.events.batch(() => {
       if (!parsed || !source || !budget || !binding || turn.bindingId !== binding.id) {
         const error = result.status === 'completed' ? 'invalid-decision' :
@@ -1384,42 +1401,83 @@ export class RoomService {
       let decision: Resolution
       try {
         decision = prepareDecision(this.planning, turn, frame, source, parsed, this.roster, [...this.jobs.values()], budget.remaining)
-        if (decision.amendment?.retired.some(job => !this.lanes.get(job.delivery.memberId)?.queue.includes(job))) {
-          invalid('invalid-target')
-        }
+        this.checkAmendment(decision)
       } catch (error) {
         const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : 'invalid-decision'
         this.coordinator.reject(turn, code)
         return
       }
-      if (decision.amendment) {
-        const { active, updated, retired } = decision.amendment
-        for (const job of retired) this.retireQueued(job)
-        if (active) this.planning.plans[this.planning.plans.indexOf(active)] = updated
-        else this.planning.plans.push(updated)
-        turn.planId = updated.id
+      const name = binding.config.name ?? 'Coordinator'
+      if (decision.review) {
+        turn.action = decision.action
+        this.coordinator.discardConversation(turn)
+        if (this.planning.config?.planApproval === 'strict') return this.rejectPlan(turn, decision.review.issues[0]!.code)
+        turn.state = 'awaiting_approval'
+        turn.review = { ...decision.review, name, modelInfo }
+        // While interpreting an owner message any active plan may be the
+        // target. Once the proposal is known, hold only the affected plan.
+        const target = turn.review.edit?.planId ?? turn.sourcePlan
+        this.commitPlanControl(releaseRequest(this.planning, turn.id, target))
+        return
       }
-      const { text } = decision
-      turn.options = decision.options
-      const m: Message = {
-        id: randomUUID(), seq: this.room.nextSeq++, createdAt: timestamp(), kind: 'chat', coordinator: true,
-        from: { kind: 'system', name: binding.config.name ?? 'Coordinator', ...(modelInfo && { modelInfo }) },
-        text, segments: [], source: null, hop: 0
-      }
-      this.messages.push(m)
-      this.journal?.message(m, 'coordinator', turn.root)
-      this.events.publish({ type: 'message', message: m })
       binding.after = Math.max(binding.after, source.seq)
-      turn.responseId = m.id
-      turn.action = decision.action
-      turn.state = decision.action === 'ask_user' ? 'waiting' : 'applied'
-      const affected = turn.state === 'waiting' ? [] : releaseRequest(this.planning, turn.id)
-      if (decision.amendment) affected.push(decision.amendment.updated)
-      this.wakePlans(work, affected)
-      this.coordinationChanged(true)
-      this.releaseUserRequest(turn, source)
-      this.releaseMessage(m, work)
+      this.applyDecision(turn, decision, name, modelInfo)
     })
+  }
+
+  private checkAmendment(decision: Resolution) {
+    if (decision.amendment?.retired.some(job => !this.lanes.get(job.delivery.memberId)?.queue.includes(job))) {
+      invalid('invalid-target')
+    }
+  }
+
+  private approvePlan(turn: TurnRecord) {
+    if (!this.planning.enabled) invalid('unsupported-action')
+    const source = this.messages.find(m => m.id === turn.messageId)
+    const budget = this.budgets.get(turn.root)
+    const review = turn.review
+    if (!source || !budget || !review) invalid('stale-control')
+    const decision = prepareDecision(this.planning, turn, undefined, source, review,
+      this.roster, [...this.jobs.values()], budget.remaining)
+    this.checkAmendment(decision)
+    this.applyDecision(turn, decision, review.name, review.modelInfo)
+  }
+
+  private rejectPlan(turn: TurnRecord, error?: string) {
+    turn.state = 'rejected'
+    turn.error = error
+    delete turn.review
+    this.commitPlanControl(releaseRequest(this.planning, turn.id))
+  }
+
+  private applyDecision(turn: TurnRecord, decision: Resolution, name: string, modelInfo?: ModelInfo) {
+    if (decision.amendment) {
+      const { active, updated, retired } = decision.amendment
+      for (const job of retired) this.retireQueued(job)
+      if (active) this.planning.plans[this.planning.plans.indexOf(active)] = updated
+      else this.planning.plans.push(updated)
+      turn.planId = updated.id
+    }
+    delete turn.review
+    turn.options = decision.options
+    const m: Message = {
+      id: randomUUID(), seq: this.room.nextSeq++, createdAt: timestamp(), kind: 'chat', coordinator: true,
+      from: { kind: 'system', name, ...(modelInfo && { modelInfo }) },
+      text: decision.text, segments: [], source: null, hop: 0
+    }
+    this.messages.push(m)
+    this.journal?.message(m, 'coordinator', turn.root)
+    this.events.publish({ type: 'message', message: m })
+    turn.responseId = m.id
+    turn.action = decision.action
+    turn.state = decision.action === 'ask_user' ? 'waiting' : 'applied'
+    const affected = turn.state === 'waiting' ? [] : releaseRequest(this.planning, turn.id)
+    if (decision.amendment) affected.push(decision.amendment.updated)
+    const work = new Set<Lane>()
+    this.wakePlans(work, affected)
+    this.coordinationChanged(true)
+    this.releaseRequestMessages(turn)
+    this.releaseMessage(m, work)
   }
 
   private planSnapshot(): OrchestrationView {
@@ -1746,7 +1804,7 @@ export class RoomService {
       job.input = update + buildInput(this.room.contextMode, member.id, job.after, this.messages, trigger, d.groupId,
         job.historyPolicy, () => { d.historyTruncated = true }, job.assignment && {
           ...job.assignment, prompt: assignedCall(this.planFor(job), job.assignment).prompt,
-        }, withheldUserMessages(this.planning.requests))
+        }, withheldMessages(this.planning))
     }
     this.journal?.phase(job, 'prepared')
     this.checkpoint()
@@ -1818,11 +1876,12 @@ export class RoomService {
       this.checkpoint()
       this.afterCommit(() => this.waiters.close(member.id, executionId))
       if (d.replyMessageId) this.releaseMessage(this.messages.at(-1)!, work)
-      else if (work.size) this.afterCommit(() => {
+      else this.afterCommit(() => {
         for (const item of work) {
           this.drain(item)
           this.refresh(item)
         }
+        this.coordinator.pump()
       })
       return true
     })

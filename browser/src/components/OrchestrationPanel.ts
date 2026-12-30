@@ -1,6 +1,6 @@
 import type {
   Backend, CoordinationView, CoordinatorConfig, NodeView, OrchestrationCommand,
-  OrchestrationView, PlanView
+  OrchestrationView, PlanIssue, PlanReview, PlanView
 } from '../../../contracts/room-ui/v2.js'
 import type { FeedState, Member, PanelSources } from '../types.js'
 import { errorCode, errorText } from '../types.js'
@@ -35,6 +35,8 @@ const describe = (config: CoordinatorConfig) =>
   [config.name || label('name'), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(' · ')
 
 function friendly(code: string | undefined) {
+  if (code && ['incomplete-plan', 'unrequested-recipient', 'repeated-assignment', 'replaced-assignment',
+    'additional-round', 'unknown-recipient', 'delegation-disabled'].includes(code)) return label(code)
   if (code === 'invalid-target' || code === 'stale-control' || code === 'stale-stream') return label('invalidTarget')
   if (code === 'invalid-decision') return label('invalid')
   if (code === 'interrupted' || code === 'recovery-required') return label('interrupted')
@@ -54,6 +56,7 @@ function Settings({ view, room, admin, loadModels, watchModels, state, run, busy
   const [name, setName] = hooks.useState(view.config?.name ?? '')
   const [kind, setKind] = hooks.useState<CoordinatorConfig['kind']>(view.config?.kind ?? 'codex')
   const [settings, setSettings] = hooks.useState<PickerValue>(settingsOf(view.config))
+  const [planApproval, setPlanApproval] = hooks.useState(view.config?.planApproval ?? 'review')
   const [interrupt, setInterrupt] = hooks.useState(false)
   const [disabling, setDisabling] = hooks.useState(false)
   hooks.useEffect(() => {
@@ -75,7 +78,7 @@ function Settings({ view, room, admin, loadModels, watchModels, state, run, busy
   }
   async function save() {
     const config: CoordinatorConfig = {
-      kind,
+      kind, planApproval,
       ...(name.trim() && { name: name.trim() }),
       ...(settings.provider.trim() && { provider: settings.provider.trim() }),
       ...(settings.model.trim() && { model: settings.model.trim() }),
@@ -93,6 +96,11 @@ function Settings({ view, room, admin, loadModels, watchModels, state, run, busy
           className: 'sqr-input', 'data-field': 'coord-name', type: 'text', value: name, maxLength: 256,
           placeholder: label('name'), disabled: busy, onChange: e => setName(e.currentTarget.value)
         })),
+        h(Field, { label: label('planApproval') }, el('select', {
+          className: 'sqr-input', 'data-field': 'coord-approval', value: planApproval, disabled: busy,
+          onChange: e => setPlanApproval(e.currentTarget.value as typeof planApproval)
+        }, ['auto', 'review', 'strict'].map(mode => el('option', { key: mode, value: mode }, label(mode))))),
+        el('p', null, label('approvalHint'), ' ', label(planApproval + 'Hint')),
         members.length ? h(Field, { label: label('copy') }, el('select', {
           className: 'sqr-input', 'data-field': 'coord-copy', value: '',
           onChange: e => copy(members.find(m => m.id === e.currentTarget.value))
@@ -139,7 +147,7 @@ function sourceLabel(state: FeedState, id: string) {
   return source ? '#' + source.seq + '  ' + source.text : label('source') + ' ' + id.slice(0, 8)
 }
 
-function Step({ node, depth, state }: { node: NodeView; depth: number; state: FeedState }): ReactElement {
+function Step({ node, depth, state, number }: { node: NodeView; depth: number; state: FeedState; number: number }): ReactElement {
   const task = node.task
   const delivery = task && state.deliveries.find(d => d.id === task.taskId)
   const executionId = delivery ? delivery.executionId : task?.executionId
@@ -163,7 +171,7 @@ function Step({ node, depth, state }: { node: NodeView; depth: number; state: Fe
     el('span', { className: 'sqr-step-dot', 'aria-hidden': 'true' }),
     el('div', { className: 'sqr-step-copy' },
       el('div', { className: 'sqr-step-head' },
-        el('strong', null, part, text, round),
+        el('strong', null, el('span', { className: 'sqr-step-number' }, '#' + number + ' '), part, text, round),
         el('span', { className: 'sqr-phase' }, label(phase))),
       node.prompt ? el('div', { className: 'sqr-step-prompt' }, node.prompt) : null,
       task?.decision !== undefined ? el('code', null, String(task.decision)) : null,
@@ -187,10 +195,10 @@ function PlanCard({ plan, state, run, busy }: { plan: PlanView; state: FeedState
         el('span', { className: 'sqr-phase', 'data-phase': mode }, label(mode))),
       el('span', { className: 'sqr-plan-source', title: src }, src)),
     el('ol', { className: 'sqr-plan-steps' },
-      plan.nodes.map(node => {
+      plan.nodes.map((node, index) => {
         const depth = node.parent ? (depths.get(node.parent) ?? 0) + 1 : 0
         depths.set(node.id, depth)
-        return h(Step, { key: node.id, node, state, depth })
+        return h(Step, { key: node.id, node, state, depth, number: index + 1 })
       })),
     plan.holds.includes('member-removed') ? el('p', { className: 'sqr-form-error' }, label('missing')) : null,
     plan.changes.map(ch => el('details', { className: 'sqr-plan-change', key: ch.revision },
@@ -212,6 +220,65 @@ function PlanCard({ plan, state, run, busy }: { plan: PlanView; state: FeedState
       text: label('stopNotice'), action: 'plan-cancel', busy,
       cancel: () => setStopping(false), apply: () => { void run({ action: 'cancel', planId: plan.id }) }
     }) : null)
+}
+
+function issueText(issue: PlanIssue) {
+  return [label(issue.code), ...issue.agents.map(agent => '@' + agent)].join(' ')
+}
+
+function reviewRange({ kind, scope }: NonNullable<PlanReview['edit']>) {
+  if (!scope) return label(kind === 'gap' ? 'appendPlan' : 'replacePlan')
+  const parts = ['#' + scope.parent + ' ' + label(scope.slot)]
+  if (scope.rounds.length) {
+    const rounds = scope.rounds.join('.')
+    parts.push(kind === 'template' ? label('fromRound').replace('{round}', rounds) : label('round') + ' ' + rounds)
+  }
+  if (kind !== 'template') {
+    const target = kind === 'tail' ? 'tailFrom' : kind === 'step' ? 'onlyStep' : scope.node ? 'beforeStep' : 'appendStep'
+    parts.push(label(target).replace('{step}', '#' + scope.node))
+  }
+  return parts.join(' · ')
+}
+
+function Review({ request, state, view, run, busy }: {
+  request: CoordinationView; state: FeedState; view: OrchestrationView; run: Run; busy: boolean
+}): ReactElement {
+  const review = request.review
+  const edit = review?.edit
+  const plan = edit && view.plans.find(p => p.id === edit.planId)
+  const stale = !review || !!edit && (!plan || plan.revision !== edit.revision || !plan.holds.includes(request.id))
+  return el('section', { className: 'sqr-plan-question sqr-plan-review', 'data-coordination': request.id },
+    el('strong', null, label(edit ? 'reviewChange' : 'awaiting_approval')),
+    review?.issues.map(issue => el('div', { key: issue.code, className: 'sqr-review-issue' }, issueText(issue))),
+    el('div', { className: 'sqr-review-source' }, label('reviewSource'), ' · ',
+      [...review?.relatedMessageIds ?? [], request.messageId].map(id => sourceLabel(state, id)).join('\n')),
+    review?.text ? el('p', { className: 'sqr-review-text' }, review.text) : null,
+    edit ? el('div', { className: 'sqr-review-source' },
+      label('reviewTarget'), ' · v', edit.revision, plan ? ' · ' + sourceLabel(state, plan.sourceMessageId) : '',
+      el('div', null, reviewRange(edit))) : null,
+    edit?.removed.length ? el('div', { className: 'sqr-plan-change' },
+      el('b', null, label('reviewRemoved')),
+      edit.removed.map((step, i) => el('div', { key: i, className: 'sqr-plan-removed' }, '− ', step))) : null,
+    review?.steps.length ? el('div', { className: 'sqr-plan-change' },
+      el('b', null, label('reviewProposal')),
+      review.steps.map((step, i) => {
+        const part = step.slot && ['if', 'then', 'else', 'until'].includes(step.slot) ? label(step.slot) + ' · ' : ''
+        return el('div', { key: i, className: step.kind === 'call' ? 'sqr-plan-added' : 'sqr-review-group',
+          style: { marginInlineStart: Math.min(step.depth, 6) * 10 } },
+        part, step.kind === 'call' ? '@' + step.agent + ' ' + step.prompt : label(step.kind),
+        step.maxIterations ? ' × ' + step.maxIterations : '')
+      })) : null,
+    el('p', { className: 'sqr-muted' }, label('reviewNotice')),
+    stale ? el('p', { role: 'alert', className: 'sqr-form-error' }, label('invalidTarget')) :
+      !view.enabled ? el('p', null, label('settingsOnly')) : null,
+    el('div', { className: 'sqr-plan-buttons' },
+      el('button', { type: 'button', className: 'sqr-button', 'data-action': 'coord-approve',
+        disabled: busy || !view.enabled || stale,
+        onClick: () => { void run({ action: 'approve', coordinationId: request.id }) }
+      }, label('approve')),
+      el('button', { type: 'button', className: 'sqr-ghost-button sqr-destructive', 'data-action': 'coord-reject',
+        disabled: busy, onClick: () => { void run({ action: 'reject', coordinationId: request.id }) }
+      }, label('reject'))))
 }
 
 function Question({ request, state, view, run, busy, answer }: {
@@ -258,7 +325,8 @@ function Question({ request, state, view, run, busy, answer }: {
 }
 
 function unresolved(request: CoordinationView) {
-  return request.state === 'waiting' || request.state === 'failed' || request.state === 'interrupted'
+  return request.state === 'awaiting_approval' || request.state === 'waiting' ||
+    request.state === 'failed' || request.state === 'interrupted'
 }
 
 export function OrchestrationPanel(props: Props): ReactElement {
@@ -269,11 +337,14 @@ export function OrchestrationPanel(props: Props): ReactElement {
   const receipts = hooks.useRef(new Map<string, string>())
   const panel = hooks.useRef<HTMLElement | null>(null)
   const busy = sending || !online
-  const pending = view.requests.filter(unresolved)
+  const reviews = view.requests.filter(r => r.state === 'awaiting_approval')
+  const pending = view.requests.filter(r => r.state !== 'awaiting_approval' && unresolved(r))
+  const count = reviews.length + pending.length
+  const latest = view.requests.at(-1)
   const active = view.plans.filter(p => p.state === 'active' || p.state === 'blocked')
   const failed = view.status === 'error'
   const status = label('status_' + view.status)
-  const announced = view.enabled || pending.length > 0 || active.length > 0
+  const announced = view.enabled || count > 0 || active.length > 0
   hooks.useEffect(() => {
     if (tab) panel.current?.focus()
   }, [tab])
@@ -312,18 +383,24 @@ export function OrchestrationPanel(props: Props): ReactElement {
   const current = view.status === 'running' ? view.activeConfig ?? view.config : view.config
   const badge = current ? describe(current) : label('name')
   return h(Fragment, null,
-    announced ? el('div', { className: 'sqr-plan-bar', 'data-warning': failed || pending.length ? 'yes' : 'no' },
+    announced ? el('div', { className: 'sqr-plan-bar', 'data-warning': failed || count ? 'yes' : 'no' },
       el('button', { type: 'button', className: 'sqr-plan-open', 'data-action': 'show-plans', onClick: () => select('plans') },
         el('span', { className: 'sqr-plan-dot', 'aria-hidden': 'true' }),
         el('strong', { title: badge }, badge),
-        el('span', null, status),
+        el('span', null, reviews.length ? label('awaiting_approval') : status),
         active.length ? el('span', null, active.length + ' ' + label('activeCount')) : null,
-        pending.length ? el('b', null, pending.length + ' ' + label('pendingCount')) : null,
+        count ? el('b', null, count + ' ' + label('pendingCount')) : null,
         el('span', { className: 'sqr-plan-more' }, label('plans') + ' ›')),
       view.preview ? el('div', { className: 'sqr-plan-preview', 'data-coordinator-preview': 'true' }, view.preview) : null,
+      reviews.length && !tab ? el('button', {
+        type: 'button', className: 'sqr-question-link', 'data-action': 'review-plan', onClick: () => select('plans')
+      }, label('reviewOpen'), ' › ', reviews[0]!.review?.issues.map(issueText).join(' · ')) :
       pending.length && !tab ? el('button', { type: 'button', className: 'sqr-question-link', onClick: () => select('plans') },
         pending[0]!.state === 'waiting' ? state.messages.find(m => m.id === pending[0]!.responseId)?.text || label('waiting') :
-          friendly(pending[0]!.error)) : null) : null,
+          friendly(pending[0]!.error)) :
+      !tab && latest?.state === 'rejected' && latest.error ? el('button', {
+        type: 'button', className: 'sqr-question-link', onClick: () => select('plans')
+      }, label('rejectedByCheck'), ' · ', friendly(latest.error)) : null) : null,
     tab ? h(Fragment, null,
       el('button', { className: 'sqr-plan-backdrop', type: 'button', tabIndex: -1, 'aria-label': t('permission.close'), onClick: () => select(null) }),
       el('aside', {
@@ -334,7 +411,7 @@ export function OrchestrationPanel(props: Props): ReactElement {
           (['plans', 'settings'] as const).map(name => el('button', {
             key: name, type: 'button', 'aria-pressed': tab === name,
             'data-action': 'tab-' + name, onClick: () => select(name)
-          }, label(name))),
+          }, label(name), name === 'plans' && reviews.length ? ' (' + reviews.length + ')' : '')),
           el('button', {
             className: 'sqr-plan-close', type: 'button', 'data-action': 'close-plans',
             'aria-label': t('permission.close'), onClick: () => select(null)
@@ -346,17 +423,20 @@ export function OrchestrationPanel(props: Props): ReactElement {
             el('div', { className: 'sqr-plan-note' }, label('pendingConfig'), ' · ', describe(view.config)) : null,
           tab === 'settings' ? h(Settings, { ...props, run, busy, key: JSON.stringify(view.config) }) :
             h(Fragment, null,
+              reviews.map(request => h(Review, { key: request.id, request, view, state, busy, run })),
               pending.map(request => h(Question, { key: request.id, request, view, state, busy, run, answer: text => { void answer(request.id, text) } })),
-              !view.plans.length ? el('p', { className: 'sqr-muted' }, label('empty')) : null,
+              !view.plans.length && !reviews.length ? el('p', { className: 'sqr-muted' }, label('empty')) : null,
               active.length && view.enabled ? el('p', { className: 'sqr-muted' }, label('editHint')) : null,
               [...view.plans].reverse().map(plan => h(PlanCard, { key: plan.id, plan, state, run, busy })),
               view.requests.length ? el('div', { className: 'sqr-plan-decisions' },
                 el('h3', null, label('latest')),
                 [...view.requests].reverse().filter(r => !unresolved(r)).slice(0, 16).map(r =>
                   el('details', { key: r.id }, el('summary', null,
-                    el('strong', null, label(r.state === 'abandoned' ? 'abandoned' : r.action === 'ask_user' ? 'answerSent' : r.action ?? 'unknown')),
+                    el('strong', null, label(r.state === 'rejected' ? r.error ? 'rejectedByCheck' : 'rejected' :
+                      r.state === 'abandoned' ? 'abandoned' : r.action === 'ask_user' ? 'answerSent' : r.action ?? 'unknown')),
                     el('span', { className: 'sqr-plan-source' }, sourceLabel(state, r.messageId))),
-                    el('p', null, state.messages.find(m => m.id === r.responseId)?.text ?? status)))) : null)
+                    el('p', null, r.state === 'rejected' ? r.error ? friendly(r.error) : label('rejected') :
+                      state.messages.find(m => m.id === r.responseId)?.text ?? status)))) : null)
         ),
       )) : null)
 }

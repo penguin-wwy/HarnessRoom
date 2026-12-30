@@ -1,10 +1,11 @@
 import type { CoordinatorDecision } from '../contracts/plan.js'
+import type { PlanIssue } from '../contracts/orchestration.js'
 import type { Member, Message } from '../contracts/room.js'
 import type { Job } from '../room/lane.js'
 import { invalid } from '../room/segments.js'
 import { availableBudget, checkNewPlan, proposeEdit } from './changes.js'
 import type { Frame } from './prompt.js'
-import type { PlanningState, StoredPlan, TurnRecord } from './records.js'
+import type { PlanningState, StoredPlan, StoredReview, TurnRecord } from './records.js'
 import { proposedPlan } from './turns.js'
 
 interface Amendment {
@@ -17,12 +18,13 @@ export interface Resolution {
   text: string
   options?: string[]
   amendment?: Amendment
+  review?: Omit<StoredReview, 'name' | 'modelInfo'>
 }
 
 export function prepareDecision(
   state: PlanningState,
   turn: TurnRecord,
-  frame: Frame,
+  frame: Frame | undefined,
   source: Message,
   reply: { decision: CoordinatorDecision; text: string },
   members: Member[],
@@ -35,38 +37,48 @@ export function prepareDecision(
   if (decision.action === 'ask_user') return { action, text, options: decision.options }
 
   if (decision.action === 'pause_plan') {
-    const target = frame.plans.get(decision.target)
+    const target = frame?.plans.get(decision.target)
     const active = state.plans.find(p => p.id === target?.planId)
     if (!active || active.cancelled || active.revision !== target?.revision || !turn.canControl ||
       !active.holds.includes(turn.id)) invalid('invalid-target')
     return { action, text, amendment: { active, updated: { ...active, paused: true }, retired: [] } }
   }
 
-  try {
-    if (decision.action === 'update_plan') {
-      const amendment = proposeEdit(state, turn, frame, decision, members, jobs, remaining)
-      return { action, text, amendment }
-    }
+  const validate = !!turn.review || state.config?.planApproval !== 'auto'
+  let amendment: Amendment
+  let issues: PlanIssue[]
+  let edit: StoredReview['edit']
+  if (decision.action === 'update_plan') {
+    const key = 'remove' in decision ? decision.remove : decision.replace
+    const target = turn.review?.edit ?? frame?.edits.get(key)
+    const proposal = proposeEdit(state, turn, target, decision, members, jobs, remaining, validate)
+    amendment = proposal.amendment
+    issues = proposal.issues
+    edit = proposal.edit
+  } else {
     const updated = proposedPlan(decision.plan, turn, source, members)
     const capacity = availableBudget(state, turn.root, remaining)
-    if (checkNewPlan(state, turn, updated, capacity, jobs) === 'covered') return { action: 'reply', text }
+    const result = checkNewPlan(state, turn, updated, capacity, jobs, validate)
+    if (result === 'covered') {
+      if (turn.review) invalid('stale-control')
+      return { action: 'reply', text }
+    }
+    issues = result
 
     // A second user instruction can arrive before the first plan exists.
     // Carry the outstanding hold over to its first dispatch.
     for (const later of state.requests) {
-      if (later !== turn && later.state === 'pending' && later.canControl && !later.questionId) {
+      if (later !== turn && (later.state === 'pending' || later.state === 'running') && later.canControl && !later.questionId) {
         updated.holds.push(later.id)
       }
     }
-    return { action, text, amendment: { updated, retired: [] } }
-  } catch (err) {
-    if (!(err instanceof Error) || err.message !== 'confirmation-required') throw err
-    const zh = /\p{Script=Han}/u.test(source.text + text)
-    return {
-      action: 'ask_user',
-      text: zh ? '这项协作可能重复已有任务或增加一轮工作。要继续吗？' :
-        'The requested work overlaps an existing assignment or needs another round. Continue?',
-      options: zh ? ['追加一轮', '到此结束'] : ['Add one round', 'Stop here'],
-    }
+    amendment = { updated, retired: [] }
   }
+  if (turn.review) {
+    // An approval covers exactly the exceptions shown to the human.
+    if (JSON.stringify(issues) !== JSON.stringify(turn.review.issues)) invalid('stale-control')
+  } else if (issues.length) {
+    return { action, text, review: { decision, text, issues, edit } }
+  }
+  return { action, text, amendment }
 }

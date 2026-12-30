@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add automatic approval, human review on validation failures (default)
+  and strict rejection for AI plans and edits. Review missing recipients
+  and proposed tasks before dispatch. Keep pending and rejected requests,
+  clarifications and related transfers out of subsequent model context.
 - Add Antigravity CLI (`agy`) as a persistent ACP member or coordinator and
   a one-shot CLI member. ACP supports forking saved CLI conversations,
   streaming replies and reviewing eligible one-time tool requests.

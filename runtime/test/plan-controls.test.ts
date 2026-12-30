@@ -111,15 +111,15 @@ test('S10. the same review stays single and unauthorized rework waits for the us
   await until(() => f.pending.has(f.b))
   f.finish(f.b, ok('new issues\n/delegate @a repair'))
   await until(() => f.pending.has(coord))
-  f.finish(coord, decide({ action: 'create_plan', plan: a }))
+  f.finish(coord, decide({ action: 'create_plan', plan: { sequence: [a, b] } }))
   await f.room.waitForIdle()
   assert.equal(f.room.getTasks().length, 2)
   const question = (await f.state()).requests.at(-1)!
-  assert.equal(question.state, 'waiting')
-  await f.ask('yes, one more round', question.id)
-  await until(() => f.pending.has(coord))
-  await assert.rejects(f.ask('duplicate', question.id), /stale-control/)
-  f.finish(coord, decide({ action: 'create_plan', plan: { sequence: [a, b] } }))
+  assert.equal(question.state, 'awaiting_approval')
+  assert.deepEqual(question.review?.issues, [{ code: 'repeated-assignment', agents: ['a'] }])
+  await assert.rejects(f.ask('yes, one more round', question.id), /stale-control/)
+  await change(f.room, { action: 'approve', coordinationId: question.id })
+  await assert.rejects(change(f.room, { action: 'approve', coordinationId: question.id }), /stale-control/)
   await until(() => f.pending.has(f.a))
   assert.equal(f.room.getTasks().length, 3)
   f.finish(f.a, ok('fixed again'))
@@ -127,6 +127,7 @@ test('S10. the same review stays single and unauthorized rework waits for the us
   f.finish(f.b, ok('accepted'))
   await f.room.waitForIdle()
   assert.equal(f.room.getTasks().length, 4)
+  assert.equal(f.num('SELECT remaining FROM budgets'), 22)
 })
 
 test('S14. single-round is enforced for initial plans and tool or text transfers', bounds, async t => {
@@ -211,6 +212,12 @@ test('an explicit removal does not start the old queued task when the current on
   f.finish(await f.coord(), decide({ action: 'update_plan', remove: 'tail_1' }))
   f.finish(f.a, ok('finished'))
   await f.room.waitForIdle()
+  const [request] = (await f.state()).requests
+  assert.deepEqual(request?.review?.issues, [{ code: 'incomplete-plan', agents: ['b'] }])
+  assert.deepEqual(request?.review?.edit?.removed, ['@b review'])
+  assert.deepEqual(request?.review?.steps, [])
+  await change(f.room, { action: 'approve', coordinationId: request!.id })
+  await f.room.waitForIdle()
   const view = await f.state()
   assert.equal(view.plans[0]?.revision, 2)
   assert.equal(view.plans[0]?.state, 'completed')
@@ -288,7 +295,7 @@ test('terminal exposes manual routing, plan controls and opt-in model setup', bo
   assert.equal(JSON.parse(await run('/plans')).enabled, false)
 })
 
-test('a coordinator cannot add unaddressed collaborators or get a new budget by retrying', bounds, async t => {
+test('a coordinator cannot invent collaborators or get a new budget by retrying', bounds, async t => {
   const f = await sqlRoom(t)
   await change(f.room, { action: 'configure', config: { kind: 'dsh' } })
   await f.room.send('@a request documents')
@@ -296,16 +303,18 @@ test('a coordinator cannot add unaddressed collaborators or get a new budget by 
   f.finish(f.a, ok('/delegate @b supply docs'))
   await until(() => f.calls.length === 2)
   const coord = f.calls[1]!.member
-  f.finish(coord, decide({ action: 'create_plan', plan: { parallel: [b, c] } }))
+  f.finish(coord, decide({ action: 'create_plan', plan: { parallel: [b, { ...c, agent: 'unknown' }] } }))
   await f.room.waitForIdle()
   const state = await f.room.getState(f.room.id)
   const request = state.orchestration!.requests[0]!
-  assert.equal(request.error, 'unrequested-recipient')
+  assert.equal(request.error, 'unknown-recipient')
   assert.equal(state.deliveries.length, 1)
   assert.equal(f.num('SELECT remaining FROM budgets'), 24)
   await change(f.room, { action: 'retry', coordinationId: request.id })
-  await until(() => f.pending.has(coord))
-  f.finish(coord, decide({ action: 'create_plan', plan: { sequence: [b, a] } }))
+  await until(() => f.calls.length === 3)
+  const retry = f.calls.at(-1)!.member
+  assert.notEqual(retry, coord)
+  f.finish(retry, decide({ action: 'create_plan', plan: { sequence: [b, a] } }))
   await until(() => f.pending.has(f.b))
   assert.equal(f.room.active(f.b)!.remaining, 22)
   f.finish(f.b, { status: 'failed', code: 'backend_failure' })

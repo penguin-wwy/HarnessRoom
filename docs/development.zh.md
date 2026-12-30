@@ -27,6 +27,8 @@ export async function snapshot(host: RoomHost, room: string): Promise<Snapshot> 
 
 房间声明 `capabilities.orchestration` 后，面板可通过 `POST /coordinator/ask` 提问或回答澄清问题，通过 `POST /orchestration` 配置和控制编排。快照和事件流提供公开计划及决定状态，原生会话绑定和原始控制块不发送到浏览器。
 
+`configure` 的 `config.planApproval` 支持 `auto`、`review`（默认）和 `strict`。状态为 `awaiting_approval` 的请求在 `review` 中提供方案。提交 `approve` 或 `reject` 时提供对应的 `coordinationId`、房间、事件流 ID、预期编排版本和新的请求 ID。方案由运行时保存，确认时会再次核对变更位置，无需客户端回传计划内容。手动拒绝和校验拒绝都进入 `rejected` 状态。
+
 目录通过 `capabilities.memberFork.dsh` 或 `capabilities.memberFork.codex` 声明对应的分支能力。所有者面板通过 `POST /member/fork/preview` 检查来源，再用 `POST /member/fork` 提交成员配置和一次性检查凭证。普通添加成员接口和 Agent 工具不接受外部会话绑定。
 
 面板与七个 `harness_room_*` 工具共用同一个 Runtime。

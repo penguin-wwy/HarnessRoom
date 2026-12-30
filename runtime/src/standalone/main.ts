@@ -5,6 +5,7 @@ import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { backupStorage, restoreStorage, verifyBackup, inspectEnvironment, openRuntime, openHistory, migrateStorage, preflightStorage, listRemoteBackends, resolveRemoteBackend, type MemberOptions, type ContextMode, type RoomEvent, type RoomService } from '../index.js'
 import { controlCommand, formatMessage, parseHistoryPolicy } from './controls.js'
+import type { OrchestrationView } from '../contracts/orchestration.js'
 
 const help = `Agent Room · standalone
 Usage: npm run dev:standalone -- [--context group|full|direct] [--cwd DIR]
@@ -46,10 +47,12 @@ Use a trusted workspace. Server processes start lazily.
   /tasks [TASK-ID]                  list tasks or check live progress and past attempts
   /coordinator [codex|kimi|mcode|agy|JSON|off]  read or set the private planner (group/full)
     Enabling sends room history from this point and plan state to the selected model.
+    JSON planApproval can be auto, review (default) or strict.
   /ask TEXT   /answer QUESTION-ID TEXT     talk to the planner or answer a question
   /plans    /plan JSON              inspect the room or submit an explicit plan
   /plan-pause ID   /plan-resume ID   /plan-cancel ID
   /coord-retry ID  /coord-abandon ID       handle an unresolved decision
+  /coord-approve ID  /coord-reject ID      decide a proposed plan or edit listed by /plans
   /cancel @kimi | TASK-ID           cancel a running or queued task
   /retry TASK-ID                    explicitly retry a known failed or cancelled task
   /disconnect @kimi                 release the idle connection and pause its queue
@@ -203,7 +206,17 @@ async function main() {
     console.log(safe(text))
     if (interactive && !exiting) input.prompt(true)
   }
+  const announced = new Set<string>()
+  function announceReviews(view: OrchestrationView) {
+    for (const turn of view.requests) {
+      if (turn.state !== 'awaiting_approval' || !turn.review || announced.has(turn.id)) continue
+      announced.add(turn.id)
+      print('[plan] Approval required · ' + turn.review.issues.map(issue => issue.code).join(', ') +
+        ' · /plans · /coord-approve ' + turn.id + ' · /coord-reject ' + turn.id)
+    }
+  }
   function observe(event: RoomEvent) {
+    if (event.type === 'orchestration') announceReviews(event.orchestration)
     if (event.type === 'message') {
       print(formatMessage(event.message))
     }
@@ -231,6 +244,7 @@ async function main() {
     }
     print('Room ' + room.id + ' · ' + state.room.contextMode + ' · ' +
       state.members.map(m => '@' + m.handle).join(' ') + ' · ' + state.room.cwd)
+    if (state.orchestration) announceReviews(state.orchestration)
     return room
   }
   let room: RoomService

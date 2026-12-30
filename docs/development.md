@@ -53,6 +53,13 @@ When the room advertises `capabilities.orchestration`, the panel can use
 stream contain public plans and decision status. Model control blocks and
 private session bindings stay inside the Runtime.
 
+`configure` accepts `config.planApproval` with `auto`, `review` (default) or
+`strict`. A request in `awaiting_approval` exposes the proposal under
+`review`. Send `approve` or `reject` with its `coordinationId`, room, stream ID,
+expected orchestration revision and a new request ID. The Runtime owns the
+proposal and checks the saved edit target again. The response never needs
+to contain plan text. A manual or automatic refusal ends in `rejected`.
+
 When the directory advertises `capabilities.memberFork.dsh` or
 `capabilities.memberFork.codex` for the selected backend, the owner
 panel can check a source with `POST /member/fork/preview` and confirm with

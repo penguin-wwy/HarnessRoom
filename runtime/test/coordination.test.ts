@@ -79,7 +79,7 @@ test('S07. lazy independent conversation, single addressee bypass, ordered S3 fo
 
 test('a rejected human request stays in the transcript, outside member and coordinator history after reopening', bounds, async t => {
   const f = await sqlRoom(t, undefined, undefined, 'full')
-  await enable(f.room)
+  await f.room.orchestrate('owner', { ...await command(f.room), action: 'configure', config: { kind: 'dsh', planApproval: 'strict' } })
   await f.room.setHistoryPolicy({ room: f.room.id, expectedRevision: 0, historyPolicy: { maxMessages: 2 } })
   await f.room.send('@c previous topic')
   await until(() => f.pending.has(f.c))
@@ -92,7 +92,9 @@ test('a rejected human request stays in the transcript, outside member and coord
   await f.room.waitForIdle()
   const state = await f.room.getState(f.room.id)
   const rejected = state.orchestration!.requests[0]!
+  assert.equal(rejected.state, 'rejected')
   assert.equal(rejected.error, 'incomplete-plan')
+  assert.equal(rejected.review, undefined)
   assert.match(state.messages.at(-1)!.text, /rejected-text/)
   assert.deepEqual(f.room.read(f.b, 0, 1).map(m => m.text), ['useful result'])
   await f.rt.dispose()
@@ -106,7 +108,7 @@ test('a rejected human request stays in the transcript, outside member and coord
   assert.doesNotMatch(input, /rejected-text|previous feedback|omits part/)
   f.finish(f.a, ok('done'))
   await room.waitForIdle()
-  await room.orchestrate('owner', { ...await command(room), action: 'abandon', coordinationId: rejected.id })
+  await assert.rejects(room.orchestrate('owner', { ...await command(room), action: 'approve', coordinationId: rejected.id }), /stale-control/)
   assert.equal(room.read(undefined).some(m => m.id === rejected.messageId), true)
   assert.equal(room.read(f.c).some(m => m.id === rejected.messageId), false)
   await room.send('@a @b unrelated')
@@ -133,10 +135,10 @@ test('pending coordination is invisible to member tools and concurrent tasks unt
   await until(() => f.pending.has(f.a))
   assert.doesNotMatch(f.calls.at(-1)!.input, /delayed task/)
   f.finish(f.a, ok('done'))
-  f.finish(coord, create(a))
+  f.finish(coord, create({ ...a, agent: 'unknown' }))
   await f.room.waitForIdle()
   const request = (await f.room.getState(f.room.id)).orchestration!.requests[0]!
-  assert.equal(request.error, 'incomplete-plan')
+  assert.equal(request.error, 'unknown-recipient')
   assert.deepEqual(f.room.read(f.b), [])
   await f.room.orchestrate('owner', { ...await command(f.room), action: 'retry', coordinationId: request.id })
   await until(() => f.calls.length === 3)
@@ -156,7 +158,7 @@ test('pending coordination is invisible to member tools and concurrent tasks unt
   await f.room.waitForIdle()
 })
 
-test('a queued request gets a clean conversation with prior accepted history after a failed decision', bounds, async t => {
+test('a queued request gets a clean conversation with prior accepted history while approval is pending', bounds, async t => {
   const f = await sqlRoom(t, { maxRunning: 1 }, undefined, 'full')
   await enable(f.room)
   await f.room.send('@a @b accepted topic')
@@ -201,10 +203,10 @@ test('a failed clarification keeps the original request private until the answer
   await f.room.askCoordinator({ room: f.room.id, requestId: 'answer', questionId: question.id, text: 'a first' })
   await until(() => f.pending.has(coord))
   assert.deepEqual(f.room.read(f.c), [])
-  f.finish(coord, create(a))
+  f.finish(coord, create({ ...a, agent: 'unknown' }))
   await f.room.waitForIdle()
   const answer = (await f.room.getState(f.room.id)).orchestration!.requests[1]!
-  assert.equal(answer.error, 'incomplete-plan')
+  assert.equal(answer.error, 'unknown-recipient')
   assert.deepEqual(f.room.read(f.c), [])
   await f.room.send('unrelated status check')
   await until(() => f.calls.length === 3)
@@ -234,9 +236,12 @@ test('dismissing a clarification retires its conversation without interrupting a
   await f.room.waitForIdle()
   const question = (await f.room.getState(f.room.id)).orchestration!.requests[0]!
   await f.room.send('independent question')
-  await until(() => f.pending.has(coord))
+  await until(() => f.calls.length === 2)
+  const independent = f.calls.at(-1)!
+  assert.notEqual(independent.member, coord)
+  assert.doesNotMatch(independent.input, /dismissed topic/)
   await f.room.orchestrate('owner', { ...await command(f.room), action: 'abandon', coordinationId: question.id })
-  f.finish(coord, decision({ action: 'reply' }))
+  f.finish(independent.member, decision({ action: 'reply' }))
   await f.room.waitForIdle()
   assert.deepEqual(f.room.read(f.a), [])
   await f.room.send('next question')
@@ -244,7 +249,7 @@ test('dismissing a clarification retires its conversation without interrupting a
   const next = f.calls.at(-1)!
   assert.notEqual(next.member, coord)
   assert.doesNotMatch(next.input, /dismissed topic/)
-  assert.match(next.input, /independent question/)
+  assert.equal(next.member, independent.member)
   f.finish(next.member, decision({ action: 'reply' }))
   await f.room.waitForIdle()
 })

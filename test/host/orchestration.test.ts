@@ -65,6 +65,50 @@ test('panel orchestration uses the dedicated native adapter, authenticated comma
   assert.doesNotMatch(JSON.stringify(history.payload), /\x60{3}decision/)
 })
 
+test('an authenticated plan approval applies the displayed subset through the panel API and SSE', async t => {
+  const { dir, plugin, request, fake } = await mountHost(t, false, input =>
+    input.includes('"plans":') ? 'Only the author.\n```decision\n{"action":"create_plan","plan":{"agent":"a","prompt":"fix"}}\n```' : 'fixed')
+  const service = plugin.runtime.rooms.create({
+    name: 'Approval', cwd: dir, mode: 'full',
+    members: [{ kind: 'dsh', handle: 'a' }, { kind: 'dsh', handle: 'b' }]
+  })
+  const room = service.id
+  await service.flush()
+  const read = async () => (await request('GET', '/v2/state?room=' + room)).payload as unknown as Snapshot
+  const state = await read()
+  const setup = { room, action: 'configure', streamId: state.streamId, requestId: 'setup', expectedRevision: 0,
+    config: { kind: 'dsh', planApproval: 'review' } }
+  assert.equal((await request('POST', '/v2/orchestration', { ...setup, config: { kind: 'dsh', planApproval: 'bad' } })).status, 400)
+  assert.equal((await request('POST', '/v2/orchestration', setup)).status, 200)
+  const stream = await request('GET', '/v2/events?room=' + room)
+  t.after(() => stream.close())
+  await service.send('@a @b do the work')
+  await service.waitForIdle()
+  const pending = await read()
+  const proposal = pending.orchestration!.requests[0]!
+  assert.equal(pending.orchestration!.config!.planApproval, 'review')
+  assert.equal(proposal.state, 'awaiting_approval')
+  assert.deepEqual(proposal.review, {
+    text: 'Only the author.', issues: [{ code: 'incomplete-plan', agents: ['b'] }],
+    steps: [{ kind: 'call', agent: 'a', prompt: 'fix', depth: 0 }]
+  })
+  assert.equal(pending.messages.length, 1)
+  assert.equal(pending.deliveries.length, 0)
+  assert.ok(stream.events.some(e => e.type === 'orchestration' && e.orchestration.requests[0]?.state === 'awaiting_approval'))
+  assert.doesNotMatch(JSON.stringify([stream.events, pending]), /bindingId|sessionId|bindingKey|\x60{3}decision|scheduling role/)
+  const cmd = { room, streamId: state.streamId, requestId: 'approve', expectedRevision: pending.orchestration!.revision,
+    action: 'approve', coordinationId: proposal.id }
+  assert.equal((await request('POST', '/v2/orchestration', cmd, undefined, null)).status, 401)
+  assert.equal((await request('POST', '/v2/orchestration', { ...cmd, decision: 'override' })).status, 400)
+  assert.equal((await request('POST', '/v2/orchestration', cmd)).status, 200)
+  await service.waitForIdle()
+  const applied = await read()
+  assert.deepEqual(applied.deliveries.map(d => d.handle), ['a'])
+  assert.equal(applied.messages[1]?.text, 'Only the author.')
+  assert.equal(applied.orchestration?.requests[0]?.review, undefined)
+  assert.equal(fake.dsh.followups, 2)
+})
+
 test('old capabilities and extra private fields cannot leak through orchestration snapshots and SSE', () => {
   const orchestration = {
     enabled: true, status: 'idle', revision: 1, config: { kind: 'codex', sessionId: 'PRIVATE' },

@@ -68,6 +68,8 @@ export async function controlCommand(
     case '/plan-resume':
     case '/plan-cancel':
     case '/coord-retry':
+    case '/coord-approve':
+    case '/coord-reject':
     case '/coord-abandon': {
       if (!runtime.application) throw new Error('No room application')
       const state = await room.getState(room.id)

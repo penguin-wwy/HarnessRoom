@@ -8,6 +8,7 @@ const revision = z.int().nonnegative()
 const config = z.object({
   kind: z.enum(['codex', 'kimi', 'mcode', 'agy', 'dsh']), name: id.optional(),
   model: id.optional(), provider: id.optional(), reasoningEffort: id.optional(),
+  planApproval: z.enum(['auto', 'review', 'strict']).optional(),
 })
 const task = z.object({
   taskId: id, executionId: id.nullable(), decision: z.boolean().optional(),
@@ -30,9 +31,28 @@ const plan = z.object({
     before: z.array(z.string()).optional(), after: z.array(z.string()).optional()
   })),
 })
+const review = z.object({
+  text: z.string().min(1).max(128_000),
+  relatedMessageIds: z.array(id).optional(),
+  issues: z.array(z.object({
+    code: z.enum(['incomplete-plan', 'unrequested-recipient', 'repeated-assignment', 'replaced-assignment', 'additional-round']),
+    agents: z.array(id),
+  })).min(1),
+  steps: z.array(node.pick({ kind: true, slot: true, agent: true, prompt: true, maxIterations: true }).extend({
+    depth: z.int().nonnegative().max(48),
+  })),
+  edit: z.object({
+    planId: id, revision, removed: z.array(z.string()), kind: z.enum(['gap', 'tail', 'step', 'template']),
+    scope: z.object({
+      parent: z.int().positive(), slot: z.enum(['sequence', 'parallel', 'then', 'else', 'repeat']),
+      node: z.int().positive().optional(), rounds: z.array(z.int().positive()),
+    }).optional(),
+  }).optional(),
+})
 const request = z.object({
   id, messageId: id, createdAt: revision,
-  state: z.enum(['pending', 'running', 'waiting', 'failed', 'interrupted', 'applied', 'abandoned']),
+  state: z.enum(['pending', 'running', 'waiting', 'awaiting_approval', 'rejected', 'failed', 'interrupted', 'applied', 'abandoned']),
+  review: review.optional(),
   action: z.enum(['reply', 'ask_user', 'create_plan', 'update_plan', 'pause_plan']).optional(),
   responseId: id.optional(), planId: id.optional(), options: z.array(z.string()).optional(), error: id.optional(),
 })

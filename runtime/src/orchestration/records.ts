@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Flow } from './engine.js'
-import { coordinatorConfig } from '../contracts/orchestration.js'
+import { coordinatorConfig, type PlanIssue } from '../contracts/orchestration.js'
+import { planDecision } from '../contracts/plan.js'
 
 export const ref = z.string().min(1).max(256)
 const seq = z.int().nonnegative()
@@ -51,9 +52,32 @@ export const coordinatorBinding = z.strictObject({
 })
 export type CoordinatorBinding = z.infer<typeof coordinatorBinding>
 
+const issue = z.strictObject({
+  code: z.enum(['incomplete-plan', 'unrequested-recipient', 'repeated-assignment', 'replaced-assignment', 'additional-round']),
+  agents: z.array(agent),
+}) satisfies z.ZodType<PlanIssue>
+
+// Store the parsed proposal and stable edit boundary, never a live queue ticket or a model session.
+const review = z.strictObject({
+  decision: planDecision, text: z.string().min(1).max(128_000), issues: z.array(issue).min(1),
+  name: ref, modelInfo: z.strictObject({
+    model: ref, reasoningEffort: ref.nullable(), source: z.enum(['configured', 'reported']),
+  }).optional(),
+  edit: z.strictObject({
+    planId: ref, revision: seq.positive(), key: z.string().min(1),
+    kind: z.enum(['gap', 'tail', 'step', 'template']), removed: z.array(z.string()),
+    scope: z.strictObject({
+      parent: seq.positive(), slot: z.enum(['sequence', 'parallel', 'then', 'else', 'repeat']),
+      node: seq.positive().optional(), rounds: z.array(seq.positive()),
+    }).optional(),
+  }).optional(),
+})
+export type StoredReview = z.infer<typeof review>
+
 export const turnRecord = z.strictObject({
   id: ref, messageId: ref, createdAt: seq, root: ref, depth: seq, targets: z.array(ref),
-  state: z.enum(['pending', 'running', 'waiting', 'failed', 'interrupted', 'applied', 'abandoned']),
+  state: z.enum(['pending', 'running', 'waiting', 'awaiting_approval', 'rejected', 'failed', 'interrupted', 'applied', 'abandoned']),
+  review: review.optional(),
   action: z.enum(['reply', 'ask_user', 'create_plan', 'update_plan', 'pause_plan']).optional(),
   responseId: ref.optional(), planId: ref.optional(), options: z.array(z.string()).optional(), error: ref.optional(),
   executionId: ref.optional(), bindingId: ref.optional(), singleRound: z.boolean(),
@@ -66,6 +90,7 @@ export type TurnRecord = z.infer<typeof turnRecord>
 
 export const planningState = z.strictObject({
   revision: seq, plans: z.array(storedPlan), requests: z.array(turnRecord),
+  pendingTransfers: z.array(ref).optional(),
   enabled: z.boolean(), since: seq, config: coordinatorConfig.optional(), binding: coordinatorBinding.optional(),
 })
 export type PlanningState = z.infer<typeof planningState>

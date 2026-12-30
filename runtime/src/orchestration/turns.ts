@@ -19,16 +19,17 @@ export function holdsFor(state: PlanningState, requestId: string) {
   return state.plans.filter(p => p.holds.includes(requestId))
 }
 
-/** User messages remain in the transcript, but enter history only after admission.
+/** Requests remain in the transcript, but enter history only after admission.
  * A clarification marks its parent applied when the answer is queued, so follow
  * unresolved answers back to the original request. */
-export function withheldUserMessages(requests: readonly TurnRecord[]): ReadonlySet<string> {
-  const hidden = new Set<string>()
+export function withheldMessages({ requests, pendingTransfers }: PlanningState): ReadonlySet<string> {
+  const hidden = new Set(pendingTransfers)
   const unresolved = new Set<string>()
   for (let i = requests.length - 1; i >= 0; i--) {
     const turn = requests[i]!
-    if (turn.sourceMember || (turn.state === 'applied' && !unresolved.has(turn.id))) continue
+    if (turn.state === 'applied' && !unresolved.has(turn.id)) continue
     hidden.add(turn.messageId)
+    for (const id of turn.toolIds) hidden.add(id)
     if (turn.questionId) unresolved.add(turn.questionId)
   }
   return hidden
@@ -75,12 +76,16 @@ export function requestDecision(state: PlanningState, members: readonly Member[]
     if (question) p.holds = p.holds.filter(id => id !== question.id)
   }
   if (question) question.state = 'applied'
+  if (tools.length && state.pendingTransfers) {
+    state.pendingTransfers = state.pendingTransfers.filter(id => !request.toolIds.includes(id))
+    if (!state.pendingTransfers.length) delete state.pendingTransfers
+  }
   state.requests.push(request)
   return request
 }
 
-export function releaseRequest(state: PlanningState, id: string) {
-  const affected = holdsFor(state, id)
+export function releaseRequest(state: PlanningState, id: string, keepPlanId?: string) {
+  const affected = holdsFor(state, id).filter(plan => plan.id !== keepPlanId)
   for (const p of affected) p.holds = p.holds.filter(hold => hold !== id)
   return affected
 }
@@ -97,12 +102,12 @@ export function proposedPlan(input: Plan, request: TurnRecord, source: Message,
   const all = calls(tree)
   const recipients = new Set(request.targets)
   if (request.sourceMember) recipients.add(request.sourceMember)
-  // Never choose collaborators on behalf of a member. Unaddressed questions
-  // can be answered without granting permission to create arbitrary tasks.
-  if (all.some(call => !recipients.has(call.memberId))) invalid('unrequested-recipient')
-  if (request.targets.some(target => !all.some(c => c.memberId === target))) invalid('incomplete-plan')
-  if (request.singleRound && (all.length !== recipients.size ||
-    all.some(call => all.filter(c => c.memberId === call.memberId).length !== 1) || hasLoop(tree))) invalid('delegation-disabled')
+  // A plain question does not offer create_plan. Single round still forbids
+  // repeats and handoffs, including when only a subset is assigned.
+  if (!request.targets.length) invalid('unrequested-recipient')
+  if (request.singleRound && (all.length !== new Set(all.map(c => c.memberId)).size || hasLoop(tree))) {
+    invalid('delegation-disabled')
+  }
   const plan = newPlan(tree, source, request.root, request.depth, [...recipients])
   plan.singleRound = request.singleRound
   return plan
