@@ -80,6 +80,14 @@ export class Coordinator {
         request.error = 'recovery-required'
       }
     }
+    // Older rooms may still point at a conversation containing a rejected user turn.
+    if (this.hasDiscardedRequest()) delete this.state.binding
+  }
+
+  private hasDiscardedRequest() {
+    const id = this.state.binding?.id
+    return !!id && this.state.requests.some(r => r.bindingId === id && !r.sourceMember &&
+      (r.state === 'failed' || r.state === 'interrupted' || r.state === 'abandoned'))
   }
 
   private next() {
@@ -142,6 +150,17 @@ export class Coordinator {
     if (this.active?.request === request) this.retire()
   }
 
+  reject(request: TurnRecord, error: string, interrupted = false) {
+    request.state = interrupted ? 'interrupted' : 'failed'
+    request.error = error
+    // Filtering room history cannot remove a prompt from the backend conversation.
+    // Fence it in the failure checkpoint, then dispose the adapter after commit and ACK.
+    if ((interrupted || !request.sourceMember) && this.state.binding?.id === request.bindingId) {
+      delete this.state.binding
+    }
+    this.host.changed(true)
+  }
+
   private retire() {
     const { room, scheduler, adapters } = this.host
     const binding = this.state.binding
@@ -174,6 +193,8 @@ export class Coordinator {
 
   pump() {
     if (this.active || this.retiring || this.stopped || this.delay) return
+    // The user can dismiss a clarification while another decision is in flight.
+    if (this.hasDiscardedRequest()) this.retire()
     this.applyConfig()
     if (this.retiring) return
     const request = this.next()
@@ -198,15 +219,12 @@ export class Coordinator {
       dispatch: grant => {
         const turn = this.active = { request, binding, grant }
         void this.execute(turn).catch(() => {
-          if (this.current(turn)) {
-            request.state = 'interrupted'
-            request.error = 'interrupted'
-            this.host.changed(true)
-          }
+          if (this.current(turn)) this.reject(request, 'interrupted', true)
         }).finally(() => {
           if (this.active !== turn) return
           this.active = undefined
           scheduler.release(grant)
+          if (this.state.binding !== binding) this.retire()
           this.pump()
           this.host.idle()
         })
@@ -316,6 +334,5 @@ export class Coordinator {
     }
     await this.host.flush()
     ack?.()
-    if (result.status === 'interrupted' && this.current(turn)) this.retire()
   }
 }

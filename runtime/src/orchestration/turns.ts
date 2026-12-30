@@ -19,6 +19,34 @@ export function holdsFor(state: PlanningState, requestId: string) {
   return state.plans.filter(p => p.holds.includes(requestId))
 }
 
+/** User messages remain in the transcript, but enter history only after admission.
+ * A clarification marks its parent applied when the answer is queued, so follow
+ * unresolved answers back to the original request. */
+export function withheldUserMessages(requests: readonly TurnRecord[]): ReadonlySet<string> {
+  const hidden = new Set<string>()
+  const unresolved = new Set<string>()
+  for (let i = requests.length - 1; i >= 0; i--) {
+    const turn = requests[i]!
+    if (turn.sourceMember || (turn.state === 'applied' && !unresolved.has(turn.id))) continue
+    hidden.add(turn.messageId)
+    if (turn.questionId) unresolved.add(turn.questionId)
+  }
+  return hidden
+}
+
+/** Newest question first. A reply always follows its question in the journal. */
+export function priorQuestions(requests: readonly TurnRecord[], answer: TurnRecord): TurnRecord[] {
+  const prior: TurnRecord[] = []
+  let id = answer.questionId
+  for (let i = requests.length - 1; id && i >= 0; i--) {
+    const turn = requests[i]!
+    if (turn.id !== id) continue
+    prior.push(turn)
+    id = turn.questionId
+  }
+  return prior
+}
+
 /** Enqueue exactly one coordination per committed user message or member execution.
  * Holds do not cancel, alter or otherwise own any active member invocation. */
 export function requestDecision(state: PlanningState, members: readonly Member[], message: Message,

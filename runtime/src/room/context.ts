@@ -75,6 +75,7 @@ export function buildInput(
   mode: ContextMode, memberId: string, after: number, messages: readonly Message[],
   trigger: Message, groupId: string, policy?: HistoryPolicy, onTruncated?: () => void,
   assignment?: { prompt: string; through: number; judgment: boolean },
+  hidden?: ReadonlySet<string>,
 ): string {
   const sender = (m: Message) => m.from.kind === 'member' ? '@' + m.from.handle : m.from.kind
   const current = trigger.segments.filter(s => s.groupId === groupId).map(s => s.text)
@@ -94,6 +95,7 @@ export function buildInput(
     const message = messages[i]!
     if (message.seq <= after) break
     if (assignment ? message.seq > assignment.through : message.seq >= trigger.seq) continue
+    if (hidden?.has(message.id)) continue
     if (assignment && trigger.id === message.id && trigger.from.kind === 'human' &&
       assignment.prompt === current.join('\n')) continue
     let text = visibleText(mode, memberId, message)

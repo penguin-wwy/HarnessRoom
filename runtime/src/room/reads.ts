@@ -66,8 +66,10 @@ export class RoomWaiters {
     })
   }
 
-  send(message: Message): void {
-    for (const waiter of this.pending) waiter.receive(message)
+  send(message: Message, audience: 'all' | 'members' | 'owner' = 'all'): void {
+    for (const waiter of this.pending) {
+      if (audience === 'all' || audience === (waiter.memberId === undefined ? 'owner' : 'members')) waiter.receive(message)
+    }
   }
 
   close(memberId?: string, executionId?: string): void {

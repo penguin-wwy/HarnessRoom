@@ -39,7 +39,7 @@ import { assignedCall, evaluatePlan, groupForPlan, newPlan, permitsDispatch, pla
 import { parseJudgment, parseCoordinatorReply } from '../orchestration/output.js'
 import { Coordinator } from '../orchestration/coordinator.js'
 import { coordinationFrame, type Frame } from '../orchestration/prompt.js'
-import { memberMap, releaseRequest, requestDecision, targets } from '../orchestration/turns.js'
+import { memberMap, priorQuestions, releaseRequest, requestDecision, targets, withheldUserMessages } from '../orchestration/turns.js'
 import { availableBudget, lockedTasks } from '../orchestration/changes.js'
 import { prepareDecision, type Resolution } from '../orchestration/admission.js'
 import { MemberForks } from './member-forks.js'
@@ -548,10 +548,12 @@ export class RoomService {
     this.check(this.id)
     validateRange(since, limit)
     const running = memberId === undefined ? undefined : this.memberLane(memberId).running
+    const hidden = memberId === undefined ? undefined : withheldUserMessages(this.planning.requests)
     const messages: ReadableMessage[] = []
     for (let i = this.messages.length - 1; i >= 0 && messages.length < limit; i--) {
       const message = this.messages[i]!
       if (message.seq <= since) break
+      if (hidden?.has(message.id)) continue
       const view = readable(message, this.room.contextMode, memberId, running?.delivery)
       if (view) messages.push(view)
     }
@@ -1106,13 +1108,25 @@ export class RoomService {
 
   private releaseMessage(message: Message, work: Set<Lane>) {
     this.afterCommit(() => {
-      this.waiters.send(message)
+      const held = message.from.kind === 'human' && withheldUserMessages(this.planning.requests).has(message.id)
+      this.waiters.send(message, held ? 'owner' : 'all')
       for (const lane of work) {
         this.drain(lane)
         this.refresh(lane)
       }
       this.coordinator.pump()
     })
+  }
+
+  /** A member already waiting for history should see an admitted request at
+   * the same time as a fresh read. Only the original addressed message is public. */
+  private releaseUserRequest(turn: TurnRecord, source: Message) {
+    if (turn.sourceMember || turn.state !== 'applied') return
+    const original = priorQuestions(this.planning.requests, turn).at(-1)
+    const message = original ? this.messages.find(m => m.id === original.messageId) : source
+    if (message?.from.kind === 'human' && message.segments.length) {
+      this.afterCommit(() => this.waiters.send(message, 'members'))
+    }
   }
 
   private recordMessage(inputs: SegmentInput[], reply: Reply | null, budget: Job['budget'],
@@ -1362,10 +1376,9 @@ export class RoomService {
     const work = new Set<Lane>()
     this.events.batch(() => {
       if (!parsed || !source || !budget || !binding || turn.bindingId !== binding.id) {
-        turn.state = result.status === 'interrupted' ? 'interrupted' : 'failed'
-        turn.error = result.status === 'completed' ? 'invalid-decision' :
+        const error = result.status === 'completed' ? 'invalid-decision' :
           result.status === 'failed' ? result.code : result.status
-        this.coordinationChanged(true)
+        this.coordinator.reject(turn, error, result.status === 'interrupted')
         return
       }
       let decision: Resolution
@@ -1375,9 +1388,8 @@ export class RoomService {
           invalid('invalid-target')
         }
       } catch (error) {
-        turn.state = 'failed'
-        turn.error = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : 'invalid-decision'
-        this.coordinationChanged(true)
+        const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : 'invalid-decision'
+        this.coordinator.reject(turn, code)
         return
       }
       if (decision.amendment) {
@@ -1405,6 +1417,7 @@ export class RoomService {
       if (decision.amendment) affected.push(decision.amendment.updated)
       this.wakePlans(work, affected)
       this.coordinationChanged(true)
+      this.releaseUserRequest(turn, source)
       this.releaseMessage(m, work)
     })
   }
@@ -1733,7 +1746,7 @@ export class RoomService {
       job.input = update + buildInput(this.room.contextMode, member.id, job.after, this.messages, trigger, d.groupId,
         job.historyPolicy, () => { d.historyTruncated = true }, job.assignment && {
           ...job.assignment, prompt: assignedCall(this.planFor(job), job.assignment).prompt,
-        })
+        }, withheldUserMessages(this.planning.requests))
     }
     this.journal?.phase(job, 'prepared')
     this.checkpoint()

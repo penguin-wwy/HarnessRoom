@@ -2,6 +2,7 @@ import type { Member, Message } from '../contracts/room.js'
 import type { PlanView } from '../contracts/orchestration.js'
 import type { PlanningState, TurnRecord } from './records.js'
 import { availableEdits, type EditPosition } from './edits.js'
+import { priorQuestions, withheldUserMessages } from './turns.js'
 
 export const coordinatorInstructions = [
   'You are this room’s Coordinator, a separate scheduling role. Speak to the user in their language.',
@@ -45,7 +46,13 @@ export function coordinationFrame(state: PlanningState, request: TurnRecord, mes
   members: readonly Member[], views: PlanView[], locked: ReadonlySet<string>): Frame {
   const current = messages.find(m => m.id === request.messageId)!
   const after = state.binding?.after ?? state.since
-  const history = messages.filter(m => m.seq > after && m.seq < current.seq && m.from.kind !== 'system').map(publicMessage)
+  const hidden = withheldUserMessages(state.requests)
+  const questions = priorQuestions(state.requests, request)
+  // Only this clarification may recover its withheld context on a new binding.
+  // Other decisions may already have advanced the history cursor past it.
+  const related = new Set(questions.filter(q => q.bindingId !== state.binding?.id).map(q => q.messageId))
+  const history = messages.filter(m => m.seq > state.since && m.seq < current.seq && m.from.kind !== 'system' &&
+    (related.has(m.id) || (m.seq > after && !hidden.has(m.id)))).map(publicMessage)
   const plans = new Map<string, Target>()
   const active = views.filter(v => v.id === request.sourcePlan || (v.state !== 'completed' && v.state !== 'cancelled'))
   const permitted = state.plans.filter(p => p.holds.includes(request.id) && !p.singleRound && !request.singleRound &&
@@ -65,7 +72,7 @@ export function coordinationFrame(state: PlanningState, request: TurnRecord, mes
     }
   })
   const handles = (ids: string[]) => request.members.filter(m => ids.includes(m.id)).map(m => m.handle)
-  const previous = request.questionId && state.requests.find(q => q.id === request.questionId)
+  const previous = questions[0]
   const question = previous && messages.find(m => m.id === previous.responseId)?.text
   const input = JSON.stringify({
     members: members.map(({ handle, role, status }) => ({ handle, role, status })),
