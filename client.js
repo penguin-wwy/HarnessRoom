@@ -460,6 +460,10 @@
     "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi、MiniMax 或 Antigravity 成员。",
     "rooms.new": "新建房间",
     "rooms.namePlaceholder": "房间名字，例如 发布评审",
+    "rooms.cwd": "房间工作目录",
+    "rooms.cwdPlaceholder": "项目目录的绝对路径",
+    "rooms.cwdHint": "成员默认在此工作。留空使用 DSH 启动目录。",
+    "rooms.invalidCwd": "请输入有效的绝对路径，或留空使用默认目录。",
     "rooms.create": "创建",
     "rooms.cancel": "取消",
     "rooms.archive": "归档房间",
@@ -494,7 +498,6 @@
     "members.placeholderName": "名字，例如 Codex",
     "members.placeholderHandle": "handle（可空，默认取名字）",
     "members.placeholderRole": "角色，例如 实现 / 评审",
-    "members.placeholderCwd": "工作目录（可空，默认用房间目录）",
     "members.placeholderModel": "模型（可空）",
     "members.codexModel": "模型 ID（可自定义）",
     "members.codexModelHint": "填写模型 ID（区分大小写），留空使用 Codex 默认值",
@@ -506,7 +509,7 @@
     "members.provider": "Provider",
     "members.placeholderProvider": "模型 Provider（可空）",
     "members.modelDsh": "模型（provider/model）",
-    "members.cwdHint": "留空则使用房间目录：",
+    "members.cwdHint": "可选，留空使用房间工作目录。",
     "members.error.name": "请填写成员名字。",
     "members.error.handle": "handle 只能包含 a-z、0-9、- 和 _，最长 32 个字符。",
     "members.error.reserved": "all 是保留字，不能用作 handle。",
@@ -869,6 +872,10 @@
     "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi, MiniMax or Antigravity members.",
     "rooms.new": "New room",
     "rooms.namePlaceholder": "Room name, such as release review",
+    "rooms.cwd": "Room working directory",
+    "rooms.cwdPlaceholder": "Absolute path to the project",
+    "rooms.cwdHint": "Members work here by default. Leave blank to use the DSH startup directory.",
+    "rooms.invalidCwd": "Enter a valid absolute path or leave blank to use the default directory.",
     "rooms.create": "Create",
     "rooms.cancel": "Cancel",
     "rooms.archive": "Archive room",
@@ -903,7 +910,6 @@
     "members.placeholderName": "Name, such as Codex",
     "members.placeholderHandle": "Handle (optional, defaults to the name)",
     "members.placeholderRole": "Role, such as implementer or reviewer",
-    "members.placeholderCwd": "Working directory (optional)",
     "members.placeholderModel": "Model (optional)",
     "members.placeholderBrief": "Role card: responsibilities, boundaries, output expectations",
     "members.preset": "Preset",
@@ -911,7 +917,7 @@
     "members.provider": "Provider",
     "members.placeholderProvider": "Model provider (optional)",
     "members.modelDsh": "Model (provider/model)",
-    "members.cwdHint": "Blank uses the room directory: ",
+    "members.cwdHint": "Optional. Leave blank to use the room working directory.",
     "members.error.name": "Enter a member name.",
     "members.error.handle": 'A handle is 1-32 characters of a-z, 0-9, "-" or "_".',
     "members.error.reserved": "all is reserved and cannot be a handle.",
@@ -1901,23 +1907,72 @@
     );
   }
 
+  // browser/src/components/WorkingDirectory.ts
+  function validWorkingDirectory(value) {
+    const path = value.trim();
+    return !path || path.length <= 4096 && !path.includes("\0") && /^(?:[A-Za-z]:)?[\\/]/.test(path);
+  }
+  function WorkingDirectory({ scope, value, roomCwd, change, submit }) {
+    const room = scope === "room";
+    const valid = validWorkingDirectory(value);
+    return h(
+      Field,
+      { label: t(room ? "rooms.cwd" : "members.fieldCwd") },
+      el("input", {
+        className: "sqr-input",
+        "data-field": scope + "-cwd",
+        value,
+        dir: "ltr",
+        spellCheck: false,
+        autoCapitalize: "none",
+        autoComplete: "off",
+        autoCorrect: "off",
+        "aria-invalid": !valid,
+        placeholder: roomCwd || t("rooms.cwdPlaceholder"),
+        title: value.trim() || roomCwd,
+        onChange: (event) => change(event.target.value),
+        onKeyDown: (event) => {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) submit?.();
+        }
+      }),
+      valid ? el("span", { className: "sqr-field-note" }, t(room ? "rooms.cwdHint" : "members.cwdHint")) : el("span", { className: "sqr-form-error", role: "alert" }, t("rooms.invalidCwd"))
+    );
+  }
+
   // browser/src/components/RoomSidebar.ts
   var MODES = ["full", "group", "direct"];
   function RoomSidebar({ rooms, selected, canCreate, canLimitHistory, onSelect, onCreate, onArchives, readingArchives, environment }) {
     const { useState } = hooks;
     const [creating, setCreating] = useState(false);
+    const [saving, setSaving] = useState(false);
     const [name, setName] = useState("");
+    const [cwd, setCwd] = useState("");
     const [contextMode, setContextMode] = useState("group");
     const [draft, change] = useState(() => historyDraft());
     const configurable = canLimitHistory && contextMode === "full";
     const policy = configurable ? historyValues(draft) : void 0;
-    const submit = () => {
-      const trimmed = name.trim();
-      if (trimmed === "" || configurable && !policy) return;
-      onCreate({ name: trimmed, contextMode, ...policy && { historyPolicy: policy } });
+    const close = () => {
       change(historyDraft());
       setName("");
+      setCwd("");
       setCreating(false);
+    };
+    const directory = cwd.trim();
+    const canCreateRoom = !saving && !!name.trim() && validWorkingDirectory(directory) && (!configurable || !!policy);
+    const submit = async () => {
+      if (!canCreateRoom) return;
+      setSaving(true);
+      try {
+        const created = await onCreate({
+          name: name.trim(),
+          contextMode,
+          ...directory && { cwd: directory },
+          ...policy && { historyPolicy: policy }
+        });
+        if (created) close();
+      } finally {
+        setSaving(false);
+      }
     };
     return el(
       "aside",
@@ -1929,22 +1984,24 @@
         canCreate ? el("button", {
           type: "button",
           className: "sqr-ghost-button",
-          onClick: () => setCreating((value) => !value)
+          disabled: saving,
+          onClick: () => creating ? close() : setCreating(true)
         }, `＋ ${t("rooms.new")}`) : null
       ),
       creating ? el(
-        "div",
-        { className: "sqr-create" },
+        "fieldset",
+        { className: "sqr-create", disabled: saving, "aria-busy": saving },
         el("input", {
           className: "sqr-input",
           value: name,
           placeholder: t("rooms.namePlaceholder"),
           onChange: (event) => setName(event.target.value),
           onKeyDown: (event) => {
-            if (event.key === "Enter") submit();
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) void submit();
           },
           autoFocus: true
         }),
+        h(WorkingDirectory, { scope: "room", value: cwd, change: setCwd, submit }),
         el(
           "label",
           { className: "sqr-field" },
@@ -1959,15 +2016,11 @@
         el(
           "div",
           { className: "sqr-create-actions" },
-          el("button", { type: "button", className: "sqr-button", disabled: configurable && !policy, onClick: submit }, t("rooms.create")),
+          el("button", { type: "button", className: "sqr-button", disabled: !canCreateRoom, onClick: submit }, t("rooms.create")),
           el("button", {
             type: "button",
             className: "sqr-ghost-button",
-            onClick: () => {
-              setCreating(false);
-              setName("");
-              change(historyDraft());
-            }
+            onClick: close
           }, t("rooms.cancel"))
         )
       ) : null,
@@ -5252,7 +5305,7 @@ Please report this to https://github.com/markedjs/marked.`;
             type: "button",
             className: "sqr-ghost-button",
             "data-action": "check-fork",
-            disabled: draft.checking || !draft.sourceId.trim(),
+            disabled: !check || draft.checking || !draft.sourceId.trim(),
             onClick: check
           }, label(draft.checking ? "checking" : point ? "checked" : "check"))
         ),
@@ -5572,7 +5625,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const permissionFields = route?.permissionFields.filter((field) => field.onCreate) ?? [];
     const danger = needsConsent(form);
     const supportsFork = !!onCheckFork && !!route && !!forkKind(route);
-    const canSubmit = !saving && route !== void 0 && (!danger || form.confirmedFullAccess === true) && (!form.fork || supportsFork && !!form.fork.preview && form.fork.confirmed);
+    const validCwd = validWorkingDirectory(form.cwd);
+    const canSubmit = !saving && validCwd && route !== void 0 && (!danger || form.confirmedFullAccess === true) && (!form.fork || supportsFork && !!form.fork.preview && form.fork.confirmed);
     const routeNote = route === void 0 ? null : [
       route.transport === void 0 ? null : transportLabel(route.transport),
       t(`backend.mode.${route.mode}`),
@@ -5643,22 +5697,22 @@ Please report this to https://github.com/markedjs/marked.`;
           placeholder: t("members.placeholderRole"),
           onChange: (event) => set({ role: event.target.value })
         })),
-        h(Field, { label: t("members.fieldCwd") }, el("input", {
-          className: "sqr-input",
+        h(WorkingDirectory, {
+          scope: "member",
           value: form.cwd,
-          placeholder: roomCwd === void 0 ? t("members.placeholderCwd") : `${t("members.cwdHint")}${roomCwd}`,
-          onChange: (event) => set({
-            cwd: event.target.value,
+          roomCwd,
+          change: (cwd) => set({
+            cwd,
             confirmedFullAccess: false,
             ...form.fork && { fork: { sourceId: form.fork.sourceId }, provider: "", model: "", reasoningEffort: "" }
           })
-        })),
+        }),
         supportsFork && onCheckFork ? h(ForkPicker, {
           draft: form.fork,
           full: !!fullRoom,
           native: form.kind === "dsh",
           agy: form.kind === "agy",
-          check: onCheckFork,
+          check: validCwd ? onCheckFork : void 0,
           change: (fork) => set({
             fork,
             confirmedFullAccess: false,
@@ -7821,7 +7875,7 @@ ${PLAN_CSS}
 .sqr-sidebar { grid-area: 1 / 1 / -1 / 2; width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
 .sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
 .sqr-sidebar-title { font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
-.sqr-create { max-height: 62vh; overflow-y: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+.sqr-create { min-width: 0; margin: 0; border: 0; max-height: 62vh; overflow-y: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
 .sqr-create-actions { display: flex; gap: 8px; }
 .sqr-room-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 .sqr-room { text-align: left; border: 1px solid transparent; background: transparent; color: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
@@ -7831,9 +7885,11 @@ ${PLAN_CSS}
 .sqr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-bg-layer-1); }
 .sqr-banner-close { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
 .sqr-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
-.sqr-header-title { min-width: 0; }
-.sqr-title { margin: 0; font-size: 16px; font-weight: 600; }
+.sqr-header-title { flex: 1 1 240px; min-width: 0; }
+.sqr-title { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.sqr-room-cwd { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.sqr-room-cwd > span { overflow: hidden; text-overflow: ellipsis; user-select: all; }
 .sqr-badge { display: inline-block; margin-top: 4px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-limit-summary { max-width: 100%; margin: 4px 0 0 6px; padding: 2px 7px; font: inherit; font-size: 11px; cursor: pointer; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); overflow-wrap: anywhere; }
 .sqr-limit-summary:hover, .sqr-limit-summary[aria-expanded=true] { border-color: var(--dsw-alias-brand-primary); }
@@ -7911,9 +7967,14 @@ ${PLAN_CSS}
 .sqr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .sqr-field-label { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .sqr-field-note { font-size: 10px; line-height: 1.35; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.sqr-field:has([data-field$="-cwd"]) .sqr-field-note { font-size: 11px; }
+@container sqr-panel (width > 375px) {
+  .sqr-add-grid .sqr-field:has([data-field=member-cwd]) { grid-column: span 2; }
+}
 .sqr-add-state { display: flex; flex-direction: column; gap: 8px; }
 .sqr-input, .sqr-textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; padding: 7px 9px; outline: none; }
 .sqr-input:focus, .sqr-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
+.sqr-field .sqr-input[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }
 .sqr-textarea { resize: none; min-height: 38px; max-height: 160px; }
 .sqr-brief { min-height: 54px; }
 .sqr-button { border: 1px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary-foreground, #fff); border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
@@ -8284,8 +8345,16 @@ ${SKIN_CSS}
       setEditing(member.id);
       void loadCapabilities(member.roomId);
     };
-    const createRoom = (input) => {
-      admin?.createRoom(input).then((result) => refreshDirectory(result.room.id)).catch(fail);
+    const createRoom = async (input) => {
+      if (!admin) return false;
+      try {
+        const { room: room2 } = await admin.createRoom(input);
+        await refreshDirectory(room2.id).catch(fail);
+        return true;
+      } catch (cause) {
+        fail(cause);
+        return false;
+      }
     };
     const removeRoom = () => {
       if (selected === null) return;
@@ -8570,7 +8639,12 @@ ${SKIN_CSS}
               "div",
               { className: "sqr-header-title" },
               h("h1", { className: "sqr-title" }, room.name),
-              el("span", { className: "sqr-subtitle" }, t("page.subtitle")),
+              room.cwd ? el(
+                "span",
+                { className: "sqr-room-cwd", title: room.cwd },
+                t("rooms.cwd"),
+                el("span", { dir: "rtl" }, el("bdi", { dir: "ltr" }, room.cwd))
+              ) : el("span", { className: "sqr-subtitle" }, t("page.subtitle")),
               admin?.setContextMode !== void 0 ? el(
                 "label",
                 { className: "sqr-field sqr-mode" },

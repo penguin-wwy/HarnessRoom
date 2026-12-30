@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assembleRoomPlugin, mountRoomPlugin } from '../../src/integrations/dsh/plugin.js'
 import type { Member, Room, Snapshot } from '../../contracts/room-ui/v2.js'
 import { fakeContext, workerEntry } from './fakes.js'
-import { clientFor } from './mount.js'
+import { clientFor, mountHost } from './mount.js'
 
 test('SQLite plugin startup, busy load, unload, and reopen preserve an offline room', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'dsh-sqlite-'))
@@ -34,6 +34,7 @@ test('SQLite plugin startup, busy load, unload, and reopen preserve an offline r
     assert.equal((await request('GET',path+'&requestId=forged')).status,400)
     await plugin.runtime.rooms.open(room).waitForIdle()
     saved = (await request('GET','/v2/state?room='+room)).payload as unknown as Snapshot
+    assert.equal(saved.room.cwd, process.cwd())
     assert.equal(saved.messages.length,2)
     assert.equal(saved.capabilities?.sendReceipts,true)
     assert(!existsSync(join(dataDir,'runtime-v2.json')))
@@ -45,6 +46,8 @@ test('SQLite plugin startup, busy load, unload, and reopen preserve an offline r
     const result = await read('GET','/v2/state?room='+saved.room.id)
     assert.equal(result.status,200)
     assert.deepEqual(result.payload.messages,saved.messages)
+    assert.equal((result.payload.room as Room).cwd, saved.room.cwd)
+    assert.equal(restored.runtime.rooms.modelScope(saved.room.id, saved.members[0]!.id).cwd, saved.room.cwd)
     const checked=await read('GET','/v2/send-receipt?room='+saved.room.id+'&requestId=initial-send')
     assert.deepEqual(checked.payload,{ok:true,version:2,requestId:'initial-send',known:true,
       messageId:saved.messages[0]?.id,seq:1})
@@ -53,6 +56,43 @@ test('SQLite plugin startup, busy load, unload, and reopen preserve an offline r
   } finally { await restored.dispose() }
   assert.equal(first.routes.length+next.routes.length,0)
   assert.equal(first.tools.length+next.tools.length,0)
+})
+
+test('reopening a room preserves inherited and overridden directories and both native sessions', async t => {
+  const { dir, plugin, request, fake } = await mountHost(t)
+  const { rooms, adapters } = plugin.runtime
+  const project = join(dir, 'project A')
+  const docs = join(dir, 'docs')
+  mkdirSync(project)
+  mkdirSync(docs)
+  const created = await request('POST', '/v2/room', { name: 'Project', cwd: project })
+  const { id: room } = created.payload.room as Room
+  const add = async (name: string, cwd?: string) => {
+    const result = await request('POST', '/v2/member', { room, name, kind: 'dsh', cwd })
+    assert.equal(result.status, 200)
+    return (result.payload.member as Member).id
+  }
+  const dev = await add('dev')
+  const writer = await add('writer', docs)
+  const sessions = () => [adapters.get(dev).sessionId, adapters.get(writer).sessionId]
+  const first = rooms.open(room)
+  await first.send('@dev @writer first')
+  await first.waitForIdle()
+  const original = sessions()
+  assert.ok(original.every(Boolean))
+  await rooms.close(room)
+
+  const reopened = rooms.open(room)
+  assert.equal((await reopened.getState(room)).room.cwd, project)
+  assert.equal(rooms.modelScope(room, dev).cwd, project)
+  assert.equal(rooms.modelScope(room, writer).cwd, docs)
+  assert.equal(rooms.modelScope(room, await add('review')).cwd, project)
+  await reopened.send('@dev @writer continue')
+  await reopened.waitForIdle()
+  assert.deepEqual(sessions(), original)
+  assert.equal(fake.dsh.creates, 2)
+  assert.equal(fake.dsh.resumes, 2)
+  assert.equal(fake.dsh.followups, 4)
 })
 
 test('unloading during SQLite startup does not leak the writer',async t=>{

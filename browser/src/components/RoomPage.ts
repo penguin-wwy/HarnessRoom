@@ -248,8 +248,16 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     void loadCapabilities(member.roomId)
   }
 
-  const createRoom = (input: CreateRoomInput): void => {
-    admin?.createRoom(input).then(result => refreshDirectory(result.room.id)).catch(fail)
+  const createRoom = async (input: CreateRoomInput): Promise<boolean> => {
+    if (!admin) return false
+    try {
+      const { room } = await admin.createRoom(input)
+      await refreshDirectory(room.id).catch(fail)
+      return true
+    } catch (cause) {
+      fail(cause)
+      return false
+    }
   }
 
   const removeRoom = (): void => {
@@ -523,7 +531,9 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
             el('header', { className: 'sqr-header' },
               el('div', { className: 'sqr-header-title' },
                 h('h1', { className: 'sqr-title' }, room.name),
-                el('span', { className: 'sqr-subtitle' }, t('page.subtitle')),
+                room.cwd ? el('span', { className: 'sqr-room-cwd', title: room.cwd },
+                  t('rooms.cwd'), el('span', { dir: 'rtl' }, el('bdi', { dir: 'ltr' }, room.cwd)))
+                  : el('span', { className: 'sqr-subtitle' }, t('page.subtitle')),
                 admin?.setContextMode !== undefined
                   ? el('label', { className: 'sqr-field sqr-mode' },
                     el('span', { className: 'sqr-field-label' }, t('rooms.contextMode')),

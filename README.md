@@ -51,7 +51,7 @@ Restart that profile and open **Squad rooms** in the sidebar. For help, run `npm
 
 ## Your first handoff
 
-1. Click **New room** and set **Context mode** to **full**. Add two DSH Native members with the handles `dev` and `review`.
+1. Click **New room**, enter the absolute project path under **Room working directory**, and set **Context mode** to **full**. Add two DSH Native members with the handles `dev` and `review`. Leave their working directories blank to use the room directory.
 2. Type `@`, select only `dev` and send “A payment succeeds but the page times out. What could go wrong if the customer retries? Answer in one sentence without using tools.” Pasting `@dev` inserts plain text.
 3. Once `dev` replies, select only `review` and send “Design a regression test for that risk. What counts as a pass? No tools.” In Full mode, `review` receives the earlier question and reply automatically, so you can skip the recap.
 

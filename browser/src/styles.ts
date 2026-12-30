@@ -8,7 +8,7 @@ ${PLAN_CSS}
 .sqr-sidebar { grid-area: 1 / 1 / -1 / 2; width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
 .sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
 .sqr-sidebar-title { font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
-.sqr-create { max-height: 62vh; overflow-y: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+.sqr-create { min-width: 0; margin: 0; border: 0; max-height: 62vh; overflow-y: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
 .sqr-create-actions { display: flex; gap: 8px; }
 .sqr-room-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 .sqr-room { text-align: left; border: 1px solid transparent; background: transparent; color: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
@@ -18,9 +18,11 @@ ${PLAN_CSS}
 .sqr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-bg-layer-1); }
 .sqr-banner-close { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
 .sqr-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
-.sqr-header-title { min-width: 0; }
-.sqr-title { margin: 0; font-size: 16px; font-weight: 600; }
+.sqr-header-title { flex: 1 1 240px; min-width: 0; }
+.sqr-title { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.sqr-room-cwd { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.sqr-room-cwd > span { overflow: hidden; text-overflow: ellipsis; user-select: all; }
 .sqr-badge { display: inline-block; margin-top: 4px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-limit-summary { max-width: 100%; margin: 4px 0 0 6px; padding: 2px 7px; font: inherit; font-size: 11px; cursor: pointer; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); overflow-wrap: anywhere; }
 .sqr-limit-summary:hover, .sqr-limit-summary[aria-expanded=true] { border-color: var(--dsw-alias-brand-primary); }
@@ -98,9 +100,14 @@ ${PLAN_CSS}
 .sqr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .sqr-field-label { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .sqr-field-note { font-size: 10px; line-height: 1.35; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.sqr-field:has([data-field$="-cwd"]) .sqr-field-note { font-size: 11px; }
+@container sqr-panel (width > 375px) {
+  .sqr-add-grid .sqr-field:has([data-field=member-cwd]) { grid-column: span 2; }
+}
 .sqr-add-state { display: flex; flex-direction: column; gap: 8px; }
 .sqr-input, .sqr-textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; padding: 7px 9px; outline: none; }
 .sqr-input:focus, .sqr-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
+.sqr-field .sqr-input[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }
 .sqr-textarea { resize: none; min-height: 38px; max-height: 160px; }
 .sqr-brief { min-height: 54px; }
 .sqr-button { border: 1px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary-foreground, #fff); border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }

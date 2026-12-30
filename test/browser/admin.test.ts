@@ -1,5 +1,5 @@
 /** F3.4: room and member management. Only declared operations are offered, and a refusal keeps the form. */
-import { byText, click, run, setValue, typeInto } from './harness.js'
+import { byText, click, keyDown, run, setValue, typeInto } from './harness.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
@@ -291,6 +291,69 @@ test('creation defaults to group, offers only context modes and always confirms 
   assert.deepEqual(removed, [{ room: second.id }])
   assert.equal(c.querySelector('.sqr-title')?.textContent, 'First')
   assert.equal(page.network(), 0)
+})
+
+test('a room supplies the default workspace and only cross-directory members send an override', async t => {
+  const host = createMockPanelHost({ empty: true })
+  const { admin, created, inputs } = recording(host)
+  const { page } = await mount(defaultSources(admin))
+  t.after(() => page.unmount())
+  const c = page.container
+  const ui = controls(c)
+  await click(byText(c, '＋ 新建房间'))
+  await setValue(c.querySelector('.sqr-create input')!, 'Project')
+  const path = c.querySelector<HTMLInputElement>('[data-field=room-cwd]')!
+  await setValue(path, './project')
+  await keyDown(path, 'Enter')
+  assert.equal(created.length, 0)
+  assert.equal(path.getAttribute('aria-invalid'), 'true')
+  await setValue(path, '  /tmp/项目 A  ')
+  await keyDown(path, 'Enter')
+  assert.deepEqual(created, [{ name: 'Project', contextMode: 'group', cwd: '/tmp/项目 A' }])
+  assert.equal(c.querySelector('.sqr-room-cwd bdi')?.textContent, '/tmp/项目 A')
+  await ui.openForm()
+  const cwd = () => ui.field('工作目录') as HTMLInputElement
+  assert.equal(cwd().value, '')
+  assert.equal(cwd().placeholder, '/tmp/项目 A')
+  await setValue(ui.field('名字'), 'dev')
+  await setValue(cwd(), '   ')
+  await ui.submit()
+  assert.ok(!Object.hasOwn(inputs[0]!, 'cwd'))
+  await ui.openForm()
+  await setValue(ui.field('名字'), 'docs')
+  await setValue(cwd(), 'docs')
+  assert.equal(c.querySelector<HTMLButtonElement>('.sqr-add .sqr-button')!.disabled, true)
+  await setValue(cwd(), '  /tmp/手册  ')
+  await ui.submit()
+  assert.equal(inputs[1]?.cwd, '/tmp/手册')
+  await ui.create('Default')
+  assert.deepEqual(created[1], { name: 'Default', contextMode: 'group' })
+  await ui.openForm()
+  assert.equal(cwd().value, '')
+  assert.equal(cwd().placeholder, '/example')
+  await click(ui.room('Project'))
+  await ui.openForm()
+  assert.equal(cwd().placeholder, '/tmp/项目 A')
+  assert.equal(cwd().value, '')
+})
+
+test('a refused room keeps its directory for correction and cancel clears it', async t => {
+  const host = createMockPanelHost({ empty: true })
+  const { page } = await mount(defaultSources({
+    ...host, async createRoom() { throw new Error('creation refused') },
+  }))
+  t.after(() => page.unmount())
+  const c = page.container
+  const path = () => c.querySelector<HTMLInputElement>('[data-field=room-cwd]')!
+  await click(byText(c, '＋ 新建房间'))
+  await setValue(c.querySelector('.sqr-create input')!, 'Project')
+  await setValue(path(), 'C:\\work\\project')
+  await click(byText(c, '创建'))
+  assert.equal(path().value, 'C:\\work\\project')
+  assert.match(c.querySelector('.sqr-banner')!.textContent!, /creation refused/)
+  await click(byText(c, '取消'))
+  await click(byText(c, '＋ 新建房间'))
+  assert.equal(path().value, '')
 })
 
 test('a slow send only clears the draft in the room that sent it', async t => {

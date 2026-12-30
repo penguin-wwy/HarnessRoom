@@ -20,7 +20,7 @@ export function ForkPicker({ draft, full, native, agy, change, check }: {
   native: boolean
   agy?: boolean
   change(draft?: ForkDraft): void
-  check(): void
+  check?(): void
 }): ReactElement {
   const point = draft?.preview
   const choice = (fork: boolean) => el('button', {
@@ -41,7 +41,7 @@ export function ForkPicker({ draft, full, native, agy, change, check }: {
           onChange: e => change({ sourceId: e.currentTarget.value }),
         })),
         el('button', { type: 'button', className: 'sqr-ghost-button', 'data-action': 'check-fork',
-          disabled: draft.checking || !draft.sourceId.trim(), onClick: check,
+          disabled: !check || draft.checking || !draft.sourceId.trim(), onClick: check,
         }, label(draft.checking ? 'checking' : point ? 'checked' : 'check'))),
       draft.error ? el('div', { className: 'sqr-form-error', role: 'alert' }, draft.error) : null,
       point ? el('div', { className: 'sqr-fork-preview', role: 'status' },

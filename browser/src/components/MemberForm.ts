@@ -7,6 +7,7 @@ import {
 } from '../types.js'
 import { ModelPicker, type LoadModels, type WatchModels } from './ModelPicker.js'
 import { Field } from './primitives.js'
+import { validWorkingDirectory, WorkingDirectory } from './WorkingDirectory.js'
 import { FullAccessWarning } from './CodexPermissions.js'
 import { AgyBypassWarning } from './AgyPermissions.js'
 import { ForkPicker, type ForkDraft } from './ForkPicker.js'
@@ -326,7 +327,8 @@ export function MemberForm({
   const permissionFields = route?.permissionFields.filter(field => field.onCreate) ?? []
   const danger = needsConsent(form)
   const supportsFork = !!onCheckFork && !!route && !!forkKind(route)
-  const canSubmit = !saving && route !== undefined && (!danger || form.confirmedFullAccess === true) &&
+  const validCwd = validWorkingDirectory(form.cwd)
+  const canSubmit = !saving && validCwd && route !== undefined && (!danger || form.confirmedFullAccess === true) &&
     (!form.fork || (supportsFork && !!form.fork.preview && form.fork.confirmed))
   const routeNote = route === undefined ? null : [
     route.transport === undefined ? null : transportLabel(route.transport),
@@ -382,15 +384,14 @@ export function MemberForm({
         placeholder: t('members.placeholderRole'),
         onChange: event => set({ role: event.target.value }),
       })),
-      h(Field, { label: t('members.fieldCwd') }, el('input', {
-        className: 'sqr-input',
-        value: form.cwd,
-        placeholder: roomCwd === undefined ? t('members.placeholderCwd') : `${t('members.cwdHint')}${roomCwd}`,
-        onChange: event => set({ cwd: event.target.value, confirmedFullAccess: false,
+      h(WorkingDirectory, {
+        scope: 'member', value: form.cwd, roomCwd,
+        change: cwd => set({ cwd, confirmedFullAccess: false,
           ...(form.fork && { fork: { sourceId: form.fork.sourceId }, provider: '', model: '', reasoningEffort: '' }) }),
-      })),
+      }),
       supportsFork && onCheckFork ? h(ForkPicker, {
-        draft: form.fork, full: !!fullRoom, native: form.kind === 'dsh', agy: form.kind === 'agy', check: onCheckFork,
+        draft: form.fork, full: !!fullRoom, native: form.kind === 'dsh', agy: form.kind === 'agy',
+        check: validCwd ? onCheckFork : undefined,
         change: fork => set({ fork, confirmedFullAccess: false,
           ...(!fork?.preview && { provider: '', model: '', reasoningEffort: '' }) }),
       }) : null,

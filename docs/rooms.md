@@ -24,9 +24,11 @@ root. Keep the directory available while the profile links to it.
 dsh plugin --profile web add "$PWD"
 ```
 
-1. Open **Squad rooms** and click **New room**. For a team working on one problem, change **Context mode** from the default `group` to [`full`](context.md#context-and-storage). Messages to one member can then inform another member’s next task.
+1. Open **Squad rooms** and click **New room**. Enter the project's absolute path on the DSH host under **Room working directory**. Leave it blank to use the DSH startup directory. For a team working on one problem, change **Context mode** from the default `group` to [`full`](context.md#context-and-storage). Messages to one member can then inform another member’s next task.
 2. Add a member. Give it a unique handle and choose a backend and connection.
-   You can set its role, instructions, working directory, model and available permissions.
+   You can set its role, instructions, model and available permissions. Leave
+   **Working directory** blank to use the room directory. Enter another
+   absolute path only for a member working in a different directory.
 3. Type `@` and select a recipient, or click a member chip. Confirm multiple
    recipients before a request to give each of them the same task.
 4. Press Enter to send or Shift+Enter for a line break. Check each task's
