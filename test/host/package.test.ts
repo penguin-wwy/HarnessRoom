@@ -256,10 +256,13 @@ test('the tarball installs outside the repository with its vendored Runtime', as
   assert.deepEqual(snapshot.capabilities?.actions, ['cancel', 'retry', 'recover', 'reset', 'inspect', 'respond'])
   assert.equal(stream.events.every(event => event.streamId === snapshot.streamId), true)
   const before = snapshot.members
-  assert.equal(before.filter(member => member.permissions?.configRevision === 1).length, 6)
-  assert.equal(before.filter(member => member.permissions?.applyState === 'pending').length, 4)
   stream.close()
   await dispose()
+  const route = (member: Member) => member.adapter.kind + '/' + member.adapter.transport
+  assert.deepEqual(before.filter(member => member.permissions?.configRevision === 1).map(route).sort(),
+    ['agy/acp', 'agy/cli', 'codex/app-server', 'codex/cli', 'kimi/acp', 'mcode/acp', 'mcode/cli'])
+  assert.deepEqual(before.filter(member => member.permissions?.applyState === 'pending').map(route).sort(),
+    ['agy/cli', 'codex/app-server', 'codex/cli', 'mcode/acp', 'mcode/cli'])
   assert.equal(fake.routes.length, 0)
   assert.equal(fake.tools.length, 0)
   const unload = entry.apply(fake.ctx, { dataDir: join(dir, 'data') })

@@ -37,8 +37,8 @@ Codex CLI 和 App Server 分别报告默认账号状态。自定义 Provider 可
 | Codex | 连接已有 App Server，每名成员独立使用一条 Thread | 确保宿主可访问 `CODEX_HOME` 或 `~/.codex` 下的服务。沙箱默认 `read-only`，可选 `workspace-write` 或 `danger-full-access` |
 | Kimi Code | 每名成员独占一个 `kimi acp` 进程 | 确保宿主能找到 `kimi` 并已使用对应账号登录。工具请求默认 `reject`，可选 `ask` 逐次确认，或用 `read-only`、`allow` 对符合条件的请求单次授权 |
 | MiniMax Code | 每名成员独占一个 `mcode acp` 进程 | `permissionMode` 可选 `default`、`auto` 或 `bypassPermissions`。留空沿用后端配置 |
-| Antigravity CLI | 每名成员独占一个 `agy acp` 进程 | 在运行 DSH 的账号下执行 `agy login`。默认拒绝 ACP 审批请求，选择 `ask` 可逐次确认工具操作。后端自行允许的操作仍可能执行。 |
-| Antigravity CLI | CLI | 通过标准输入传入一条消息，后续用 `--conversation` 续聊。沿用本机权限配置。 |
+| Antigravity CLI | 每名成员独占一个 `agy acp` 进程 | 在运行 DSH 的账号下执行 `agy login`。可选 `reject`（默认）、`ask` 或 `bypassPermissions`。终端沙箱单独设置。 |
+| Antigravity CLI | CLI | 通过标准输入传入一条消息，后续用 `--conversation` 续聊。默认沿用本机配置，可选自动批准和终端沙箱。 |
 | Codex | CLI | `sandbox` 可选 `read-only`、`workspace-write` 或 `danger-full-access` |
 | Kimi Code | CLI | 无可选权限。提示词通过进程参数传递，本机用户可能看到这些参数 |
 | MiniMax Code | CLI | `permission` 可选 `smart`、`full` 或 `off` |
@@ -78,7 +78,14 @@ Kimi Code 2.10.1 默认仅向 ACP 客户端列出 ACP 会话。需要在 Kimi We
 
 ### 修改成员权限
 
-点击成员旁的**权限**可修改设置或恢复默认。对照**期望设置**和**上次确认生效**，可以查看后端是否已经应用变更。Kimi 和 Antigravity ACP 的本地审批策略立即生效。Codex App Server 会在下一轮开始前重新连接该成员的会话并应用设置。MiniMax ACP 和可改权的 CLI 从下一轮开始应用。当前任务会继续执行。
+点击成员旁的**权限**可修改设置或恢复默认。对照**期望设置**和**上次确认生效**，可以查看后端是否已经应用变更。Kimi ACP 的本地审批策略立即生效。Codex App Server 会在下一轮开始前重新连接该成员的会话并应用设置。MiniMax ACP 和可改权的 CLI 从下一轮开始应用。当前任务会继续执行。
+
+**Antigravity 的审批与终端沙箱可独立选择。** 只对当前成员生效，不修改本机全局设置。管理员仍拒绝发给 ACP 客户端的审批请求。
+
+- ACP 默认拒绝审批请求（`reject`），选择 `ask` 可逐次审批。两者之间的切换立即生效。AGY 自行允许的工具仍可能运行。CLI 默认沿用本机设置（`default`），没有交互审批卡。
+- **自动批准全部工具（高风险）** 对应 `bypassPermissions`。勾选风险确认后，插件会向该成员的 AGY 进程传入 `--dangerously-skip-permissions`。命令执行、文件修改和其他工具调用都可能直接执行。请先核对该成员的工作目录和排队任务。
+- **终端沙箱**（`terminalSandbox`）默认沿用本机设置（`default`）。选择启用（`enabled`）会传入 `--sandbox`。实际限制取决于本机 AGY 和操作系统的支持，不能用它限制所有工具。
+- 开关自动批准或更改终端沙箱时，ACP 在下一轮重连原会话。当前任务沿用原权限，已有审批卡不会自动通过。CLI 在下一次执行成功后确认新设置。点击**全部恢复默认**可撤销这两项覆盖。
 
 **Codex 完整访问有风险。** 新建或编辑 App Server 成员时，可以一起选择沙箱和审批策略。默认组合为 `read-only` 和 `never`。选择 `danger-full-access` 会移除 Codex 的沙箱限制，成员可访问网络并修改工作区外的文件。搭配 `never` 时不会请求审批。仅在信任该成员及其接收的任务时勾选确认。此设置只针对该成员的线程，不修改共享服务的全局配置。
 

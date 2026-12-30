@@ -8,6 +8,7 @@ import {
 import { ModelPicker, type LoadModels, type WatchModels } from './ModelPicker.js'
 import { Field } from './primitives.js'
 import { FullAccessWarning } from './CodexPermissions.js'
+import { AgyBypassWarning } from './AgyPermissions.js'
 import { ForkPicker, type ForkDraft } from './ForkPicker.js'
 
 export type MemberKind = BackendKind
@@ -55,8 +56,14 @@ export function transportLabel(transport: string): string {
   return label === key ? transport : label
 }
 
-export function permissionLabel(value: Json, label?: string): string {
+export function permissionLabel(value: Json, label?: string, kind?: BackendKind): string {
   if (label !== undefined) return label
+  if (kind === 'agy') {
+    if (value === 'default') return t('permission.agyDefault')
+    if (value === 'enabled') return t('permission.agyEnabled')
+    if (value === 'reject') return t('permission.agyReject')
+    if (value === 'bypassPermissions') return t('permission.agyBypass')
+  }
   if (typeof value === 'string') return t(PERMISSION_LABELS[value] ?? '') || value
   return JSON.stringify(value)
 }
@@ -122,8 +129,9 @@ export function selectTransport(
   return { ...form, fork: undefined, transport, permission: '', additional: {}, confirmedFullAccess: false, allowQuestions: false, model: '', reasoningEffort: '', preset: '', provider: '' }
 }
 
-function fullAccess(form: MemberFormState): boolean {
-  return form.kind === 'codex' && form.transport === 'app-server' && form.permission === 'danger-full-access'
+function needsConsent(form: MemberFormState): boolean {
+  return (form.kind === 'codex' && form.transport === 'app-server' && form.permission === 'danger-full-access') ||
+    (form.kind === 'agy' && form.permission === 'bypassPermissions')
 }
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -148,7 +156,9 @@ export function validateMember(form: MemberFormState, members: readonly Member[]
   if (handle === 'all') return 'members.error.reserved'
   if (!HANDLE.test(handle)) return 'members.error.handle'
   if (members.some(member => member.handle === handle)) return 'members.error.duplicate'
-  if (fullAccess(form) && !form.confirmedFullAccess) return 'permission.confirmFull'
+  if (needsConsent(form) && !form.confirmedFullAccess) {
+    return form.kind === 'agy' ? 'permission.confirmAgy' : 'permission.confirmFull'
+  }
   if (form.kind === 'dsh' && !form.fork && !!form.provider.trim() !== !!form.model.trim()) return 'model.pair'
   return null
 }
@@ -204,7 +214,7 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
   if (form.kind === 'codex') {
     if (form.transport !== 'app-server' && form.transport !== 'cli') throw new Error('codex requires a connection')
     const options = Object.fromEntries(Object.entries(form.additional ?? {}).filter(([, value]) => value !== ''))
-    if (fullAccess(form)) options.approvalPolicy ??= 'never'
+    if (needsConsent(form)) options.approvalPolicy ??= 'never'
     return { ...common, kind: 'codex', transport: form.transport,
       ...(form.provider.trim() && { provider: form.provider.trim() }),
       ...(form.transport === 'app-server' && form.allowQuestions && { interactions: { input: true } }),
@@ -218,6 +228,10 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
   }
   if (form.transport !== 'acp' && form.transport !== 'cli') {
     throw new Error(form.kind + ' requires an explicit connection')
+  }
+  if (form.kind === 'agy' && form.additional?.terminalSandbox) {
+    return { ...common, kind: form.kind, transport: form.transport,
+      permissionValues: { ...(permission && { permission }), terminalSandbox: form.additional.terminalSandbox } }
   }
   return { ...common, kind: form.kind, transport: form.transport, ...(permission === undefined ? {} : { permission }) }
 }
@@ -245,13 +259,15 @@ export interface MemberFormProps {
 }
 
 function createPermissionField(
-  field: PermissionField, value: string, onChange: (value: string) => void, label = t('members.fieldPermission'),
+  kind: BackendKind, field: PermissionField, value: string, onChange: (value: string) => void,
+  label = t('members.fieldPermission'),
 ): ReactElement {
   const defaultOption = field.defaultValue === undefined ? undefined
     : field.options.find(option => JSON.stringify(option.value) === JSON.stringify(field.defaultValue))
   const defaultLabel = field.defaultValue === undefined
     ? t('members.permissionUnset')
-    : `${t('members.permissionDefault')} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`
+    : `${t('members.permissionDefault')} · ${permissionLabel(field.defaultValue, defaultOption?.label, kind)}`
+  const source = field.options.find(option => option.value === value)?.source ?? field.source
   const options = field.options.filter((option): option is { value: string, label?: string } => typeof option.value === 'string')
   const hasHidden = options.length !== field.options.length
   return h(Field, { label, key: field.name },
@@ -262,10 +278,10 @@ function createPermissionField(
     },
     el('option', { value: '' }, defaultLabel),
     options.map(option => el('option', { key: option.value, value: option.value },
-      permissionLabel(option.value, option.label))),
+      permissionLabel(option.value, option.label, kind))),
     ),
     el('span', { className: 'sqr-field-note' },
-      `${field.name} · ${t(field.source === 'native' ? 'permission.sourceNative' : 'permission.sourceLocal')}`),
+      `${field.name} · ${t(source === 'native' ? 'permission.sourceNative' : 'permission.sourceLocal')}`),
     hasHidden ? el('span', { className: 'sqr-field-note' }, t('members.permissionStringOnly')) : null,
   )
 }
@@ -308,7 +324,7 @@ export function MemberForm({
   const route = selectedRoute(form, backends)
   const transports = transportsForKind(backends, form.kind)
   const permissionFields = route?.permissionFields.filter(field => field.onCreate) ?? []
-  const danger = fullAccess(form)
+  const danger = needsConsent(form)
   const supportsFork = !!onCheckFork && !!route && !!forkKind(route)
   const canSubmit = !saving && route !== undefined && (!danger || form.confirmedFullAccess === true) &&
     (!form.fork || (supportsFork && !!form.fork.preview && form.fork.confirmed))
@@ -346,10 +362,11 @@ export function MemberForm({
       el('option', { value: '' }, t('members.connectionPlaceholder')),
       transports.map(transport => el('option', { key: transport, value: transport }, transportLabel(transport))))) : null,
       permissionFields.map((field,index) => index === 0
-        ? createPermissionField(field, form.permission, value => set({ permission: value, confirmedFullAccess: false }))
-        : createPermissionField(field, form.additional?.[field.name] ?? '',
+        ? createPermissionField(form.kind, field, form.permission, value => set({ permission: value, confirmedFullAccess: false }))
+        : createPermissionField(form.kind, field, form.additional?.[field.name] ?? '',
           value => set({ additional: { ...form.additional, [field.name]: value }, confirmedFullAccess: false }),
-          field.name === 'approvalPolicy' ? t('permission.approval') : field.name)),
+          field.name === 'approvalPolicy' ? t('permission.approval') :
+            field.name === 'terminalSandbox' ? t('permission.terminalSandbox') : field.name)),
       route?.interactions?.input ? el('label', { className: 'sqr-check' },
         el('input', { type: 'checkbox', checked: form.allowQuestions ?? false,
           onChange: event => set({ allowQuestions: event.target.checked }) }), t('interaction.optIn')) : null,
@@ -374,7 +391,8 @@ export function MemberForm({
       })),
       supportsFork && onCheckFork ? h(ForkPicker, {
         draft: form.fork, full: !!fullRoom, native: form.kind === 'dsh', agy: form.kind === 'agy', check: onCheckFork,
-        change: fork => set({ fork, ...(!fork?.preview && { provider: '', model: '', reasoningEffort: '' }) }),
+        change: fork => set({ fork, confirmedFullAccess: false,
+          ...(!fork?.preview && { provider: '', model: '', reasoningEffort: '' }) }),
       }) : null,
       form.fork && !form.fork.preview ? null : loadModels && !route ? h(Field, { label: t('members.fieldModel') },
         el('select', { className: 'sqr-input', disabled: true },
@@ -410,7 +428,11 @@ export function MemberForm({
       placeholder: t('members.placeholderBrief'),
       onChange: event => set({ brief: event.target.value }),
     }),
-    danger ? h(FullAccessWarning, {
+    route?.kind === 'agy' ? el('span', { className: 'sqr-hint' },
+      t(route.transport === 'acp' ? 'permission.agyAcp' : 'permission.agyCli')) : null,
+    danger && form.kind === 'agy' ? h(AgyBypassWarning, {
+      checked: !!form.confirmedFullAccess, onChange: confirmedFullAccess => set({ confirmedFullAccess }),
+    }) : danger ? h(FullAccessWarning, {
       policy: form.additional?.approvalPolicy || 'never', checked: !!form.confirmedFullAccess,
       onChange: confirmedFullAccess => set({ confirmedFullAccess }),
     }) : null,

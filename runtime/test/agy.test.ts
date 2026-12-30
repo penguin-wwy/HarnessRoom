@@ -10,6 +10,11 @@ import { cliWorld } from './fixtures/cli-world.js'
 
 const owner = { kind: 'human', principalId: 'owner' } as const
 const bounds = { skip: process.platform === 'win32', timeout: 20_000 }
+const bypass = '--dangerously-skip-permissions'
+
+function launches(cwd: string): string[][] {
+  return readFileSync(join(cwd, 'agy-launches'), 'utf8').trim().split('\n').map(line => JSON.parse(line).args)
+}
 
 function fixture(t: TestContext) {
   const { cwd, runtime } = cliWorld(t)
@@ -32,7 +37,7 @@ test('Antigravity forks once, restores only the child and introduces the room on
   assert.equal(check.completedAt, Date.parse(source.updatedAt))
   assert.equal(trace('session/list').length, 2)
   assert.equal(trace('session/load').length, 0)
-  const input = confirm(check.previewId)
+  const input = { ...confirm(check.previewId), permission: 'bypassPermissions', terminalSandbox: 'enabled' as const }
   const add = () => runtime.application.addForkedMember(owner, input)
   const [first, second] = await Promise.all([add(), add()])
   assert.deepEqual(first, second)
@@ -41,6 +46,7 @@ test('Antigravity forks once, restores only the child and introduces the room on
   assert.ok(target && target !== source.sessionId)
   assert.deepEqual(trace('session/close'), [{ sessionId: target }])
   assert.equal(trace('session/prompt').length, 0)
+  assert.ok(launches(cwd).every(args => args.length === 1 && args[0] === 'acp'))
   await runtime.dispose()
   const restored = createRuntime({ dataDir: cwd, storage: 'json' })
   try {
@@ -51,6 +57,7 @@ test('Antigravity forks once, restores only the child and introduces the room on
     }
     const state = await reopened.getState(room.id)
     assert.equal(state.members[0]?.forked, true)
+    assert.deepEqual(launches(cwd).at(-1), ['acp', '--sandbox', bypass])
     assert.deepEqual(state.deliveries.map(d => d.state), ['replied', 'replied'])
     assert.deepEqual(trace('session/load').map(r => r.sessionId), [target])
     const prompts = trace('session/prompt')
@@ -60,6 +67,177 @@ test('Antigravity forks once, restores only the child and introduces the room on
     for (const value of [source.sessionId, target, source.title, 'replayed history']) {
       assert.ok(!JSON.stringify([check, first, state]).includes(value))
     }
+  } finally { await restored.dispose() }
+})
+
+test('Antigravity reloads only the selected ACP process when native flags change', bounds, async t => {
+  const { runtime, room, cwd, trace } = fixture(t)
+  const member = room.addMember({ kind: 'agy', transport: 'acp', handle: 'a', permission: 'ask' })
+  room.addMember({ kind: 'agy', transport: 'acp', handle: 'b' })
+  const target = { room: room.id, memberId: member.id }
+  const adapter = runtime.adapters.get(member.id)
+  const send = async (name: string) => {
+    await room.send('@' + name + ' end_turn')
+    await room.waitForIdle()
+    assert.equal((await room.getState(room.id)).deliveries.at(-1)?.state, 'replied')
+  }
+  await send('a')
+  const original = adapter.sessionId
+  const key = adapter.bindingKey
+  const elevated = { permission: 'bypassPermissions', terminalSandbox: 'enabled' }
+  const pending = await room.setPermissions({ ...target, expectedRevision: 0, action: 'set', values: elevated })
+  assert.equal(pending.applyState, 'pending')
+  assert.deepEqual(pending.effective, { permission: 'ask', terminalSandbox: 'default' })
+  assert.deepEqual(launches(cwd), [['acp']])
+  await send('a')
+  assert.notEqual(adapter.bindingKey, key)
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective, elevated)
+  await send('b')
+  assert.deepEqual(launches(cwd), [['acp'], ['acp', '--sandbox', bypass], ['acp']])
+  const sandboxed = { permission: 'ask', terminalSandbox: 'enabled' }
+  assert.equal((await room.setPermissions({ ...target, expectedRevision: 1, action: 'set', values: sandboxed })).applyState, 'pending')
+  await send('a')
+  const local = await room.setPermissions({ ...target, expectedRevision: 2, action: 'set',
+    values: { ...sandboxed, permission: 'reject' } })
+  assert.deepEqual(local.effective, { permission: 'reject', terminalSandbox: 'enabled' })
+  assert.equal(local.applyState, 'applied')
+  await send('a')
+  assert.equal((await room.setPermissions({ ...target, expectedRevision: 3, action: 'reset' })).applyState, 'pending')
+  await send('a')
+  assert.deepEqual(launches(cwd).slice(3), [['acp', '--sandbox'], ['acp']])
+  assert.equal(adapter.sessionId, original)
+  assert.deepEqual(trace('session/load').map(p => p.sessionId), [original, original, original])
+  assert.equal(trace('session/prompt').length, 6)
+  assert.equal(trace('session/new').length, 2)
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective,
+    { permission: 'reject', terminalSandbox: 'default' })
+})
+
+test('switching to bypass never approves an existing card or grants access to other sessions', bounds, async t => {
+  const { runtime, room, cwd } = fixture(t)
+  const member = room.addMember({ kind: 'agy', transport: 'acp', handle: 'a', permission: 'ask' })
+  await room.send('@a approve-command')
+  for (let i = 0; i < 400 && !(await room.getState(room.id)).deliveries[0]?.interactions?.length; i++) await delay(10)
+  const first = await room.getState(room.id)
+  const card = first.deliveries[0]?.interactions?.[0]
+  assert.ok(card && card.kind === 'approval')
+  const target = { room: room.id, memberId: member.id }
+  const pending = await room.setPermissions({ ...target, expectedRevision: 0,
+    action: 'set', values: { permission: 'bypassPermissions' } })
+  assert.equal(pending.applyState, 'pending')
+  assert.deepEqual(launches(cwd), [['acp']])
+  assert.equal((await room.getState(room.id)).deliveries[0]?.interactions?.[0]?.interactionId, card.interactionId)
+  await runtime.application.respond({ kind: 'human', permissions: ['read', 'respond'] }, {
+    ...target, streamId: first.streamId, taskId: card.taskId, executionId: card.executionId,
+    interactionId: card.interactionId, expectedRevision: card.revision, requestId: 'decline-original',
+    kind: 'approval', decision: 'deny',
+  })
+  await room.waitForIdle()
+  assert.equal((await room.getState(room.id)).messages.at(-1)?.text, 'declined')
+  await room.send('@a check-profile')
+  await room.waitForIdle()
+  assert.match((await room.getState(room.id)).messages.at(-1)!.text, /,once,once,cancelled,cancelled$/)
+  assert.deepEqual(launches(cwd), [['acp'], ['acp', bypass]])
+  await room.setPermissions({ ...target, expectedRevision: 1, action: 'reset' })
+  await room.send('@a approve-command')
+  await room.waitForIdle()
+  assert.equal((await room.getState(room.id)).messages.at(-1)?.text, 'declined')
+  assert.deepEqual(launches(cwd).at(-1), ['acp'])
+})
+
+test('an Antigravity coordinator and other members never inherit an elevated member launch', bounds, async t => {
+  const { cwd } = cliWorld(t)
+  const runtime = createRuntime({ dataDir: join(cwd, 'planning'), storage: 'sqlite' })
+  try {
+    await runtime.ready
+    const room = runtime.rooms.create({ name: 'Coordinator', cwd, members: [
+      { kind: 'agy', transport: 'acp', handle: 'a', permission: 'bypassPermissions', terminalSandbox: 'enabled' },
+      { kind: 'agy', transport: 'acp', handle: 'b' },
+    ] })
+    const state = await room.getState(room.id)
+    await room.orchestrate('owner', { action: 'configure', room: room.id, streamId: state.streamId,
+      requestId: 'config', expectedRevision: 0, config: { kind: 'agy' } })
+    await room.send('@a @b mock coordination')
+    await room.waitForIdle()
+    const done = await room.getState(room.id)
+    assert.equal(done.orchestration?.plans[0]?.state, 'completed')
+    assert.deepEqual(done.deliveries.map(d => d.handle), ['a', 'b'])
+    assert.deepEqual(launches(cwd), [['acp'], ['acp', '--sandbox', bypass], ['acp']])
+  } finally { await runtime.dispose() }
+})
+
+test('an unstarted sandbox stays unconfirmed even after a local policy edit', bounds, async t => {
+  const { room, runtime, cwd } = fixture(t)
+  const member = room.addMember({ kind: 'agy', transport: 'acp', handle: 'a', terminalSandbox: 'enabled' })
+  const target = { room: room.id, memberId: member.id }
+  assert.equal(member.permissions?.effective, null)
+  const values = { permission: 'ask', terminalSandbox: 'enabled' }
+  const pending = await room.setPermissions({ ...target, expectedRevision: 0, action: 'set', values })
+  assert.equal(pending.effective, null)
+  assert.equal(pending.applyState, 'pending')
+  assert.deepEqual(runtime.servers(), [])
+  await room.send('@a end_turn')
+  await room.waitForIdle()
+  assert.deepEqual(launches(cwd), [['acp', '--sandbox']])
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective, values)
+})
+
+test('a failed sandbox launch defers work without sending a prompt or retrying with weaker flags', bounds, async t => {
+  const { room, cwd, trace, runtime } = fixture(t)
+  const member = room.addMember({ kind: 'agy', transport: 'acp', handle: 'a', permission: 'ask' })
+  await room.send('@a end_turn')
+  await room.waitForIdle()
+  const session = runtime.adapters.get(member.id).sessionId
+  const target = { room: room.id, memberId: member.id }
+  writeFileSync(join(cwd, 'unsupported-sandbox'), '')
+  await room.setPermissions({ ...target, expectedRevision: 0, action: 'set',
+    values: { terminalSandbox: 'enabled', permission: 'bypassPermissions' } })
+  await room.send('@a end_turn')
+  await room.waitForIdle()
+  const blocked = (await room.getState(room.id)).members[0]!.permissions!
+  assert.ok(blocked.error)
+  assert.equal(blocked.effective?.permission, 'ask')
+  assert.equal(room.getTasks().at(-1)?.state, 'deferred')
+  assert.deepEqual(launches(cwd), [['acp'], ['acp', '--sandbox', bypass]])
+  assert.equal(trace('session/prompt').length, 1)
+  await room.setPermissions({ ...target, expectedRevision: 1, action: 'reset' })
+  await room.waitForIdle()
+  assert.equal(room.getTasks().at(-1)?.state, 'completed')
+  assert.equal(trace('session/prompt').length, 2)
+  assert.equal(runtime.adapters.get(member.id).sessionId, session)
+  assert.deepEqual(launches(cwd).at(-1), ['acp'])
+})
+
+test('Antigravity CLI applies per-turn flags, restores a saved binding and removes both flags on reset', bounds, async t => {
+  const { runtime, cwd, calls } = cliWorld(t)
+  const room = runtime.rooms.create({ name: 'CLI permissions', cwd })
+  const member = room.addMember({ kind: 'agy', transport: 'cli', handle: 'a' })
+  const target = { room: room.id, memberId: member.id }
+  const key = runtime.adapters.get(member.id).bindingKey
+  await room.send('@a end_turn')
+  await room.waitForIdle()
+  const values = { permission: 'bypassPermissions', terminalSandbox: 'enabled' }
+  const change = await room.setPermissions({ ...target, expectedRevision: 0, action: 'set', values })
+  assert.equal(change.applyState, 'pending')
+  assert.equal(calls().length, 1)
+  await room.send('@a end_turn')
+  await room.waitForIdle()
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective, values)
+  assert.notEqual(runtime.adapters.get(member.id).bindingKey, key)
+  await runtime.dispose()
+  const restored = createRuntime({ dataDir: cwd, storage: 'json' })
+  try {
+    const same = restored.rooms.open(room.id)
+    await same.send('@a end_turn')
+    await same.waitForIdle()
+    await same.setPermissions({ ...target, expectedRevision: 1, action: 'reset' })
+    await same.send('@a end_turn')
+    await same.waitForIdle()
+    assert.equal(restored.adapters.get(member.id).bindingKey, key)
+    const log = calls()
+    assert.deepEqual(log.map(row => row.args.filter(arg => arg === bypass || arg === '--sandbox')),
+      [[], ['--sandbox', bypass], ['--sandbox', bypass], []])
+    assert.ok(log.slice(1).every(row => row.resume === log[0]!.sessionId))
   } finally { await restored.dispose() }
 })
 

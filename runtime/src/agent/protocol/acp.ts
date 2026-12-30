@@ -1,6 +1,6 @@
 import { canShareKimiSession, type KimiImporter } from './kimi-web.js'
 import { agyForks } from './agy-fork.js'
-import { acpApproval, acpRejection } from './prompts.js'
+import { acpApproval, acpRejection, onceOption } from './prompts.js'
 import type { Interactions } from '../server/interactions.js'
 import type { ExecutionResult, RemoteAgentSpec } from '../../contracts/agent.js'
 import { toolInfo, tokenUsage } from './telemetry.js'
@@ -69,6 +69,12 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
         const observe = (result: unknown, unavailable = false) => {
           if (result === refusal) denied?.(unavailable)
           return result
+        }
+        // Some ACP integrations still forward individual requests under
+        // native auto-approval. Never pick a persistent or ambiguous grant.
+        if (policy === 'bypassPermissions' && current && !conflict) {
+          const optionId = onceOption(options, 'allow_once')
+          return optionId ? { outcome: { outcome: 'selected', optionId } } : observe(refusal)
         }
         if (policy !== 'ask' || !current) return observe(refusal)
         if (conflict) return observe(refusal, true)
@@ -182,6 +188,7 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
           await lease.release()
         },
         get permission() { return product === 'mcode' ? confirmed : policy },
+        terminalSandbox: product === 'agy' ? spec.terminalSandbox ?? 'default' : undefined,
         setLocalPermission: product !== 'mcode' ? value => { policy = value ?? 'reject' } : undefined,
         get closed() { return lease.closed },
         dispose: () => lease.release(),

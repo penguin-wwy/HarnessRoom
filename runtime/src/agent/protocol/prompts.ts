@@ -56,7 +56,7 @@ function workspaceTarget(cwd: string, raw: unknown): string | undefined {
   } catch { return }
 }
 
-function onceOption(options: Fields[], kind: 'allow_once' | 'reject_once'): string | undefined {
+export function onceOption(options: Fields[], kind: 'allow_once' | 'reject_once'): string | undefined {
   const matches = options.filter(option => option.kind === kind)
   const id = matches[0]?.optionId
   if (matches.length === 1 && typeof id === 'string' && id && options.filter(option => option.optionId === id).length === 1) return id

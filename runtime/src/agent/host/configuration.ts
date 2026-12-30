@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { effortId, modelId } from '../../contracts/models.js'
 import type { AdapterBinding, RemoteAgentSpec, RemoteKind } from '../../contracts/agent.js'
 import {
-  remoteCapabilities, RemoteConfigurationError, type KimiProfile, type KimiProfiles,
+  remoteCapabilities, RemoteConfigurationError, terminalSandboxes, type KimiProfile, type KimiProfiles,
   type RemoteMemberInput, type PreparedRemoteMember,
 } from '../../contracts/configuration.js'
 import { kind, spec } from '../../contracts/ipc.js'
@@ -17,7 +17,7 @@ const hostSettings = z.strictObject({
   modelProvider: modelId.optional(), reasoningEffort: effortId.optional(), shareKimiWithWeb: z.literal(true).optional(),
   model: z.string().optional(), instructions: z.string().optional(), transport: z.string().optional(),
   approvalPolicy: z.enum(['never','on-request']).optional(), interactions: z.strictObject({ input: z.boolean() }).optional(),
-  permission: z.string().optional(), profileRef: z.string().optional(),
+  permission: z.string().optional(), terminalSandbox: z.enum(terminalSandboxes).optional(), profileRef: z.string().optional(),
   home: z.string().optional(), command: z.string().optional(), args: z.array(z.string()).optional(),
   env: z.record(z.string(), z.string()).optional(),
 })
@@ -62,6 +62,7 @@ export class RemoteConfiguration {
     const { kind, transport, home, env, command, args, permission, profileRef, ...common } = checked.data
     const caps = remoteCapabilities(kind, transport)
     if (common.approvalPolicy === undefined) delete common.approvalPolicy
+    if (common.terminalSandbox === undefined) delete common.terminalSandbox
     if (common.interactions === undefined) delete common.interactions
     if (permission !== undefined && !caps.permissions.includes(permission)) {
       throw new RemoteConfigurationError('unsupported-permission')
@@ -91,7 +92,11 @@ export class RemoteConfiguration {
     const bindingKey = createHash('sha256').update(JSON.stringify([
       this.#identity, this.#initial[kind], common.memberId, kind, caps.transport, common.cwd,
       ref, selected?.identityRef, selected?.home, selected?.command, Object.entries(selected?.env ?? {}).sort(),
-      permission ?? caps.defaultPermission,
+      // Older AGY CLI bindings had no permission field. Inheriting local
+      // settings must keep their key, including after a reset.
+      kind === 'agy' && caps.transport === 'cli' && (!permission || permission === 'default')
+        ? undefined : permission ?? caps.defaultPermission,
+      ...(common.terminalSandbox === 'enabled' ? ['terminalSandbox'] : []),
       ...(common.approvalPolicy || common.interactions ? [common.approvalPolicy, common.interactions?.input] : []),
     ])).digest('hex')
     if (prior) {

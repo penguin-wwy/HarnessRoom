@@ -78,7 +78,8 @@ try {
   const countCalls = () => readFileSync('calls', 'utf8').trim().split('\n').length
   const changes: Record<string, Record<string, string>> = {
     kimi: { permission: 'read-only' }, codex: { sandbox: 'danger-full-access', approvalPolicy: 'never' },
-    agy: { permission: 'ask' }, mini: { permissionMode: 'auto' }, ccli: { sandbox: 'read-only' }, mcli: { permission: 'smart' },
+    agy: { permission: 'ask', terminalSandbox: 'enabled' }, acli: { permission: 'default', terminalSandbox: 'enabled' },
+    mini: { permissionMode: 'auto' }, ccli: { sandbox: 'read-only' }, mcli: { permission: 'smart' },
   }
   await room.send('@all end_turn')
   await room.waitForIdle()

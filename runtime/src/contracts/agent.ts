@@ -11,6 +11,8 @@ export type RemoteKind = 'kimi' | 'codex' | 'mcode' | 'agy'
 export type AgentKind = RemoteKind | 'dsh'
 export type Mode = 'persistent' | 'oneshot'
 export type RemoteTransport = 'acp' | 'app-server' | 'cli'
+/** Antigravity's terminal sandbox is independent of its tool approval policy. */
+export type TerminalSandbox = 'default' | 'enabled'
 export type ServerKey = `${RemoteKind}:${Mode}`
 
 /** Worker retention and host-side backpressure share the same upper bound. */
@@ -65,6 +67,7 @@ export interface RemoteAgentSpec extends BaseSpec {
   readonly kind: RemoteKind
   readonly transport?: RemoteTransport
   readonly approvalPolicy?: 'never' | 'on-request'
+  readonly terminalSandbox?: TerminalSandbox
   readonly interactions?: { input: boolean }
   readonly permission?: string
   /** A host-approved launch profile name, never a path or an environment. */
@@ -163,6 +166,7 @@ export interface AgentAdapter {
   /** Last result of requesting Kimi CLI/Web visibility for this conversation, if any. */
   readonly kimiWebShared?: boolean
   readonly confirmedApprovalPolicy?: string
+  readonly confirmedTerminalSandbox?: TerminalSandbox
   respond?(input: InteractionRef & { answer: Decision }): Promise<'submitted' | 'unknown' | 'expired'>
   /** Cache the next binding's desired selection without opening a session or changing the current turn. */
   stageModel?(selection: ModelSelection): void

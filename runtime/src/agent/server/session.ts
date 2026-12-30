@@ -22,6 +22,7 @@ export interface AgentSession {
   /** Confirmed by the native server or the installed local policy. */
   readonly permission?: string
   readonly approvalPolicy?: string
+  readonly terminalSandbox?: RemoteAgentSpec['terminalSandbox']
   setLocalPermission?(value: string | undefined): void
   readonly closed: boolean
   execute(request: ExecutionRequest, signal: AbortSignal, emit: (event: AgentUpdate) => void, interactions?: Interactions,

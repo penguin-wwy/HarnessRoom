@@ -143,14 +143,15 @@ change increments `configRevision`. A stale write fails with
 An empty map means the driver omitted the override. It cannot reveal an
 inherited option that the backend did not report.
 
-- Kimi and Antigravity ACP update their local policies immediately. Existing approval decisions
-  stay unchanged.
+- Kimi ACP and Antigravity ACP can update local policies immediately.
+  Changing either Antigravity launch flag reopens the same conversation
+  before the next turn. Pending cards retain their original policy.
 - Codex App Server reopens only the member's thread before the next turn.
   MiniMax ACP reloads its own conversation in a dedicated process. Both
   require the backend to confirm the requested option before dispatch.
 - CLI flags take effect on the next invocation. The Runtime records them
   as applied only when that process returns a valid successful result.
-  Kimi and Antigravity CLI have no editable permission field.
+  Kimi CLI has no editable permission field.
 - A rejected change or an unknown result with an error holds new work for
   that member. Submit a corrected value or an explicit reset. Other members
   remain available. A new backend with no observations yet may have
@@ -244,7 +245,7 @@ It keeps a confirmed native conversation ID for subsequent invocations.
 | --- | --- | --- |
 | Codex | `codex exec`, stdin and JSON events | `sandbox` accepts `read-only`, `workspace-write` or `danger-full-access` |
 | Kimi | `kimi --prompt` with stream-json output | No selectable permission |
-| Antigravity | `agy`, one stream-json message on stdin and a final result event | No selectable permission |
+| Antigravity | `agy`, one stream-json message on stdin and a final result event | `permission` accepts `default` or `bypassPermissions`. `terminalSandbox` accepts `default` or `enabled`. |
 | MiniMax | `mcode exec`, stdin and JSON ExecResult | `permission` accepts `smart`, `full` or `off` |
 
 Omitting a CLI permission leaves the product's own settings in effect.
@@ -301,6 +302,23 @@ Use `--member dev=agy:acp` for streaming or `--member dev=agy:cli` for
 one-shot execution. Both keep a private conversation ID. The CLI driver
 sends one NDJSON user message, closes stdin and resumes later turns with
 `--conversation`. It requires support for `--input-format stream-json`.
+
+Both transports accept `terminalSandbox` and `permission` in member options.
+Use the same keys in a permission update's `values` or in the RoomHost
+creation field `permissionValues`. A settings update replaces the requested
+map, so include every override you want to keep.
+
+- `terminalSandbox: 'enabled'` passes `--sandbox`. The default omits the
+  argument. The recorded setting confirms the launch option. Actual
+  containment depends on the installed AGY and operating system.
+- `permission: 'bypassPermissions'` passes `--dangerously-skip-permissions`.
+  Obtain explicit consent for that member. Commands, writes and other tools
+  can run without review. If ACP still asks, only a unique `allow_once`
+  option for the active session is eligible for automatic approval.
+- Changing either flag leaves any running task alone. ACP reopens the
+  member's conversation before the next prompt. CLI applies the flags to
+  its next invocation. Reset removes both overrides. Model previews, fork
+  preparation and the coordinator never inherit a member's launch flags.
 
 The ACP driver launches a dedicated `agy acp` process. It uses
 `thought_level` for reasoning effort and defaults to rejecting permission
@@ -939,7 +957,7 @@ for supported transport and permission values. Native members use the host-provi
 
 | Driver | Default | Explicit settings |
 | --- | --- | --- |
-| Antigravity ACP | `reject` | `ask` offers a one-time choice for commands, file operations and other tool requests. |
+| Antigravity ACP | `reject`, `default` | `permission` accepts `reject`, `ask` or `bypassPermissions`. `terminalSandbox` accepts `default` or `enabled`. |
 | MiniMax ACP | inherited | `default`, `auto` or `bypassPermissions`, checked against the session options |
 | Kimi ACP | `reject` | `read-only` grants read, search and think once. `allow` permits a one-time grant for other tools as well. `ask` offers a choice on supported requests. A persistent-only offer is declined. |
 | Codex app-server | `read-only`, `never` | Choose `read-only`, `workspace-write` or `danger-full-access` for `sandbox`, and `never` or `on-request` for `approvalPolicy`. The server must confirm both settings before a turn. |

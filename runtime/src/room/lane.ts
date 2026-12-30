@@ -141,7 +141,7 @@ export class MemberLane {
       : { ...common, kind: config.kind, transport: config.transport, ...(config.provider && { modelProvider: config.provider }), profileRef: config.profileRef, permission: config.permission,
           ...(config.kind === 'kimi' && config.transport !== 'cli' && hooks.shareKimiWithWeb === true &&
             { shareKimiWithWeb: true as const }),
-          approvalPolicy: config.approvalPolicy, interactions: config.interactions }
+          approvalPolicy: config.approvalPolicy, terminalSandbox: config.terminalSandbox, interactions: config.interactions }
     const binding = prior?.binding && config.kind === 'dsh' && this.fork && 'kind' in this.fork && this.fork.kind === 'dsh'
       ? { ...prior.binding, nativeFork: this.fork } : prior?.binding
     const adapter = this.adapter = adapters.register(spec, binding)

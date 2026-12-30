@@ -10,7 +10,7 @@ import { request as requestSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
 import type { Supervisor } from './supervisor.js'
-import { acceptsValues, approvalPolicy, PermissionMismatchError, scalarPermission,
+import { acceptsValues, approvalPolicy, localEffective, localPermission, PermissionMismatchError, scalarPermission, terminalSandbox,
   type PermissionChange, type PermissionMismatch, type PermissionReceipt } from '../../contracts/permissions.js'
 import { resolveRemoteBackend, RemoteConfigurationError } from '../../contracts/configuration.js'
 import { RemoteConfiguration } from './configuration.js'
@@ -39,6 +39,7 @@ export class RemoteAdapter implements AgentAdapter {
   private stagedKey?: string
   private observed?: string
   private observedPolicy?: string
+  private observedSandbox?: RemoteAgentSpec['terminalSandbox']
   private shared?: boolean
   private configuring = false
   private revision = 0
@@ -93,6 +94,7 @@ export class RemoteAdapter implements AgentAdapter {
 
   get bindingKey(): string { return this.key }
   get confirmedApprovalPolicy(): string | undefined { return this.observedPolicy }
+  get confirmedTerminalSandbox() { return this.observedSandbox }
   get kimiWebShared(): boolean | undefined { return this.shared }
   get confirmedPermission(): string | undefined { return this.observed }
   get status(): AdapterStatus { return this.phase }
@@ -216,6 +218,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.resumeId ??= frame.sessionId
       this.observed = frame.permission
       this.observedPolicy = frame.approvalPolicy
+      this.observedSandbox = frame.terminalSandbox
       if (this.spec.shareKimiWithWeb && frame.kimiWebShared !== undefined) this.shared = frame.kimiWebShared
       this.bindingChanged()
       return
@@ -307,21 +310,22 @@ export class RemoteAdapter implements AgentAdapter {
     const fields = resolveRemoteBackend({ kind, transport }).permissionFields
     const value = scalarPermission(fields, change.values)
     const field = fields[0]!
-    const local = field.source === 'local-policy'
+    const local = localPermission(field, this.spec, change.values)
     if (this.configuring || this.changing || this.recovering || this.uncertain ||
         (this.active && (!local || !this.active.submitted))) throw new Error('Member busy')
     const revision = change.configRevision
     if (!Number.isSafeInteger(revision) || revision <= this.revision) throw new Error('stale-configuration')
     if (!this.configuration.current(kind)) throw new RemoteConfigurationError('binding-mismatch')
     const policy = approvalPolicy(change.values)
-    const next = this.configuration.register({ ...this.spec, permission: value, approvalPolicy: policy })
+    const sandbox = terminalSandbox(change.values)
+    const next = this.configuration.register({ ...this.spec, permission: value, approvalPolicy: policy, terminalSandbox: sandbox })
     const generation = this.generation
     this.configuring = true
     try {
       let effective: PermissionReceipt['effective']
-      if (local && !this.connection?.connected && !this.active) {
+      if (local && sandbox !== 'enabled' && !this.connection?.connected && !this.active) {
         // No client is serving permission requests. The policy will accompany the first binding.
-        effective = { [field.name]: value ?? field.defaultValue! }
+        effective = localEffective(kind, value, sandbox)
       } else {
         const connection = await this.acquire()
         const reply = await connection.call({ method: 'session.configure', ...this.binding,
@@ -345,7 +349,8 @@ export class RemoteAdapter implements AgentAdapter {
         if (this.mode === 'oneshot' ? effective !== null :
           !effective || !acceptsValues(fields, effective) || typeof effective[field.name] !== 'string' ||
             (expected !== undefined && effective[field.name] !== expected) ||
-            (kind === 'codex' && effective.approvalPolicy !== (policy ?? 'never'))) {
+            (kind === 'codex' && effective.approvalPolicy !== (policy ?? 'never')) ||
+            (kind === 'agy' && effective.terminalSandbox !== (sandbox ?? 'default'))) {
           throw new Error('confirmation-unavailable')
         }
         this.resumeId ??= reply.sessionId
@@ -356,6 +361,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.revision = revision
       const confirmed = effective?.[field.name]
       this.observedPolicy = typeof effective?.approvalPolicy === 'string' ? effective.approvalPolicy : undefined
+      this.observedSandbox = effective ? terminalSandbox(effective) : undefined
       this.observed = typeof confirmed === 'string' ? confirmed : undefined
       return { memberId: this.memberId, configRevision: revision, effective }
     } finally {
@@ -401,6 +407,7 @@ export class RemoteAdapter implements AgentAdapter {
         this.shared = undefined
         this.observed = undefined
         this.observedPolicy = undefined
+        this.observedSandbox = undefined
         this.firstTurnPending = true
         this.uncertain = undefined
         this.latest = undefined

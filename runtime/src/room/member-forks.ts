@@ -143,7 +143,8 @@ export class MemberForks {
     }
     if ('sessionId' in point) {
       const { bindingKey } = gateway.prepare({ memberId: member.id, cwd, kind: 'agy', transport: 'acp',
-        model: config.model, reasoningEffort: config.reasoningEffort, permission: config.permission })
+        model: config.model, reasoningEffort: config.reasoningEffort, permission: config.permission,
+        terminalSandbox: config.terminalSandbox })
       const origin = { kind: 'agy' as const, previewId, source: point.sessionId, updatedAt: point.updatedAt }
       await this.persist(origin)
       const result = await gateway.run({ action: 'agy-create', cwd, point })

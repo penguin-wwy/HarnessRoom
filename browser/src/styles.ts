@@ -42,6 +42,7 @@ ${PLAN_CSS}
 .sqr-effort { max-width: 13ch; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); }
 .sqr-configured { color: var(--dsw-alias-label-secondary); outline: 1px dashed currentColor; outline-offset: -1px; }
 .sqr-chip-role { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.sqr-chip-bypass { color: var(--dsw-alias-state-error-primary); font-size: 11px; font-weight: 600; }
 .sqr-chip:has(.sqr-confirm) { flex-wrap: wrap; overflow: visible; border-radius: 12px; padding: 4px; }
 .sqr-chip .sqr-confirm { flex-wrap: wrap; overflow-wrap: anywhere; }
 .sqr-chip-remove { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; padding: 2px 8px 2px 4px; cursor: pointer; }

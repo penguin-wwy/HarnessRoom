@@ -33,6 +33,11 @@ const mcodeCliPermission: PermissionField = {
   options: [{ value: 'smart' }, { value: 'full' }, { value: 'off' }],
 }
 
+const agySandbox: PermissionField = {
+  name: 'terminalSandbox', source: 'native', onCreate: true, updateAt: 'next-session', defaultValue: 'default',
+  options: [{ value: 'default' }, { value: 'enabled' }],
+}
+
 export const dshBackend: Backend = {
   kind: 'dsh', mode: 'native', streaming: true, permissionFields: [],
 }
@@ -52,12 +57,17 @@ export const todayBackends: readonly Backend[] = [
   dshBackend, kimiBackend, codexBackend,
   { kind: 'mcode', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [mcodeModePermission] },
   { kind: 'agy', mode: 'persistent', transport: 'acp', streaming: true,
-    permissionFields: [{ ...kimiPermission, options: [{ value: 'reject' }, { value: 'ask' }] }],
+    permissionFields: [{ ...kimiPermission, options: [{ value: 'reject' }, { value: 'ask' },
+      { value: 'bypassPermissions', source: 'native', updateAt: 'next-session' }] }, agySandbox],
     interactions: { approval: true, input: false } },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [codexCliPermission] },
   { kind: 'kimi', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
   { kind: 'mcode', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [mcodeCliPermission] },
-  { kind: 'agy', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
+  { kind: 'agy', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [
+    { name: 'permission', source: 'native', onCreate: true, updateAt: 'next-turn', defaultValue: 'default',
+      options: [{ value: 'default' }, { value: 'bypassPermissions' }] },
+    { ...agySandbox, updateAt: 'next-turn' },
+  ] },
 ]
 export const todayCatalog: ListBackends = { version: 2, ok: true, backends: todayBackends }
 
@@ -144,7 +154,7 @@ export function selectBackend(backends: readonly Backend[], kind: string, transp
   return matches[0]!
 }
 
-/** Match the create rule: at most one onCreate field and only its declared values. */
+/** A scalar permission selects the first onCreate field. */
 export function validateBackend(backends: readonly Backend[], input: {
   kind: string
   transport?: string

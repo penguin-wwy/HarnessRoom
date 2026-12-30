@@ -7,7 +7,7 @@ import type { Interaction } from './interactions.js'
 import type { Progress } from './observation.js'
 import type { RoomAction, TaskControl, SessionControl } from './controls.js'
 import type { MemberPermissions, PermissionMismatch } from './permissions.js'
-import type { RemoteTransport, AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot, ModelInfo } from './agent.js'
+import type { RemoteTransport, AdapterStatus, AgentKind, ExecutionResult, ExecutionSnapshot, ModelInfo, TerminalSandbox } from './agent.js'
 
 /** The in-memory room implements the v2 room-scoped feed, independent of any UI. */
 export type ContextMode = 'full' | 'group' | 'direct'
@@ -62,6 +62,7 @@ export interface TaskDetails extends TaskSummary {
 
 export interface MemberOptions {
   approvalPolicy?: 'never' | 'on-request'
+  terminalSandbox?: TerminalSandbox
   interactions?: { input: boolean }
   kind: AgentKind
   /** Private host configuration. Never accepted by the tool or browser application. */

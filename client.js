@@ -554,6 +554,17 @@
     "permission.reject": "拒绝工具",
     "permission.workspaceWrite": "工作区写入",
     "permission.fullAccess": "完整访问（高风险）",
+    "permission.terminalSandbox": "终端沙箱",
+    "permission.agyDefault": "沿用本机设置",
+    "permission.agyEnabled": "启用终端沙箱",
+    "permission.agyReject": "拒绝审批请求",
+    "permission.agyBypass": "自动批准全部工具（高风险）",
+    "permission.agyBadge": "自动批准",
+    "permission.agyRisk": "此成员可直接运行命令、修改文件和调用其他工具，不再弹出审批卡。终端沙箱只限制受支持的终端操作。",
+    "permission.confirmAgy": "我了解风险，允许此成员自动批准全部工具请求",
+    "permission.agyAcp": "仅 AGY 发来的审批请求会交给房间处理。启用终端沙箱时会向 AGY 传入 --sandbox，实际限制取决于本机支持。",
+    "permission.agyCli": "CLI 没有交互审批卡。权限在下一轮启动时应用。终端沙箱的实际限制取决于本机支持。",
+    "permission.agyChange": "拒绝与逐次审批之间的切换立即生效。切换自动批准或终端沙箱会在下一轮重连原会话，当前任务继续按原权限执行。",
     "permission.fullRisk": "此成员将不受 Codex 沙箱限制，可访问网络、运行命令并修改工作区外的文件。",
     "permission.neverRisk": "never 会禁用审批提示，操作前不会再询问你。",
     "permission.requestRisk": "on-request 只处理后端发出的审批请求，不能限制完整访问。",
@@ -952,6 +963,17 @@
     "permission.reject": "Reject tools",
     "permission.workspaceWrite": "Workspace write",
     "permission.fullAccess": "Full access (high risk)",
+    "permission.terminalSandbox": "Terminal sandbox",
+    "permission.agyDefault": "Use local settings",
+    "permission.agyEnabled": "Enable terminal sandbox",
+    "permission.agyReject": "Decline approval requests",
+    "permission.agyBypass": "Auto-approve all tools (high risk)",
+    "permission.agyBadge": "Auto-approve",
+    "permission.agyRisk": "This member can run commands, change files and call other tools without an approval card. The terminal sandbox limits only supported terminal operations.",
+    "permission.confirmAgy": "I understand the risk and authorize this member to approve all tool requests automatically",
+    "permission.agyAcp": "The room handles only requests sent by AGY. Enabling the terminal sandbox passes --sandbox to AGY. Enforcement depends on local support.",
+    "permission.agyCli": "CLI has no interactive approval cards. Changes apply on the next run. Terminal sandbox enforcement depends on local support.",
+    "permission.agyChange": "Switching between declining and asking takes effect immediately. Changing automatic approval or the terminal sandbox reconnects the same conversation on the next turn. The current task keeps its permissions.",
     "permission.fullRisk": "This member can use the network, run commands and modify files outside the workspace without Codex sandbox restrictions.",
     "permission.neverRisk": "The never policy disables approval prompts. Actions can run without asking you.",
     "permission.requestRisk": "The on-request policy only handles prompts from Codex. It does not restrict full access.",
@@ -5131,6 +5153,28 @@ Please report this to https://github.com/markedjs/marked.`;
     );
   }
 
+  // browser/src/components/AgyPermissions.ts
+  function AgyBypassWarning({ checked, disabled, onChange }) {
+    return el(
+      "div",
+      { className: "sqr-full-access" },
+      el("strong", null, t("permission.agyBypass") + " · --dangerously-skip-permissions"),
+      el("div", { role: "alert" }, t("permission.agyRisk")),
+      el(
+        "label",
+        { className: "sqr-check" },
+        el("input", {
+          type: "checkbox",
+          checked,
+          disabled,
+          "data-action": "confirm-agy-bypass",
+          onChange: (event) => onChange(event.target.checked)
+        }),
+        t("permission.confirmAgy")
+      )
+    );
+  }
+
   // browser/src/components/ForkPicker.ts
   var label = (key) => t("fork." + key);
   function ForkPicker({ draft, full, native, agy, change, check }) {
@@ -5239,8 +5283,14 @@ Please report this to https://github.com/markedjs/marked.`;
     const label3 = t(key);
     return label3 === key ? transport : label3;
   }
-  function permissionLabel(value, label3) {
+  function permissionLabel(value, label3, kind) {
     if (label3 !== void 0) return label3;
+    if (kind === "agy") {
+      if (value === "default") return t("permission.agyDefault");
+      if (value === "enabled") return t("permission.agyEnabled");
+      if (value === "reject") return t("permission.agyReject");
+      if (value === "bypassPermissions") return t("permission.agyBypass");
+    }
     if (typeof value === "string") return t(PERMISSION_LABELS[value] ?? "") || value;
     return JSON.stringify(value);
   }
@@ -5303,8 +5353,8 @@ Please report this to https://github.com/markedjs/marked.`;
     if (!routesForKind(backends, form.kind).some((route) => route.transport === transport)) return form;
     return { ...form, fork: void 0, transport, permission: "", additional: {}, confirmedFullAccess: false, allowQuestions: false, model: "", reasoningEffort: "", preset: "", provider: "" };
   }
-  function fullAccess(form) {
-    return form.kind === "codex" && form.transport === "app-server" && form.permission === "danger-full-access";
+  function needsConsent(form) {
+    return form.kind === "codex" && form.transport === "app-server" && form.permission === "danger-full-access" || form.kind === "agy" && form.permission === "bypassPermissions";
   }
   var HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   function effectiveHandle(form) {
@@ -5323,7 +5373,9 @@ Please report this to https://github.com/markedjs/marked.`;
     if (handle === "all") return "members.error.reserved";
     if (!HANDLE.test(handle)) return "members.error.handle";
     if (members.some((member) => member.handle === handle)) return "members.error.duplicate";
-    if (fullAccess(form) && !form.confirmedFullAccess) return "permission.confirmFull";
+    if (needsConsent(form) && !form.confirmedFullAccess) {
+      return form.kind === "agy" ? "permission.confirmAgy" : "permission.confirmFull";
+    }
     if (form.kind === "dsh" && !form.fork && !!form.provider.trim() !== !!form.model.trim()) return "model.pair";
     return null;
   }
@@ -5375,7 +5427,7 @@ Please report this to https://github.com/markedjs/marked.`;
     if (form.kind === "codex") {
       if (form.transport !== "app-server" && form.transport !== "cli") throw new Error("codex requires a connection");
       const options = Object.fromEntries(Object.entries(form.additional ?? {}).filter(([, value]) => value !== ""));
-      if (fullAccess(form)) options.approvalPolicy ??= "never";
+      if (needsConsent(form)) options.approvalPolicy ??= "never";
       return {
         ...common,
         kind: "codex",
@@ -5392,11 +5444,20 @@ Please report this to https://github.com/markedjs/marked.`;
     if (form.transport !== "acp" && form.transport !== "cli") {
       throw new Error(form.kind + " requires an explicit connection");
     }
+    if (form.kind === "agy" && form.additional?.terminalSandbox) {
+      return {
+        ...common,
+        kind: form.kind,
+        transport: form.transport,
+        permissionValues: { ...permission && { permission }, terminalSandbox: form.additional.terminalSandbox }
+      };
+    }
     return { ...common, kind: form.kind, transport: form.transport, ...permission === void 0 ? {} : { permission } };
   }
-  function createPermissionField(field, value, onChange, label3 = t("members.fieldPermission")) {
+  function createPermissionField(kind, field, value, onChange, label3 = t("members.fieldPermission")) {
     const defaultOption = field.defaultValue === void 0 ? void 0 : field.options.find((option2) => JSON.stringify(option2.value) === JSON.stringify(field.defaultValue));
-    const defaultLabel = field.defaultValue === void 0 ? t("members.permissionUnset") : `${t("members.permissionDefault")} · ${defaultOption?.label ?? permissionLabel(field.defaultValue)}`;
+    const defaultLabel = field.defaultValue === void 0 ? t("members.permissionUnset") : `${t("members.permissionDefault")} · ${permissionLabel(field.defaultValue, defaultOption?.label, kind)}`;
+    const source = field.options.find((option2) => option2.value === value)?.source ?? field.source;
     const options = field.options.filter((option2) => typeof option2.value === "string");
     const hasHidden = options.length !== field.options.length;
     return h(
@@ -5413,13 +5474,13 @@ Please report this to https://github.com/markedjs/marked.`;
         options.map((option2) => el(
           "option",
           { key: option2.value, value: option2.value },
-          permissionLabel(option2.value, option2.label)
+          permissionLabel(option2.value, option2.label, kind)
         ))
       ),
       el(
         "span",
         { className: "sqr-field-note" },
-        `${field.name} · ${t(field.source === "native" ? "permission.sourceNative" : "permission.sourceLocal")}`
+        `${field.name} · ${t(source === "native" ? "permission.sourceNative" : "permission.sourceLocal")}`
       ),
       hasHidden ? el("span", { className: "sqr-field-note" }, t("members.permissionStringOnly")) : null
     );
@@ -5475,7 +5536,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const route = selectedRoute(form, backends);
     const transports = transportsForKind(backends, form.kind);
     const permissionFields = route?.permissionFields.filter((field) => field.onCreate) ?? [];
-    const danger = fullAccess(form);
+    const danger = needsConsent(form);
     const supportsFork = !!onCheckFork && !!route && !!forkKind(route);
     const canSubmit = !saving && route !== void 0 && (!danger || form.confirmedFullAccess === true) && (!form.fork || supportsFork && !!form.fork.preview && form.fork.confirmed);
     const routeNote = route === void 0 ? null : [
@@ -5519,11 +5580,12 @@ Please report this to https://github.com/markedjs/marked.`;
           el("option", { value: "" }, t("members.connectionPlaceholder")),
           transports.map((transport) => el("option", { key: transport, value: transport }, transportLabel(transport)))
         )) : null,
-        permissionFields.map((field, index) => index === 0 ? createPermissionField(field, form.permission, (value) => set({ permission: value, confirmedFullAccess: false })) : createPermissionField(
+        permissionFields.map((field, index) => index === 0 ? createPermissionField(form.kind, field, form.permission, (value) => set({ permission: value, confirmedFullAccess: false })) : createPermissionField(
+          form.kind,
           field,
           form.additional?.[field.name] ?? "",
           (value) => set({ additional: { ...form.additional, [field.name]: value }, confirmedFullAccess: false }),
-          field.name === "approvalPolicy" ? t("permission.approval") : field.name
+          field.name === "approvalPolicy" ? t("permission.approval") : field.name === "terminalSandbox" ? t("permission.terminalSandbox") : field.name
         )),
         route?.interactions?.input ? el(
           "label",
@@ -5563,7 +5625,11 @@ Please report this to https://github.com/markedjs/marked.`;
           native: form.kind === "dsh",
           agy: form.kind === "agy",
           check: onCheckFork,
-          change: (fork) => set({ fork, ...!fork?.preview && { provider: "", model: "", reasoningEffort: "" } })
+          change: (fork) => set({
+            fork,
+            confirmedFullAccess: false,
+            ...!fork?.preview && { provider: "", model: "", reasoningEffort: "" }
+          })
         }) : null,
         form.fork && !form.fork.preview ? null : loadModels && !route ? h(
           Field,
@@ -5612,7 +5678,15 @@ Please report this to https://github.com/markedjs/marked.`;
         placeholder: t("members.placeholderBrief"),
         onChange: (event) => set({ brief: event.target.value })
       }),
-      danger ? h(FullAccessWarning, {
+      route?.kind === "agy" ? el(
+        "span",
+        { className: "sqr-hint" },
+        t(route.transport === "acp" ? "permission.agyAcp" : "permission.agyCli")
+      ) : null,
+      danger && form.kind === "agy" ? h(AgyBypassWarning, {
+        checked: !!form.confirmedFullAccess,
+        onChange: (confirmedFullAccess) => set({ confirmedFullAccess })
+      }) : danger ? h(FullAccessWarning, {
         policy: form.additional?.approvalPolicy || "never",
         checked: !!form.confirmedFullAccess,
         onChange: (confirmedFullAccess) => set({ confirmedFullAccess })
@@ -5637,16 +5711,21 @@ Please report this to https://github.com/markedjs/marked.`;
     if (state.applyState === "unknown" && !state.error && state.configRevision === 0) return t("permission.unconfirmed");
     return t("permission." + state.applyState);
   }
-  function optionText(value, label3) {
-    const display = permissionLabel(value, label3);
+  function optionText(kind, value, label3) {
+    const display = permissionLabel(value, label3, kind);
     return typeof value === "string" && display !== value ? `${display} (${value})` : display;
   }
-  function describe(field, values, desired) {
+  function fieldName(kind, field) {
+    if (kind === "agy" && field.name === "permission") return t("permission.approval");
+    if (kind === "agy" && field.name === "terminalSandbox") return t("permission.terminalSandbox");
+    return field.name;
+  }
+  function describe(kind, field, values, desired) {
     if (values === null) return t("permission.unconfirmed");
     const value = Object.hasOwn(values, field.name) ? values[field.name] : desired ? field.defaultValue : void 0;
     if (value === void 0) return t(desired ? "permission.inherited" : "permission.unconfirmed");
     const option2 = field.options.find((row) => JSON.stringify(row.value) === JSON.stringify(value));
-    const label3 = optionText(value, option2?.label);
+    const label3 = optionText(kind, value, option2?.label);
     return desired && !Object.hasOwn(values, field.name) ? t("permission.inherited") + " · " + label3 : label3;
   }
   function refusal(cause) {
@@ -5688,7 +5767,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const draft = changed ? null : choice;
     const values = { ...state.desired, ...draft?.values };
     const danger = route?.transport === "app-server" && values.sandbox === "danger-full-access";
-    const canSave = draft !== null && (!danger || draft.confirmed === true);
+    const agyBypass = route?.kind === "agy" && values.permission === "bypassPermissions";
+    const canSave = draft !== null && (!(danger || agyBypass) || draft.confirmed === true);
     const syncing = submitted !== null && state.configRevision < submitted;
     const disabled = saving || syncing;
     const title = [
@@ -5765,8 +5845,8 @@ Please report this to https://github.com/markedjs/marked.`;
             fields.map((field) => el(
               "strong",
               { key: field.name },
-              fields.length > 1 ? field.name + " · " : "",
-              describe(field, state.desired, true)
+              fields.length > 1 ? fieldName(member.adapter.kind, field) + " · " : "",
+              describe(member.adapter.kind, field, state.desired, true)
             ))
           ),
           el(
@@ -5781,8 +5861,8 @@ Please report this to https://github.com/markedjs/marked.`;
             fields.map((field) => el(
               "strong",
               { key: field.name },
-              fields.length > 1 ? field.name + " · " : "",
-              describe(field, state.effective, false)
+              fields.length > 1 ? fieldName(member.adapter.kind, field) + " · " : "",
+              describe(member.adapter.kind, field, state.effective, false)
             ))
           )
         ),
@@ -5795,7 +5875,11 @@ Please report this to https://github.com/markedjs/marked.`;
           { className: "sqr-form-error", role: "alert" },
           t(state.applyState === "rejected" ? "permission.refusedHint" : "permission.unknownHint")
         ) : null,
-        danger && draft ? h(FullAccessWarning, {
+        agyBypass && draft ? h(AgyBypassWarning, {
+          checked: !!draft.confirmed,
+          disabled,
+          onChange: (confirmed) => setChoice({ ...draft, confirmed })
+        }) : danger && draft ? h(FullAccessWarning, {
           policy: String(values.approvalPolicy ?? "never"),
           checked: !!draft.confirmed,
           disabled,
@@ -5806,11 +5890,13 @@ Please report this to https://github.com/markedjs/marked.`;
           { className: "sqr-permission-actions" },
           fields.map((field) => {
             const index = field.options.findIndex((o) => JSON.stringify(o.value) === JSON.stringify(draft?.values[field.name]));
+            const source = field.options.find((o) => o.value === values[field.name])?.source ?? field.source;
+            const name = fieldName(member.adapter.kind, field);
             return h(
               Field,
               {
                 key: field.name,
-                label: field.name + " · " + t(field.source === "native" ? "permission.sourceNative" : "permission.sourceLocal")
+                label: name + " · " + t(source === "native" ? "permission.sourceNative" : "permission.sourceLocal")
               },
               el(
                 "select",
@@ -5822,7 +5908,11 @@ Please report this to https://github.com/markedjs/marked.`;
                   onChange: (event) => select(field, event.target.value)
                 },
                 el("option", { value: "" }, t("permission.choose")),
-                field.options.map((option2, i) => el("option", { key: i, value: String(i) }, optionText(option2.value, option2.label)))
+                field.options.map((option2, i) => el(
+                  "option",
+                  { key: i, value: String(i) },
+                  optionText(member.adapter.kind, option2.value, option2.label)
+                ))
               )
             );
           }),
@@ -5849,7 +5939,7 @@ Please report this to https://github.com/markedjs/marked.`;
             }
           }, t(fields.length > 1 ? "permission.restoreAll" : "permission.restore"))
         ),
-        el("span", { className: "sqr-hint" }, t("permission." + fields[0].updateAt)),
+        el("span", { className: "sqr-hint" }, route?.kind === "agy" ? t(route.transport === "acp" ? "permission.agyChange" : "permission.agyCli") : t("permission." + fields[0].updateAt)),
         syncing ? el(
           "div",
           { role: "status" },
@@ -5900,6 +5990,11 @@ Please report this to https://github.com/markedjs/marked.`;
             "span",
             { className: "sqr-chip-role", "data-forked": "true", title: t("fork.badgeHint") },
             t("fork.badge")
+          ) : null,
+          member.adapter.kind === "agy" && member.permissions?.effective?.permission === "bypassPermissions" ? el(
+            "span",
+            { className: "sqr-chip-bypass", title: t("permission.effective") + " · " + t("permission.agyBypass") },
+            t("permission.agyBadge")
           ) : null,
           member.adapter.kind === "kimi" && member.adapter.transport === "acp" && member.kimiWebShared !== void 0 ? el(
             "span",
@@ -7526,6 +7621,7 @@ ${PLAN_CSS}
 .sqr-effort { max-width: 13ch; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); }
 .sqr-configured { color: var(--dsw-alias-label-secondary); outline: 1px dashed currentColor; outline-offset: -1px; }
 .sqr-chip-role { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.sqr-chip-bypass { color: var(--dsw-alias-state-error-primary); font-size: 11px; font-weight: 600; }
 .sqr-chip:has(.sqr-confirm) { flex-wrap: wrap; overflow: visible; border-radius: 12px; padding: 4px; }
 .sqr-chip .sqr-confirm { flex-wrap: wrap; overflow-wrap: anywhere; }
 .sqr-chip-remove { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; padding: 2px 8px 2px 4px; cursor: pointer; }

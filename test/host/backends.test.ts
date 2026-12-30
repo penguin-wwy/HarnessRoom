@@ -152,6 +152,39 @@ test('HTTP and the add-member tool reject the same unsupported selections and pr
   assert.equal(fake.dsh.creates + fake.dsh.resumes + fake.dsh.followups, 0)
 })
 
+test('Antigravity member creation and edits validate both permission fields without starting a worker', async t => {
+  const { dir, fake, plugin, request } = await mountHost(t)
+  const room = plugin.runtime.rooms.create({ name: 'Agy', cwd: dir })
+  await room.flush()
+  const tool = fake.tool('harness_room_add_member')
+  const pair = { permission: 'bypassPermissions', terminalSandbox: 'enabled' }
+  for (const transport of ['acp', 'cli']) {
+    const input = { room: room.id, name: transport, kind: 'agy', transport, permissionValues: pair }
+    const response = await request('POST', '/v2/member', input)
+    assert.equal(response.status, 200)
+    const member = response.payload.member as { id: string; permissions: { desired: unknown; effective: unknown } }
+    assert.deepEqual(member.permissions.desired, pair)
+    assert.equal(member.permissions.effective, null)
+    const viaTool = await tool.execute({ ...input, name: transport + 'tool' }) as { member: typeof member }
+    assert.deepEqual(viaTool.member.permissions.desired, pair)
+    const settings = { room: room.id, memberId: member.id, action: 'set', expectedRevision: 0 }
+    const invalid = await request('POST', '/v2/member/permissions', { ...settings, values: { terminalSandbox: true } })
+    assert.equal(invalid.payload.code, 'unsupported-permission')
+    const expected = { permission: transport === 'acp' ? 'ask' : 'default', terminalSandbox: 'enabled' }
+    const changed = await request('POST', '/v2/member/permissions', { ...settings, values: expected })
+    assert.deepEqual((changed.payload.permissions as { desired: unknown }).desired, expected)
+    for (const fields of [{ ...pair, terminalSandbox: 'danger-full-access' }, { approvalPolicy: 'never' },
+      { permission: transport === 'acp' ? 'default' : 'ask' }, { terminalSandbox: '--sandbox' }]) {
+      const result = await request('POST', '/v2/member', { ...input, name: 'invalid', permissionValues: fields })
+      assert.equal(result.payload.code, 'unsupported-permission')
+    }
+  }
+  const foreign = await request('POST', '/v2/member', { room: room.id, name: 'peer', kind: 'kimi', transport: 'acp',
+    permissionValues: { terminalSandbox: 'enabled' } })
+  assert.equal(foreign.payload.code, 'unsupported-permission')
+  assert.deepEqual(plugin.runtime.servers(), [])
+})
+
 test('CLI routes are explicit and the add-member tool uses the public catalog', async t => {
   const { dir, fake, plugin, request } = await mountHost(t)
   const room = plugin.runtime.rooms.create({ name: 'CLI', cwd: dir })

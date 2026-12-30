@@ -45,7 +45,7 @@ export type ApplyAt = 'immediate' | 'next-turn' | 'next-session'
 export interface PermissionField {
   readonly name: string
   readonly source: 'native' | 'local-policy'
-  readonly options: readonly { value: Json; label?: string }[]
+  readonly options: readonly { value: Json; label?: string; source?: 'native' | 'local-policy'; updateAt?: ApplyAt }[]
   readonly defaultValue?: Json
   readonly onCreate: boolean
   readonly updateAt: ApplyAt | null
@@ -74,6 +74,13 @@ function choice(name: string, source: PermissionField['source'], updateAt: Apply
 }
 
 export const codexSandboxes = ['read-only', 'workspace-write', 'danger-full-access'] as const
+export const terminalSandboxes = ['default', 'enabled'] as const
+
+const agyApproval: PermissionField = {
+  name: 'permission', source: 'local-policy', onCreate: true, updateAt: 'immediate', defaultValue: 'reject',
+  options: [{ value: 'reject' }, { value: 'ask' },
+    { value: 'bypassPermissions', source: 'native', updateAt: 'next-session' }],
+}
 
 // One entry per installed driver. Listing or resolving a route never contacts a backend.
 const drivers: readonly RemoteBackend[] = [
@@ -89,7 +96,7 @@ const drivers: readonly RemoteBackend[] = [
       options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }] }] },
   { kind: 'agy', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
     interactions: { approval: true, input: false },
-    permissionFields: [choice('permission', 'local-policy', 'immediate', 'reject', 'ask')] },
+    permissionFields: [agyApproval, choice('terminalSandbox', 'native', 'next-session', ...terminalSandboxes)] },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [{ name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-turn',
       options: codexSandboxes.map(value => ({ value })) }] },
@@ -98,7 +105,8 @@ const drivers: readonly RemoteBackend[] = [
   { kind: 'mcode', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [choice('permission', 'native', 'next-turn', 'smart', 'full', 'off')] },
   { kind: 'agy', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
-    permissionFields: [] },
+    permissionFields: [choice('permission', 'native', 'next-turn', 'default', 'bypassPermissions'),
+      choice('terminalSandbox', 'native', 'next-turn', ...terminalSandboxes)] },
 ]
 
 export function listRemoteBackends(): readonly RemoteBackend[] {
@@ -139,9 +147,10 @@ export function remoteCapabilities(kind: RemoteKind, transport?: string) {
     supportsProfiles: route.kind === 'kimi' && route.transport === 'acp' }
 }
 
-export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef' | 'approvalPolicy' | 'interactions' | 'modelProvider' | 'reasoningEffort' | 'shareKimiWithWeb'>): boolean {
+export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef' | 'approvalPolicy' | 'terminalSandbox' | 'interactions' | 'modelProvider' | 'reasoningEffort' | 'shareKimiWithWeb'>): boolean {
   const route = lookup(spec.kind, spec.transport)
   return !!route && (!spec.modelProvider || route.kind === 'codex') &&
+    (spec.terminalSandbox === undefined || (route.kind === 'agy' && terminalSandboxes.includes(spec.terminalSandbox))) &&
     (!spec.reasoningEffort || !(route.kind === 'kimi' && route.transport === 'cli')) &&
     ((spec.approvalPolicy === undefined && spec.interactions === undefined) ||
     (route.kind === 'codex' && route.transport === 'app-server')) && (spec.permission === undefined ||

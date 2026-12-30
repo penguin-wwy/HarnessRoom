@@ -2,6 +2,7 @@ import type { RemoteAgentSpec } from '../../contracts/agent.js'
 import { RpcPeer, type Wire } from '../transport/json-rpc.js'
 import type { ProcessManager } from '../transport/process-manager.js'
 import { stdio } from '../transport/stdio.js'
+import { agyFlags } from '../transport/agy.js'
 import { unixWebSocket } from '../transport/unix-websocket.js'
 
 export type Ownership = 'dedicated' | 'external'
@@ -56,7 +57,8 @@ export class DedicatedProvider implements BackendProvider {
 
   async acquire(spec: RemoteAgentSpec, signal: AbortSignal): Promise<BackendLease> {
     signal.throwIfAborted()
-    return new BackendLease(this.ownership, stdio(this.processes, this.command, this.args, spec.cwd, spec.profileRef))
+    const args = this.command === 'agy' ? [...this.args, ...agyFlags(spec)] : this.args
+    return new BackendLease(this.ownership, stdio(this.processes, this.command, args, spec.cwd, spec.profileRef))
   }
 }
 

@@ -129,6 +129,26 @@
             },
             {
               "value": "ask"
+            },
+            {
+              "value": "bypassPermissions",
+              "source": "native",
+              "updateAt": "next-session"
+            }
+          ]
+        },
+        {
+          "name": "terminalSandbox",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": "next-session",
+          "defaultValue": "default",
+          "options": [
+            {
+              "value": "default"
+            },
+            {
+              "value": "enabled"
             }
           ]
         }
@@ -201,7 +221,38 @@
       "mode": "oneshot",
       "transport": "cli",
       "streaming": false,
-      "permissionFields": []
+      "permissionFields": [
+        {
+          "name": "permission",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": "next-turn",
+          "defaultValue": "default",
+          "options": [
+            {
+              "value": "default"
+            },
+            {
+              "value": "bypassPermissions"
+            }
+          ]
+        },
+        {
+          "name": "terminalSandbox",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": "next-turn",
+          "defaultValue": "default",
+          "options": [
+            {
+              "value": "default"
+            },
+            {
+              "value": "enabled"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

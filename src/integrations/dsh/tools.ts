@@ -8,7 +8,7 @@ interface Field {
   required?: boolean
   description: string
   enum?: string[]
-  properties?: Record<string, { type: 'integer'; minimum: number }>
+  properties?: Record<string, { type: 'integer'; minimum: number } | { type: 'string'; enum: string[] }>
   additionalProperties?: boolean
 }
 
@@ -31,6 +31,9 @@ function memberFields(backends: readonly Backend[]): Record<string, Field> {
   const transports = remote.map(row => `${row.kind}/${row.transport}`)
   const permissions = remote.flatMap(row => row.permissionFields.filter(field => field.onCreate).slice(0, 1).map(field =>
     `${row.kind}/${row.transport} (${field.name}) = ${field.options.map(option => option.value).join(', ')}`))
+  const agy = remote.filter(row => row.kind === 'agy').flatMap(row => row.permissionFields.filter(f => f.onCreate))
+  const choices = (name: string) => [...new Set(agy.filter(f => f.name === name)
+    .flatMap(f => f.options.flatMap(o => typeof o.value === 'string' ? [o.value] : [])))]
   return {
     ...MEMBER_FIELDS,
     kind: {
@@ -43,8 +46,16 @@ function memberFields(backends: readonly Backend[]): Record<string, Field> {
     },
     permission: {
       type: 'string',
-      description: `Optional. Omit for unlisted routes. ${permissions.join('. ')}. Only select danger-full-access with explicit consent for this member. It removes sandbox restrictions and Codex App Server defaults to never asking for approval.`,
+      description: `Optional. Omit for unlisted routes. ${permissions.join('. ')}. Require explicit consent for this member before selecting danger-full-access or bypassPermissions. Codex full access removes sandbox restrictions. Antigravity bypassPermissions approves all tool requests.`,
     },
+    ...(agy.length && { permissionValues: {
+      type: 'object', additionalProperties: false,
+      description: 'Antigravity only. Omit the top-level permission when using this object. terminalSandbox=enabled requests terminal restrictions. Set bypassPermissions only with explicit consent for this member.',
+      properties: {
+        permission: { type: 'string' as const, enum: choices('permission') },
+        terminalSandbox: { type: 'string' as const, enum: choices('terminalSandbox') },
+      },
+    } }),
   }
 }
 

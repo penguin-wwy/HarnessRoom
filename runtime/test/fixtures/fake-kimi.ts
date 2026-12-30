@@ -10,6 +10,11 @@ let permissionMode = 'default'
 let model = 'mock/minimax'
 const catalog = existsSync('catalog-options')
 const agy = process.argv[2] === 'agy' || process.argv[1]?.endsWith('/agy')
+if (agy) {
+  const args = process.argv.slice(2)
+  appendFileSync('agy-launches', JSON.stringify({ args, pid: process.pid }) + '\n')
+  if (args.includes('--sandbox') && existsSync('unsupported-sandbox')) process.exit(2)
+}
 const effortKey = agy ? 'thought_level' : mini ? 'thinkingEffort' : 'thinking'
 let effort = mini || agy ? 'low' : 'off'
 function settings() {

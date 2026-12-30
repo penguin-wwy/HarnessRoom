@@ -12,6 +12,9 @@ export type ApplyAt = 'immediate' | 'next-turn' | 'next-session'
 export interface PermissionOption {
   readonly value: Json
   readonly label?: string
+  /** Selecting or leaving this option can require a different application time. */
+  readonly source?: 'native' | 'local-policy'
+  readonly updateAt?: ApplyAt
 }
 export interface PermissionField {
   readonly name: string
@@ -266,8 +269,9 @@ export type AddNow = MemberInput & (
   | { kind: 'codex', transport?: 'app-server', permission?: 'read-only' | 'workspace-write' | 'danger-full-access' }
   | { kind: 'mcode', transport: 'acp', permission?: 'default' | 'auto' | 'bypassPermissions' }
   | { kind: 'codex', transport: 'cli', permission?: 'read-only' | 'workspace-write' | 'danger-full-access' }
-  | { kind: 'agy', transport: 'acp', permission?: 'reject' | 'ask' }
-  | { kind: 'kimi' | 'agy', transport: 'cli', permission?: never }
+  | { kind: 'agy', transport: 'acp', permission?: 'reject' | 'ask' | 'bypassPermissions' }
+  | { kind: 'agy', transport: 'cli', permission?: 'default' | 'bypassPermissions' }
+  | { kind: 'kimi', transport: 'cli', permission?: never }
   | { kind: 'mcode', transport: 'cli', permission?: 'smart' | 'full' | 'off' }
 )
 

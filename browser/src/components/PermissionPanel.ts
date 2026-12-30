@@ -7,6 +7,7 @@ import {
 } from '../types.js'
 import { Field } from './primitives.js'
 import { FullAccessWarning, PermissionConflict } from './CodexPermissions.js'
+import { AgyBypassWarning } from './AgyPermissions.js'
 import { kindLabel, permissionLabel, transportLabel } from './MemberForm.js'
 
 interface Props {
@@ -26,17 +27,23 @@ export function permissionStatus(state: MemberPermissions): string {
   return t('permission.' + state.applyState)
 }
 
-function optionText(value: Json, label?: string): string {
-  const display = permissionLabel(value, label)
+function optionText(kind: Backend['kind'], value: Json, label?: string): string {
+  const display = permissionLabel(value, label, kind)
   return typeof value === 'string' && display !== value ? `${display} (${value})` : display
 }
 
-function describe(field: PermissionField, values: PermissionValues | null, desired: boolean): string {
+function fieldName(kind: Backend['kind'], field: PermissionField): string {
+  if (kind === 'agy' && field.name === 'permission') return t('permission.approval')
+  if (kind === 'agy' && field.name === 'terminalSandbox') return t('permission.terminalSandbox')
+  return field.name
+}
+
+function describe(kind: Backend['kind'], field: PermissionField, values: PermissionValues | null, desired: boolean): string {
   if (values === null) return t('permission.unconfirmed')
   const value = Object.hasOwn(values, field.name) ? values[field.name] : desired ? field.defaultValue : undefined
   if (value === undefined) return t(desired ? 'permission.inherited' : 'permission.unconfirmed')
   const option = field.options.find(row => JSON.stringify(row.value) === JSON.stringify(value))
-  const label = optionText(value, option?.label)
+  const label = optionText(kind, value, option?.label)
   return desired && !Object.hasOwn(values, field.name) ? t('permission.inherited') + ' · ' + label : label
 }
 
@@ -72,7 +79,8 @@ export function PermissionPanel(props: Props): ReactElement {
   const draft = changed ? null : choice
   const values = { ...state.desired, ...draft?.values }
   const danger = route?.transport === 'app-server' && values.sandbox === 'danger-full-access'
-  const canSave = draft !== null && (!danger || draft.confirmed === true)
+  const agyBypass = route?.kind === 'agy' && values.permission === 'bypassPermissions'
+  const canSave = draft !== null && (!(danger || agyBypass) || draft.confirmed === true)
   const syncing = submitted !== null && state.configRevision < submitted
   const disabled = saving || syncing
   const title = [`@${member.handle}`, kindLabel(member.adapter.kind),
@@ -136,33 +144,38 @@ export function PermissionPanel(props: Props): ReactElement {
         el('div', { className: 'sqr-permission-values' },
           el('div', { 'data-value': 'desired' },
             el('span', { className: 'sqr-field-label' }, t('permission.desired') + ' · v' + state.configRevision),
-            fields.map(field => el('strong', { key: field.name }, fields.length > 1 ? field.name + ' · ' : '',
-              describe(field, state.desired, true)))),
+            fields.map(field => el('strong', { key: field.name }, fields.length > 1 ? fieldName(member.adapter.kind, field) + ' · ' : '',
+              describe(member.adapter.kind, field, state.desired, true)))),
           el('div', { 'data-value': 'effective' },
             el('span', { className: 'sqr-field-label' }, t('permission.effective'),
               state.effectiveRevision === null ? null : ' · v' + state.effectiveRevision),
-            fields.map(field => el('strong', { key: field.name }, fields.length > 1 ? field.name + ' · ' : '',
-              describe(field, state.effective, false)))),
+            fields.map(field => el('strong', { key: field.name }, fields.length > 1 ? fieldName(member.adapter.kind, field) + ' · ' : '',
+              describe(member.adapter.kind, field, state.effective, false)))),
         ),
         state.mismatch ? h(PermissionConflict, { mismatch: state.mismatch, blocked: !!state.error,
           interrupted: !!member.control?.interruptedTaskId })
           : state.error ? el('div', { className: 'sqr-form-error', role: 'alert' },
           t(state.applyState === 'rejected' ? 'permission.refusedHint' : 'permission.unknownHint')) : null,
-        danger && draft ? h(FullAccessWarning, {
+        agyBypass && draft ? h(AgyBypassWarning, {
+          checked: !!draft.confirmed, disabled, onChange: confirmed => setChoice({ ...draft, confirmed }),
+        }) : danger && draft ? h(FullAccessWarning, {
           policy: String(values.approvalPolicy ?? 'never'), checked: !!draft.confirmed, disabled,
           onChange: confirmed => setChoice({ ...draft, confirmed }),
         }) : null,
         el('div', { className: 'sqr-permission-actions' },
           fields.map(field => {
             const index = field.options.findIndex(o => JSON.stringify(o.value) === JSON.stringify(draft?.values[field.name]))
+            const source = field.options.find(o => o.value === values[field.name])?.source ?? field.source
+            const name = fieldName(member.adapter.kind, field)
             return h(Field, { key: field.name,
-              label: field.name + ' · ' + t(field.source === 'native' ? 'permission.sourceNative' : 'permission.sourceLocal') },
+              label: name + ' · ' + t(source === 'native' ? 'permission.sourceNative' : 'permission.sourceLocal') },
               el('select', {
                 className: 'sqr-input', 'data-permission': field.name, value: index < 0 ? '' : String(index), disabled,
                 onChange: event => select(field, event.target.value),
               },
               el('option', { value: '' }, t('permission.choose')),
-              field.options.map((option, i) => el('option', { key: i, value: String(i) }, optionText(option.value, option.label)))))
+              field.options.map((option, i) => el('option', { key: i, value: String(i) },
+                optionText(member.adapter.kind, option.value, option.label)))))
           }),
           el('button', { type: 'button', className: 'sqr-button', 'data-action': 'save-permissions',
             disabled: disabled || !canSave, onClick: () => { void submit('set') } },
@@ -170,7 +183,9 @@ export function PermissionPanel(props: Props): ReactElement {
           el('button', { type: 'button', className: 'sqr-ghost-button', 'data-action': 'reset-permissions',
             disabled, onClick: () => { void submit('reset') } }, t(fields.length > 1 ? 'permission.restoreAll' : 'permission.restore')),
         ),
-        el('span', { className: 'sqr-hint' }, t('permission.' + fields[0]!.updateAt)),
+        el('span', { className: 'sqr-hint' }, route?.kind === 'agy'
+          ? t(route.transport === 'acp' ? 'permission.agyChange' : 'permission.agyCli')
+          : t('permission.' + fields[0]!.updateAt)),
         syncing ? el('div', { role: 'status' }, t('permission.syncing'), ' ',
           el('button', { type: 'button', className: 'sqr-ghost-button', onClick: onRefresh }, t('members.capabilitiesRetry'))) : null,
         alert === null ? null : el('div', { className: 'sqr-form-error', role: 'alert' }, alert),

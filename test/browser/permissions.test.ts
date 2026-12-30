@@ -89,6 +89,56 @@ test('only editable routes have controls and the local Kimi policy is distinct f
   assert.equal(readOnly.page.container.querySelector('[data-action="permissions"]'), null)
 })
 
+test('Antigravity edits keep pending and applied flags distinct and require fresh consent for bypass', async t => {
+  const host = createMockPanelHost({ empty: true })
+  const room = (await host.createRoom({ name: 'Antigravity' })).room.id
+  const memberId = (await host.addMember({ room, name: 'Plan', kind: 'agy', transport: 'acp', permission: 'ask' })).member.id
+  const updates: Update[] = []
+  const ui = await open(t, { ...host, async setPermissions(input) {
+    updates.push(structuredClone(input))
+    return host.setPermissions(input)
+  } })
+  await click(ui.entry(memberId))
+  const consent = () => ui.panel().querySelector<HTMLInputElement>('[data-action=confirm-agy-bypass]')!
+  const badge = () => ui.root.querySelector(`[data-member="${memberId}"] .sqr-chip-bypass`)
+  const sandbox = () => ui.panel().querySelector<HTMLSelectElement>('[data-permission=terminalSandbox]')!
+  assert.match(ui.value('effective'), /ask.*default/)
+  await ui.choose('bypassPermissions')
+  assert.equal(ui.button('save').disabled, true)
+  await click(consent())
+  await setValue(sandbox(), '1')
+  assert.equal(consent().checked, false)
+  assert.equal(ui.button('save').disabled, true)
+  await click(consent())
+  await doubleClick(ui.button('save'))
+  assert.deepEqual(updates, [{ room, memberId, action: 'set', expectedRevision: 0,
+    values: { permission: 'bypassPermissions', terminalSandbox: 'enabled' } }])
+  assert.equal(ui.status(), 'pending')
+  assert.match(ui.value('desired'), /bypassPermissions.*enabled/)
+  assert.match(ui.value('effective'), /ask.*default/)
+  assert.equal(badge(), null)
+  await run(async () => {
+    await host.say({ room, segments: [{ to: [memberId], text: 'normal' }] })
+    while (host.advance()) { /* complete */ }
+  })
+  assert.match(ui.value('effective'), /bypassPermissions.*enabled/)
+  assert.equal(badge()?.textContent, '自动批准')
+  await setValue(sandbox(), '0')
+  assert.equal(consent().checked, false)
+  await ui.choose('ask')
+  assert.equal(consent(), null)
+  await click(ui.button('reset'))
+  assert.equal(ui.status(), 'pending')
+  assert.match(ui.value('desired'), /reject.*default/)
+  assert.match(ui.value('effective'), /bypassPermissions.*enabled/)
+  assert.ok(badge(), 'a pending reset keeps the last confirmed warning')
+  await run(async () => {
+    await host.say({ room, segments: [{ to: [memberId], text: 'normal' }] })
+    while (host.advance()) { /* complete */ }
+  })
+  assert.equal(badge(), null)
+})
+
 test('Codex edits both fields atomically and shows the last confirmed pair until the next connection', async t => {
   const host = createMockPanelHost({ empty: true })
   const room = (await host.createRoom({ name: 'App Server' })).room.id

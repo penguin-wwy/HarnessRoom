@@ -12,11 +12,20 @@ interface MockRoom {
   feed: ReturnType<typeof createMockRoomHostV2>
 }
 
+function immediate(member: Member, field: PermissionField): boolean {
+  const { desired, effective } = member.permissions!
+  return field.updateAt === 'immediate' &&
+    (desired.terminalSandbox ?? 'default') === (effective?.terminalSandbox ?? 'default') &&
+    !field.options.some(o => o.updateAt === 'next-session' &&
+      (o.value === effective?.[field.name] || o.value === desired[field.name]))
+}
+
 function confirm(member: Member, field: PermissionField): void {
   const state = member.permissions!
   const effective = { ...state.desired }
   if (!Object.hasOwn(effective, field.name) && field.defaultValue !== undefined) effective[field.name] = field.defaultValue
   if (member.adapter.transport === 'app-server') effective.approvalPolicy ??= 'never'
+  if (member.adapter.kind === 'agy') effective.terminalSandbox ??= 'default'
   member.permissions = { ...state, effective, effectiveRevision: state.configRevision, applyState: 'applied', error: null }
   const value = state.desired[field.name]
   if (typeof value === 'string') member.adapter.permission = value
@@ -139,7 +148,7 @@ export function createMockPanelHost(options: {
         memberId: member.id, configRevision: 0, desired: values ? structuredClone(values) : permission === undefined ? {} : { [field.name]: permission },
         effective: null, effectiveRevision: null, applyState: 'unknown', error: null,
       }
-      if (field.updateAt === 'immediate') confirm(member, field)
+      if (immediate(member, field)) confirm(member, field)
     }
     member.control = { revision: 0, queued: 0, interruptedTaskId: null, inProgress: null, allowedActions: ['reset'] }
     members.push(member)
@@ -242,7 +251,7 @@ export function createMockPanelHost(options: {
       } else if (input.action !== 'reset' || 'values' in input) refuse('invalid-request')
       member.permissions = { ...state, desired: input.action === 'reset' ? {} : structuredClone(input.values),
         configRevision: state.configRevision + 1, applyState: 'pending', error: null }
-      if (field.updateAt === 'immediate') {
+      if (immediate(member, field)) {
         confirm(member, field)
         const running = active.get(member)
         if (running?.interactions && member.adapter.permission !== 'ask') {

@@ -57,8 +57,8 @@ Neither check copies credentials or starts a sign-in flow.
 | Codex | Existing App Server, one thread per member | Run an accessible server under `CODEX_HOME` or `~/.codex`. The default sandbox is `read-only`. You may select `workspace-write` or `danger-full-access`. |
 | Kimi Code | Dedicated `kimi acp` process per member | Make `kimi` available on the host path and sign in under the host account. Tool requests default to `reject`. Select `ask` to review requests individually. `read-only` and `allow` grant eligible requests once. |
 | MiniMax Code | Dedicated `mcode acp` process per member | Choose `default`, `auto` or `bypassPermissions` for `permissionMode`. Leave it unset to inherit the backend configuration. |
-| Antigravity CLI | Dedicated `agy acp` process per member | Run `agy login` under the DSH account. ACP permission requests default to `reject`. Use `ask` to review individual tool calls. Tools already permitted by the backend may still run. |
-| Antigravity CLI | CLI | Sends one message over stdin and resumes with `--conversation`. Uses local permissions. |
+| Antigravity CLI | Dedicated `agy acp` process per member | Run `agy login` under the DSH account. Choose `reject` (default), `ask` or `bypassPermissions`. Select the terminal sandbox separately. |
+| Antigravity CLI | CLI | Sends one message over stdin and resumes with `--conversation`. Inherits local settings by default. Supports automatic approval and the terminal sandbox. |
 | Codex | CLI | `sandbox` accepts `read-only`, `workspace-write` or `danger-full-access`. |
 | Kimi Code | CLI | No permission selector. The prompt is a process argument and may be visible to local users. |
 | MiniMax Code | CLI | `permission` accepts `smart`, `full` or `off`. |
@@ -146,10 +146,28 @@ lag, so keep sending from the room to avoid concurrent edits.
 
 Select **Permission** beside a configurable member to change its settings
 or restore the backend defaults. Compare **Requested** and **Last confirmed**
-to check whether a change took effect. Kimi and Antigravity ACP apply their local approval
+to check whether a change took effect. Kimi ACP applies its local approval
 policy immediately. Codex App Server applies the change when the member
 reopens its session before the next turn. MiniMax ACP and editable CLI
 members apply changes on their next turn. Existing tasks keep running.
+
+**Antigravity has separate approval and terminal sandbox settings.**
+They apply to one member. Local settings and the coordinator stay unchanged.
+
+- ACP defaults to `reject`. Switch between `reject` and `ask` immediately.
+  These policies handle requests sent to the room. AGY may permit some
+  tools itself. CLI inherits local settings (`default`) and has no cards.
+- **Auto-approve all tools (high risk)** selects `bypassPermissions`.
+  After you confirm, AGY starts with `--dangerously-skip-permissions`.
+  The member can run commands, write files and invoke other tools without
+  asking. Review the working directory and queued tasks first.
+- **Terminal sandbox** (`terminalSandbox`) inherits local settings by
+  default. Selecting `enabled` passes `--sandbox`. Restrictions depend on
+  local AGY and OS support and cover terminal operations only.
+- Changing either launch flag reconnects the same ACP conversation before
+  the next turn. The current task keeps its permissions and pending cards
+  still require a response. CLI confirms changes after a successful run.
+  Restore all defaults to remove both overrides.
 
 **Codex full access is high risk.** Choose the sandbox and approval
 policy together when creating or editing an App Server member. The

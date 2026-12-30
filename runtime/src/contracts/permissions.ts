@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { codexSandboxes, RemoteConfigurationError, type PermissionField, type PermissionValues } from './configuration.js'
+import type { TerminalSandbox } from './agent.js'
 
 export const codexPermissions = z.strictObject({ sandbox: z.enum(codexSandboxes), approvalPolicy: z.enum(['never', 'on-request']) })
 
@@ -98,4 +99,26 @@ export function approvalPolicy(values: PermissionValues): 'never' | 'on-request'
     throw new RemoteConfigurationError('unsupported-permission')
   }
   return policy
+}
+
+export function terminalSandbox(values: PermissionValues): TerminalSandbox | undefined {
+  const value = values.terminalSandbox
+  if (value !== undefined && value !== 'default' && value !== 'enabled') {
+    throw new RemoteConfigurationError('unsupported-permission')
+  }
+  return value
+}
+
+/** Both directions of a native flag change require a new ACP process. */
+export function localPermission(field: PermissionField,
+  prior: { permission?: string; terminalSandbox?: TerminalSandbox }, desired: PermissionValues): boolean {
+  return field.source === 'local-policy' &&
+    (prior.terminalSandbox ?? 'default') === (desired.terminalSandbox ?? 'default') &&
+    !field.options.some(option => option.source === 'native' &&
+      (option.value === prior.permission || option.value === desired[field.name]))
+}
+
+/** A local change keeps the process flags already selected for this member. */
+export function localEffective(kind: string, permission: string | undefined, sandbox?: TerminalSandbox) {
+  return { permission: permission ?? 'reject', ...(kind === 'agy' && { terminalSandbox: sandbox ?? 'default' }) }
 }

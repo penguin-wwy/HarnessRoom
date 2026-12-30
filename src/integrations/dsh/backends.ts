@@ -13,6 +13,8 @@ function optionView(option: RuntimePermissionField['options'][number]): Permissi
   return {
     value: structuredClone(option.value),
     ...(option.label === undefined ? {} : { label: option.label }),
+    ...(option.source && { source: option.source }),
+    ...(option.updateAt && { updateAt: option.updateAt }),
   }
 }
 

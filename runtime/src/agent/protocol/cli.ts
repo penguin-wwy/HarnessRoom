@@ -4,6 +4,7 @@ import { reportedModel } from '../../contracts/model.js'
 import { SessionError, type OneShotDriver } from '../server/session.js'
 import type { ProcessManager } from '../transport/process-manager.js'
 import { fields, type Fields } from '../transport/json-rpc.js'
+import { agyFlags } from '../transport/agy.js'
 
 interface Command { args: string[]; stdin?: string }
 interface Answer { text: string; sessionId: string; model?: string }
@@ -105,9 +106,11 @@ const mcode: CliDriver = {
 }
 
 const agy: CliDriver = {
-  command({ model, reasoningEffort }, resume, prompt) {
+  command(spec, resume, prompt) {
+    const { model, reasoningEffort } = spec
     // One NDJSON user message followed by EOF keeps room history out of argv.
-    const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands']
+    const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands',
+      ...agyFlags(spec)]
     if (model) args.push('--model=' + model)
     if (reasoningEffort) args.push('--effort=' + reasoningEffort)
     if (resume) args.push('--conversation', resume)

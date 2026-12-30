@@ -9,6 +9,9 @@
   and other tools. Show full commands and working directories, verify link
   targets again before granting, and distinguish unavailable approvals
   from denied tools and empty replies.
+- Let Antigravity ACP and CLI members opt into a terminal sandbox or
+  automatic tool approval independently. Require explicit confirmation
+  in the panel and preserve the conversation when launch flags change.
 - Keep failed user coordination requests in the room transcript and out of
   subsequent member prompts, member tool reads and coordinator history.
   Start a fresh coordinator session after a rejected user request.
