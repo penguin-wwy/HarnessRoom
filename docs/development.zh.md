@@ -69,13 +69,13 @@ npm test
 
 ## 打包与验收
 
-构建会替换 `dist/` 和 `client.js`，建议在未被运行中 DSH 链接的独立源码目录进行。按上文安装两份依赖，确认[变更记录](../CHANGELOG.md)的首个版本号与根包一致。
+构建会替换 `dist/` 和 `client.js`，建议在未被运行中 DSH 链接的独立源码目录进行。按上文安装两份依赖。打包脚本会跳过[变更记录](../CHANGELOG.md)开头可选的 `## Unreleased` 章节，再校验首个正式发布版本号是否与根包一致。
 
 ```sh
 npm run release:pack
 npm run test:release
 ```
 
-第一条命令重新构建 Runtime、宿主和浏览器端，在 `.local/releases/v<版本号>/` 生成插件压缩包、`SHA256SUMS` 和 `RELEASE_NOTES.md`。发布说明取自变更记录的首个版本。打包不会自动发布或创建 Git 标签。
+第一条命令重新构建 Runtime、宿主和浏览器端，在 `.local/releases/v<版本号>/` 生成插件压缩包、`SHA256SUMS` 和 `RELEASE_NOTES.md`。发布说明只包含该正式版本的内容。打包不会自动发布或创建 Git 标签。
 
 第二条命令按需执行，需要能在 PATH 中找到 DSH Web 和 pnpm，并能从 npm 下载依赖。它会校验压缩包，在全新的临时 Web profile 中安装插件并核对 DSH 版本，给本地模拟模型发一条消息。重启 DSH 后再次发送，检查原回复是否保留在会话里、旧请求是否被重复执行，最后卸载插件。无需模型凭证。参见[已验证的 DSH 版本](backends.zh.md#连接方式对照)。

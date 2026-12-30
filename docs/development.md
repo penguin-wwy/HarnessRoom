@@ -119,8 +119,9 @@ run `npm run preview:ui`. Open
 
 Use a separate checkout for release builds. Building replaces `dist/` and
 `client.js`, which a running profile may have linked. Install both sets
-of dependencies as shown above. The first version in the
-[changelog](../CHANGELOG.md) must match the root package version.
+of dependencies as shown above. The packer skips an optional leading
+`## Unreleased` section in the [changelog](../CHANGELOG.md). The first
+release after that must match the root package version.
 
 ```sh
 npm run release:pack
@@ -130,7 +131,7 @@ npm run test:release
 The first command rebuilds the Runtime, host and browser bundle, then
 writes the plugin tarball, `SHA256SUMS` and `RELEASE_NOTES.md` to
 `.local/releases/v<version>/`. It does not publish or tag anything.
-The release notes come from the first entry in the changelog.
+The release notes contain only that release's section.
 
 The second command is an opt-in check using DSH Web and pnpm on your
 PATH. It needs registry access to install dependencies. It verifies the

@@ -1,5 +1,5 @@
 /** F3.6e: the installable package, its vendored Runtime, and three mount, reload and unload cycles. */
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
@@ -99,7 +99,7 @@ test('the plugin and Runtime lockfiles use immutable npm registry tarballs', () 
   }
 })
 
-test('release archives ignore checkout permissions and preserve the source modes', { skip: process.platform === 'win32' }, async t => {
+function releaseFixture(t: TestContext) {
   const cwd = temp(t, 'room-release-files-')
   const env = { ...process.env, npm_config_offline: 'true', npm_config_cache: join(cwd, 'cache') }
   copyFileSync(join(root, 'dist/scripts/pack-release.js'), join(cwd, 'pack-release.js'))
@@ -111,12 +111,34 @@ test('release archives ignore checkout permissions and preserve the source modes
   const bin = join(cwd, 'bin.js')
   writeFileSync(entry, 'export const name = "example"\n')
   writeFileSync(bin, '#!/usr/bin/env node\n')
-  writeFileSync(join(cwd, 'CHANGELOG.md'), '# Changes\n\n## 1.0.0 (2026-01-01)\n\nFirst release.\n\n## 0.9.0 (2025-12-01)\n')
   const release = join(cwd, '.local/releases/v1.0.0')
+  const pack = (changelog: string) => {
+    writeFileSync(join(cwd, 'CHANGELOG.md'), changelog)
+    return run('npm', ['run', 'release:pack'], { cwd, env, timeout: 60_000 })
+  }
+  return { entry, bin, release, pack }
+}
+
+test('release notes skip Unreleased and validate the first published version', async t => {
+  const { release, pack } = releaseFixture(t)
+  const pending = '# Changes\n\n## Unreleased\n\n### Added\n\nPending changes.\n\n'
+  const current = '## 1.0.0 (2026-01-01)\n\n### Fixed\n\nFirst release.\n\n'
+  const mismatch = /The first CHANGELOG\.md release must match package version 1\.0\.0\./
+  await assert.rejects(pack(pending), mismatch)
+  await assert.rejects(pack(pending + '## 1.1.0 (2026-02-01)\n\n' + current), mismatch)
+  assert.ok(!existsSync(release))
+
+  await pack(pending + current + '## 0.9.0 (2025-12-01)\n\nOlder release.\n')
+  assert.equal(readFileSync(join(release, 'RELEASE_NOTES.md'), 'utf8'),
+    '# release-fixture v1.0.0 (2026-01-01)\n\n### Fixed\n\nFirst release.\n')
+})
+
+test('release archives ignore checkout permissions and preserve the source modes', { skip: process.platform === 'win32' }, async t => {
+  const { entry, bin, release, pack } = releaseFixture(t)
   const build = async (entryMode: number, binMode: number) => {
     chmodSync(entry, entryMode)
     chmodSync(bin, binMode)
-    await run('npm', ['run', 'release:pack'], { cwd, env, timeout: 60_000 })
+    await pack('# Changes\n\n## 1.0.0 (2026-01-01)\n\nFirst release.\n\n## 0.9.0 (2025-12-01)\n')
     assert.equal(statSync(entry).mode & 0o777, entryMode)
     assert.equal(statSync(bin).mode & 0o777, binMode)
     return readFileSync(join(release, 'release-fixture-1.0.0.tgz'))

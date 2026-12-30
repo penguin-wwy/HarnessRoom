@@ -10,7 +10,10 @@ const { npm_execpath: npm, npm_package_name: name, npm_package_version: version 
 if (!npm || !name || !version) throw new Error('Run npm run release:pack from the plugin root.')
 
 const changelog = readFileSync('CHANGELOG.md', 'utf8')
-const section = changelog.split(/^## /m)[1]?.trim()
+// Only a leading Unreleased section may precede the release we validate.
+const [, first, second] = changelog.split(/^## /m, 3)
+const firstHeading = first?.split('\n', 1)[0]?.trim()
+const section = (firstHeading === 'Unreleased' ? second : first)?.trim()
 if (!section?.startsWith(version + ' ')) {
   throw new Error(`The first CHANGELOG.md release must match package version ${version}.`)
 }
