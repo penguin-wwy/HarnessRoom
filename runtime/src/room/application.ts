@@ -1,4 +1,5 @@
 import { historyPolicyUpdate, type HistoryPolicy } from '../contracts/history-policy.js'
+import { roomCwdUpdate } from '../contracts/room-cwd.js'
 import type { CatalogLookup } from '../agent/host/catalog.js'
 import { resolveRemoteBackend } from '../contracts/configuration.js'
 import { modelQuery, modelUpdate, type ModelQuery, type ModelSelection, type ModelCatalog } from '../contracts/models.js'
@@ -90,6 +91,13 @@ export class RoomApplication {
     return { room: (await room.getState(room.id)).room }
   }
 
+  async setRoomCwd(caller: RoomCaller, input: unknown) {
+    const parsed = roomCwdUpdate.safeParse(input)
+    if (!parsed.success) invalid('invalid-workspace')
+    human(caller, 'manage', parsed.data.room)
+    return this.rooms.open(parsed.data.room).setRoomCwd(parsed.data)
+  }
+
   async setHistoryPolicy(caller: RoomCaller, input: unknown) {
     const parsed = historyPolicyUpdate.safeParse(input)
     if (!parsed.success) invalid('invalid-history-policy')
@@ -168,13 +176,14 @@ export class RoomApplication {
     return { settings: await this.rooms.open(room).setModel(parsed.data) }
   }
 
-  async addMember(caller: RoomCaller, input: MemberOptions & { room: string }) {
+  async addMember(caller: RoomCaller, input: MemberOptions & { room: string; expectedCwd?: string }) {
     human(caller, 'manage', input.room)
     if (input.profileRef !== undefined) invalid('forbidden-setting')
-    const { room, ...config } = input
+    const { room, expectedCwd, ...config } = input
     if (this.catalog) await this.checkSelection(caller, { room, kind: config.kind, transport: config.transport }, config)
-    const member = this.rooms.addMember(room, config)
-    await this.rooms.open(room).flush()
+    const service = this.rooms.open(room)
+    const member = service.addMember(config, expectedCwd)
+    await service.flush()
     return { member }
   }
 

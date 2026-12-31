@@ -54,6 +54,7 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
     listBackends: input => call(`/backends?room=${encodeURIComponent(input.room)}`),
     createRoom: input => call('/room', input),
     setHistoryPolicy: input => call('/room/history-policy', input),
+    setRoomCwd: input => call('/room/cwd', input),
     archiveRoom: input => call('/room/archive', input),
     addMember: input => call('/member', input),
     previewMemberFork: input => call('/member/fork/preview', input),

@@ -60,6 +60,7 @@ Use a trusted workspace. Server processes start lazily.
   /recover @kimi                    verify the interrupted conversation without resending
   /reset @kimi                      abandon the old binding and start a NEW conversation
   /context full|group|direct         begin a NEW empty room with fresh conversations
+  /cwd [ABSOLUTE PATH]              view or change the default directory for future members
   /history-limit [POLICY]           view or set full-room limits (same syntax as --history-limit)
   /history   /help   /quit          show messages, help or stop (also Ctrl+C)
 Unaddressed lines require an enabled coordinator. EOF waits for runnable work.`
@@ -274,7 +275,7 @@ async function main() {
       await room.send(line.slice(verb.length).trim(), { singleRound: true })
       return
     }
-    if (['/history-limit', '/model', '/models', '/permissions', '/respond', '/continue',
+    if (['/cwd', '/history-limit', '/model', '/models', '/permissions', '/respond', '/continue',
       '/coordinator', '/ask', '/answer', '/plan'].includes(verb)) {
       print(await controlCommand(room, runtime, verb, line.slice(verb.length).trim()))
       return

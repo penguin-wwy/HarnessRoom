@@ -49,6 +49,20 @@ the first tag and treats pasted handles as literal text. `@all` expands to
 the current roster for that segment. Segments with the same recipient set
 within one message form a single task per recipient under the default rules.
 
+### Change a room's working directory
+
+Select **Edit** next to **Room working directory** under the room title.
+Enter an existing, accessible absolute path on the DSH host and select
+**Save directory**.
+
+Each member keeps the directory selected when it joined, even before its
+first message. A new member uses its own directory if supplied, or the
+room default at the time it joins. Subsequent edits leave that choice intact.
+
+Existing member and coordinator sessions continue in their original
+directories. Files stay in place, tasks continue, and messages and task
+history are preserved.
+
 ### Fork an existing conversation
 
 New conversations are the default. Choose **Fork an existing conversation**

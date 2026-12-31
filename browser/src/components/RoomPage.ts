@@ -13,6 +13,7 @@ import {
 import { Banner } from './primitives.js'
 import { Environment } from './Environment.js'
 import { HistoryPolicyEditor, historySummary } from './HistoryPolicy.js'
+import { WorkingDirectoryEditor } from './WorkingDirectory.js'
 import { RoomSidebar } from './RoomSidebar.js'
 import { HistoryPanel, type HistorySelection } from './HistoryPanel.js'
 import { QueueReview } from './QueueReview.js'
@@ -51,6 +52,8 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const [modelMember, setModelMember] = useState<string | null>(null)
   const [canCheck, setCanCheck] = useState(false)
   const [hasLimits, setHasLimits] = useState(false)
+  const [hasRoomCwd, setHasRoomCwd] = useState(false)
+  const [editingCwd, setEditingCwd] = useState(false)
   const [forkSupport, setForkSupport] = useState<DirectoryCapabilities['memberFork']>()
   const [savingMember, setSavingMember] = useState(false)
   const memberRequest = useRef<number | null>(null)
@@ -101,7 +104,9 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
   const modelTarget = feed.state.members.find(m => m.id === modelMember && m.roomId === selectedId)
   const canManage = admin !== undefined
   const saveLimits = hasLimits ? admin?.setHistoryPolicy?.bind(admin) : undefined
+  const saveCwd = hasRoomCwd ? admin?.setRoomCwd?.bind(admin) : undefined
   const state = feed.state
+  const room = state.roomId === selectedId ? state.room : null
   const orchestration = admin?.orchestrate && admin.askCoordinator && streamId ? state.orchestration : undefined
   const editingMember = state.members.find(member => member.id === editing && member.roomId === selectedId)
   const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? emptyDraft
@@ -114,6 +119,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     const features = resolved.directory.capabilities?.()
     setCanCheck(features?.diagnostics === true)
     setHasLimits(features?.historyPolicy === true)
+    setHasRoomCwd(features?.roomCwd === true)
     setForkSupport(features?.memberFork)
     setModels(features?.models)
     const history = features?.history
@@ -149,6 +155,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setAdding(false)
     setEditing(null)
     setEditingLimits(false)
+    setEditingCwd(false)
     setModelMember(null)
     setForm(EMPTY_FORM)
     setFormError(null)
@@ -156,6 +163,17 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setCapabilitiesError(null)
     setCapabilitiesLoading(false)
   }, [selectedId])
+
+  // A confirmation or fork preview made in another workspace is no longer valid.
+  const previousRoom = useRef(room)
+  useEffect(() => {
+    const previous = previousRoom.current
+    previousRoom.current = room
+    if (!room || previous?.id !== room.id || previous.cwd === room.cwd || !adding || form.cwd.trim()) return
+    setForm(current => ({ ...current, confirmedFullAccess: false,
+      ...(current.fork && { fork: { sourceId: current.fork.sourceId }, provider: '', model: '', reasoningEffort: '' }) }))
+    setFormError(t('rooms.cwdReview'))
+  }, [room, adding, form.cwd])
 
   useEffect(() => {
     const element = listRef.current
@@ -209,6 +227,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setAdding(false)
     setEditing(null)
     setEditingLimits(false)
+    setEditingCwd(false)
     setModelMember(null)
     setForm(EMPTY_FORM)
     setFormError(null)
@@ -226,6 +245,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     if (selected === null) return
     setEditing(null)
     setEditingLimits(false)
+    setEditingCwd(false)
     setModelMember(null)
     setForm(EMPTY_FORM)
     setSavingMember(false)
@@ -331,11 +351,17 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
           ? { ...input, preset: undefined, fork }
           : input.kind === 'agy' ? { ...input, kind: 'agy', transport: 'acp', provider: undefined, fork }
           : { ...input, kind: 'codex', transport: 'app-server', fork })
-      } else await admin.addMember(input)
+      } else await admin.addMember(saveCwd && room && !input.cwd ? { ...input, expectedCwd: room.cwd } : input)
       if (request === capabilityRequest.current) closeForm()
       feed.reload()
     } catch (cause) {
       if (request !== capabilityRequest.current) return
+      if (!form.fork && errorCode(cause) === 'stale-configuration') {
+        setForm(current => ({ ...current, confirmedFullAccess: false }))
+        setFormError(t('rooms.cwdReview'))
+        feed.reload()
+        return
+      }
       if (form.fork) {
         setForm({ ...form, fork: { sourceId: form.fork.sourceId }, model: '', provider: '', reasoningEffort: '' })
         feed.reload()
@@ -501,12 +527,13 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setCanCheck(false)
     setHasLimits(false)
     setEditingLimits(false)
+    setHasRoomCwd(false)
+    setEditingCwd(false)
     setModels(undefined)
     setModelMember(null)
     setError(message)
   }
 
-  const room = state.roomId === selectedId ? state.room : null
   const pending = loading || feed.loading || (selectedId !== null && state.roomId !== selectedId)
 
   return el('div', { className: 'sqr-root' },
@@ -532,7 +559,11 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               el('div', { className: 'sqr-header-title' },
                 h('h1', { className: 'sqr-title' }, room.name),
                 room.cwd ? el('span', { className: 'sqr-room-cwd', title: room.cwd },
-                  t('rooms.cwd'), el('span', { dir: 'rtl' }, el('bdi', { dir: 'ltr' }, room.cwd)))
+                  t('rooms.cwd'), el('span', { dir: 'rtl' }, el('bdi', { dir: 'ltr' }, room.cwd)),
+                  saveCwd ? el('button', { type: 'button', className: 'sqr-cwd-trigger', 'data-action': 'edit-room-cwd',
+                    'aria-label': t('rooms.editCwd'), title: t('rooms.editCwd'), 'aria-expanded': editingCwd,
+                    disabled: !feed.synchronized, onClick: () => { closeForm(); setEditingCwd(!editingCwd) },
+                  }, t('rooms.edit')) : null)
                   : el('span', { className: 'sqr-subtitle' }, t('page.subtitle')),
                 admin?.setContextMode !== undefined
                   ? el('label', { className: 'sqr-field sqr-mode' },
@@ -596,9 +627,13 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
                 )
                 : null,
             ),
+            editingCwd && saveCwd ? h(WorkingDirectoryEditor, {
+              key: ['cwd', room.id, streamId].join('/'), room: room.id, cwd: room.cwd,
+              save: saveCwd, online: feed.synchronized, close: closeForm, reload: feed.reload,
+            }) : null,
             editingLimits && feed.synchronized && saveLimits && room.contextMode === 'full' &&
               room.historyPolicy && room.historyRevision !== undefined ? h(HistoryPolicyEditor, {
-                key: room.id + '/' + streamId, room: room.id, policy: room.historyPolicy, revision: room.historyRevision,
+                key: ['history-policy', room.id, streamId].join('/'), room: room.id, policy: room.historyPolicy, revision: room.historyRevision,
                 save: saveLimits, close: closeForm, reload: feed.reload,
               }) : null,
             h(MemberBar, {
@@ -649,10 +684,10 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
               })
               : null,
             state.connected ? null : el('div', { className: 'sqr-offline' }, t('connection.offline')),
-              orchestration && admin && streamId ? h(OrchestrationPanel, {
-                key: room.id + '/' + streamId, room: room.id, streamId, state, view: orchestration, admin, loadModels, watchModels,
-                online: feed.synchronized, tab: planTab, select: tab => { closeForm(); setPlanTab(tab) }, reload: feed.reload,
-              }) : null,
+            orchestration && admin && streamId ? h(OrchestrationPanel, {
+              key: ['orchestration', room.id, streamId].join('/'), room: room.id, streamId, state, view: orchestration, admin, loadModels, watchModels,
+              online: feed.synchronized, tab: planTab, select: tab => { closeForm(); setPlanTab(tab) }, reload: feed.reload,
+            }) : null,
             h(MessageList, {
               key: 'messages-' + (streamId ?? room.id),
               monitor: { streamId, history:canRead?(taskId:string)=>navigate({kind:'room',room:room.id,name:room.name,archived:false,taskId}):undefined,

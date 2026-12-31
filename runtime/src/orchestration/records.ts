@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import type { Flow } from './engine.js'
 import { coordinatorConfig, type PlanIssue } from '../contracts/orchestration.js'
@@ -48,6 +49,7 @@ export type StoredPlan = z.infer<typeof storedPlan>
 // Host-private. Native identifiers never enter a snapshot or the model input.
 export const coordinatorBinding = z.strictObject({
   id: ref, config: coordinatorConfig, owner: ref, sessionId: ref.optional(), bindingKey: ref.optional(),
+  cwd: z.string().max(4096).refine(value => isAbsolute(value) && !value.includes('\0')).optional(),
   first: z.boolean(), after: seq, modelOverride: z.literal(true).optional(),
 })
 export type CoordinatorBinding = z.infer<typeof coordinatorBinding>

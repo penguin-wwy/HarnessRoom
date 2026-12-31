@@ -26,6 +26,8 @@ const SAFE: Record<string, string> = {
   'fork-uncertain': 'check the room and source client for a new branch before trying again',
   'invalid-handle': 'a handle is 1-32 characters of a-z, 0-9, "-" or "_"',
   'invalid-room': 'the room definition is not valid',
+  'invalid-workspace': 'supply an absolute working directory',
+  'workspace-unavailable': 'the working directory does not exist or is inaccessible',
   'invalid-mode': 'the context mode is not supported',
   'invalid-history-range': 'sinceSeq and limit are out of range',
   'invalid-wait': 'the wait timeout is out of range',

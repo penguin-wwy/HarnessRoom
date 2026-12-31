@@ -119,6 +119,10 @@ export class RoomApplication {
     return this.runtime.application.createRoom(caller, { name, cwd: cwd ?? process.cwd(), contextMode, historyPolicy })
   }
 
+  async setRoomCwd(exec: ToolExec | undefined, input: Input) {
+    return this.runtime.application.setRoomCwd(this.admin(exec), input)
+  }
+
   async setHistoryPolicy(exec: ToolExec | undefined, input: Input) {
     return this.runtime.application.setHistoryPolicy(this.admin(exec), input)
   }
@@ -166,7 +170,9 @@ export class RoomApplication {
 
   async addMember(exec: ToolExec | undefined, input: Input) {
     const caller = this.admin(exec)
-    const { member } = await this.runtime.application.addMember(caller, this.memberConfig(input))
+    const { expectedCwd, ...fields } = input
+    if (expectedCwd !== undefined && typeof expectedCwd !== 'string') reject('invalid-member')
+    const { member } = await this.runtime.application.addMember(caller, { ...this.memberConfig(fields), expectedCwd })
     return { member: memberView(member) }
   }
 

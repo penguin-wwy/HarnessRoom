@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { access, constants, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { AgentEvent, DispatchResult, ExecutionResult, ModelInfo } from '../contracts/agent.js'
 import { nativeFailure } from '../contracts/native-failure.js'
 import { historyPolicy, historyPolicyUpdate, type HistoryPolicyUpdate } from '../contracts/history-policy.js'
+import { roomCwdUpdate, type RoomCwdUpdate } from '../contracts/room-cwd.js'
 import { permissionUpdate, type MemberPermissions, type PermissionUpdate } from '../contracts/permissions.js'
 import { modelUpdate, modelValues, type ModelSettings, type ModelUpdate } from '../contracts/models.js'
 import { configuredModel, projectModel, reportedModel } from '../contracts/model.js'
@@ -335,9 +337,10 @@ export class RoomService {
     return this.forks.add(actor, this.normalize(input), choice, validate)
   }
 
-  addMember(input: MemberOptions): Member {
+  addMember(input: MemberOptions, expectedCwd?: string): Member {
     this.checkAdding()
     const config = this.normalize(input)
+    if (!config.cwd && expectedCwd !== undefined && expectedCwd !== this.room.cwd) invalid('stale-configuration')
     return this.insertMember(this.describe(config), config)
   }
 
@@ -808,6 +811,39 @@ export class RoomService {
       details.observation = live && d.state === 'running' ? 'live' : 'last_known'
     }
     return details
+  }
+
+  /** The room directory is a default at member creation, never a move operation. */
+  async setRoomCwd(input: RoomCwdUpdate) {
+    const parsed = roomCwdUpdate.safeParse(input)
+    if (!parsed.success) invalid('invalid-workspace')
+    const { room, expectedCwd, cwd } = parsed.data
+    const checkCurrent = () => {
+      this.check(room)
+      if (this.archiving || this.sealed) invalid('room-closing')
+      if (this.room.cwd !== expectedCwd) invalid('stale-configuration')
+    }
+    checkCurrent()
+    if (cwd !== expectedCwd) {
+      // Do not require the old directory to exist, or change files in either directory.
+      try {
+        if (!(await stat(cwd)).isDirectory()) invalid('workspace-unavailable')
+        await access(cwd, constants.R_OK | constants.X_OK)
+      } catch { invalid('workspace-unavailable') }
+      checkCurrent()
+      // Older records can omit options.cwd even when a session is already
+      // bound. Pin their original path in the same checkpoint as the new default.
+      for (const lane of this.lanes.values()) lane.options.cwd ??= expectedCwd
+      if (this.planning.binding) this.planning.binding.cwd ??= expectedCwd
+      this.room.cwd = cwd
+      this.events.batch(() => {
+        this.journal?.event('room.cwd', {})
+        this.events.publish({ type: 'invalidate', reason: 'actions' })
+        this.checkpoint()
+      })
+    }
+    await this.flush()
+    return { cwd }
   }
 
   /** Only newly prepared inputs use an edited policy. No message or member cursor changes here. */

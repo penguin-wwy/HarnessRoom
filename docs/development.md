@@ -91,6 +91,18 @@ creation. To edit it, post `room`, `expectedRevision` from the snapshot's
 `/room/history-policy`. Optional `maxMessages` and `maxCharacters` must be
 positive integers. An empty object removes both limits.
 
+When `GET /rooms` advertises `capabilities.roomCwd`, the owner can post
+`room`, the snapshot's original path as `expectedCwd`, and the new absolute
+path as `cwd` to `/room/cwd`. The host checks that the directory is accessible
+and saves the existing members' and coordinator's directories together with
+the new default. The edit triggers an SSE refresh and a timeline event
+without paths. It adds no chat message.
+
+When adding a member with `POST /member` and no `cwd`, include `expectedCwd`
+to confirm the default directory. Both requests return
+`409 stale-configuration` if the room directory changed. Refresh the
+snapshot before trying again.
+
 ## Development
 
 Use Node.js 24.24.0 or a version supported by your DSH installation.

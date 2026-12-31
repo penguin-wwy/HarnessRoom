@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let owners change a room's default working directory from the panel or
+  standalone terminal. Existing members and coordinator sessions retain
+  their directories, including members that have never received a task.
+
 - Add automatic approval, human review on validation failures (default)
   and strict rejection for AI plans and edits. Review missing recipients
   and proposed tasks before dispatch. Keep pending and rejected requests,

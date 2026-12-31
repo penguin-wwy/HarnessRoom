@@ -26,6 +26,7 @@ function checkedPolicy(policy) {
  *   publishDelivery(delivery:Delivery):void,
  *   changeTask(action:'retry'|'cancel',input:import('./v2.js').TaskMutation):void,
  *   resetMember(memberId:string):void,
+ *   setRoomCwd(cwd:string,expectedCwd:string):{cwd:string},
  *   setHistoryPolicy(policy:HistoryPolicy,revision:number):{historyPolicy:HistoryPolicy,historyRevision:number},
  *   roomId:string, advance():boolean, inspect():MockInput[], release(memberId:string):void, publishMember(member:Member):void
  * }}
@@ -269,6 +270,14 @@ export function createMockRoomHostV2({ mode = 'group', historyPolicy, roomId = '
         task.error = task.executionId = task.startedAt = task.completedAt = null
         retries.get(task.id)?.()
       }
+    },
+    setRoomCwd(cwd, expectedCwd) {
+      if (room.cwd !== expectedCwd) throw Object.assign(new Error('stale-configuration'), { code: 'stale-configuration' })
+      if (room.cwd !== cwd) {
+        room.cwd = cwd
+        emit({ version: 2, cursor: ++cursor, roomId, type: 'invalidate', reason: 'actions' })
+      }
+      return { cwd }
     },
     setHistoryPolicy(policy, revision) {
       const previous = room.historyPolicy

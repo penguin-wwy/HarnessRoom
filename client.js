@@ -74,6 +74,7 @@
     "ack.detached": ["原连接失效，确认未知", "Original connection lost"],
     "room.archived": ["房间已归档", "Room archived"],
     "room.history-policy": ["更新增量历史设置", "History limits changed"],
+    "room.cwd": ["修改房间工作目录", "Room working directory changed"],
     "history.imported": ["已导入旧记录", "History imported"],
     "member.stopping": ["停止接收任务", "Stopping admission"],
     "member.added": ["成员加入", "Member added"],
@@ -461,6 +462,15 @@
     "rooms.new": "新建房间",
     "rooms.namePlaceholder": "房间名字，例如 发布评审",
     "rooms.cwd": "房间工作目录",
+    "rooms.edit": "修改",
+    "rooms.editCwd": "修改房间工作目录",
+    "rooms.saveCwd": "保存目录",
+    "rooms.editCwdHint": "新成员未指定工作目录时使用此路径。已有成员和会话继续使用原目录，消息和任务记录不变。",
+    "rooms.requiredCwd": "请填写 DSH 所在设备上的绝对路径。",
+    "rooms.cwdUnavailable": "目录不存在或 DSH 无法访问，请检查路径和权限。",
+    "rooms.cwdStale": "其他窗口已修改房间目录，请重新打开后核对。",
+    "rooms.cwdReview": "房间目录已更改，请核对工作目录和成员权限。",
+    "rooms.cwdFailed": "未能保存工作目录，请刷新房间后重试。",
     "rooms.cwdPlaceholder": "项目目录的绝对路径",
     "rooms.cwdHint": "成员默认在此工作。留空使用 DSH 启动目录。",
     "rooms.invalidCwd": "请输入有效的绝对路径，或留空使用默认目录。",
@@ -509,7 +519,7 @@
     "members.provider": "Provider",
     "members.placeholderProvider": "模型 Provider（可空）",
     "members.modelDsh": "模型（provider/model）",
-    "members.cwdHint": "可选，留空使用房间工作目录。",
+    "members.cwdHint": "留空使用当前房间目录。加入后，成员的目录不会随房间目录改变。",
     "members.error.name": "请填写成员名字。",
     "members.error.handle": "handle 只能包含 a-z、0-9、- 和 _，最长 32 个字符。",
     "members.error.reserved": "all 是保留字，不能用作 handle。",
@@ -873,6 +883,15 @@
     "rooms.new": "New room",
     "rooms.namePlaceholder": "Room name, such as release review",
     "rooms.cwd": "Room working directory",
+    "rooms.edit": "Edit",
+    "rooms.editCwd": "Edit room working directory",
+    "rooms.saveCwd": "Save directory",
+    "rooms.editCwdHint": "New members use this path when their working directory is left blank. Existing members and sessions keep their directories. Messages and task history are preserved.",
+    "rooms.requiredCwd": "Enter an absolute path on the device running DSH.",
+    "rooms.cwdUnavailable": "The directory is missing or inaccessible to DSH. Check the path and permissions.",
+    "rooms.cwdStale": "The room directory changed in another window. Reopen to review.",
+    "rooms.cwdReview": "The room directory changed. Review the working directory and member permissions.",
+    "rooms.cwdFailed": "Could not save the directory. Refresh the room and try again.",
     "rooms.cwdPlaceholder": "Absolute path to the project",
     "rooms.cwdHint": "Members work here by default. Leave blank to use the DSH startup directory.",
     "rooms.invalidCwd": "Enter a valid absolute path or leave blank to use the default directory.",
@@ -917,7 +936,7 @@
     "members.provider": "Provider",
     "members.placeholderProvider": "Model provider (optional)",
     "members.modelDsh": "Model (provider/model)",
-    "members.cwdHint": "Optional. Leave blank to use the room working directory.",
+    "members.cwdHint": "Leave blank to use the current room directory. Later room edits leave this member’s directory unchanged.",
     "members.error.name": "Enter a member name.",
     "members.error.handle": 'A handle is 1-32 characters of a-z, 0-9, "-" or "_".',
     "members.error.reserved": "all is reserved and cannot be a handle.",
@@ -1342,6 +1361,7 @@
       listBackends: (input) => call(`/backends?room=${encodeURIComponent(input.room)}`),
       createRoom: (input) => call("/room", input),
       setHistoryPolicy: (input) => call("/room/history-policy", input),
+      setRoomCwd: (input) => call("/room/cwd", input),
       archiveRoom: (input) => call("/room/archive", input),
       addMember: (input) => call("/member", input),
       previewMemberFork: (input) => call("/member/fork/preview", input),
@@ -1912,9 +1932,10 @@
     const path = value.trim();
     return !path || path.length <= 4096 && !path.includes("\0") && /^(?:[A-Za-z]:)?[\\/]/.test(path);
   }
-  function WorkingDirectory({ scope, value, roomCwd, change, submit }) {
-    const room = scope === "room";
-    const valid = validWorkingDirectory(value);
+  function WorkingDirectory({ scope, value, roomCwd, change, submit, disabled }) {
+    const room = scope !== "member";
+    const editing = scope === "edit";
+    const valid = validWorkingDirectory(value) && (!editing || !!value.trim());
     return h(
       Field,
       { label: t(room ? "rooms.cwd" : "members.fieldCwd") },
@@ -1923,6 +1944,8 @@
         "data-field": scope + "-cwd",
         value,
         dir: "ltr",
+        autoFocus: editing,
+        disabled,
         spellCheck: false,
         autoCapitalize: "none",
         autoComplete: "off",
@@ -1935,7 +1958,88 @@
           if (event.key === "Enter" && !event.nativeEvent.isComposing) submit?.();
         }
       }),
-      valid ? el("span", { className: "sqr-field-note" }, t(room ? "rooms.cwdHint" : "members.cwdHint")) : el("span", { className: "sqr-form-error", role: "alert" }, t("rooms.invalidCwd"))
+      valid ? el("span", { className: "sqr-field-note" }, t(editing ? "rooms.editCwdHint" : room ? "rooms.cwdHint" : "members.cwdHint")) : el("span", { className: "sqr-form-error", role: "alert" }, t(editing ? "rooms.requiredCwd" : "rooms.invalidCwd"))
+    );
+  }
+  function WorkingDirectoryEditor({ room, cwd, online, save, close, reload }) {
+    const { useState, useRef, useEffect } = hooks;
+    const [initial] = useState(cwd);
+    const [value, setValue] = useState(cwd);
+    const [failure, setFailure] = useState("");
+    const [busy, setBusy] = useState(false);
+    const alive = useRef(true);
+    const saving = useRef(false);
+    useEffect(() => {
+      alive.current = true;
+      return () => {
+        alive.current = false;
+      };
+    }, []);
+    const stale = initial !== cwd || failure === "stale-configuration";
+    const next = value.trim();
+    const disabled = !online || busy || stale || !next || next === initial || !validWorkingDirectory(next);
+    async function submit() {
+      if (disabled || saving.current || !alive.current) return;
+      saving.current = true;
+      setBusy(true);
+      setFailure("");
+      try {
+        await save({ room, expectedCwd: initial, cwd: next });
+        if (alive.current) {
+          close();
+          reload();
+        }
+      } catch (cause) {
+        if (!alive.current) return;
+        const code = errorCode(cause) || "unknown";
+        setFailure(code);
+        if (code === "stale-configuration") reload();
+      } finally {
+        saving.current = false;
+        if (alive.current) setBusy(false);
+      }
+    }
+    const error = stale ? "rooms.cwdStale" : failure === "workspace-unavailable" ? "rooms.cwdUnavailable" : failure === "invalid-workspace" ? "rooms.requiredCwd" : failure === "forbidden" || failure === "unauthenticated" ? "action.denied" : failure ? "rooms.cwdFailed" : "";
+    return el(
+      "section",
+      {
+        className: "sqr-permissions sqr-cwd-editor",
+        "aria-label": t("rooms.editCwd"),
+        onKeyDown: (event) => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) close();
+        }
+      },
+      h(WorkingDirectory, {
+        scope: "edit",
+        value,
+        disabled: busy || stale,
+        change: (text) => {
+          setValue(text);
+          setFailure("");
+        },
+        submit: () => {
+          void submit();
+        }
+      }),
+      el(
+        "div",
+        { className: "sqr-limit-footer" },
+        error ? el("span", { className: "sqr-form-error", role: "alert" }, t(error)) : null,
+        el(
+          "div",
+          { className: "sqr-actions" },
+          el("button", { type: "button", className: "sqr-ghost-button", onClick: close, disabled: busy }, t("rooms.cancel")),
+          el("button", {
+            type: "button",
+            className: "sqr-button",
+            "data-action": "save-room-cwd",
+            disabled,
+            onClick: () => {
+              void submit();
+            }
+          }, t("rooms.saveCwd"))
+        )
+      )
     );
   }
 
@@ -5728,7 +5832,7 @@ Please report this to https://github.com/markedjs/marked.`;
             el("option", { value: "" }, t("members.connectionPlaceholder"))
           )
         ) : loadModels && roomId && route ? h(ModelPicker, {
-          key: [roomId, form.kind, form.transport, form.fork?.preview?.previewId].join("/"),
+          key: [roomId, roomCwd, form.kind, form.transport, form.fork?.preview?.previewId].join("/"),
           inherited: form.fork?.preview,
           locked: !!form.fork && form.kind !== "agy",
           room: roomId,
@@ -7890,6 +7994,9 @@ ${PLAN_CSS}
 .sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-room-cwd { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-room-cwd > span { overflow: hidden; text-overflow: ellipsis; user-select: all; }
+.sqr-cwd-trigger { flex: none; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; cursor: pointer; }
+.sqr-cwd-trigger:hover, .sqr-cwd-trigger[aria-expanded=true] { background: var(--dsw-alias-bg-layer-2); text-decoration: underline; }
+.sqr-cwd-trigger:disabled { cursor: default; opacity: .55; }
 .sqr-badge { display: inline-block; margin-top: 4px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sqr-limit-summary { max-width: 100%; margin: 4px 0 0 6px; padding: 2px 7px; font: inherit; font-size: 11px; cursor: pointer; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); overflow-wrap: anywhere; }
 .sqr-limit-summary:hover, .sqr-limit-summary[aria-expanded=true] { border-color: var(--dsw-alias-brand-primary); }
@@ -8166,6 +8273,8 @@ ${SKIN_CSS}
     const [modelMember, setModelMember] = useState(null);
     const [canCheck, setCanCheck] = useState(false);
     const [hasLimits, setHasLimits] = useState(false);
+    const [hasRoomCwd, setHasRoomCwd] = useState(false);
+    const [editingCwd, setEditingCwd] = useState(false);
     const [forkSupport, setForkSupport] = useState();
     const [savingMember, setSavingMember] = useState(false);
     const memberRequest = useRef(null);
@@ -8213,7 +8322,9 @@ ${SKIN_CSS}
     const modelTarget = feed.state.members.find((m) => m.id === modelMember && m.roomId === selectedId);
     const canManage = admin !== void 0;
     const saveLimits = hasLimits ? admin?.setHistoryPolicy?.bind(admin) : void 0;
+    const saveCwd = hasRoomCwd ? admin?.setRoomCwd?.bind(admin) : void 0;
     const state = feed.state;
+    const room = state.roomId === selectedId ? state.room : null;
     const orchestration = admin?.orchestrate && admin.askCoordinator && streamId ? state.orchestration : void 0;
     const editingMember = state.members.find((member) => member.id === editing && member.roomId === selectedId);
     const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? emptyDraft;
@@ -8225,6 +8336,7 @@ ${SKIN_CSS}
       const features = resolved.directory.capabilities?.();
       setCanCheck(features?.diagnostics === true);
       setHasLimits(features?.historyPolicy === true);
+      setHasRoomCwd(features?.roomCwd === true);
       setForkSupport(features?.memberFork);
       setModels(features?.models);
       const history = features?.history;
@@ -8256,6 +8368,7 @@ ${SKIN_CSS}
       setAdding(false);
       setEditing(null);
       setEditingLimits(false);
+      setEditingCwd(false);
       setModelMember(null);
       setForm(EMPTY_FORM);
       setFormError(null);
@@ -8263,6 +8376,18 @@ ${SKIN_CSS}
       setCapabilitiesError(null);
       setCapabilitiesLoading(false);
     }, [selectedId]);
+    const previousRoom = useRef(room);
+    useEffect(() => {
+      const previous = previousRoom.current;
+      previousRoom.current = room;
+      if (!room || previous?.id !== room.id || previous.cwd === room.cwd || !adding || form.cwd.trim()) return;
+      setForm((current2) => ({
+        ...current2,
+        confirmedFullAccess: false,
+        ...current2.fork && { fork: { sourceId: current2.fork.sourceId }, provider: "", model: "", reasoningEffort: "" }
+      }));
+      setFormError(t("rooms.cwdReview"));
+    }, [room, adding, form.cwd]);
     useEffect(() => {
       const element = listRef.current;
       if (element !== null && stick.current) element.scrollTop = element.scrollHeight;
@@ -8310,6 +8435,7 @@ ${SKIN_CSS}
       setAdding(false);
       setEditing(null);
       setEditingLimits(false);
+      setEditingCwd(false);
       setModelMember(null);
       setForm(EMPTY_FORM);
       setFormError(null);
@@ -8326,6 +8452,7 @@ ${SKIN_CSS}
       if (selected === null) return;
       setEditing(null);
       setEditingLimits(false);
+      setEditingCwd(false);
       setModelMember(null);
       setForm(EMPTY_FORM);
       setSavingMember(false);
@@ -8421,11 +8548,17 @@ ${SKIN_CSS}
             confirmed: true
           };
           await admin.addForkedMember(input.kind === "dsh" ? { ...input, preset: void 0, fork } : input.kind === "agy" ? { ...input, kind: "agy", transport: "acp", provider: void 0, fork } : { ...input, kind: "codex", transport: "app-server", fork });
-        } else await admin.addMember(input);
+        } else await admin.addMember(saveCwd && room && !input.cwd ? { ...input, expectedCwd: room.cwd } : input);
         if (request === capabilityRequest.current) closeForm();
         feed.reload();
       } catch (cause) {
         if (request !== capabilityRequest.current) return;
+        if (!form.fork && errorCode(cause) === "stale-configuration") {
+          setForm((current2) => ({ ...current2, confirmedFullAccess: false }));
+          setFormError(t("rooms.cwdReview"));
+          feed.reload();
+          return;
+        }
         if (form.fork) {
           setForm({ ...form, fork: { sourceId: form.fork.sourceId }, model: "", provider: "", reasoningEffort: "" });
           feed.reload();
@@ -8595,11 +8728,12 @@ ${SKIN_CSS}
       setCanCheck(false);
       setHasLimits(false);
       setEditingLimits(false);
+      setHasRoomCwd(false);
+      setEditingCwd(false);
       setModels(void 0);
       setModelMember(null);
       setError(message);
     };
-    const room = state.roomId === selectedId ? state.room : null;
     const pending = loading || feed.loading || selectedId !== null && state.roomId !== selectedId;
     return el(
       "div",
@@ -8643,7 +8777,20 @@ ${SKIN_CSS}
                 "span",
                 { className: "sqr-room-cwd", title: room.cwd },
                 t("rooms.cwd"),
-                el("span", { dir: "rtl" }, el("bdi", { dir: "ltr" }, room.cwd))
+                el("span", { dir: "rtl" }, el("bdi", { dir: "ltr" }, room.cwd)),
+                saveCwd ? el("button", {
+                  type: "button",
+                  className: "sqr-cwd-trigger",
+                  "data-action": "edit-room-cwd",
+                  "aria-label": t("rooms.editCwd"),
+                  title: t("rooms.editCwd"),
+                  "aria-expanded": editingCwd,
+                  disabled: !feed.synchronized,
+                  onClick: () => {
+                    closeForm();
+                    setEditingCwd(!editingCwd);
+                  }
+                }, t("rooms.edit")) : null
               ) : el("span", { className: "sqr-subtitle" }, t("page.subtitle")),
               admin?.setContextMode !== void 0 ? el(
                 "label",
@@ -8738,8 +8885,17 @@ ${SKIN_CSS}
               }, t("rooms.archive")) : null
             ) : null
           ),
+          editingCwd && saveCwd ? h(WorkingDirectoryEditor, {
+            key: ["cwd", room.id, streamId].join("/"),
+            room: room.id,
+            cwd: room.cwd,
+            save: saveCwd,
+            online: feed.synchronized,
+            close: closeForm,
+            reload: feed.reload
+          }) : null,
           editingLimits && feed.synchronized && saveLimits && room.contextMode === "full" && room.historyPolicy && room.historyRevision !== void 0 ? h(HistoryPolicyEditor, {
-            key: room.id + "/" + streamId,
+            key: ["history-policy", room.id, streamId].join("/"),
             room: room.id,
             policy: room.historyPolicy,
             revision: room.historyRevision,
@@ -8818,7 +8974,7 @@ ${SKIN_CSS}
           }) : null,
           state.connected ? null : el("div", { className: "sqr-offline" }, t("connection.offline")),
           orchestration && admin && streamId ? h(OrchestrationPanel, {
-            key: room.id + "/" + streamId,
+            key: ["orchestration", room.id, streamId].join("/"),
             room: room.id,
             streamId,
             state,

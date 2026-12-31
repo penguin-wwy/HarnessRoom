@@ -200,7 +200,7 @@ test('the picker sends real model IDs and dependent effort, clearing stale choic
   await setValue(ui.field('model'), 'gpt-6.3-astra')
   await setValue(ui.field('effort'), 'high')
   await click(byText(page.container, '加入房间'))
-  assert.deepEqual(payloads, [{ room: 'room-1', name: 'dev', kind: 'codex', transport: 'app-server',
+  assert.deepEqual(payloads, [{ room: 'room-1', expectedCwd: '/example', name: 'dev', kind: 'codex', transport: 'app-server',
     model: 'gpt-6.3-astra', provider: 'openai', reasoningEffort: 'high' }])
   assert.equal(page.network(), 0)
 })

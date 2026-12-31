@@ -163,7 +163,7 @@ test('the member form auto-selects a single available transport and sends native
   await click(page.container.querySelector('[data-action=toggle-custom-model]')!)
   await setValue(ui.field('模型 ID（可自定义）'), 'private/alias')
   await ui.submit()
-  assert.deepEqual(inputs.at(-1), { room, name: 'Codex', kind: 'codex', model: 'private/alias', transport: 'app-server', permission: 'workspace-write' })
+  assert.deepEqual(inputs.at(-1), { room, expectedCwd: '/example', name: 'Codex', kind: 'codex', model: 'private/alias', transport: 'app-server', permission: 'workspace-write' })
 
   // A blank model keeps the backend default.
   await ui.openForm()
@@ -188,7 +188,7 @@ test('the member form auto-selects a single available transport and sends native
     ['默认 · 拒绝工具', '拒绝工具', '只读', '自动允许工具', '收到请求时询问'])
   await setValue(ui.field('权限'), 'read-only')
   await ui.submit()
-  assert.deepEqual(inputs.at(-1), { room, name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' })
+  assert.deepEqual(inputs.at(-1), { room, expectedCwd: '/example', name: 'Kimi', kind: 'kimi', transport: 'acp', permission: 'read-only' })
 
   await ui.openForm()
   await setValue(ui.field('名字'), 'Mini')
@@ -196,7 +196,7 @@ test('the member form auto-selects a single available transport and sends native
   assert.match(ui.field('权限').closest('label')?.textContent ?? '', /permissionMode/)
   await setValue(ui.field('权限'), 'bypassPermissions')
   await ui.submit()
-  assert.deepEqual(inputs.at(-1), { room, name: 'Mini', kind: 'mcode', transport: 'acp', permission: 'bypassPermissions' })
+  assert.deepEqual(inputs.at(-1), { room, expectedCwd: '/example', name: 'Mini', kind: 'mcode', transport: 'acp', permission: 'bypassPermissions' })
 
   // DSH members take a preset and a provider instead of a transport.
   await ui.openForm()
@@ -208,7 +208,7 @@ test('the member form auto-selects a single available transport and sends native
   await setValue(ui.field('Provider'), 'prov')
   await setValue(ui.field('模型（provider/model）'), 'prov/model')
   await ui.submit()
-  assert.deepEqual(inputs.at(-1), { room, name: 'Native', kind: 'dsh', model: 'prov/model', preset: 'reviewer', provider: 'prov' })
+  assert.deepEqual(inputs.at(-1), { room, expectedCwd: '/example', name: 'Native', kind: 'dsh', model: 'prov/model', preset: 'reviewer', provider: 'prov' })
 })
 
 test('an invalid member is refused with an actionable hint and the form is kept', async t => {
@@ -477,7 +477,7 @@ test('the host catalog supplies connection choices, and route switches clear rou
   assert.match(mcodeCli.closest('label')?.textContent ?? '', /permission/)
   await setValue(ui.field('名字'), 'Mini')
   await ui.submit()
-  assert.deepEqual(inputs.at(-1), { room, name: 'Mini', kind: 'mcode', transport: 'cli' })
+  assert.deepEqual(inputs.at(-1), { room, expectedCwd: '/example', name: 'Mini', kind: 'mcode', transport: 'cli' })
 })
 
 test('the form preserves a native permission value and uses the host-provided local label', async t => {
@@ -509,7 +509,7 @@ test('the form preserves a native permission value and uses the host-provided lo
   await setValue(permission, 'READ-ONLY')
   await ui.submit()
   assert.deepEqual(inputs.at(-1),
-    { room, name: 'NativeValue', kind: 'codex', transport: 'app-server', permission: 'READ-ONLY' })
+    { room, expectedCwd: '/example', name: 'NativeValue', kind: 'codex', transport: 'app-server', permission: 'READ-ONLY' })
 })
 
 test('a late capability answer for another room never replaces the open room catalog', async t => {
@@ -564,7 +564,7 @@ test('Codex creation can opt into structured questions and choose two independen
   await click(page.container.querySelector('.sqr-add input[type=checkbox]')!)
   await ui.submit()
   const room=(await host.listRooms()).rooms[0]!.id
-  assert.deepEqual(inputs[0],{room,name:'Dev',kind:'codex',transport:'app-server',
+  assert.deepEqual(inputs[0],{room,expectedCwd:'/example',name:'Dev',kind:'codex',transport:'app-server',
     permissionValues:{sandbox:'read-only',approvalPolicy:'on-request'},interactions:{input:true}})
   const member=(await host.getState(room)).members[0]!
   await click(page.container.querySelector('[data-action=permissions]')!)
@@ -612,7 +612,7 @@ for (const transport of ['acp', 'cli'] as const) test('Antigravity ' + transport
   assert.equal(inputs.length, 0)
   await click(consent()!)
   await ui.submit()
-  assert.deepEqual(inputs, [{ room: 'room-1', name: 'Dev', kind: 'agy', transport,
+  assert.deepEqual(inputs, [{ room: 'room-1', expectedCwd: '/example', name: 'Dev', kind: 'agy', transport,
     permissionValues: { permission: 'bypassPermissions', terminalSandbox: 'enabled' } }])
 })
 
@@ -651,7 +651,12 @@ test('Codex full access requires fresh consent for the member and approval polic
   await setValue(ui.field('名字'), 'Developer')
   assert.equal(submit().disabled, true)
   await click(consent()!)
+  await run(() => { void host.setRoomCwd!({ room: 'room-1', expectedCwd: '/example', cwd: '/new' }) })
+  assert.equal(consent()!.checked, false)
+  assert.equal(submit().disabled, true)
+  assert.equal(ui.field('名字').value, 'Developer')
+  await click(consent()!)
   await ui.submit()
-  assert.deepEqual(inputs, [{ room: 'room-1', name: 'Developer', kind: 'codex', transport: 'app-server',
+  assert.deepEqual(inputs, [{ room: 'room-1', expectedCwd: '/new', name: 'Developer', kind: 'codex', transport: 'app-server',
     permissionValues: { sandbox: 'danger-full-access', approvalPolicy: 'never' } }])
 })

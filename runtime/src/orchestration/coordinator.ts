@@ -30,7 +30,7 @@ interface Host {
 
 function spec(room: Room, binding: CoordinatorBinding): AgentSpec {
   const { kind, model, provider, reasoningEffort } = binding.config
-  const common = { memberId: binding.id, cwd: room.cwd, model, reasoningEffort, instructions: coordinatorInstructions }
+  const common = { memberId: binding.id, cwd: binding.cwd ?? room.cwd, model, reasoningEffort, instructions: coordinatorInstructions }
   switch (kind) {
     case 'dsh': return { ...common, kind, roomId: room.id, provider, coordinator: true }
     case 'codex': return {
@@ -224,7 +224,7 @@ export class Coordinator {
       first: true, after: this.state.since
     }
     scheduler.offer({
-      room: room.id, memberId: binding.id, taskId: request.id, executionId: null, cwd: room.cwd,
+      room: room.id, memberId: binding.id, taskId: request.id, executionId: null, cwd: binding.cwd ?? room.cwd,
       eligible: () => !this.active && this.next() === request && binding === this.state.binding,
       overlap: () => { }, waiting: () => { },
       unavailable: () => {
@@ -259,7 +259,7 @@ export class Coordinator {
     const { room, adapters } = this.host
     if (binding.owner !== owner(binding.config, this.host.identityRef)) throw new Error('binding-owner-mismatch')
     const adapter = adapters.register(spec(room, binding), binding.sessionId ? {
-      memberId: binding.id, kind: binding.config.kind, cwd: room.cwd,
+      memberId: binding.id, kind: binding.config.kind, cwd: binding.cwd ?? room.cwd,
       bindingKey: binding.bindingKey, firstTurnPending: binding.first, sessionId: binding.sessionId,
     } : undefined)
     const acks = adapters.acknowledgements?.(binding.id, () => this.pump()) ?? new Acknowledgements(adapter)

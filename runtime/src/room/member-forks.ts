@@ -105,6 +105,8 @@ export class MemberForks {
     if (this.reserved) invalid('member-busy')
     if (ticket.previous !== this.pending?.previewId) invalid('fork-expired')
     const config = agy ? { ...input } : { ...input, provider: point.provider, model: input.model || point.model }
+    // A room edit during the asynchronous fork must not replace the confirmed workspace.
+    config.cwd ??= ticket.cwd
     if (native) {
       config.cwd = point.cwd
       config.preset = point.preset

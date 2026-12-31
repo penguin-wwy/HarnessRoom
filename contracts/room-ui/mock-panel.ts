@@ -162,7 +162,7 @@ export function createMockPanelHost(options: {
   }
   return {
     async listRooms() { return ok({ rooms: [...rooms.values()].reverse().map(r => ({ ...r.info })),
-      capabilities: { memberFork: { codex: true as const, agy: true as const, dsh: true as const }, diagnostics: true as const, historyPolicy: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
+      capabilities: { memberFork: { codex: true as const, agy: true as const, dsh: true as const }, diagnostics: true as const, historyPolicy: true as const, roomCwd: true as const, models: { list: true, update: true }, history: { archives: true, timeline: true } } }) },
     async listModels(input) {
       find(input.room)
       return ok({ catalog: mockModels(input) })
@@ -206,6 +206,9 @@ export function createMockPanelHost(options: {
       const id = create(input.name, input.contextMode, input.cwd, input.historyPolicy)
       return ok({ room: (await find(id).feed.getState(id)).room })
     },
+    async setRoomCwd({ room, cwd, expectedCwd }) {
+      return ok(find(room).feed.setRoomCwd(cwd, expectedCwd))
+    },
     async setHistoryPolicy({ room, historyPolicy, expectedRevision }) {
       return ok(find(room).feed.setHistoryPolicy(historyPolicy, expectedRevision))
     },
@@ -214,7 +217,11 @@ export function createMockPanelHost(options: {
       if(row)history.archive(room,row.info.name)
       return ok({removed:rooms.delete(room)})
     },
-    async addMember(input) { return ok({ member: add(input) }) },
+    async addMember(input) {
+      if (!input.cwd && input.expectedCwd !== undefined &&
+        (await find(input.room).feed.getState(input.room)).room.cwd !== input.expectedCwd) refuse('stale-configuration')
+      return ok({ member: add(input) })
+    },
     async previewMemberFork(input) {
       const { room, cwd, kind } = input
       find(room)

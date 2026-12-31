@@ -188,6 +188,12 @@ export interface HistoryPolicyUpdate {
   historyPolicy: HistoryPolicy
 }
 
+export interface RoomCwdUpdate {
+  room: string
+  expectedCwd: string
+  cwd: string
+}
+
 export interface Room {
   id: string
   name: string
@@ -441,7 +447,7 @@ export type HistoryKind =
   | 'interaction.approval' | 'interaction.input' | 'interaction.allow_once' | 'interaction.deny'
   | 'interaction.answered' | 'interaction.submitted' | 'interaction.expired' | 'interaction.unknown'
   | 'interaction.resolved' | 'ack.confirmed' | 'ack.detached' | 'member.removed' | 'member.reset'
-  | 'room.archived' | 'room.history-policy' | 'history.imported' | 'task.continued' | 'member.added'
+  | 'room.archived' | 'room.cwd' | 'room.history-policy' | 'history.imported' | 'task.continued' | 'member.added'
   | 'member.recovered' | 'member.model' | 'member.permissions' | 'member.reset-requested' | 'member.paused' | 'member.resumed'
   | 'execution.retrying' | 'execution.located' | 'execution.cancel-requested' | 'member.stopping'
 
@@ -552,6 +558,7 @@ export interface ModelUpdate extends ModelSelection {
 export interface DirectoryCapabilities {
   memberFork?: { codex?: true; dsh?: true; agy?: true }
   historyPolicy?: true
+  roomCwd?: true
   models?: { list: boolean; update: boolean }
   diagnostics?: true
   history?: { archives: boolean; timeline: boolean }
@@ -563,6 +570,7 @@ export interface RoomAdmin {
   askCoordinator?(input: CoordinatorInput): Promise<Success<{ message: Message; requestId: string }>>
   orchestrate?(input: OrchestrationCommand): Promise<Receipt>
   setHistoryPolicy?(input: HistoryPolicyUpdate): Promise<Success<{ historyPolicy: HistoryPolicy; historyRevision: number }>>
+  setRoomCwd?(input: RoomCwdUpdate): Promise<Success<{ cwd: string }>>
   /** Optional native registry invalidation. Has no room cursor or model payload. */
   onModelsChanged?(listener: () => void): () => void
   listModels?(input: ModelQuery): Promise<Success<{ catalog: ModelCatalog }>>
@@ -574,7 +582,8 @@ export interface RoomAdmin {
   listBackends(input: { room: string }): Promise<ListBackends>
   createRoom(input: CreateRoomInput): Promise<Success<{ room: Room }>>
   archiveRoom(input: { room: string }): Promise<Success<{ removed: boolean }>>
-  addMember(input: MemberInput): Promise<Success<{ member: Member }>>
+  /** Guard an inherited directory against a concurrent edit in another panel. */
+  addMember(input: MemberInput & { expectedCwd?: string }): Promise<Success<{ member: Member }>>
   /** Compare against the displayed configRevision. Only a room manager can write. */
   setPermissions(input: Update): Promise<Success<{ permissions: MemberPermissions }>>
   removeMember(input: { room: string, member: string }): Promise<Success<{ removed: boolean }>>

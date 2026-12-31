@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
+import { withOrchestration } from '../../contracts/room-ui/mock-orchestration.js'
 import { defaultSources } from '../../browser/src/host/sources.js'
 import type { CreateRoomInput, HistoryPolicyUpdate } from '../../contracts/room-ui/v2.js'
 import { byText, click, doubleClick, run, setValue } from './harness.js'
@@ -53,7 +54,7 @@ test('the creation form offers history limits only for full rooms and does not l
 })
 
 test('an existing full room switches history limits without a send, rejects double saves and notices another page', async t => {
-  const host = createMockPanelHost({ empty: true })
+  const host = withOrchestration(createMockPanelHost({ empty: true }), 'rules')
   const { room } = await host.createRoom({ name: 'Full', contextMode: 'full' })
   const changes: HistoryPolicyUpdate[] = []
   const edit = host.setHistoryPolicy!.bind(host)
@@ -68,6 +69,7 @@ test('an existing full room switches history limits without a send, rejects doub
   await setValue(ui.field('messages'), '27')
   await doubleClick(ui.action('save'))
   assert.deepEqual(changes, [{ room: room.id, expectedRevision: 0, historyPolicy: { maxMessages: 27 } }])
+  assert.equal(page.container.querySelectorAll('.sqr-limit-editor').length, 0)
   assert.match(ui.action('edit').textContent!, /27 条/)
   await click(ui.action('edit'))
   assert.equal(ui.field('messages').value, '27')

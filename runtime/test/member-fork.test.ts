@@ -247,7 +247,7 @@ test('unverified children never receive instructions and a lost initialization c
   assert.equal((await f.preview()).checkPrevious, undefined)
 })
 
-test('a pending fork reserves its handle and writes intent before creating the branch', options, async t => {
+test('a pending fork reserves its handle and keeps the confirmed directory across a room edit', options, async t => {
   const f = await fixture(t)
   f.state.hold = true
   const input = f.confirm((await f.preview()).previewId)
@@ -259,9 +259,16 @@ test('a pending fork reserves its handle and writes intent before creating the b
   await assert.rejects(f.rt.application.addForkedMember(owner, { ...input, role: 'different' }), /request-conflict/)
   assert.throws(() => f.room.addMember({ kind: 'codex', handle: 'review' }), /member-busy/)
   await assert.rejects(f.rt.rooms.archive(f.room.id), /member-busy/)
+  const project = join(f.cwd, 'another project')
+  mkdirSync(project)
+  await f.room.setRoomCwd({ room: f.room.id, expectedCwd: f.cwd, cwd: project })
   f.release()
-  await adding
+  const { member } = await adding
   assert.equal(f.introductions.length, 1)
+  assert.equal(f.rt.rooms.modelScope(f.room.id, member.id).cwd, f.cwd)
+  const restored = await f.reopen()
+  assert.equal((await restored.getState(restored.id)).room.cwd, project)
+  assert.equal(f.rt.rooms.modelScope(restored.id, member.id).cwd, f.cwd)
 })
 
 test('full rooms keep separate history boundaries for existing threads and reset creates a clean session', options, async t => {

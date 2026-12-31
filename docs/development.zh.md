@@ -51,6 +51,10 @@ export async function snapshot(host: RoomHost, room: string): Promise<Snapshot> 
 
 宿主声明 `capabilities.historyPolicy` 后，全量房间可在创建时设置 `historyPolicy`，并通过 `POST /room/history-policy` 修改。提交 `room`、从快照 `room.historyRevision` 取得的 `expectedRevision` 和完整的 `historyPolicy`。`maxMessages` 和 `maxCharacters` 均为可选正整数，空对象表示不截断。
 
+当 `GET /rooms` 声明 `capabilities.roomCwd` 时，所有者可通过 `POST /room/cwd` 提交 `room`、快照中的原路径 `expectedCwd` 和新路径 `cwd`。宿主检查新目录是否可访问，将既有成员和编排会话的原目录与新的房间默认值一起保存。成功后面板通过 SSE 收到刷新通知。修改只写入一条不含路径的时间线事件，不生成聊天消息。
+
+通过 `POST /member` 添加成员且未指定 `cwd` 时，可附带 `expectedCwd` 确认将使用的默认目录。两种请求遇到过期的路径都会返回 `409 stale-configuration`，请重新读取房间快照。
+
 ## 开发
 
 推荐使用 Node.js 24.24.0。运行 DSH 时请核对相应版本的 Node.js 要求。先构建独立 Runtime，再构建插件。安装包包含编译后的宿主集成与 Runtime。修改浏览器端 TypeScript 后需要重新生成 `client.js`。

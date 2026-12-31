@@ -398,7 +398,7 @@ export function MemberForm({
       form.fork && !form.fork.preview ? null : loadModels && !route ? h(Field, { label: t('members.fieldModel') },
         el('select', { className: 'sqr-input', disabled: true },
           el('option', { value: '' }, t('members.connectionPlaceholder'))))
-      : loadModels && roomId && route ? h(ModelPicker, { key: [roomId, form.kind, form.transport, form.fork?.preview?.previewId].join('/'),
+      : loadModels && roomId && route ? h(ModelPicker, { key: [roomId, roomCwd, form.kind, form.transport, form.fork?.preview?.previewId].join('/'),
         inherited: form.fork?.preview, locked: !!form.fork && form.kind !== 'agy',
         room: roomId, kind: form.kind, transport: route.transport, value: form, load: loadModels, watch: watchModels, change: set,
       }) : h(Field, { label: modelLabel }, el('input', {

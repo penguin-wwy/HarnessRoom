@@ -49,7 +49,7 @@ export interface V2Rooms {
 }
 
 export type RoomAdmin = Pick<RoomApplication,
-  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication, 'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel' | 'setHistoryPolicy' | 'orchestrate' | 'askCoordinator' | 'previewMemberFork' | 'addForkedMember' | 'supportsNativeFork'>>
+  'listRooms' | 'listBackends' | 'createRoom' | 'archiveRoom' | 'addMember' | 'removeMember' | 'setPermissions' | 'command' | 'inspectTask' | 'respond'> & Partial<Pick<RoomApplication, 'continueQueue' | 'hasHistory' | 'listArchives' | 'getTimeline' | 'listModels' | 'setModel' | 'setHistoryPolicy' | 'setRoomCwd' | 'orchestrate' | 'askCoordinator' | 'previewMemberFork' | 'addForkedMember' | 'supportsNativeFork'>>
 
 export interface HttpTimers {
   setInterval(fn: () => void, ms: number): unknown
@@ -432,7 +432,7 @@ const commands = new Map<string, 'cancel' | 'retry' | 'recover' | 'reset'>([
   ['/v2/task/cancel', 'cancel'], ['/v2/task/retry', 'retry'],
   ['/v2/member/recover', 'recover'], ['/v2/member/reset', 'reset'],
 ])
-const POST = new Set(['/v2/member/fork/preview', '/v2/member/fork', '/v2/orchestration', '/v2/coordinator/ask', '/v2/room/history-policy', '/v2/models', '/v2/member/model', '/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
+const POST = new Set(['/v2/member/fork/preview', '/v2/member/fork', '/v2/orchestration', '/v2/coordinator/ask', '/v2/room/cwd', '/v2/room/history-policy', '/v2/models', '/v2/member/model', '/v2/environment', '/v2/member/continue', ...commands.keys(), '/v2/interaction/respond', '/v2/room', '/v2/room/archive', '/v2/member', '/v2/member/remove', '/v2/member/permissions', '/v2/say'])
 
 export function createRoomHttp(options: HttpOptions): {
   route: { kind: 'prefix'; path: string; auth: 'required'; handler(req: unknown, res: unknown, peer?: WebPeer): Promise<void> }
@@ -541,6 +541,7 @@ export function createRoomHttp(options: HttpOptions): {
             ...(admin.hasHistory && { history: { archives: !!admin.listArchives, timeline: !!admin.getTimeline } }),
             ...(options.checkEnvironment && { diagnostics: true }),
             ...(admin.setHistoryPolicy && { historyPolicy: true }),
+            ...(admin.setRoomCwd && { roomCwd: true }),
             ...(admin.listModels && { models: { list: true, update: !!admin.setModel } }),
           }
           return write(res, 200, { ok: true, rooms, ...(Object.keys(features).length && { capabilities: features }) })
@@ -655,6 +656,13 @@ export function createRoomHttp(options: HttpOptions): {
       if (path === '/v2/room') {
         const { room } = await admin.createRoom(undefined, body)
         return write(res, 200, { ok: true, room: roomView(room) })
+      }
+      if (path === '/v2/room/cwd') {
+        if (!admin.setRoomCwd) return unknown()
+        if (url.search) return refuse(res, 400, 'invalid-request', 'supply the working directory in the request body')
+        const { cwd } = await admin.setRoomCwd(undefined, body)
+        if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+        return write(res, 200, { ok: true, cwd })
       }
       if (path === '/v2/room/history-policy') {
         if (!admin.setHistoryPolicy) return unknown()

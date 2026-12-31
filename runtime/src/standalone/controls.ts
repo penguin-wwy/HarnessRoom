@@ -115,6 +115,11 @@ export async function controlCommand(
       if (!input.success) throw new Error('invalid-request')
       return encode(await room.respond('terminal',input.data))
     }
+    case '/cwd': {
+      const { room: current } = await room.getState(room.id)
+      if (!arg) return encode({ cwd: current.cwd })
+      return encode(await room.setRoomCwd({ room: current.id, expectedCwd: current.cwd, cwd: arg }))
+    }
     case '/history-limit': {
       const { room: current } = await room.getState(room.id)
       if (current.contextMode !== 'full') {

@@ -415,6 +415,11 @@ Opening a saved room uses its stored working directories and context
 mode. Listing rooms and reading history do not start an agent. A room
 from another host identity may require that host to reopen it.
 
+Use `/cwd` to inspect the room default or `/cwd /absolute/path` to change
+it to an accessible directory. Existing members and coordinator sessions
+keep their original directories. A new member uses the default at the
+time it joins unless you supply its own directory.
+
 From inside `runtime/`, use `npm run dev:standalone -- --help` to list the
 commands. Sending a message or explicitly opening a connection uses the
 local backend. Session controls on their own do not send model prompts.
@@ -895,7 +900,7 @@ current task and execution IDs. An absent identity is unknown. Unbound
 agents have no default access. An explicit external read grant is
 limited to one room, one member's visible view and the listed operations.
 
-- `createRoom`, `addMember`, `removeMember` and `archive` require host
+- `createRoom`, `setRoomCwd`, `addMember`, `removeMember` and `archive` require host
   management authority. The host supplies an absolute working directory.
 - `say` accepts exactly one of `text` and `segments`. Human text uses the
   terminal mention parser. Member text requires `/delegate` lines. Structured

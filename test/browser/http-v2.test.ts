@@ -26,6 +26,11 @@ test('the v2 HTTP host calls the v2 routes, posts room and segments, and keeps r
   assert.equal(calls[2]?.url, 'api/v2/say')
   assert.equal(calls[2]?.init?.method, 'POST')
   assert.deepEqual(JSON.parse(String(calls[2]?.init?.body)), { room: 'room-1', segments: [{ to: ['ghost'], text: 'x' }] })
+  const edit = { room: 'room-1', expectedCwd: '/before', cwd: '/after' }
+  await host.setRoomCwd!(edit)
+  assert.equal(calls[3]?.url, 'api/v2/room/cwd')
+  assert.equal(calls[3]?.init?.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[3]?.init?.body)), edit)
 })
 
 test('the v2 subscription reads the SSE route and closes with the returned function', () => {
