@@ -2,8 +2,7 @@
 import { createRequestId } from '../request-id.js'
 import { el, Fragment, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
-import { createHttpHostV2 } from '../host/http.js'
-import { defaultSources } from '../host/sources.js'
+import type { RoomNavigation } from '../state/roomNavigation.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
 import {
   errorCode, errorText, permitted, TASK_ACTIONS,
@@ -30,8 +29,6 @@ import { SegmentEditor, type SegmentEditorHandle } from '../composer/SegmentEdit
 import type { EditorToken } from '../composer/tokens.js'
 import { CSS } from '../styles.js'
 
-const httpSources = defaultSources(createHttpHostV2())
-
 interface Draft {
   tokens: EditorToken[]
   singleRound: boolean
@@ -41,10 +38,11 @@ interface Draft {
 const emptyDraft: Draft = { tokens: [], singleRound: false, clearSignal: 0 }
 
 export interface RoomPageProps {
-  sources?: PanelSources
+  sources: PanelSources
+  navigation?: RoomNavigation
 }
 
-export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}): ReactElement {
+export function RoomPage({ sources: resolved, navigation }: RoomPageProps): ReactElement {
   const { useCallback, useEffect, useMemo, useRef, useState } = hooks
   const [reading, setReading] = useState<HistorySelection|null>(null)
   const [planTab, setPlanTab] = useState<PlanPanelTab>(null)
@@ -115,6 +113,9 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     const request = ++directoryRequest.current
     const list = await resolved.directory.list()
     if (request !== directoryRequest.current) return
+    // Resolve a workspace click before the first feed is opened, including clicks during loading.
+    const target = navigation?.takePending() ?? prefer
+    if (target && !list.some(room => room.id === target)) navigation?.refresh?.()
     setRooms(list)
     const features = resolved.directory.capabilities?.()
     setCanCheck(features?.diagnostics === true)
@@ -125,13 +126,14 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     const history = features?.history
     const available = !!(resolved.history && history?.archives && history.timeline)
     setCanRead(available)
-    if (!available || prefer) setReading(null)
+    if (!available || target) setReading(null)
     setSelectedId(current => {
-      const wanted = prefer ?? current
-      return wanted !== null && list.some(room => room.id === wanted) ? wanted : list[0]?.id ?? null
+      const wanted = target ?? current
+      if (wanted !== null && list.some(room => room.id === wanted)) return wanted
+      return target ? null : list[0]?.id ?? null
     })
     setLoading(false)
-  }, [resolved])
+  }, [resolved, navigation])
 
   useEffect(() => {
     refreshDirectory().catch((cause: unknown) => {
@@ -143,6 +145,7 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
         setError(t('startup.invalid-store'))
       } else setError(errorText(cause))
     })
+    return () => { directoryRequest.current++ }
   }, [refreshDirectory])
 
   useEffect(() => {
@@ -510,13 +513,32 @@ export function RoomPage({ sources: resolved = httpSources }: RoomPageProps = {}
     setReading(target)
   }
 
-  const select = (id: string): void => {
+  const select = useCallback((id: string): void => {
+    // A later click supersedes a workspace selection still waiting for the directory.
+    navigation?.takePending()
     setReading(null)
     stick.current = true
     closeForm()
     setConfirmRemove(false)
     setSelectedId(id)
-  }
+  }, [closeForm, navigation])
+
+  useEffect(() => {
+    if (loading || !navigation) return
+    return navigation.connect(id => {
+      setError(null)
+      if (rooms.some(room => room.id === id)) select(id)
+      else {
+        // Another window may have created or archived the requested room.
+        void refreshDirectory().catch(cause => setError(errorText(cause)))
+      }
+    })
+  }, [loading, navigation, rooms, select, refreshDirectory])
+
+  useEffect(() => {
+    navigation?.show(reading ? null : selectedId)
+    return () => navigation?.show(null)
+  }, [navigation, reading, selectedId])
 
   const denied = (message: string) => {
     directoryRequest.current++

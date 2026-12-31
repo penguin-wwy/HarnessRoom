@@ -1,8 +1,12 @@
 /** Plugin definition. The factory stays free of side effects; apply() registers and returns its cleanup. */
-import { bindReact, type ReactModule } from './react.js'
+import { bindReact, h, type ReactModule } from './react.js'
 import { t, useLocale, type LocaleSeat } from './locale.js'
 import { RoomIcon } from './components/primitives.js'
-import { RoomPage } from './components/RoomPage.js'
+import { RoomPage, type RoomPageProps } from './components/RoomPage.js'
+import { WorkspaceRooms, type SidebarProps } from './components/WorkspaceRooms.js'
+import { RoomNavigation } from './state/roomNavigation.js'
+import { createHttpHostV2 } from './host/http.js'
+import { defaultSources } from './host/sources.js'
 
 export interface SlotOptions {
   name: string
@@ -20,6 +24,7 @@ export interface SlotsSeat {
 export interface ClientContext {
   slots: SlotsSeat
   locale?: LocaleSeat
+  get?(name: string): unknown
 }
 
 export type Require = (id: string) => unknown
@@ -32,13 +37,32 @@ export function defineRoomPlugin(require: Require): { inject: string[]; apply(ct
       const disposers: Array<() => void> = []
       disposers.push(useLocale(ctx))
       const slots = ctx.slots
+      const navigation = new RoomNavigation()
+      const host = createHttpHostV2({ onRoomsChanged: () => navigation.refresh?.() })
+      const sources = defaultSources(host)
+      function Main(props: Partial<RoomPageProps>) {
+        return h(RoomPage, { sources: props.sources ?? sources, navigation })
+      }
       disposers.push(slots.inject('sidebar.panellist', () => slots.register({
         name: 'sidebar.panellist',
         id: 'harness-room',
         order: 35,
         label: () => t('entry.label'),
       }, RoomIcon)))
-      disposers.push(slots.inject('main', () => slots.register({ name: 'main', key: 'harness-room' }, RoomPage)))
+      disposers.push(slots.inject('main', () => slots.register({ name: 'main', key: 'harness-room' }, Main)))
+      if (ctx.get) disposers.push(slots.inject('sidebar.footer.action', () => {
+        const layout = ctx.get?.('layout') as { selectPanel(id: string): void } | undefined
+        if (!layout?.selectPanel) return () => {}
+        let portal: typeof import('react-dom').createPortal
+        try { portal = (require('react-dom') as typeof import('react-dom')).createPortal }
+        catch { return () => {} }
+        const Sidebar = ({ wide, useWorkspaces }: SidebarProps) => {
+          if (!wide || !useWorkspaces || !portal) return null
+          return h(WorkspaceRooms, { useWorkspaces, portal, navigation, load: host.listWorkspaceRooms,
+            open(id) { navigation.open(id); layout.selectPanel('harness-room') } })
+        }
+        return slots.register({ name: 'sidebar.footer.action', id: 'harness-room.workspaces' }, Sidebar)
+      }))
       return () => {
         for (const dispose of disposers.splice(0)) {
           try {

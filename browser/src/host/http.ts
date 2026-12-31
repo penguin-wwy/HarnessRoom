@@ -7,15 +7,21 @@ export interface HttpHostOptions {
   base?: string
   fetch?: typeof globalThis.fetch
   eventSource?: typeof EventSource
+  onRoomsChanged?(): void
 }
 
-export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
+export interface WorkspaceRoom { id: string; name: string; workspaceId: string }
+
+export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost & {
+  listWorkspaceRooms(signal: AbortSignal): Promise<WorkspaceRoom[]>
+} {
   const catalogListeners = new Set<() => void>()
   const base = (options.base ?? API) + '/v2'
   const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
-  async function call<T>(path: string, body?: object): Promise<T> {
+  async function call<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
     const response = await request(base + path, {
       headers: { accept: 'application/json', 'content-type': 'application/json' },
+      ...(signal && { signal }),
       ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     })
     // A host or proxy may reject a session before the plugin can return its own error envelope.
@@ -33,6 +39,7 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
       throw Object.assign(new Error(message), { code })
     }
     if (envelope?.version !== 2 || envelope.ok !== true) throw new Error('Unsupported room response')
+    if (path === '/room' || path === '/room/cwd' || path === '/room/archive') options.onRoomsChanged?.()
     return payload as T
   }
   const search = (args: object) => {
@@ -42,6 +49,10 @@ export function createHttpHostV2(options: HttpHostOptions = {}): PanelHost {
   }
   return {
     listRooms: () => call('/rooms'),
+    async listWorkspaceRooms(signal) {
+      const result = await call<{ rooms: WorkspaceRoom[] }>('/workspace-rooms', undefined, signal)
+      return result.rooms
+    },
     checkEnvironment: () => call('/environment', {}),
     onModelsChanged(listener) {
       catalogListeners.add(listener)

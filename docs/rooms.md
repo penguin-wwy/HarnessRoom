@@ -49,6 +49,21 @@ the first tag and treats pasted handles as literal text. `@all` expands to
 the current roster for that segment. Segments with the same recipient set
 within one message form a single task per recipient under the default rules.
 
+### Open a room from a workspace
+
+Group the DSH sidebar by workspace and expand the workspace for the
+**Room working directory**. Select a room by its chat icon and name.
+Rooms sharing a directory each get a row. Changing the room directory
+moves its shortcut, and archiving the room removes it.
+
+Exactly one workspace must have that directory as its main folder.
+If none matches, you can add the directory as a workspace in DSH.
+Use **Squad rooms** when several workspaces share the directory, in flat
+or search views, or on versions without compatible sidebar support.
+
+These shortcuts open the existing rooms. They create no extra sessions
+and leave member directories and session assignments unchanged.
+
 ### Change a room's working directory
 
 Select **Edit** next to **Room working directory** under the room title.

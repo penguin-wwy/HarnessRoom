@@ -10,6 +10,7 @@ import { createRoomHttp } from './http.js'
 import { Disposers } from './lifecycle.js'
 import { createNativeAdapter } from './native-adapter.js'
 import { nativeForks } from './native-fork.js'
+import { workspaceRooms } from './native-workspace.js'
 import { createRuntime, type Runtime } from './runtime.js'
 import { createRoomTools } from './tools.js'
 
@@ -75,6 +76,7 @@ export function assembleRoomPlugin(options: MountOptions): MountedPlugin {
     disposers.add('environment', checks.close)
     const http = createRoomHttp({
       rooms: runtime.rooms, admin: app, logger: ctx.logger, checkEnvironment: checks.check,
+      workspaceRooms: () => workspaceRooms(ctx, runtime.rooms),
       ready, accepting: () => accepting,
     })
     disposers.add('route', ctx.webServer.register(http.route))

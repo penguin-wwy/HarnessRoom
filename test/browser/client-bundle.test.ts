@@ -88,3 +88,12 @@ test('the locale seat switches copy and the disposer restores the fallback', asy
   apply({ slots })
   assert.equal(slots.entries.find(entry => entry.name === 'sidebar.panellist')?.label?.(), '小队群聊')
 })
+
+test('a host without React DOM keeps the ordinary room entry and panel', async () => {
+  const { apply } = await plugin()
+  const slots = fakeSlots()
+  const dispose = apply({ slots, get: () => ({ selectPanel() {} }) })
+  assert.deepEqual(slots.entries.map(entry => entry.name), ['sidebar.panellist', 'main'])
+  dispose()
+  assert.equal(slots.entries.length, 0)
+})

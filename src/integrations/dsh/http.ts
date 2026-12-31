@@ -62,6 +62,7 @@ export interface HttpOptions {
   accepting?(): boolean
   /** A feed-only host can omit administration. */
   admin?: RoomAdmin
+  workspaceRooms?: () => Promise<{ id: string; name: string; workspaceId: string }[]>
   checkEnvironment?: () => Promise<EnvironmentReport>
   heartbeatMs?: number
   /** Events a slow connection may fall behind before it is disconnected. */
@@ -533,6 +534,11 @@ export function createRoomHttp(options: HttpOptions): {
       if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
       if (failure) return refuse(res, 503, failure.code, failure.message)
       if (req.method === 'GET') {
+        if (path === '/v2/workspace-rooms' && admin && options.workspaceRooms) {
+          const rooms = await options.workspaceRooms()
+          if (peer.signal.aborted) return refuse(res, 401, 'unauthenticated', 'sign in to DSH')
+          return write(res, 200, { ok: true, rooms })
+        }
         if (path === '/v2/rooms' && admin) {
           const rooms = admin.listRooms().map(({ id, name, contextMode }) => ({ id, name, contextMode, protocol: 2 }))
           const features = {

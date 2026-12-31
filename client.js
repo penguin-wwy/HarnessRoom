@@ -1313,138 +1313,6 @@
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
   }
 
-  // browser/src/host/http.ts
-  var API = "dsh-harness-room/api";
-  function createHttpHostV2(options = {}) {
-    const catalogListeners = /* @__PURE__ */ new Set();
-    const base = (options.base ?? API) + "/v2";
-    const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-    async function call(path, body) {
-      const response = await request(base + path, {
-        headers: { accept: "application/json", "content-type": "application/json" },
-        ...body === void 0 ? {} : { method: "POST", body: JSON.stringify(body) }
-      });
-      const accessError = response.status === 401 ? "unauthenticated" : response.status === 403 ? "forbidden" : void 0;
-      let payload;
-      try {
-        payload = await response.json();
-      } catch {
-        throw Object.assign(new Error(`HTTP ${response.status}`), { code: accessError });
-      }
-      const envelope = payload;
-      if (!response.ok || envelope?.ok === false) {
-        const message = typeof envelope?.error === "string" ? envelope.error : `HTTP ${response.status}`;
-        const code = accessError ?? (typeof envelope?.code === "string" ? envelope.code : void 0);
-        throw Object.assign(new Error(message), { code });
-      }
-      if (envelope?.version !== 2 || envelope.ok !== true) throw new Error("Unsupported room response");
-      return payload;
-    }
-    const search = (args) => {
-      const params = new URLSearchParams();
-      for (const [name, value] of Object.entries(args)) if (value !== void 0) params.set(name, String(value));
-      return params.toString();
-    };
-    return {
-      listRooms: () => call("/rooms"),
-      checkEnvironment: () => call("/environment", {}),
-      onModelsChanged(listener) {
-        catalogListeners.add(listener);
-        return () => {
-          catalogListeners.delete(listener);
-        };
-      },
-      listModels: (input) => call("/models", input),
-      setModel: (input) => call("/member/model", input),
-      listArchives: (input) => call("/archives?" + search(input)),
-      getTimeline: (input) => call("/timeline?" + search(input)),
-      listBackends: (input) => call(`/backends?room=${encodeURIComponent(input.room)}`),
-      createRoom: (input) => call("/room", input),
-      setHistoryPolicy: (input) => call("/room/history-policy", input),
-      setRoomCwd: (input) => call("/room/cwd", input),
-      archiveRoom: (input) => call("/room/archive", input),
-      addMember: (input) => call("/member", input),
-      previewMemberFork: (input) => call("/member/fork/preview", input),
-      addForkedMember: (input) => call("/member/fork", input),
-      setPermissions: (input) => call("/member/permissions", input),
-      respond: (input) => call("/interaction/respond", input),
-      inspect: (input) => {
-        const params = new URLSearchParams({ room: input.room, streamId: input.streamId, taskId: input.taskId });
-        if (input.executionId !== null) params.set("executionId", input.executionId);
-        return call("/task?" + params.toString());
-      },
-      cancel: (input) => call("/task/cancel", input),
-      retry: (input) => call("/task/retry", input),
-      continueQueue: (input) => call("/member/continue", input),
-      recover: (input) => call("/member/recover", input),
-      reset: (input) => call("/member/reset", input),
-      removeMember: (input) => call("/member/remove", input),
-      getState: (room) => call(`/state?room=${encodeURIComponent(room)}`),
-      getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),
-      say: (input) => call("/say", input),
-      askCoordinator: (input) => call("/coordinator/ask", input),
-      orchestrate: (input) => call("/orchestration", input),
-      getSendReceipt: (input) => call("/send-receipt?" + new URLSearchParams(input).toString()),
-      subscribe(room, onEvent, onConnection) {
-        const Source = options.eventSource ?? globalThis.EventSource;
-        if (typeof Source === "undefined") return () => {
-        };
-        const source = new Source(`${base}/events?room=${encodeURIComponent(room)}`);
-        source.onopen = () => onConnection(true);
-        source.onerror = () => onConnection(false);
-        source.onmessage = (event) => {
-          let payload;
-          try {
-            payload = JSON.parse(event.data);
-          } catch {
-            return;
-          }
-          if (payload?.version === 2 && payload.roomId === room && Number.isSafeInteger(payload.cursor)) onEvent(payload);
-        };
-        const invalidate = () => {
-          for (const listener of catalogListeners) listener();
-        };
-        source.addEventListener?.("models-changed", invalidate);
-        return () => {
-          source.removeEventListener?.("models-changed", invalidate);
-          source.close();
-        };
-      }
-    };
-  }
-
-  // browser/src/host/sources.ts
-  function defaultSources(host) {
-    let capabilities;
-    return {
-      directory: {
-        async list() {
-          const result = await host.listRooms();
-          capabilities = result.capabilities;
-          return result.rooms;
-        },
-        capabilities: () => capabilities
-      },
-      ...host.listArchives && host.getTimeline && { history: {
-        listArchives: host.listArchives.bind(host),
-        getTimeline: host.getTimeline.bind(host)
-      } },
-      checkEnvironment: host.checkEnvironment?.bind(host),
-      admin: host,
-      stream: host,
-      inspect: host.inspect?.bind(host),
-      respond: host.respond?.bind(host),
-      continueQueue: host.continueQueue?.bind(host),
-      controls: {
-        allowed: ["cancel", "retry", "recover", "reset"],
-        cancel: host.cancel?.bind(host),
-        retry: host.retry?.bind(host),
-        recover: host.recover?.bind(host),
-        reset: host.reset?.bind(host)
-      }
-    };
-  }
-
   // browser/src/types.ts
   var TASK_ACTIONS = ["cancel", "retry", "recover", "reset"];
   function permitted(controls, action) {
@@ -8263,9 +8131,8 @@ ${SKIN_CSS}
 `;
 
   // browser/src/components/RoomPage.ts
-  var httpSources = defaultSources(createHttpHostV2());
   var emptyDraft = { tokens: [], singleRound: false, clearSignal: 0 };
-  function RoomPage({ sources: resolved = httpSources } = {}) {
+  function RoomPage({ sources: resolved, navigation }) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
     const [reading, setReading] = useState(null);
     const [planTab, setPlanTab] = useState(null);
@@ -8332,6 +8199,8 @@ ${SKIN_CSS}
       const request = ++directoryRequest.current;
       const list = await resolved.directory.list();
       if (request !== directoryRequest.current) return;
+      const target = navigation?.takePending() ?? prefer;
+      if (target && !list.some((room2) => room2.id === target)) navigation?.refresh?.();
       setRooms(list);
       const features = resolved.directory.capabilities?.();
       setCanCheck(features?.diagnostics === true);
@@ -8342,13 +8211,14 @@ ${SKIN_CSS}
       const history = features?.history;
       const available = !!(resolved.history && history?.archives && history.timeline);
       setCanRead(available);
-      if (!available || prefer) setReading(null);
+      if (!available || target) setReading(null);
       setSelectedId((current2) => {
-        const wanted = prefer ?? current2;
-        return wanted !== null && list.some((room2) => room2.id === wanted) ? wanted : list[0]?.id ?? null;
+        const wanted = target ?? current2;
+        if (wanted !== null && list.some((room2) => room2.id === wanted)) return wanted;
+        return target ? null : list[0]?.id ?? null;
       });
       setLoading(false);
-    }, [resolved]);
+    }, [resolved, navigation]);
     useEffect(() => {
       refreshDirectory().catch((cause) => {
         setLoading(false);
@@ -8359,6 +8229,9 @@ ${SKIN_CSS}
           setError(t("startup.invalid-store"));
         } else setError(errorText(cause));
       });
+      return () => {
+        directoryRequest.current++;
+      };
     }, [refreshDirectory]);
     useEffect(() => {
       if (feed.error !== null) setError(feed.error);
@@ -8712,13 +8585,28 @@ ${SKIN_CSS}
       setConfirmRemove(false);
       setReading(target);
     };
-    const select = (id) => {
+    const select = useCallback((id) => {
+      navigation?.takePending();
       setReading(null);
       stick.current = true;
       closeForm();
       setConfirmRemove(false);
       setSelectedId(id);
-    };
+    }, [closeForm, navigation]);
+    useEffect(() => {
+      if (loading || !navigation) return;
+      return navigation.connect((id) => {
+        setError(null);
+        if (rooms.some((room2) => room2.id === id)) select(id);
+        else {
+          void refreshDirectory().catch((cause) => setError(errorText(cause)));
+        }
+      });
+    }, [loading, navigation, rooms, select, refreshDirectory]);
+    useEffect(() => {
+      navigation?.show(reading ? null : selectedId);
+      return () => navigation?.show(null);
+    }, [navigation, reading, selectedId]);
     const denied = (message) => {
       directoryRequest.current++;
       setRooms([]);
@@ -9043,6 +8931,311 @@ ${SKIN_CSS}
     );
   }
 
+  // browser/src/components/WorkspaceRooms.ts
+  var css = `
+.sqr-workspace-room {
+  display:flex; align-items:center; box-sizing:border-box; width:100%; height:32px;
+  gap:var(--dsh-sidebar-label-gap,8px); padding:0 8px;
+  padding-inline-start:calc(var(--dsh-sidebar-row-padding,16px) - var(--dsh-sidebar-paint-inset,4px) + var(--dsh-workspace-indent,0px));
+  border:0; border-inline:var(--dsh-sidebar-paint-inset,4px) solid transparent;
+  border-radius:var(--dsw-radius-md,8px); background:transparent; background-clip:padding-box;
+  color:var(--dsw-alias-label-primary,inherit); cursor:pointer; font:inherit; font-size:14px; text-align:start;
+}
+.sqr-workspace-room + .sqr-workspace-room { margin-top:2px }
+.sqr-workspace-room:is(:hover,:focus-visible,[aria-selected=true]) {
+  background-color:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.15));
+}
+.sqr-workspace-room svg { flex:none; color:var(--dsw-alias-state-business-primary,currentColor) }
+.sqr-workspace-room span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+`;
+  function archivedOnly() {
+    try {
+      return JSON.parse(window.localStorage.getItem("dsh.workspace.view.v5") ?? "null")?.archivedFilter === "only";
+    } catch {
+      return false;
+    }
+  }
+  function watchGroups(root, groups, update) {
+    const targets = /* @__PURE__ */ new Map();
+    const sync = (initial = false) => {
+      const visible = /* @__PURE__ */ new Set();
+      let changed = initial;
+      const headers = archivedOnly() ? [] : root.querySelectorAll(
+        '[data-sidebar-list-area] [role="tree"] [role="treeitem"][data-row-key^="workspace:"][aria-expanded="true"]'
+      );
+      for (const row of headers) {
+        const id = row.dataset.rowKey.slice("workspace:".length);
+        if (!groups.has(id) || visible.has(id) || row.closest("[data-dsh-ssh-remote-projects-host]")) continue;
+        visible.add(id);
+        let target = targets.get(id);
+        if (!target) {
+          target = row.ownerDocument.createElement("div");
+          target.className = "sqr-workspace-rooms";
+          targets.set(id, target);
+          changed = true;
+        }
+        if (row.nextElementSibling !== target) row.after(target);
+      }
+      for (const [id, target] of targets) {
+        if (visible.has(id)) continue;
+        target.remove();
+        targets.delete(id);
+        changed = true;
+      }
+      if (changed) update(new Map(targets));
+    };
+    const observer = new window.MutationObserver((changes) => {
+      if (changes.some((change) => !change.target.closest('[data-row-key^="session:"],.sqr-workspace-rooms'))) sync();
+    });
+    observer.observe(root, { childList: true, subtree: true, attributeFilter: ["aria-expanded", "data-row-key"] });
+    sync(true);
+    return () => {
+      observer.disconnect();
+      for (const target of targets.values()) target.remove();
+    };
+  }
+  function WorkspaceRooms({ useWorkspaces, portal, navigation, load, open }) {
+    const { useEffect, useMemo, useRef, useState } = hooks;
+    const anchor = useRef(null);
+    const [active, setActive] = useState(navigation.current);
+    const [rooms, setRooms] = useState([]);
+    const [targets, setTargets] = useState(/* @__PURE__ */ new Map());
+    const directories = useWorkspaces((s) => s.items.length ? JSON.stringify(s.items.map((w2) => [w2.workspaceId, w2.path])) : "");
+    useEffect(() => {
+      navigation.highlight = setActive;
+      return () => {
+        navigation.highlight = void 0;
+      };
+    }, [navigation]);
+    useEffect(() => {
+      if (!directories) {
+        setRooms([]);
+        return;
+      }
+      let request;
+      const refresh = () => {
+        request?.abort();
+        request = new AbortController();
+        const { signal } = request;
+        void load(signal).then((rows) => {
+          if (!signal.aborted) setRooms((current2) => current2.length === rows.length && current2.every((room, i) => room.id === rows[i]?.id && room.workspaceId === rows[i]?.workspaceId && room.name === rows[i]?.name) ? current2 : rows);
+        }).catch(() => {
+          if (!signal.aborted) setRooms([]);
+        });
+      };
+      navigation.refresh = refresh;
+      window.addEventListener("focus", refresh);
+      refresh();
+      return () => {
+        request?.abort();
+        navigation.refresh = void 0;
+        window.removeEventListener("focus", refresh);
+      };
+    }, [directories, load, navigation]);
+    const groups = useMemo(() => {
+      const result = /* @__PURE__ */ new Map();
+      for (const room of rooms) {
+        const group = result.get(room.workspaceId) ?? [];
+        group.push(room);
+        result.set(room.workspaceId, group);
+      }
+      return result;
+    }, [rooms]);
+    useEffect(() => {
+      const root = anchor.current?.closest('[data-slot="sidebar"]')?.querySelector('[data-slot="sidebar.workspaces"]');
+      if (!root || !groups.size) {
+        setTargets((current2) => current2.size ? /* @__PURE__ */ new Map() : current2);
+        return;
+      }
+      return watchGroups(root, groups, setTargets);
+    }, [groups]);
+    return h(
+      Fragment,
+      null,
+      el("style", { ref: anchor }, css),
+      ...Array.from(targets, ([id, target]) => portal(groups.get(id)?.map((room) => {
+        const title = t("entry.label") + " · " + room.name;
+        return el("button", {
+          type: "button",
+          key: room.id,
+          className: "sqr-workspace-room",
+          role: "treeitem",
+          "aria-selected": room.id === active,
+          "aria-label": title,
+          title,
+          onClick: () => open(room.id)
+        }, h(RoomIcon, { size: 16 }), el("span", { dir: "auto" }, room.name));
+      }), target, id))
+    );
+  }
+
+  // browser/src/state/roomNavigation.ts
+  var RoomNavigation = class {
+    pending;
+    select;
+    current = null;
+    highlight;
+    refresh;
+    open(id) {
+      this.pending = id;
+      this.select?.(id);
+    }
+    takePending() {
+      const id = this.pending;
+      this.pending = void 0;
+      return id;
+    }
+    connect(select) {
+      this.select = select;
+      if (this.pending !== void 0) select(this.pending);
+      return () => {
+        this.select = void 0;
+      };
+    }
+    show(id) {
+      this.current = id;
+      this.highlight?.(id);
+    }
+  };
+
+  // browser/src/host/http.ts
+  var API = "dsh-harness-room/api";
+  function createHttpHostV2(options = {}) {
+    const catalogListeners = /* @__PURE__ */ new Set();
+    const base = (options.base ?? API) + "/v2";
+    const request = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    async function call(path, body, signal) {
+      const response = await request(base + path, {
+        headers: { accept: "application/json", "content-type": "application/json" },
+        ...signal && { signal },
+        ...body === void 0 ? {} : { method: "POST", body: JSON.stringify(body) }
+      });
+      const accessError = response.status === 401 ? "unauthenticated" : response.status === 403 ? "forbidden" : void 0;
+      let payload;
+      try {
+        payload = await response.json();
+      } catch {
+        throw Object.assign(new Error(`HTTP ${response.status}`), { code: accessError });
+      }
+      const envelope = payload;
+      if (!response.ok || envelope?.ok === false) {
+        const message = typeof envelope?.error === "string" ? envelope.error : `HTTP ${response.status}`;
+        const code = accessError ?? (typeof envelope?.code === "string" ? envelope.code : void 0);
+        throw Object.assign(new Error(message), { code });
+      }
+      if (envelope?.version !== 2 || envelope.ok !== true) throw new Error("Unsupported room response");
+      if (path === "/room" || path === "/room/cwd" || path === "/room/archive") options.onRoomsChanged?.();
+      return payload;
+    }
+    const search = (args) => {
+      const params = new URLSearchParams();
+      for (const [name, value] of Object.entries(args)) if (value !== void 0) params.set(name, String(value));
+      return params.toString();
+    };
+    return {
+      listRooms: () => call("/rooms"),
+      async listWorkspaceRooms(signal) {
+        const result = await call("/workspace-rooms", void 0, signal);
+        return result.rooms;
+      },
+      checkEnvironment: () => call("/environment", {}),
+      onModelsChanged(listener) {
+        catalogListeners.add(listener);
+        return () => {
+          catalogListeners.delete(listener);
+        };
+      },
+      listModels: (input) => call("/models", input),
+      setModel: (input) => call("/member/model", input),
+      listArchives: (input) => call("/archives?" + search(input)),
+      getTimeline: (input) => call("/timeline?" + search(input)),
+      listBackends: (input) => call(`/backends?room=${encodeURIComponent(input.room)}`),
+      createRoom: (input) => call("/room", input),
+      setHistoryPolicy: (input) => call("/room/history-policy", input),
+      setRoomCwd: (input) => call("/room/cwd", input),
+      archiveRoom: (input) => call("/room/archive", input),
+      addMember: (input) => call("/member", input),
+      previewMemberFork: (input) => call("/member/fork/preview", input),
+      addForkedMember: (input) => call("/member/fork", input),
+      setPermissions: (input) => call("/member/permissions", input),
+      respond: (input) => call("/interaction/respond", input),
+      inspect: (input) => {
+        const params = new URLSearchParams({ room: input.room, streamId: input.streamId, taskId: input.taskId });
+        if (input.executionId !== null) params.set("executionId", input.executionId);
+        return call("/task?" + params.toString());
+      },
+      cancel: (input) => call("/task/cancel", input),
+      retry: (input) => call("/task/retry", input),
+      continueQueue: (input) => call("/member/continue", input),
+      recover: (input) => call("/member/recover", input),
+      reset: (input) => call("/member/reset", input),
+      removeMember: (input) => call("/member/remove", input),
+      getState: (room) => call(`/state?room=${encodeURIComponent(room)}`),
+      getHistory: (room, since = 0) => call(`/history?room=${encodeURIComponent(room)}&since=${since}`),
+      say: (input) => call("/say", input),
+      askCoordinator: (input) => call("/coordinator/ask", input),
+      orchestrate: (input) => call("/orchestration", input),
+      getSendReceipt: (input) => call("/send-receipt?" + new URLSearchParams(input).toString()),
+      subscribe(room, onEvent, onConnection) {
+        const Source = options.eventSource ?? globalThis.EventSource;
+        if (typeof Source === "undefined") return () => {
+        };
+        const source = new Source(`${base}/events?room=${encodeURIComponent(room)}`);
+        source.onopen = () => onConnection(true);
+        source.onerror = () => onConnection(false);
+        source.onmessage = (event) => {
+          let payload;
+          try {
+            payload = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          if (payload?.version === 2 && payload.roomId === room && Number.isSafeInteger(payload.cursor)) onEvent(payload);
+        };
+        const invalidate = () => {
+          for (const listener of catalogListeners) listener();
+        };
+        source.addEventListener?.("models-changed", invalidate);
+        return () => {
+          source.removeEventListener?.("models-changed", invalidate);
+          source.close();
+        };
+      }
+    };
+  }
+
+  // browser/src/host/sources.ts
+  function defaultSources(host) {
+    let capabilities;
+    return {
+      directory: {
+        async list() {
+          const result = await host.listRooms();
+          capabilities = result.capabilities;
+          return result.rooms;
+        },
+        capabilities: () => capabilities
+      },
+      ...host.listArchives && host.getTimeline && { history: {
+        listArchives: host.listArchives.bind(host),
+        getTimeline: host.getTimeline.bind(host)
+      } },
+      checkEnvironment: host.checkEnvironment?.bind(host),
+      admin: host,
+      stream: host,
+      inspect: host.inspect?.bind(host),
+      respond: host.respond?.bind(host),
+      continueQueue: host.continueQueue?.bind(host),
+      controls: {
+        allowed: ["cancel", "retry", "recover", "reset"],
+        cancel: host.cancel?.bind(host),
+        retry: host.retry?.bind(host),
+        recover: host.recover?.bind(host),
+        reset: host.reset?.bind(host)
+      }
+    };
+  }
+
   // browser/src/plugin.ts
   function defineRoomPlugin(require2) {
     bindReact(require2("react"));
@@ -9052,13 +9245,45 @@ ${SKIN_CSS}
         const disposers = [];
         disposers.push(useLocale(ctx));
         const slots = ctx.slots;
+        const navigation = new RoomNavigation();
+        const host = createHttpHostV2({ onRoomsChanged: () => navigation.refresh?.() });
+        const sources = defaultSources(host);
+        function Main(props) {
+          return h(RoomPage, { sources: props.sources ?? sources, navigation });
+        }
         disposers.push(slots.inject("sidebar.panellist", () => slots.register({
           name: "sidebar.panellist",
           id: "harness-room",
           order: 35,
           label: () => t("entry.label")
         }, RoomIcon)));
-        disposers.push(slots.inject("main", () => slots.register({ name: "main", key: "harness-room" }, RoomPage)));
+        disposers.push(slots.inject("main", () => slots.register({ name: "main", key: "harness-room" }, Main)));
+        if (ctx.get) disposers.push(slots.inject("sidebar.footer.action", () => {
+          const layout = ctx.get?.("layout");
+          if (!layout?.selectPanel) return () => {
+          };
+          let portal;
+          try {
+            portal = require2("react-dom").createPortal;
+          } catch {
+            return () => {
+            };
+          }
+          const Sidebar = ({ wide, useWorkspaces }) => {
+            if (!wide || !useWorkspaces || !portal) return null;
+            return h(WorkspaceRooms, {
+              useWorkspaces,
+              portal,
+              navigation,
+              load: host.listWorkspaceRooms,
+              open(id) {
+                navigation.open(id);
+                layout.selectPanel("harness-room");
+              }
+            });
+          };
+          return slots.register({ name: "sidebar.footer.action", id: "harness-room.workspaces" }, Sidebar);
+        }));
         return () => {
           for (const dispose of disposers.splice(0)) {
             try {

@@ -24,9 +24,9 @@ test('browser sources import no Node module and use no Node global', async () =>
     const code = await readFile(file, 'utf8')
     assert.doesNotMatch(code, /from '(node:|fs|path|child_process)/, file)
     assert.doesNotMatch(code, /\b(process\.|Buffer\b|__dirname|__filename)/, file)
-    // The only require is the host module table handed to the plugin factory.
+    // Only the host's React and React DOM (workspace portals) may come from the module table.
     const calls = code.match(/require\([^)]*\)/g) ?? []
-    assert.deepEqual(calls, file.endsWith('plugin.ts') ? ["require('react')"] : [], file)
+    assert.deepEqual(calls, file.endsWith('plugin.ts') ? ["require('react')", "require('react-dom')"] : [], file)
   }
 })
 
