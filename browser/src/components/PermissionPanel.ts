@@ -47,8 +47,8 @@ function describe(kind: Backend['kind'], field: PermissionField, values: Permiss
   return desired && !Object.hasOwn(values, field.name) ? t('permission.inherited') + ' · ' + label : label
 }
 
-function refusal(cause: unknown): string {
-  switch (errorCode(cause)) {
+function refusal(code: string): string {
+  switch (code) {
     case 'stale-configuration': return t('permission.conflict')
     case 'member-busy': return t('permission.busy')
     case 'forbidden': return t('permission.denied')
@@ -118,8 +118,9 @@ export function PermissionPanel(props: Props): ReactElement {
       onRefresh()
     } catch (cause) {
       if (!live.current) return
-      setError(refusal(cause))
-      if (errorCode(cause) === 'stale-configuration') setChoice(null)
+      const code = errorCode(cause) || 'unknown'
+      setError(code)
+      if (code === 'stale-configuration') setChoice(null)
       onRefresh()
     } finally {
       inFlight.current = false
@@ -127,7 +128,7 @@ export function PermissionPanel(props: Props): ReactElement {
     }
   }
 
-  const alert = error ?? (changed && !saving ? t('permission.conflict') : null)
+  const alert = error ? refusal(error) : changed && !saving ? t('permission.conflict') : null
   const fallback = props.capabilitiesError !== null ? t('members.capabilitiesError')
     : backends === null ? t('members.capabilitiesLoading') : t('permission.readOnlyRoute')
   return el('section', { className: 'sqr-permissions', 'aria-label': t('members.fieldPermission') + ' ' + title },

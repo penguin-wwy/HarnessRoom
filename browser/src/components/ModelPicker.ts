@@ -28,8 +28,8 @@ type Props = {
 const option = (entry: ModelChoice) => el('option', { key: entry.id, value: entry.id, title: entry.id },
   entry.label.toLowerCase() === entry.id.toLowerCase() ? entry.label : entry.label + ' · ' + entry.id)
 
-export function modelError(cause: unknown) {
-  switch (errorCode(cause)) {
+export function modelError(code: string) {
+  switch (code) {
     case 'invalid-model': return t('model.invalid')
     case 'unsupported-effort': return t('model.invalidEffort')
     case 'model-provider-locked': return t('model.locked')
@@ -69,7 +69,7 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, in
     void load({ room, kind, ...(transport && { transport }), ...(memberId && { memberId }),
       ...(provider && { provider }), ...(target && { model: target }), ...(acp && discover && { discover: true }) })
       .then(({ catalog }) => { if (active) setResult({ key, catalog }) })
-      .catch(error => { if (active) setResult({ key, error: modelError(error) }) })
+      .catch(error => { if (active) setResult({ key, error: errorCode(error) || 'unknown' }) })
     return () => { active = false }
   }, [key, load, room, kind, transport, memberId, provider, target, acp, discover])
   const current = result?.key === key ? result : undefined
@@ -93,7 +93,7 @@ export function ModelPicker({ room, kind, transport, memberId, value, locked, in
   const defaultEffort = (sameModel ? inherited.reasoningEffort : undefined) ?? (active ? active.defaultEffort : undefined)
   const empty = t('model.default')
   const idLabel = kind === 'codex' ? t('members.codexModel') : kind === 'dsh' ? t('members.modelDsh') : t('members.fieldModel')
-  const status = loading ? t('model.loading') : current.error ??
+  const status = loading ? t('model.loading') : current.error ? modelError(current.error) :
     (catalog?.status === 'authentication_required' ? t('model.login') : needsProbe ? t('model.probeHint')
       : catalog?.status === 'unavailable' ? t('model.unavailable') : catalog?.status === 'partial' ? t('model.partial') : '')
   function chooseModel(id: string) {
@@ -211,6 +211,7 @@ export function ModelPanel({ member, settings, load, watch, save, close, reload 
   const sent = useRef(false)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const stale = settings.revision !== initial.revision
+  const alert = stale ? t('model.stale') : error && modelError(error)
   const incomplete = member.adapter.kind === 'dsh' && !!value.provider.trim() !== !!value.model.trim()
   async function submit() {
     if (stale || incomplete || sent.current || !alive.current) return
@@ -225,7 +226,7 @@ export function ModelPanel({ member, settings, load, watch, save, close, reload 
         ...(value.reasoningEffort && { reasoningEffort: value.reasoningEffort }) })
       if (alive.current) close()
     } catch (cause) {
-      if (alive.current) setError(modelError(cause))
+      if (alive.current) setError(errorCode(cause) || 'unknown')
     } finally {
       if (alive.current) { setBusy(false); sent.current = false; reload() }
     }
@@ -237,7 +238,7 @@ export function ModelPanel({ member, settings, load, watch, save, close, reload 
       el('button', { type: 'button', className: 'sqr-ghost-button', onClick: close, 'data-action': 'close-model' }, t('permission.close'))),
     h(ModelPicker, { room: member.roomId, memberId: member.id, kind: member.adapter.kind, transport: member.adapter.transport,
       load, watch, value, change, disabled: busy || stale, locked: settings.providerLocked }),
-    error || stale ? el('div', { role: 'alert', className: 'sqr-form-error' }, stale ? t('model.stale') : error) : null,
+    alert ? el('div', { role: 'alert', className: 'sqr-form-error' }, alert) : null,
     el('div', { className: 'sqr-actions' },
       el('button', { type: 'button', className: 'sqr-button', 'data-action': 'save-model', disabled: busy || stale || incomplete,
         onClick: () => { void submit() } }, t('model.save'))))

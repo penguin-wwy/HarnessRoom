@@ -24,6 +24,10 @@ root. Keep the directory available while the profile links to it.
 dsh plugin --profile web add "$PWD"
 ```
 
+Choose English or 中文 in DSH under **Settings → General → Language**.
+The sidebar and open room update immediately. Drafts and unfinished forms
+stay in place. Room names, messages and member replies keep their original text.
+
 1. Open **Squad rooms** and click **New room**. Enter the project's absolute path on the DSH host under **Room working directory**. Leave it blank to use the DSH startup directory. For a team working on one problem, change **Context mode** from the default `group` to [`full`](context.md#context-and-storage). Messages to one member can then inform another member’s next task.
 2. Add a member. Give it a unique handle and choose a backend and connection.
    You can set its role, instructions, model and available permissions. Leave

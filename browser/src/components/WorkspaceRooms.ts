@@ -1,5 +1,5 @@
 import type { createPortal } from 'react-dom'
-import { t } from '../locale.js'
+import { t, useLocaleUpdates } from '../locale.js'
 import { el, Fragment, h, hooks, type ReactElement } from '../react.js'
 import type { WorkspaceRoom } from '../host/http.js'
 import type { RoomNavigation } from '../state/roomNavigation.js'
@@ -91,6 +91,7 @@ function watchGroups(root: Element, groups: Map<string, WorkspaceRoom[]>, update
 
 /** The footer is mounted with its sidebar, even when the panel shortcut is unpinned. */
 export function WorkspaceRooms({ useWorkspaces, portal, navigation, load, open }: Props): ReactElement {
+  useLocaleUpdates()
   const { useEffect, useMemo, useRef, useState } = hooks
   const anchor = useRef<HTMLStyleElement>(null)
   const [active, setActive] = useState(navigation.current)

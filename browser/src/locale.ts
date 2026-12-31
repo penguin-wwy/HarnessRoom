@@ -3,6 +3,7 @@ import { historyLabels } from './history-labels.js'
 import { nativeLabels } from './native-labels.js'
 import { coordinationLabels } from './coordination-labels.js'
 import { forkLabels } from './fork-labels.js'
+import { hooks } from './react.js'
 export const NAMESPACE = 'dsh-harness-room'
 
 const ZH: Record<string, string> = {
@@ -867,36 +868,47 @@ const EN: Record<string, string> = {
   'connection.offline': 'Disconnected; showing the last snapshot.',
 }
 
-let translate: (key: string) => string = key => ZH[key] ?? key
-
-export const t = (key: string): string => translate(key)
-
 export interface LocaleSeat {
   register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void
   bind(namespace: string): (key: string) => string | undefined
+  getSnapshot?(): { active: string }
+  subscribe?(listener: () => void): () => void
 }
 
-/** Register this plugin's dictionaries and bind the active one. */
-export function useLocale(ctx: { locale?: LocaleSeat }): () => void {
+let active: { locale: LocaleSeat; translate: ReturnType<LocaleSeat['bind']> } | undefined
+
+export function t(key: string): string {
   try {
-    const locale = ctx.locale
+    return active?.translate(key) ?? ZH[key] ?? key
+  } catch {
+    return ZH[key] ?? key
+  }
+}
+
+const subscribe = (listener: () => void) => active?.locale.subscribe?.(listener) ?? (() => {})
+export const language = () => active?.locale.getSnapshot?.().active ?? 'zh'
+
+/** Watch the language at each independent React root without remounting its children. */
+export function useLocaleUpdates(): void {
+  hooks.useSyncExternalStore(subscribe, language, language)
+}
+
+export function registerLocale(ctx: { locale?: LocaleSeat; get?(name: string): unknown }): () => void {
+  try {
+    // Cordis only exposes injected services as properties. Keep locale optional on older hosts.
+    const locale = (ctx.get?.('locale') as LocaleSeat | undefined) ?? ctx.locale
     if (locale === undefined) return () => {}
     const dispose = locale.register(NAMESPACE, { zh: ZH, en: EN })
     try {
-      const bound = locale.bind(NAMESPACE)
-      translate = (key) => {
-        try {
-          return bound(key) ?? ZH[key] ?? key
-        } catch {
-          return ZH[key] ?? key
-        }
+      const binding = { locale, translate: locale.bind(NAMESPACE) }
+      active = binding
+      return () => {
+        if (active === binding) active = undefined
+        dispose()
       }
     } catch {
-      translate = key => ZH[key] ?? key
-    }
-    return () => {
-      translate = key => ZH[key] ?? key
       dispose()
+      return () => {}
     }
   } catch {
     return () => {}

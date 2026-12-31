@@ -312,8 +312,8 @@
     hidden: ["当前房间仅支持规则分发。", "This room only supports rule-based routing."],
     settingsOnly: ["请在编排设置中启用管理员。", "Enable the coordinator in settings."]
   };
-  function coordinationLabels(language) {
-    return Object.fromEntries(Object.entries(labels3).map(([key, values]) => ["coord." + key, values[language === "zh" ? 0 : 1]]));
+  function coordinationLabels(language2) {
+    return Object.fromEntries(Object.entries(labels3).map(([key, values]) => ["coord." + key, values[language2 === "zh" ? 0 : 1]]));
   }
 
   // browser/src/fork-labels.ts
@@ -359,8 +359,8 @@
     "fork-expired": ["检查结果已失效，请重新检查会话。", "This check has expired. Check the thread again."],
     "fork-uncertain": ["添加结果未确认。请先核对房间成员和原客户端中的分支，避免重复创建。", "The result is unknown. Check the roster and existing forks before creating another."]
   };
-  function forkLabels(language) {
-    return Object.fromEntries(Object.entries(labels4).map(([key, values]) => ["fork." + key, values[language === "zh" ? 0 : 1]]));
+  function forkLabels(language2) {
+    return Object.fromEntries(Object.entries(labels4).map(([key, values]) => ["fork." + key, values[language2 === "zh" ? 0 : 1]]));
   }
 
   // browser/src/locale.ts
@@ -1225,30 +1225,38 @@
     "context.direct": "direct",
     "connection.offline": "Disconnected; showing the last snapshot."
   };
-  var translate = (key) => ZH[key] ?? key;
-  var t = (key) => translate(key);
-  function useLocale(ctx) {
+  var active;
+  function t(key) {
     try {
-      const locale = ctx.locale;
+      return active?.translate(key) ?? ZH[key] ?? key;
+    } catch {
+      return ZH[key] ?? key;
+    }
+  }
+  var subscribe = (listener) => active?.locale.subscribe?.(listener) ?? (() => {
+  });
+  var language = () => active?.locale.getSnapshot?.().active ?? "zh";
+  function useLocaleUpdates() {
+    hooks.useSyncExternalStore(subscribe, language, language);
+  }
+  function registerLocale(ctx) {
+    try {
+      const locale = ctx.get?.("locale") ?? ctx.locale;
       if (locale === void 0) return () => {
       };
       const dispose = locale.register(NAMESPACE, { zh: ZH, en: EN });
       try {
-        const bound = locale.bind(NAMESPACE);
-        translate = (key) => {
-          try {
-            return bound(key) ?? ZH[key] ?? key;
-          } catch {
-            return ZH[key] ?? key;
-          }
+        const binding = { locale, translate: locale.bind(NAMESPACE) };
+        active = binding;
+        return () => {
+          if (active === binding) active = void 0;
+          dispose();
         };
       } catch {
-        translate = (key) => ZH[key] ?? key;
-      }
-      return () => {
-        translate = (key) => ZH[key] ?? key;
         dispose();
-      };
+        return () => {
+        };
+      }
     } catch {
       return () => {
       };
@@ -1803,7 +1811,7 @@
       } catch (cause) {
         if (!alive.current) return;
         const code = errorCode(cause);
-        setError(t(code === "stale-configuration" ? "limits.stale" : code === "unauthenticated" || code === "forbidden" ? "action.denied" : "limits.failed"));
+        setError(code === "stale-configuration" ? "limits.stale" : code === "unauthenticated" || code === "forbidden" ? "action.denied" : "limits.failed");
       } finally {
         saving.current = false;
         if (alive.current) {
@@ -1819,7 +1827,7 @@
       el(
         "div",
         { className: "sqr-limit-footer" },
-        stale || error ? el("span", { className: "sqr-form-error", role: "alert" }, stale ? t("limits.stale") : error) : el("span", { className: "sqr-muted" }, t("limits.next")),
+        stale || error ? el("span", { className: "sqr-form-error", role: "alert" }, t(stale ? "limits.stale" : error)) : el("span", { className: "sqr-muted" }, t("limits.next")),
         el(
           "div",
           { className: "sqr-actions" },
@@ -4618,7 +4626,7 @@ Please report this to https://github.com/markedjs/marked.`;
           row.plan.rounds.length ? " · " + t("coord.round") + " " + row.plan.rounds.join(".") : ""
         ) : null,
         m?.model ? el("span", { className: "sqr-badge" }, [m.model, m.reasoningEffort].filter(Boolean).join(" · ")) : null,
-        el("time", { dateTime: at2 }, new Date(at2).toLocaleString()),
+        el("time", { dateTime: at2 }, new Date(at2).toLocaleString(language())),
         body.toggle
       ),
       row.trigger ? el(
@@ -4703,7 +4711,7 @@ Please report this to https://github.com/markedjs/marked.`;
           denied();
           return;
         }
-        setError(t(code === "stale-page" ? "history.stale" : "history.failed"));
+        setError(code === "stale-page" ? "history.stale" : "history.failed");
       } finally {
         if (generation === epoch.current) setLoading(false);
       }
@@ -4787,9 +4795,9 @@ Please report this to https://github.com/markedjs/marked.`;
             onClick: () => navigate({ kind: "room", archived: true, room: item.id, name: item.name })
           },
           el("strong", null, item.name),
-          el("time", { dateTime: item.archivedAt }, new Date(item.archivedAt).toLocaleString())
+          el("time", { dateTime: item.archivedAt }, new Date(item.archivedAt).toLocaleString(language()))
         )),
-        error ? el("div", { className: "sqr-banner", role: "alert" }, error) : null,
+        error ? el("div", { className: "sqr-banner", role: "alert" }, t(error)) : null,
         loading ? el("div", { className: "sqr-empty", role: "status" }, t("loading")) : !error && !page.entries.length && !page.archives.length ? el("div", { className: "sqr-empty" }, t(room ? "history.empty" : "history.none")) : null,
         page.next && !error ? el("button", {
           type: "button",
@@ -4829,7 +4837,7 @@ Please report this to https://github.com/markedjs/marked.`;
       if (!row || !msg || msg.seq !== row.seq || !row.segmentIds.length) return;
       const parts = msg.segments.filter((s) => s.groupId === row.groupId && s.recipients.includes(member.id));
       if (parts.length !== row.segmentIds.length || parts.some((part, i) => part.id !== row.segmentIds[i])) return;
-      return "#" + msg.seq + " · " + new Date(msg.createdAt).toLocaleString() + " · " + parts.map((s) => s.text).join("\n");
+      return "#" + msg.seq + " · " + new Date(msg.createdAt).toLocaleString(language()) + " · " + parts.map((s) => s.text).join("\n");
     });
     const complete = tasks.every(Boolean);
     const canContinue = recovery.canContinue && complete;
@@ -4916,8 +4924,8 @@ Please report this to https://github.com/markedjs/marked.`;
     { key: entry.id, value: entry.id, title: entry.id },
     entry.label.toLowerCase() === entry.id.toLowerCase() ? entry.label : entry.label + " · " + entry.id
   );
-  function modelError(cause) {
-    switch (errorCode(cause)) {
+  function modelError(code) {
+    switch (code) {
       case "invalid-model":
         return t("model.invalid");
       case "unsupported-effort":
@@ -4957,7 +4965,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const key = JSON.stringify([room, kind, transport, memberId, provider, target, discover, refresh]);
     const [result, setResult] = useState(null);
     useEffect(() => {
-      let active2 = true;
+      let active3 = true;
       void load({
         room,
         kind,
@@ -4967,12 +4975,12 @@ Please report this to https://github.com/markedjs/marked.`;
         ...target && { model: target },
         ...acp && discover && { discover: true }
       }).then(({ catalog: catalog2 }) => {
-        if (active2) setResult({ key, catalog: catalog2 });
+        if (active3) setResult({ key, catalog: catalog2 });
       }).catch((error) => {
-        if (active2) setResult({ key, error: modelError(error) });
+        if (active3) setResult({ key, error: errorCode(error) || "unknown" });
       });
       return () => {
-        active2 = false;
+        active3 = false;
       };
     }, [key, load, room, kind, transport, memberId, provider, target, acp, discover]);
     const current2 = result?.key === key ? result : void 0;
@@ -4989,13 +4997,13 @@ Please report this to https://github.com/markedjs/marked.`;
     const manualProvider = customProvider || !loading && (!providers.length || !!value.provider && !providers.some((p) => p.id === value.provider));
     const incomplete = kind === "dsh" && !inherited && !!value.provider.trim() !== !!value.model.trim();
     const defaultModel = inherited?.model ?? catalog?.defaultModel;
-    const active = !manual && !incomplete && (selected || !value.model && models.find((m) => m.id === defaultModel));
-    const efforts = active ? active.efforts : [];
+    const active2 = !manual && !incomplete && (selected || !value.model && models.find((m) => m.id === defaultModel));
+    const efforts = active2 ? active2.efforts : [];
     const sameModel = inherited && (!value.model || value.model === inherited.model);
-    const defaultEffort = (sameModel ? inherited.reasoningEffort : void 0) ?? (active ? active.defaultEffort : void 0);
+    const defaultEffort = (sameModel ? inherited.reasoningEffort : void 0) ?? (active2 ? active2.defaultEffort : void 0);
     const empty2 = t("model.default");
     const idLabel = kind === "codex" ? t("members.codexModel") : kind === "dsh" ? t("members.modelDsh") : t("members.fieldModel");
-    const status = loading ? t("model.loading") : current2.error ?? (catalog?.status === "authentication_required" ? t("model.login") : needsProbe ? t("model.probeHint") : catalog?.status === "unavailable" ? t("model.unavailable") : catalog?.status === "partial" ? t("model.partial") : "");
+    const status = loading ? t("model.loading") : current2.error ? modelError(current2.error) : catalog?.status === "authentication_required" ? t("model.login") : needsProbe ? t("model.probeHint") : catalog?.status === "unavailable" ? t("model.unavailable") : catalog?.status === "partial" ? t("model.partial") : "";
     function chooseModel(id) {
       setCustom(false);
       if (acp) {
@@ -5181,6 +5189,7 @@ Please report this to https://github.com/markedjs/marked.`;
       };
     }, []);
     const stale = settings.revision !== initial.revision;
+    const alert = stale ? t("model.stale") : error && modelError(error);
     const incomplete = member.adapter.kind === "dsh" && !!value.provider.trim() !== !!value.model.trim();
     async function submit() {
       if (stale || incomplete || sent.current || !alive.current) return;
@@ -5200,7 +5209,7 @@ Please report this to https://github.com/markedjs/marked.`;
         });
         if (alive.current) close();
       } catch (cause) {
-        if (alive.current) setError(modelError(cause));
+        if (alive.current) setError(errorCode(cause) || "unknown");
       } finally {
         if (alive.current) {
           setBusy(false);
@@ -5231,7 +5240,7 @@ Please report this to https://github.com/markedjs/marked.`;
         disabled: busy || stale,
         locked: settings.providerLocked
       }),
-      error || stale ? el("div", { role: "alert", className: "sqr-form-error" }, stale ? t("model.stale") : error) : null,
+      alert ? el("div", { role: "alert", className: "sqr-form-error" }, alert) : null,
       el(
         "div",
         { className: "sqr-actions" },
@@ -5374,11 +5383,11 @@ Please report this to https://github.com/markedjs/marked.`;
             onClick: check
           }, label(draft.checking ? "checking" : point ? "checked" : "check"))
         ),
-        draft.error ? el("div", { className: "sqr-form-error", role: "alert" }, draft.error) : null,
+        draft.errorKey ? el("div", { className: "sqr-form-error", role: "alert" }, t(draft.errorKey)) : null,
         point ? el(
           "div",
           { className: "sqr-fork-preview", role: "status" },
-          el("strong", null, label(agy ? "updated" : "through") + " " + new Date(point.completedAt).toLocaleString()),
+          el("strong", null, label(agy ? "updated" : "through") + " " + new Date(point.completedAt).toLocaleString(language())),
           el("span", null, [point.provider, point.model, point.reasoningEffort].filter(Boolean).join(" · ")),
           native ? el("span", null, label("preset") + " · " + (point.preset || label("defaultPreset"))) : null,
           point.active ? el("span", null, label("active")) : null,
@@ -5881,8 +5890,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const label3 = optionText(kind, value, option2?.label);
     return desired && !Object.hasOwn(values, field.name) ? t("permission.inherited") + " · " + label3 : label3;
   }
-  function refusal(cause) {
-    switch (errorCode(cause)) {
+  function refusal(code) {
+    switch (code) {
       case "stale-configuration":
         return t("permission.conflict");
       case "member-busy":
@@ -5960,15 +5969,16 @@ Please report this to https://github.com/markedjs/marked.`;
         onRefresh();
       } catch (cause) {
         if (!live.current) return;
-        setError(refusal(cause));
-        if (errorCode(cause) === "stale-configuration") setChoice(null);
+        const code = errorCode(cause) || "unknown";
+        setError(code);
+        if (code === "stale-configuration") setChoice(null);
         onRefresh();
       } finally {
         inFlight.current = false;
         if (live.current) setSaving(false);
       }
     };
-    const alert = error ?? (changed && !saving ? t("permission.conflict") : null);
+    const alert = error ? refusal(error) : changed && !saving ? t("permission.conflict") : null;
     const fallback = props.capabilitiesError !== null ? t("members.capabilitiesError") : backends === null ? t("members.capabilitiesLoading") : t("permission.readOnlyRoute");
     return el(
       "section",
@@ -6293,14 +6303,14 @@ Please report this to https://github.com/markedjs/marked.`;
         request = { ...input, kind: "input", answers };
       }
       submitting.current = true;
-      setNotice(t("interaction.submitting"));
+      setNotice("interaction.submitting");
       setValues({});
       try {
         await respond(request);
       } catch (cause) {
         if (!live.current) return;
         const code = errorCode(cause);
-        setNotice(t(code === "interaction-handled" || code === "interaction-expired" || code === "stale-execution" ? "interaction.expired" : "interaction.unknown"));
+        setNotice(code === "interaction-handled" || code === "interaction-expired" || code === "stale-execution" ? "interaction.expired" : "interaction.unknown");
       } finally {
         if (live.current) display.reload?.();
       }
@@ -6313,7 +6323,7 @@ Please report this to https://github.com/markedjs/marked.`;
         "span",
         { className: "sqr-between" },
         el("strong", null, t("interaction." + card.kind) + " · " + card.title),
-        el("span", { role: "status" }, card.state === "pending" && notice ? notice : t("interaction." + card.state))
+        el("span", { role: "status" }, t(card.state === "pending" && notice ? notice : "interaction." + card.state))
       ),
       card.kind === "approval" ? approvalScope(card.scope) : null,
       allowed && !sending ? card.kind === "approval" ? el("span", { className: "sqr-actions" }, card.options.map((option2) => el("button", {
@@ -6384,7 +6394,7 @@ Please report this to https://github.com/markedjs/marked.`;
       track.scrollTop = mark.offsetTop + (mark.offsetHeight - track.clientHeight) / 2;
     }
   }
-  function MessageNavigator({ turns, active, jump }) {
+  function MessageNavigator({ turns, active: active2, jump }) {
     const { useCallback, useId, useLayoutEffect, useRef, useState } = hooks;
     const track = useRef(null);
     const hovering = useRef(false);
@@ -6397,7 +6407,7 @@ Please report this to https://github.com/markedjs/marked.`;
       const mark = rail.querySelector("button:focus-visible") ?? rail.querySelector("[aria-current]");
       if (mark) reveal(rail, mark);
     }, []);
-    useLayoutEffect(followActive, [active, turns.length, followActive]);
+    useLayoutEffect(followActive, [active2, turns.length, followActive]);
     useLayoutEffect(() => {
       if (!window.ResizeObserver) return;
       const observer = new window.ResizeObserver(followActive);
@@ -6433,9 +6443,9 @@ Please report this to https://github.com/markedjs/marked.`;
         key: turn.id,
         type: "button",
         className: "sqr-nav-mark",
-        tabIndex: index === active ? 0 : -1,
+        tabIndex: index === active2 ? 0 : -1,
         "aria-label": t("chat.jump").replace("{n}", String(index + 1)),
-        "aria-current": index === active ? "true" : void 0,
+        "aria-current": index === active2 ? "true" : void 0,
         "aria-describedby": preview?.index === index ? tooltip : void 0,
         onPointerEnter: (event) => {
           if (event.pointerType !== "touch") show(event.currentTarget, index);
@@ -6493,7 +6503,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const previous = useRef(null);
     const landing = useRef(null);
     const turns = useMemo(() => userTurns(messages), [messages]);
-    const [active, setActive] = useState(turns.length - 1);
+    const [active2, setActive] = useState(turns.length - 1);
     const [away, setAway] = useState(false);
     const measure = useCallback((layout) => {
       const box = list.current;
@@ -6553,7 +6563,7 @@ Please report this to https://github.com/markedjs/marked.`;
         { className: "sqr-messages", ref: list, onScroll: () => measure(false) },
         el("div", { className: "sqr-message-flow", ref: flow }, children)
       ),
-      turns.length >= 2 ? h(MessageNavigator, { turns, active, jump }) : null,
+      turns.length >= 2 ? h(MessageNavigator, { turns, active: active2, jump }) : null,
       away ? el("button", {
         type: "button",
         className: "sqr-to-bottom",
@@ -6622,12 +6632,12 @@ Please report this to https://github.com/markedjs/marked.`;
     if (entry.startedAt !== null) parts.push(elapsed(now - entry.startedAt));
     return parts.join(" · ");
   }
-  function signalText(signal, active) {
+  function signalText(signal, active2) {
     const last = signal.lastActivityAt;
     return [
       t("monitor." + signal.freshness),
-      ...active ? [t("connection." + signal.connection)] : [],
-      last ? t("monitor.last") + " " + new Date(last).toLocaleTimeString() : t("monitor.noActivity")
+      ...active2 ? [t("connection." + signal.connection)] : [],
+      last ? t("monitor.last") + " " + new Date(last).toLocaleTimeString(language()) : t("monitor.noActivity")
     ].join(" · ");
   }
   function nativeHint(failure) {
@@ -6650,22 +6660,22 @@ Please report this to https://github.com/markedjs/marked.`;
     const revision = control?.revision;
     useEffect(() => {
       if (!streamId || !inspect || revision === void 0) return;
-      let active2 = true;
+      let active3 = true;
       setFailed(false);
       setDetail(null);
       inspect({ room, streamId, taskId, executionId }).then(({ detail: value }) => {
-        if (!active2) return;
+        if (!active3) return;
         if (value.room !== room || value.streamId !== streamId || value.taskId !== taskId || value.executionId !== executionId || value.revision !== revision) setFailed(true);
         else setDetail(value);
       }).catch(() => {
-        if (active2) setFailed(true);
+        if (active3) setFailed(true);
       });
       return () => {
-        active2 = false;
+        active3 = false;
       };
     }, [request, room, streamId, taskId, executionId, revision, inspect]);
     if (!inspect || !streamId || revision === void 0) return null;
-    const active = entry.state === "running";
+    const active2 = entry.state === "running";
     const p = entry.progress ?? detail?.progress;
     const usage = detail?.usage;
     return el(
@@ -6684,10 +6694,10 @@ Please report this to https://github.com/markedjs/marked.`;
         onClick: () => display.history?.(taskId)
       }, t("history.events")) : null,
       failed ? el("span", { role: "alert" }, t("monitor.unavailable")) : !detail ? t("loading") : null,
-      p ? el("span", null, signalText(p, active)) : null,
-      entry.startedAt !== null ? el("span", null, t("monitor.start") + " " + new Date(entry.startedAt).toLocaleTimeString()) : null,
+      p ? el("span", null, signalText(p, active2)) : null,
+      entry.startedAt !== null ? el("span", null, t("monitor.start") + " " + new Date(entry.startedAt).toLocaleTimeString(language())) : null,
       p?.tools?.map((tool) => {
-        const incomplete = !active && (tool.state === "running" || tool.state === "waiting");
+        const incomplete = !active2 && (tool.state === "running" || tool.state === "waiting");
         return el("span", { key: tool.toolCallId }, t("tool." + tool.category) + " · " + t(incomplete ? "tool.unconfirmed" : "tool." + tool.state) + " · " + tool.toolCallId.slice(0, 8));
       }),
       detail?.files?.map((file) => el(
@@ -6739,7 +6749,7 @@ Please report this to https://github.com/markedjs/marked.`;
     });
   }
   function time(createdAt) {
-    return new Date(createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return new Date(createdAt).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" });
   }
   function failureHint(error) {
     if (error === "input_too_large") return t("delivery.inputTooLarge");
@@ -6756,10 +6766,10 @@ Please report this to https://github.com/markedjs/marked.`;
     return error;
   }
   function Receipt({ entry, pending, display, canCancel, canRetry, onCancel, onRetry }) {
-    const active = entry.state === "running" || entry.state === "accepted";
+    const active2 = entry.state === "running" || entry.state === "accepted";
     const [inspecting, setInspecting] = hooks.useState(false);
     const [confirm, setConfirm] = hooks.useState(null);
-    const cancelling = pending?.action === "cancel" && active || entry.control?.phase === "cancelling";
+    const cancelling = pending?.action === "cancel" && active2 || entry.control?.phase === "cancelling";
     const uncertain = isUncertain(entry);
     const executionId = entry.executionId;
     const retryable = entry.control?.allowedActions.includes("retry");
@@ -6790,7 +6800,7 @@ Please report this to https://github.com/markedjs/marked.`;
         className: "sqr-action",
         onClick: () => setInspecting((v) => !v)
       }, t(inspecting ? "permission.close" : "monitor.details")) : null,
-      canCancel && active && entry.control?.allowedActions.includes("cancel") ? el("button", {
+      canCancel && active2 && entry.control?.allowedActions.includes("cancel") ? el("button", {
         type: "button",
         className: "sqr-action",
         "data-action": "cancel",
@@ -6819,7 +6829,7 @@ Please report this to https://github.com/markedjs/marked.`;
         disabled: pending !== void 0,
         onClick: () => warning ? setConfirm(entry.control?.revision ?? null) : onRetry?.()
       }, t("action.retry")) : null,
-      display.respond && active && !cancelling ? entry.interactions?.filter((card) => card.memberId === entry.memberId && card.taskId === entry.id && card.executionId === executionId).map((card) => h(InteractionCard, { key: card.interactionId, card, room: entry.roomId, display })) : null,
+      display.respond && active2 && !cancelling ? entry.interactions?.filter((card) => card.memberId === entry.memberId && card.taskId === entry.id && card.executionId === executionId).map((card) => h(InteractionCard, { key: card.interactionId, card, room: entry.roomId, display })) : null,
       inspecting ? h(Inspection, { key: entry.executionId ?? "queued", entry, display }) : null
     );
   }
@@ -6930,6 +6940,7 @@ Please report this to https://github.com/markedjs/marked.`;
   var backendLabels = { kimi: "Kimi ACP", mcode: "MiniMax ACP", agy: "Antigravity ACP", codex: "Codex App Server", dsh: "DSH Native" };
   var describe2 = (config) => [config.name || label2("name"), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(" · ");
   function friendly(code) {
+    if (code === "invalid-model" || code === "unsupported-effort") return modelError(code);
     if (code && [
       "incomplete-plan",
       "unrequested-recipient",
@@ -6946,7 +6957,7 @@ Please report this to https://github.com/markedjs/marked.`;
     if (code === "unavailable") return label2("unavailable");
     if (code === "coordinator-disabled") return label2("settingsOnly");
     if (code === "forbidden" || code === "unauthenticated") return t("action.denied");
-    return code ? label2("failed") + " · " + code : label2("failed");
+    return code && code !== "failed" ? label2("failed") + " · " + code : label2("failed");
   }
   function settingsOf(config) {
     return { provider: config?.provider ?? "", model: config?.model ?? "", reasoningEffort: config?.reasoningEffort };
@@ -7399,7 +7410,8 @@ Please report this to https://github.com/markedjs/marked.`;
   function OrchestrationPanel(props) {
     const { room, streamId, state, admin, view, tab, select, online, reload } = props;
     const [sending, setSending] = hooks.useState(false);
-    const [error, setError] = hooks.useState("");
+    const [failure, setFailure] = hooks.useState("");
+    const error = typeof failure === "string" ? failure : friendly(failure.code);
     const guard = hooks.useRef(false);
     const receipts = hooks.useRef(/* @__PURE__ */ new Map());
     const panel = hooks.useRef(null);
@@ -7408,10 +7420,10 @@ Please report this to https://github.com/markedjs/marked.`;
     const pending = view.requests.filter((r) => r.state !== "awaiting_approval" && unresolved(r));
     const count = reviews.length + pending.length;
     const latest = view.requests.at(-1);
-    const active = view.plans.filter((p) => p.state === "active" || p.state === "blocked");
+    const active2 = view.plans.filter((p) => p.state === "active" || p.state === "blocked");
     const failed = view.status === "error";
     const status = label2("status_" + view.status);
-    const announced = view.enabled || count > 0 || active.length > 0;
+    const announced = view.enabled || count > 0 || active2.length > 0;
     hooks.useEffect(() => {
       if (tab) panel.current?.focus();
     }, [tab]);
@@ -7419,13 +7431,14 @@ Please report this to https://github.com/markedjs/marked.`;
       if (guard.current || !online) return false;
       guard.current = true;
       setSending(true);
-      setError("");
+      setFailure("");
       try {
-        await op();
-        return true;
+        const code = await op();
+        if (code) setFailure({ code });
+        return !code;
       } catch (cause) {
         const code = errorCode(cause);
-        setError(code === "invalid-model" || code === "unsupported-effort" ? modelError(cause) : code ? friendly(code) : errorText(cause));
+        setFailure(code ? { code } : errorText(cause));
         return false;
       } finally {
         guard.current = false;
@@ -7434,18 +7447,18 @@ Please report this to https://github.com/markedjs/marked.`;
       }
     }
     const run = (op) => perform(async () => {
-      if (!admin.orchestrate) throw new Error(label2("unavailable"));
+      if (!admin.orchestrate) return "unavailable";
       const requestId = createRequestId();
       const receipt = await admin.orchestrate({ ...op, room, streamId, requestId, expectedRevision: view.revision });
-      if (!receipt.accepted || receipt.requestId !== requestId) throw new Error(label2("failed"));
+      if (!receipt.accepted || receipt.requestId !== requestId) return "failed";
     });
     const answer = async (questionId, text) => perform(async () => {
-      if (!admin.askCoordinator) throw new Error(label2("unavailable"));
+      if (!admin.askCoordinator) return "unavailable";
       const key = JSON.stringify([questionId, text]);
       const requestId = receipts.current.get(key) ?? createRequestId();
       receipts.current.set(key, requestId);
       const receipt = await admin.askCoordinator({ room, requestId, questionId, text });
-      if (receipt.requestId !== requestId) throw new Error(label2("failed"));
+      if (receipt.requestId !== requestId) return "failed";
       receipts.current.delete(key);
     });
     const current2 = view.status === "running" ? view.activeConfig ?? view.config : view.config;
@@ -7462,7 +7475,7 @@ Please report this to https://github.com/markedjs/marked.`;
           el("span", { className: "sqr-plan-dot", "aria-hidden": "true" }),
           el("strong", { title: badge }, badge),
           el("span", null, reviews.length ? label2("awaiting_approval") : status),
-          active.length ? el("span", null, active.length + " " + label2("activeCount")) : null,
+          active2.length ? el("span", null, active2.length + " " + label2("activeCount")) : null,
           count ? el("b", null, count + " " + label2("pendingCount")) : null,
           el("span", { className: "sqr-plan-more" }, label2("plans") + " ›")
         ),
@@ -7532,7 +7545,7 @@ Please report this to https://github.com/markedjs/marked.`;
                 void answer(request.id, text);
               } })),
               !view.plans.length && !reviews.length ? el("p", { className: "sqr-muted" }, label2("empty")) : null,
-              active.length && view.enabled ? el("p", { className: "sqr-muted" }, label2("editHint")) : null,
+              active2.length && view.enabled ? el("p", { className: "sqr-muted" }, label2("editHint")) : null,
               [...view.plans].reverse().map((plan) => h(PlanCard, { key: plan.id, plan, state, run, busy })),
               view.requests.length ? el(
                 "div",
@@ -7710,12 +7723,13 @@ Please report this to https://github.com/markedjs/marked.`;
     const [draft, setDraft] = useState([...initialTokens]);
     const [notice, setNotice] = useState(null);
     const [options, setOptions] = useState([]);
-    const [active, setActive] = useState(0);
+    const [active2, setActive] = useState(0);
     const query = useRef(null);
     const choices2 = useRef([]);
     const index = useRef(0);
     const listId = useRef(`sqr-options-${++instances}`);
     const ids = /* @__PURE__ */ new Set([ALL, ...members.map((member) => member.id)]);
+    const staleHint = t("composer.staleRecipient");
     const roster = [
       { id: ALL, handle: ALL, name: t("composer.everyone"), role: "" },
       ...members.map((member) => ({ id: member.id, handle: member.handle, name: member.name, role: member.role }))
@@ -7753,15 +7767,19 @@ Please report this to https://github.com/markedjs/marked.`;
       if (element === null) return;
       rememberCaret();
       const tokens = readTokens(element);
-      for (const chip of Array.from(element.querySelectorAll(TOKEN_SELECTOR))) {
-        const stale2 = !ids.has(chip.dataset.memberId ?? "");
-        chip.classList.toggle("sqr-token-stale", stale2);
-        chip.title = stale2 ? t("composer.staleRecipient") : "";
-      }
       setDraft(tokens);
       onChange(tokens);
       updateQuery();
     };
+    hooks.useLayoutEffect(() => {
+      const element = root.current;
+      if (!element) return;
+      for (const chip of element.querySelectorAll(TOKEN_SELECTOR)) {
+        const stale2 = !ids.has(chip.dataset.memberId ?? "");
+        chip.classList.toggle("sqr-token-stale", stale2);
+        chip.title = stale2 ? staleHint : "";
+      }
+    }, [draft, members, staleHint]);
     useEffect(() => {
       const element = root.current;
       if (element !== null) element.replaceChildren(...renderTokens2(element.ownerDocument, initialTokens));
@@ -7819,7 +7837,7 @@ Please report this to https://github.com/markedjs/marked.`;
       if (element === null || busy || unsupported) return;
       const tokens = readTokens(element);
       if (hasStaleRecipient(tokens, ids)) {
-        setNotice(t("composer.staleRecipient"));
+        setNotice("composer.staleRecipient");
         return;
       }
       const segments2 = toSegments(tokens);
@@ -7830,7 +7848,7 @@ Please report this to https://github.com/markedjs/marked.`;
           props.onAsk(text);
           return;
         }
-        setNotice(t("composer.empty"));
+        setNotice("composer.empty");
         return;
       }
       setNotice(null);
@@ -7846,8 +7864,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const segments = toSegments(draft);
     const canAsk = !!props.onAsk && !!plainRequest(draft);
     const stale = hasStaleRecipient(draft, ids);
-    const hint = unsupported ? t("composer.singleRoundUnsupported") : notice ?? (stale ? t("composer.staleRecipient") : ignored === "" ? t(props.singleRound ? "composer.singleRoundHint" : props.onAsk ? "coord.hint" : "composer.segmentsHint") : `${t("composer.ignoredPrefix")}「${ignored.slice(0, 40)}」`);
-    const current2 = options[active];
+    const hint = unsupported ? t("composer.singleRoundUnsupported") : notice ? t(notice) : stale ? staleHint : ignored === "" ? t(props.singleRound ? "composer.singleRoundHint" : props.onAsk ? "coord.hint" : "composer.segmentsHint") : `${t("composer.ignoredPrefix")}「${ignored.slice(0, 40)}」`;
+    const current2 = options[active2];
     return el(
       "div",
       { className: "sqr-editor-wrap" },
@@ -7866,8 +7884,8 @@ Please report this to https://github.com/markedjs/marked.`;
             key: option2.id,
             id: `${listId.current}-${option2.id}`,
             role: "option",
-            "aria-selected": position === active,
-            className: "sqr-option" + (position === active ? " sqr-option-active" : ""),
+            "aria-selected": position === active2,
+            className: "sqr-option" + (position === active2 ? " sqr-option-active" : ""),
             onClick: () => confirm(option2)
           },
           el("span", { className: "sqr-option-handle" }, "@" + option2.handle),
@@ -8517,7 +8535,12 @@ ${SKIN_CSS}
 
   // browser/src/components/RoomPage.ts
   var emptyDraft = { tokens: [], singleRound: false, clearSignal: 0 };
+  function useNotice() {
+    const [notice, setNotice] = hooks.useState(null);
+    return [notice && typeof notice === "object" ? t(notice.key) : notice, setNotice];
+  }
   function RoomPage({ sources: resolved, navigation, tools }) {
+    useLocaleUpdates();
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
     const sidebar = useRoomSidebar();
     const sidebarOpener = sidebar.collapsed ? sidebar.toggle : null;
@@ -8537,12 +8560,12 @@ ${SKIN_CSS}
     const [rooms, setRooms] = useState([]);
     const [selectedId, setSelectedId] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(null);
+    const [error, setError] = useNotice();
     const [busy, setBusy] = useState(false);
     const [adding, setAdding] = useState(false);
     const [editing, setEditing] = useState(null);
     const [form, setForm] = useState(EMPTY_FORM);
-    const [formError, setFormError] = useState(null);
+    const [formError, setFormError] = useNotice();
     const [backends, setBackends] = useState(null);
     const [capabilitiesLoading, setCapabilitiesLoading] = useState(false);
     const [capabilitiesError, setCapabilitiesError] = useState(null);
@@ -8612,9 +8635,9 @@ ${SKIN_CSS}
         setLoading(false);
         const code = errorCode(cause);
         if (code && ["writer-busy", "unsupported-sqlite", "missing-database"].includes(code)) {
-          setError(t("startup." + code));
+          setError({ key: "startup." + code });
         } else if (code && ["storage-failed", "invalid-record", "unknown-database", "unsafe-path", "migration-conflict"].includes(code)) {
-          setError(t("startup.invalid-store"));
+          setError({ key: "startup.invalid-store" });
         } else setError(errorText(cause));
       });
       return () => {
@@ -8647,7 +8670,7 @@ ${SKIN_CSS}
         confirmedFullAccess: false,
         ...current2.fork && { fork: { sourceId: current2.fork.sourceId }, provider: "", model: "", reasoningEffort: "" }
       }));
-      setFormError(t("rooms.cwdReview"));
+      setFormError({ key: "rooms.cwdReview" });
     }, [room, adding, form.cwd]);
     useEffect(() => {
       setPlanTab(null);
@@ -8665,7 +8688,7 @@ ${SKIN_CSS}
         return changed ? next : current2;
       });
     }, [state.deliveries]);
-    const fail = (cause) => setError(errorCode(cause) === "recovery-required" ? t("action.verifyFirst") : errorText(cause));
+    const fail = (cause) => setError(errorCode(cause) === "recovery-required" ? { key: "action.verifyFirst" } : errorText(cause));
     const loadCapabilities = useCallback(async (roomId) => {
       const request = ++capabilityRequest.current;
       setBackends(null);
@@ -8758,7 +8781,7 @@ ${SKIN_CSS}
       const invalidId = native ? "fork.invalidSession" : form.kind === "agy" ? "fork.invalidAgy" : "fork.invalid";
       const format = native ? /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$/ : /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
       if (!format.test(sourceId)) {
-        setFormError(t(invalidId));
+        setFormError({ key: invalidId });
         return;
       }
       const pending2 = { sourceId, checking: true };
@@ -8773,19 +8796,19 @@ ${SKIN_CSS}
           fork: { sourceId, preview }
         });
       } catch (cause) {
-        const message = t(errorCode(cause) === "invalid-request" ? invalidId : memberErrorKey(cause) ?? "fork.fork-unavailable");
-        setForm((current2) => current2.fork !== pending2 ? current2 : { ...current2, fork: { sourceId, error: message } });
+        const errorKey = errorCode(cause) === "invalid-request" ? invalidId : memberErrorKey(cause) ?? "fork.fork-unavailable";
+        setForm((current2) => current2.fork !== pending2 ? current2 : { ...current2, fork: { sourceId, errorKey } });
       }
     };
     const addMember = async () => {
       if (selected === null || admin === void 0 || backends === null) return;
       if (selectedRoute(form, backends) === void 0) {
-        setFormError(t("members.error.backend"));
+        setFormError({ key: "members.error.backend" });
         return;
       }
       const invalid = validateMember(form, state.members);
       if (invalid !== null) {
-        setFormError(t(invalid));
+        setFormError({ key: invalid });
         return;
       }
       const request = capabilityRequest.current;
@@ -8796,7 +8819,7 @@ ${SKIN_CSS}
         const input = toMemberInput(form, selected.id);
         if (form.fork) {
           if (!canFork || !admin.addForkedMember || !form.fork.preview || !form.fork.confirmed || forkKind(input) !== forkBackend) {
-            setFormError(t("fork.fork-expired"));
+            setFormError({ key: "fork.fork-expired" });
             return;
           }
           const fork = {
@@ -8812,7 +8835,7 @@ ${SKIN_CSS}
         if (request !== capabilityRequest.current) return;
         if (!form.fork && errorCode(cause) === "stale-configuration") {
           setForm((current2) => ({ ...current2, confirmedFullAccess: false }));
-          setFormError(t("rooms.cwdReview"));
+          setFormError({ key: "rooms.cwdReview" });
           feed.reload();
           return;
         }
@@ -8820,7 +8843,8 @@ ${SKIN_CSS}
           setForm({ ...form, fork: { sourceId: form.fork.sourceId }, model: "", provider: "", reasoningEffort: "" });
           feed.reload();
         }
-        setFormError(t(memberErrorKey(cause) ?? "") || (form.fork ? t("fork.fork-uncertain") : errorText(cause)));
+        const key = memberErrorKey(cause) ?? (form.fork ? "fork.fork-uncertain" : void 0);
+        setFormError(key ? { key } : errorText(cause));
       } finally {
         if (memberRequest.current === request) memberRequest.current = null;
         if (request === capabilityRequest.current) setSavingMember(false);
@@ -8885,9 +8909,9 @@ ${SKIN_CSS}
     const controlError = (cause) => {
       const code = errorCode(cause);
       if (code && ["stale-control", "stale-execution", "stale-stream", "request-conflict"].includes(code)) {
-        setError(t("action.changed"));
-      } else if (code === "forbidden" || code === "unauthenticated") setError(t("action.denied"));
-      else if (code === "recovery-unconfirmed") setError(t("action.unconfirmed"));
+        setError({ key: "action.changed" });
+      } else if (code === "forbidden" || code === "unauthenticated") setError({ key: "action.denied" });
+      else if (code === "recovery-unconfirmed") setError({ key: "action.unconfirmed" });
       else fail(cause);
     };
     const taskAction = async (delivery, action) => {
@@ -8990,7 +9014,7 @@ ${SKIN_CSS}
       navigation?.show(reading ? null : selectedId);
       return () => navigation?.show(null);
     }, [navigation, reading, selectedId]);
-    const denied = (message) => {
+    const denied = (key) => {
       directoryRequest.current++;
       setRooms([]);
       setSelectedId(null);
@@ -9003,7 +9027,7 @@ ${SKIN_CSS}
       setEditingCwd(false);
       setModels(void 0);
       setModelMember(null);
-      setError(message);
+      setError({ key });
     };
     const pending = loading || feed.loading || selectedId !== null && state.roomId !== selectedId;
     return el(
@@ -9020,7 +9044,7 @@ ${SKIN_CSS}
         onCreate: createRoom,
         environment: canCheck && resolved.checkEnvironment ? h(Environment, {
           check: resolved.checkEnvironment,
-          denied: () => denied(t("action.denied"))
+          denied: () => denied("action.denied")
         }) : void 0,
         readingArchives: reading?.kind === "archives" || reading?.kind === "room" && reading.archived,
         onArchives: canRead ? () => navigate({ kind: "archives" }) : void 0
@@ -9035,7 +9059,7 @@ ${SKIN_CSS}
           selection: reading,
           navigate,
           sidebarOpener,
-          denied: () => denied(t("history.denied"))
+          denied: () => denied("history.denied")
         }) : pending || room === null ? h(Fragment, null, sidebarOpener, el("div", { className: "sqr-center" }, t(pending ? "loading" : "noRoom"))) : h(
           Fragment,
           null,
@@ -9162,7 +9186,7 @@ ${SKIN_CSS}
               tools,
               room,
               disabled: !feed.synchronized,
-              fail: (reason) => setError(t(reason === "timeout" ? "rooms.toolsTimeout" : "rooms.toolsFailed"))
+              fail: (reason) => setError({ key: reason === "timeout" ? "rooms.toolsTimeout" : "rooms.toolsFailed" })
             }) : null
           ),
           editingCwd && saveCwd ? h(WorkingDirectoryEditor, {
@@ -9549,13 +9573,13 @@ ${SKIN_CSS}
       const controller = panel === ROOM_PANEL ? available() : tools;
       const store = controller ?? idle;
       const { sessionId } = hooks.useSyncExternalStore(store.subscribe, store.snapshot);
-      const active = panel === ROOM_PANEL || panel === null && !!sessionId;
+      const active2 = panel === ROOM_PANEL || panel === null && !!sessionId;
       hooks.useLayoutEffect(() => {
-        if (!active) return;
+        if (!active2) return;
         ready(true);
         return () => ready(false);
-      }, [active]);
-      return active ? portal(h(RoomPage, { ...page, tools: controller }), container) : null;
+      }, [active2]);
+      return active2 ? portal(h(RoomPage, { ...page, tools: controller }), container) : null;
     }
     function Frame({ hero, children }) {
       const controller = hero && tools ? tools : idle;
@@ -9646,9 +9670,10 @@ ${SKIN_CSS}
     };
   }
   function WorkspaceRooms({ useWorkspaces, portal, navigation, load, open }) {
+    useLocaleUpdates();
     const { useEffect, useMemo, useRef, useState } = hooks;
     const anchor = useRef(null);
-    const [active, setActive] = useState(navigation.current);
+    const [active2, setActive] = useState(navigation.current);
     const [rooms, setRooms] = useState([]);
     const [targets, setTargets] = useState(/* @__PURE__ */ new Map());
     const directories = useWorkspaces((s) => s.items.length ? JSON.stringify(s.items.map((w2) => [w2.workspaceId, w2.path])) : "");
@@ -9711,7 +9736,7 @@ ${SKIN_CSS}
           key: room.id,
           className: "sqr-workspace-room",
           role: "treeitem",
-          "aria-selected": room.id === active,
+          "aria-selected": room.id === active2,
           "aria-label": title,
           title,
           onClick: () => open(room.id)
@@ -9894,7 +9919,7 @@ ${SKIN_CSS}
       inject: ["slots"],
       apply(ctx) {
         const disposers = [];
-        disposers.push(useLocale(ctx));
+        disposers.push(registerLocale(ctx));
         const slots = ctx.slots;
         const navigation = new RoomNavigation();
         const host = createHttpHostV2({ onRoomsChanged: () => navigation.refresh?.() });

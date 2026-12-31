@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test'
 import type { FunctionComponent } from 'react'
 import { createPortal } from 'react-dom'
 import { createMockPanelHost } from '../../contracts/room-ui/mock-panel.js'
-import { byText, click, createPage, loadClient, React, run, setValue, typeInto } from './harness.js'
+import { byText, click, createPage, keyDown, loadClient, React, run, setValue, typeInto } from './harness.js'
 
 const h = React.createElement
 
@@ -14,7 +14,7 @@ function deferred<T>() {
 }
 
 /** Render the DSH sidebar and main outlets with the shipped bundle, including HTTP and panel changes. */
-async function sidebar(t: TestContext) {
+async function sidebar(t: TestContext, locale?: unknown) {
   const host = createMockPanelHost({ empty: true })
   const first = (await host.createRoom({ name: 'One', cwd: '/a' })).room
   const second = (await host.createRoom({ name: 'Two', cwd: '/a' })).room
@@ -64,13 +64,16 @@ async function sidebar(t: TestContext) {
   const listeners = page.listeners()
   const { factory } = await loadClient()
   const entries = new Map<string, FunctionComponent<Record<string, unknown>>>()
+  let panelLabel: (() => string) | undefined
   let selectPanel: (id: string | null) => void
   const layout = { selectPanel: (id: string) => selectPanel(id) }
   const dispose = factory(id => id === 'react' ? React : { createPortal }).apply({
-    get: (name: string) => name === 'layout' ? layout : undefined,
+    get: (name: string) => name === 'layout' ? layout : name === 'locale' ? locale : undefined,
+    get locale() { throw new Error('Cordis requires inject for direct property access') },
     slots: {
       inject: (_name: string, mount: () => () => void) => mount(),
-      register({ name }: { name: string }, component: FunctionComponent<Record<string, unknown>>) {
+      register({ name, label }: { name: string; label?: () => string }, component: FunctionComponent<Record<string, unknown>>) {
+        if (name === 'sidebar.panellist') panelLabel = label
         entries.set(name, component)
         return () => entries.delete(name)
       },
@@ -107,12 +110,82 @@ async function sidebar(t: TestContext) {
   const root = page.container
   const rows = (id = 'a') => [...root.querySelectorAll<HTMLElement>('#' + id + ' .sqr-workspace-room')]
   const names = (id?: string) => rows(id).map(el => el.textContent)
-  return { render, rows, names, root, requests, feeds, first, second, items, index, host,
+  return { render, rows, names, root, requests, feeds, first, second, items, index, host, panelLabel,
     setLoad: (next: typeof load) => { load = next },
     focus: () => run(() => { window.dispatchEvent(new window.Event('focus')) }),
     title: () => root.querySelector('h1')?.textContent, active: () => root.querySelector('.sqr-workspace-room[aria-selected=true]')?.textContent,
   }
 }
+
+test('DSH language changes update the menu, workspace and room without resetting the feed or draft', async t => {
+  type Language = 'en' | 'zh'
+  const locale = {
+    active: 'en' as Language,
+    listeners: new Set<() => void>(),
+    dictionaries: {} as Record<Language, Record<string, string>>,
+    register(_name: string, dictionaries: typeof this.dictionaries) {
+      this.dictionaries = dictionaries
+      return () => { this.dictionaries = { zh: {}, en: {} } }
+    },
+    bind() { return (key: string) => this.dictionaries[this.active][key] },
+    getSnapshot() { return { active: this.active } },
+    subscribe(listener: () => void) {
+      this.listeners.add(listener)
+      return () => this.listeners.delete(listener)
+    },
+    change(language: Language) {
+      return run(() => {
+        this.active = language
+        for (const listener of this.listeners) listener()
+      })
+    },
+  }
+  const { root, rows, requests, feeds, first, panelLabel, host } = await sidebar(t, locale)
+  t.after(() => {
+    assert.equal(locale.listeners.size, 0)
+    assert.equal(Object.keys(locale.dictionaries.en).length, 0)
+  })
+  assert.equal(panelLabel?.(), 'Squad rooms')
+  assert.deepEqual(Object.keys(locale.dictionaries.en).sort(), Object.keys(locale.dictionaries.zh).sort())
+  const row = rows()[1]!
+  assert.equal(row.title, 'Squad rooms · One')
+  const { member } = await host.addMember({ room: first.id, name: 'Tester', kind: 'dsh' })
+  await host.say({ room: first.id, segments: [{ to: [member.id], text: '原文 · chat.you' }] })
+  while (host.advance()) { /* Finish the mock reply before opening this room. */ }
+  const message = (await host.getState(first.id)).messages[0]!
+  const clock = (lang: Language) => new Date(message.createdAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+  await click(row)
+  const mine = root.querySelector('.sqr-mine')!
+  assert.equal(mine.querySelector('.sqr-message-from')?.textContent, 'You')
+  assert.equal(mine.querySelector('.sqr-message-time')?.textContent, clock('en'))
+  await click(byText(root, '＋ New room'))
+  const name = root.querySelector<HTMLInputElement>('.sqr-create input')!
+  const editor = root.querySelector<HTMLElement>('.sqr-editor')!
+  await setValue(name, '房间 A')
+  await keyDown(editor, 'Enter')
+  const hint = () => root.querySelector('.sqr-hint')?.textContent
+  assert.equal(hint(), 'Nothing addressed to send.')
+  const before = [...requests]
+  await locale.change('zh')
+  assert.equal(panelLabel?.(), '小队群聊')
+  assert.equal(row.getAttribute('aria-label'), '小队群聊 · One')
+  assert.equal(mine.querySelector('.sqr-message-from')?.textContent, '我')
+  assert.equal(mine.querySelector('.sqr-message-time')?.textContent, clock('zh'))
+  assert.equal(mine.querySelector('.sqr-message-text')?.textContent, message.text)
+  assert.equal(name.placeholder, '房间名字，例如 发布评审')
+  assert.equal(name.value, '房间 A')
+  assert.equal(hint(), '没有可发送的正文。')
+  await typeInto(editor, '草稿 draft')
+  await locale.change('en')
+  assert.equal(row.title, 'Squad rooms · One')
+  assert.ok(name === root.querySelector('.sqr-create input'))
+  assert.equal(name.placeholder, 'Room name, such as release review')
+  assert.equal(name.value, '房间 A')
+  assert.ok(editor === root.querySelector('.sqr-editor'))
+  assert.equal(editor.textContent, '草稿 draft')
+  assert.deepEqual(requests, before)
+  assert.deepEqual(feeds, [first.id])
+})
 
 test('a workspace click opens only the target feed, switches rooms, retains drafts and returns to native sessions', async t => {
   const ui = await sidebar(t)

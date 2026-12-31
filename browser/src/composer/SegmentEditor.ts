@@ -54,6 +54,7 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
   const index = useRef(0)
   const listId = useRef(`sqr-options-${++instances}`)
   const ids = new Set([ALL, ...members.map(member => member.id)])
+  const staleHint = t('composer.staleRecipient')
   const roster: RosterEntry[] = [
     { id: ALL, handle: ALL, name: t('composer.everyone'), role: '' },
     ...members.map(member => ({ id: member.id, handle: member.handle, name: member.name, role: member.role })),
@@ -96,15 +97,21 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
     if (element === null) return
     rememberCaret()
     const tokens = readTokens(element)
-    for (const chip of Array.from(element.querySelectorAll<HTMLElement>(TOKEN_SELECTOR))) {
-      const stale = !ids.has(chip.dataset.memberId ?? '')
-      chip.classList.toggle('sqr-token-stale', stale)
-      chip.title = stale ? t('composer.staleRecipient') : ''
-    }
     setDraft(tokens)
     onChange(tokens)
     updateQuery()
   }
+
+  // Recipient chips live in the editable DOM. Updating their titles must not replace the draft or move the caret.
+  hooks.useLayoutEffect(() => {
+    const element = root.current
+    if (!element) return
+    for (const chip of element.querySelectorAll<HTMLElement>(TOKEN_SELECTOR)) {
+      const stale = !ids.has(chip.dataset.memberId ?? '')
+      chip.classList.toggle('sqr-token-stale', stale)
+      chip.title = stale ? staleHint : ''
+    }
+  }, [draft, members, staleHint])
 
   useEffect(() => {
     const element = root.current
@@ -168,7 +175,7 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
     const tokens = readTokens(element)
     // A stale recipient rejects the whole message here; the host validates again.
     if (hasStaleRecipient(tokens, ids)) {
-      setNotice(t('composer.staleRecipient'))
+      setNotice('composer.staleRecipient')
       return
     }
     const segments = toSegments(tokens)
@@ -179,7 +186,7 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
         props.onAsk(text)
         return
       }
-      setNotice(t('composer.empty'))
+      setNotice('composer.empty')
       return
     }
     setNotice(null)
@@ -198,8 +205,8 @@ export function SegmentEditor(props: SegmentEditorProps): ReactElement {
   const canAsk = !!props.onAsk && !!plainRequest(draft)
   const stale = hasStaleRecipient(draft, ids)
   // A stale token and an ignored prefix are both visible before the user tries to send.
-  const hint = unsupported ? t('composer.singleRoundUnsupported') : notice ?? (stale
-    ? t('composer.staleRecipient')
+  const hint = unsupported ? t('composer.singleRoundUnsupported') : notice ? t(notice) : (stale
+    ? staleHint
     : ignored === '' ? t(props.singleRound ? 'composer.singleRoundHint' : props.onAsk ? 'coord.hint' : 'composer.segmentsHint') : `${t('composer.ignoredPrefix')}「${ignored.slice(0, 40)}」`)
   const current = options[active]
   return el('div', { className: 'sqr-editor-wrap' },

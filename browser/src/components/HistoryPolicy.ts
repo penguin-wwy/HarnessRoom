@@ -99,8 +99,8 @@ export function HistoryPolicyEditor({ room, policy, revision, save, close, reloa
     } catch (cause) {
       if (!alive.current) return
       const code = errorCode(cause)
-      setError(t(code === 'stale-configuration' ? 'limits.stale'
-        : code === 'unauthenticated' || code === 'forbidden' ? 'action.denied' : 'limits.failed'))
+      setError(code === 'stale-configuration' ? 'limits.stale'
+        : code === 'unauthenticated' || code === 'forbidden' ? 'action.denied' : 'limits.failed')
     } finally {
       saving.current = false
       if (alive.current) { setBusy(false); reload() }
@@ -109,7 +109,7 @@ export function HistoryPolicyEditor({ room, policy, revision, save, close, reloa
   return el('section', { className: 'sqr-permissions sqr-limit-editor', 'aria-label': t('limits.label') },
     h(HistoryFields, { draft, change, disabled: busy || stale }),
     el('div', { className: 'sqr-limit-footer' },
-      stale || error ? el('span', { className: 'sqr-form-error', role: 'alert' }, stale ? t('limits.stale') : error)
+      stale || error ? el('span', { className: 'sqr-form-error', role: 'alert' }, t(stale ? 'limits.stale' : error))
         : el('span', { className: 'sqr-muted' }, t('limits.next')),
       el('div', { className: 'sqr-actions' },
         el('button', { type: 'button', className: 'sqr-ghost-button', onClick: close }, t('rooms.cancel')),

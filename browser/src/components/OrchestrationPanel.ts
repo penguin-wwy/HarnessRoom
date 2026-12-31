@@ -35,6 +35,7 @@ const describe = (config: CoordinatorConfig) =>
   [config.name || label('name'), backendLabels[config.kind], config.model, config.reasoningEffort].filter(Boolean).join(' · ')
 
 function friendly(code: string | undefined) {
+  if (code === 'invalid-model' || code === 'unsupported-effort') return modelError(code)
   if (code && ['incomplete-plan', 'unrequested-recipient', 'repeated-assignment', 'replaced-assignment',
     'additional-round', 'unknown-recipient', 'delegation-disabled'].includes(code)) return label(code)
   if (code === 'invalid-target' || code === 'stale-control' || code === 'stale-stream') return label('invalidTarget')
@@ -44,7 +45,7 @@ function friendly(code: string | undefined) {
   if (code === 'unavailable') return label('unavailable')
   if (code === 'coordinator-disabled') return label('settingsOnly')
   if (code === 'forbidden' || code === 'unauthenticated') return t('action.denied')
-  return code ? label('failed') + ' · ' + code : label('failed')
+  return code && code !== 'failed' ? label('failed') + ' · ' + code : label('failed')
 }
 
 function settingsOf(config?: CoordinatorConfig): PickerValue {
@@ -332,7 +333,8 @@ function unresolved(request: CoordinationView) {
 export function OrchestrationPanel(props: Props): ReactElement {
   const { room, streamId, state, admin, view, tab, select, online, reload } = props
   const [sending, setSending] = hooks.useState(false)
-  const [error, setError] = hooks.useState('')
+  const [failure, setFailure] = hooks.useState<string | { code: string }>('')
+  const error = typeof failure === 'string' ? failure : friendly(failure.code)
   const guard = hooks.useRef(false)
   const receipts = hooks.useRef(new Map<string, string>())
   const panel = hooks.useRef<HTMLElement | null>(null)
@@ -348,16 +350,18 @@ export function OrchestrationPanel(props: Props): ReactElement {
   hooks.useEffect(() => {
     if (tab) panel.current?.focus()
   }, [tab])
-  async function perform(op: () => Promise<unknown>) {
+  async function perform(op: () => Promise<'unavailable' | 'failed' | void>) {
     if (guard.current || !online) return false
     guard.current = true
     setSending(true)
-    setError('')
-    try { await op(); return true }
-    catch (cause) {
+    setFailure('')
+    try {
+      const code = await op()
+      if (code) setFailure({ code })
+      return !code
+    } catch (cause) {
       const code = errorCode(cause)
-      setError(code === 'invalid-model' || code === 'unsupported-effort' ? modelError(cause) :
-        code ? friendly(code) : errorText(cause))
+      setFailure(code ? { code } : errorText(cause))
       return false
     } finally {
       guard.current = false
@@ -366,18 +370,18 @@ export function OrchestrationPanel(props: Props): ReactElement {
     }
   }
   const run: Run = op => perform(async () => {
-    if (!admin.orchestrate) throw new Error(label('unavailable'))
+    if (!admin.orchestrate) return 'unavailable'
     const requestId = createRequestId()
     const receipt = await admin.orchestrate({ ...op, room, streamId, requestId, expectedRevision: view.revision })
-    if (!receipt.accepted || receipt.requestId !== requestId) throw new Error(label('failed'))
+    if (!receipt.accepted || receipt.requestId !== requestId) return 'failed'
   })
   const answer = async (questionId: string, text: string) => perform(async () => {
-    if (!admin.askCoordinator) throw new Error(label('unavailable'))
+    if (!admin.askCoordinator) return 'unavailable'
     const key = JSON.stringify([questionId, text])
     const requestId = receipts.current.get(key) ?? createRequestId()
     receipts.current.set(key, requestId)
     const receipt = await admin.askCoordinator({ room, requestId, questionId, text })
-    if (receipt.requestId !== requestId) throw new Error(label('failed'))
+    if (receipt.requestId !== requestId) return 'failed'
     receipts.current.delete(key)
   })
   const current = view.status === 'running' ? view.activeConfig ?? view.config : view.config

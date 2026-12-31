@@ -55,15 +55,15 @@ export function InteractionCard({ room, card, display }: {
       request={ ...input,kind:'input',answers }
     }
     submitting.current=true
-    setNotice(t('interaction.submitting'))
+    setNotice('interaction.submitting')
     setValues({})
     try {
       await respond(request)
     } catch (cause) {
       if (!live.current) return
       const code=errorCode(cause)
-      setNotice(t(code==='interaction-handled' || code==='interaction-expired' || code==='stale-execution'
-        ? 'interaction.expired' : 'interaction.unknown'))
+      setNotice(code==='interaction-handled' || code==='interaction-expired' || code==='stale-execution'
+        ? 'interaction.expired' : 'interaction.unknown')
     } finally {
       if (live.current) display.reload?.()
     }
@@ -72,7 +72,7 @@ export function InteractionCard({ room, card, display }: {
   return el('span', { className:'sqr-interaction', 'data-interaction':card.interactionId },
     el('span',{className:'sqr-between'},
       el('strong',null,t('interaction.'+card.kind)+' · '+card.title),
-      el('span',{role:'status'},card.state==='pending' && notice ? notice : t('interaction.'+card.state))),
+      el('span',{role:'status'},t(card.state==='pending' && notice ? notice : 'interaction.'+card.state))),
     card.kind==='approval' ? approvalScope(card.scope) : null,
     allowed && !sending ? card.kind==='approval'
       ? el('span',{className:'sqr-actions'},card.options.map(option=>el('button',{

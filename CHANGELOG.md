@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Follow DSH's Chinese or English language setting in the room panel and
+  sidebar. Switching languages keeps drafts and open forms in place.
 - Open DSH's native file tree, previews and terminal from the room's right
   sidebar. On first use, a dedicated blank DSH session starts in the room
   directory. Switching rooms or changing the directory hides the old tools.

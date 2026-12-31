@@ -1,6 +1,6 @@
 /** Plugin definition. The factory stays free of side effects; apply() registers and returns its cleanup. */
 import { bindReact, h, type ReactModule } from './react.js'
-import { t, useLocale, type LocaleSeat } from './locale.js'
+import { registerLocale, t, type LocaleSeat } from './locale.js'
 import { RoomIcon } from './components/primitives.js'
 import { RoomPage, type RoomPageProps } from './components/RoomPage.js'
 import { installRoomTools } from './components/RoomTools.js'
@@ -37,7 +37,7 @@ export function defineRoomPlugin(require: Require): { inject: string[]; apply(ct
     inject: ['slots'],
     apply(ctx) {
       const disposers: Array<() => void> = []
-      disposers.push(useLocale(ctx))
+      disposers.push(registerLocale(ctx))
       const slots = ctx.slots
       const navigation = new RoomNavigation()
       const host = createHttpHostV2({ onRoomsChanged: () => navigation.refresh?.() })

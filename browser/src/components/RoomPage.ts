@@ -1,7 +1,7 @@
 /** The room page. It owns the selected room and its data sources; every child takes props. */
 import { createRequestId } from '../request-id.js'
 import { el, Fragment, h, hooks, type ReactElement } from '../react.js'
-import { t } from '../locale.js'
+import { t, useLocaleUpdates } from '../locale.js'
 import type { RoomTools, ToolFailure } from '../host/right-sidebar.js'
 import type { RoomNavigation } from '../state/roomNavigation.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
@@ -38,6 +38,12 @@ interface Draft {
 
 const emptyDraft: Draft = { tokens: [], singleRound: false, clearSignal: 0 }
 
+/** Keep host messages verbatim and resolve plugin notices in the current language. */
+function useNotice() {
+  const [notice, setNotice] = hooks.useState<string | { key: string } | null>(null)
+  return [notice && typeof notice === 'object' ? t(notice.key) : notice, setNotice] as const
+}
+
 export interface RoomPageProps {
   sources: PanelSources
   navigation?: RoomNavigation
@@ -45,6 +51,7 @@ export interface RoomPageProps {
 }
 
 export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps): ReactElement {
+  useLocaleUpdates()
   const { useCallback, useEffect, useMemo, useRef, useState } = hooks
   const sidebar = useRoomSidebar()
   const sidebarOpener = sidebar.collapsed ? sidebar.toggle : null
@@ -64,12 +71,12 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
   const [rooms, setRooms] = useState<RoomRef[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useNotice()
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [form, setForm] = useState<MemberFormState>(EMPTY_FORM)
-  const [formError, setFormError] = useState<string | null>(null)
+  const [formError, setFormError] = useNotice()
   const [backends, setBackends] = useState<readonly Backend[] | null>(null)
   const [capabilitiesLoading, setCapabilitiesLoading] = useState(false)
   const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null)
@@ -145,9 +152,9 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
       setLoading(false)
       const code = errorCode(cause)
       if (code && ['writer-busy', 'unsupported-sqlite', 'missing-database'].includes(code)) {
-        setError(t('startup.' + code))
+        setError({ key: 'startup.' + code })
       } else if (code && ['storage-failed', 'invalid-record', 'unknown-database', 'unsafe-path', 'migration-conflict'].includes(code)) {
-        setError(t('startup.invalid-store'))
+        setError({ key: 'startup.invalid-store' })
       } else setError(errorText(cause))
     })
     return () => { directoryRequest.current++ }
@@ -180,7 +187,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
     if (!room || previous?.id !== room.id || previous.cwd === room.cwd || !adding || form.cwd.trim()) return
     setForm(current => ({ ...current, confirmedFullAccess: false,
       ...(current.fork && { fork: { sourceId: current.fork.sourceId }, provider: '', model: '', reasoningEffort: '' }) }))
-    setFormError(t('rooms.cwdReview'))
+    setFormError({ key: 'rooms.cwdReview' })
   }, [room, adding, form.cwd])
 
   useEffect(() => { setPlanTab(null) }, [selectedId, streamId])
@@ -201,7 +208,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
   }, [state.deliveries])
 
   const fail = (cause: unknown): void => setError(errorCode(cause) === 'recovery-required'
-    ? t('action.verifyFirst') : errorText(cause))
+    ? { key: 'action.verifyFirst' } : errorText(cause))
 
   const loadCapabilities = useCallback(async (roomId: string): Promise<void> => {
     const request = ++capabilityRequest.current
@@ -303,7 +310,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
     const invalidId = native ? 'fork.invalidSession' : form.kind === 'agy' ? 'fork.invalidAgy' : 'fork.invalid'
     const format = native ? /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$/ : /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
     if (!format.test(sourceId)) {
-      setFormError(t(invalidId))
+      setFormError({ key: invalidId })
       return
     }
     const pending = { sourceId, checking: true }
@@ -319,20 +326,20 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
       setForm(current => current.fork !== pending ? current : { ...current, provider: current.kind === 'agy' ? '' : preview.provider,
         fork: { sourceId, preview } })
     } catch (cause) {
-      const message = t(errorCode(cause) === 'invalid-request' ? invalidId : memberErrorKey(cause) ?? 'fork.fork-unavailable')
-      setForm(current => current.fork !== pending ? current : { ...current, fork: { sourceId, error: message } })
+      const errorKey = errorCode(cause) === 'invalid-request' ? invalidId : memberErrorKey(cause) ?? 'fork.fork-unavailable'
+      setForm(current => current.fork !== pending ? current : { ...current, fork: { sourceId, errorKey } })
     }
   }
 
   const addMember = async (): Promise<void> => {
     if (selected === null || admin === undefined || backends === null) return
     if (selectedRoute(form, backends) === undefined) {
-      setFormError(t('members.error.backend'))
+      setFormError({ key: 'members.error.backend' })
       return
     }
     const invalid = validateMember(form, state.members)
     if (invalid !== null) {
-      setFormError(t(invalid))
+      setFormError({ key: invalid })
       return
     }
     const request = capabilityRequest.current
@@ -344,7 +351,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
       if (form.fork) {
         if (!canFork || !admin.addForkedMember || !form.fork.preview || !form.fork.confirmed ||
             forkKind(input) !== forkBackend) {
-          setFormError(t('fork.fork-expired'))
+          setFormError({ key: 'fork.fork-expired' })
           return
         }
         const fork = {
@@ -361,7 +368,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
       if (request !== capabilityRequest.current) return
       if (!form.fork && errorCode(cause) === 'stale-configuration') {
         setForm(current => ({ ...current, confirmedFullAccess: false }))
-        setFormError(t('rooms.cwdReview'))
+        setFormError({ key: 'rooms.cwdReview' })
         feed.reload()
         return
       }
@@ -369,7 +376,8 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
         setForm({ ...form, fork: { sourceId: form.fork.sourceId }, model: '', provider: '', reasoningEffort: '' })
         feed.reload()
       }
-      setFormError(t(memberErrorKey(cause) ?? '') || (form.fork ? t('fork.fork-uncertain') : errorText(cause)))
+      const key = memberErrorKey(cause) ?? (form.fork ? 'fork.fork-uncertain' : undefined)
+      setFormError(key ? { key } : errorText(cause))
     } finally {
       if (memberRequest.current === request) memberRequest.current = null
       if (request === capabilityRequest.current) setSavingMember(false)
@@ -439,9 +447,9 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
   const controlError = (cause: unknown): void => {
     const code = errorCode(cause)
     if (code && ['stale-control', 'stale-execution', 'stale-stream', 'request-conflict'].includes(code)) {
-      setError(t('action.changed'))
-    } else if (code === 'forbidden' || code === 'unauthenticated') setError(t('action.denied'))
-    else if (code === 'recovery-unconfirmed') setError(t('action.unconfirmed'))
+      setError({ key: 'action.changed' })
+    } else if (code === 'forbidden' || code === 'unauthenticated') setError({ key: 'action.denied' })
+    else if (code === 'recovery-unconfirmed') setError({ key: 'action.unconfirmed' })
     else fail(cause)
   }
 
@@ -539,7 +547,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
     return () => navigation?.show(null)
   }, [navigation, reading, selectedId])
 
-  const denied = (message: string) => {
+  const denied = (key: string) => {
     directoryRequest.current++
     setRooms([])
     setSelectedId(null)
@@ -552,7 +560,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
     setEditingCwd(false)
     setModels(undefined)
     setModelMember(null)
-    setError(message)
+    setError({ key })
   }
 
   const pending = loading || feed.loading || (selectedId !== null && state.roomId !== selectedId)
@@ -564,7 +572,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
       onSelect: select, onCreate: createRoom,
       environment: canCheck && resolved.checkEnvironment ? h(Environment, {
         check: resolved.checkEnvironment,
-        denied: () => denied(t('action.denied')),
+        denied: () => denied('action.denied'),
       }) : undefined,
       readingArchives:reading?.kind==='archives'||reading?.kind==='room'&&reading.archived,
       onArchives:canRead?()=>navigate({kind:'archives'}):undefined }),
@@ -574,7 +582,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
         ? h(HistoryPanel, {
           key: reading.kind === 'archives' ? 'archives' : reading.room,
           host: resolved.history, selection: reading, navigate, sidebarOpener,
-          denied: () => denied(t('history.denied')) })
+          denied: () => denied('history.denied') })
         : pending || room === null
           ? h(Fragment, null, sidebarOpener, el('div', { className: 'sqr-center' }, t(pending ? 'loading' : 'noRoom')))
           : h(Fragment, null,
@@ -651,7 +659,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
                 )
                 : null,
               tools && room.cwd ? h(OpenTools, { tools, room, disabled: !feed.synchronized,
-                fail: reason => setError(t(reason === 'timeout' ? 'rooms.toolsTimeout' : 'rooms.toolsFailed')) }) : null,
+                fail: reason => setError({ key: reason === 'timeout' ? 'rooms.toolsTimeout' : 'rooms.toolsFailed' }) }) : null,
             ),
             editingCwd && saveCwd ? h(WorkingDirectoryEditor, {
               key: ['cwd', room.id, streamId].join('/'), room: room.id, cwd: room.cwd,

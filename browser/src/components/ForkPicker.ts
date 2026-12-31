@@ -1,13 +1,13 @@
 import type { ForkPreview } from '../../../contracts/room-ui/v2.js'
 import { el, h, type ReactElement } from '../react.js'
-import { t } from '../locale.js'
+import { language, t } from '../locale.js'
 import { Field } from './primitives.js'
 
 export interface ForkDraft {
   sourceId: string
   preview?: ForkPreview
   checking?: boolean
-  error?: string
+  errorKey?: string
   includeEarlier?: boolean
   confirmed?: boolean
 }
@@ -43,9 +43,9 @@ export function ForkPicker({ draft, full, native, agy, change, check }: {
         el('button', { type: 'button', className: 'sqr-ghost-button', 'data-action': 'check-fork',
           disabled: !check || draft.checking || !draft.sourceId.trim(), onClick: check,
         }, label(draft.checking ? 'checking' : point ? 'checked' : 'check'))),
-      draft.error ? el('div', { className: 'sqr-form-error', role: 'alert' }, draft.error) : null,
+      draft.errorKey ? el('div', { className: 'sqr-form-error', role: 'alert' }, t(draft.errorKey)) : null,
       point ? el('div', { className: 'sqr-fork-preview', role: 'status' },
-        el('strong', null, label(agy ? 'updated' : 'through') + ' ' + new Date(point.completedAt).toLocaleString()),
+        el('strong', null, label(agy ? 'updated' : 'through') + ' ' + new Date(point.completedAt).toLocaleString(language())),
         el('span', null, [point.provider, point.model, point.reasoningEffort].filter(Boolean).join(' · ')),
         native ? el('span', null, label('preset') + ' · ' + (point.preset || label('defaultPreset'))) : null,
         point.active ? el('span', null, label('active')) : null,

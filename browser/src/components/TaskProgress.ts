@@ -1,5 +1,5 @@
 import { el, hooks, type ReactElement } from '../react.js'
-import { t } from '../locale.js'
+import { language, t } from '../locale.js'
 import type { FeedDelivery, PanelSources, Progress, TaskDetail } from '../types.js'
 
 export interface Monitor {
@@ -62,7 +62,7 @@ export function progressText(entry: FeedDelivery, now: number): string {
 function signalText(signal: Progress, active: boolean): string {
   const last = signal.lastActivityAt
   return [t('monitor.' + signal.freshness), ...(active ? [t('connection.' + signal.connection)] : []),
-    last ? t('monitor.last') + ' ' + new Date(last).toLocaleTimeString() : t('monitor.noActivity')].join(' · ')
+    last ? t('monitor.last') + ' ' + new Date(last).toLocaleTimeString(language()) : t('monitor.noActivity')].join(' · ')
 }
 
 export function nativeHint(failure: NonNullable<FeedDelivery['nativeFailure']>): ReactElement {
@@ -104,7 +104,7 @@ export function Inspection({ entry, display }: { entry: FeedDelivery; display: D
       onClick:()=>display.history?.(taskId)},t('history.events')) : null,
     failed ? el('span',{ role:'alert' },t('monitor.unavailable')) : !detail ? t('loading') : null,
     p ? el('span', null, signalText(p,active)) : null,
-    entry.startedAt !== null ? el('span',null,t('monitor.start') + ' ' + new Date(entry.startedAt).toLocaleTimeString()) : null,
+    entry.startedAt !== null ? el('span',null,t('monitor.start') + ' ' + new Date(entry.startedAt).toLocaleTimeString(language())) : null,
     p?.tools?.map(tool => {
       const incomplete = !active && (tool.state === 'running' || tool.state === 'waiting')
       return el('span',{ key:tool.toolCallId }, t('tool.' + tool.category) + ' · ' +

@@ -1,6 +1,6 @@
 /** Messages, grouped receipts and streaming drafts. Formal messages come only from the message stream. */
 import { el, h, hooks, type ReactElement } from '../react.js'
-import { t } from '../locale.js'
+import { language, t } from '../locale.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
 import { InteractionCard } from './InteractionCard.js'
 import { MessageViewport } from './MessageViewport.js'
@@ -65,7 +65,7 @@ export function groupReceipts(message: FeedMessage, deliveries: readonly FeedDel
 }
 
 function time(createdAt: string): string {
-  return new Date(createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return new Date(createdAt).toLocaleTimeString(language(), { hour: '2-digit', minute: '2-digit' })
 }
 
 interface ReceiptProps {

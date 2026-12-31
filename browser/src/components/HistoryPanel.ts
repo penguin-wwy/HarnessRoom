@@ -1,5 +1,5 @@
 import { el, h, hooks, type ReactElement } from '../react.js'
-import { t } from '../locale.js'
+import { language, t } from '../locale.js'
 import { coordinatorLabel, RoundBadge } from './primitives.js'
 import { useMessageBody } from './ReplyMarkdown.js'
 import { errorCode, type HistoryEntry, type HistoryHost, type HistoryRoom, type TimelineQuery } from '../types.js'
@@ -51,7 +51,7 @@ function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages:
         t('coord.plan') + ' ' + short(row.plan.planId) + ' · v' + row.plan.revision + ' · ' + short(row.plan.nodeId),
         row.plan.rounds.length ? ' · ' + t('coord.round') + ' ' + row.plan.rounds.join('.') : '') : null,
       m?.model ? el('span', { className: 'sqr-badge' }, [m.model, m.reasoningEffort].filter(Boolean).join(' · ')) : null,
-      el('time', { dateTime: at }, new Date(at).toLocaleString()),
+      el('time', { dateTime: at }, new Date(at).toLocaleString(language())),
       body.toggle),
     row.trigger ? el('div', { className: 'sqr-history-trigger', dir: 'auto' },
       el('strong', null, '#' + row.trigger.seq + ' '), row.trigger.text) : null,
@@ -120,7 +120,7 @@ export function HistoryPanel({ host, selection, sidebarOpener, navigate, denied 
         denied()
         return
       }
-      setError(t(code === 'stale-page' ? 'history.stale' : 'history.failed'))
+      setError(code === 'stale-page' ? 'history.stale' : 'history.failed')
     } finally {
       if (generation === epoch.current) setLoading(false)
     }
@@ -157,8 +157,8 @@ export function HistoryPanel({ host, selection, sidebarOpener, navigate, denied 
       room ? el('ol', { className: 'sqr-history-list' }, page.entries.map(row => h(Entry, { key: row.roomEventSeq, row, filter, choose, messages: view === 'messages' })))
         : page.archives.map(item => el('button', { key: item.id, type: 'button', className: 'sqr-archive-row',
           'data-action': 'view-archive', onClick: () => navigate({ kind: 'room', archived: true, room: item.id, name: item.name }) },
-          el('strong', null, item.name), el('time', { dateTime: item.archivedAt }, new Date(item.archivedAt).toLocaleString()))),
-      error ? el('div', { className: 'sqr-banner', role: 'alert' }, error) : null,
+          el('strong', null, item.name), el('time', { dateTime: item.archivedAt }, new Date(item.archivedAt).toLocaleString(language())))),
+      error ? el('div', { className: 'sqr-banner', role: 'alert' }, t(error)) : null,
       loading ? el('div', { className: 'sqr-empty', role: 'status' }, t('loading')) :
         !error && !page.entries.length && !page.archives.length ? el('div', { className: 'sqr-empty' }, t(room ? 'history.empty' : 'history.none')) : null,
       page.next && !error ? el('button', { type: 'button', className: 'sqr-ghost-button', 'data-action': 'history-more', disabled: loading,

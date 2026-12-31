@@ -1,6 +1,6 @@
 import { createRequestId } from '../request-id.js'
 import { el, hooks, type ReactElement } from '../react.js'
-import { t } from '../locale.js'
+import { language, t } from '../locale.js'
 import type { Member, FeedState, PanelSources } from '../types.js'
 
 interface QueueReviewProps {
@@ -31,7 +31,7 @@ export function QueueReview({ state, member, submit, reload, fail }: QueueReview
     if (!row || !msg || msg.seq !== row.seq || !row.segmentIds.length) return
     const parts = msg.segments.filter(s => s.groupId === row.groupId && s.recipients.includes(member.id))
     if (parts.length !== row.segmentIds.length || parts.some((part, i) => part.id !== row.segmentIds[i])) return
-    return '#' + msg.seq + ' · ' + new Date(msg.createdAt).toLocaleString() + ' · ' + parts.map(s => s.text).join('\n')
+    return '#' + msg.seq + ' · ' + new Date(msg.createdAt).toLocaleString(language()) + ' · ' + parts.map(s => s.text).join('\n')
   })
   const complete = tasks.every(Boolean)
   const canContinue = recovery.canContinue && complete
