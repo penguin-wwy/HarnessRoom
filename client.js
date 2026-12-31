@@ -11,6 +11,8 @@
   var hooks = {
     useCallback: unbound,
     useEffect: unbound,
+    useId: unbound,
+    useLayoutEffect: unbound,
     useMemo: unbound,
     useReducer: unbound,
     useRef: unbound,
@@ -28,6 +30,8 @@
       useCallback: value.useCallback,
       useEffect: value.useEffect,
       useMemo: value.useMemo,
+      useId: value.useId,
+      useLayoutEffect: value.useLayoutEffect,
       useReducer: value.useReducer,
       useRef: value.useRef,
       useState: value.useState
@@ -760,6 +764,9 @@
     "banner.dismiss": "知道了",
     "chat.empty": "房间还没有消息。发一条 @成员 的消息开始。",
     "chat.you": "我",
+    "chat.navigation": "用户消息导航",
+    "chat.jump": "跳转到第 {n} 条用户消息",
+    "chat.toBottom": "回到底部",
     "chat.source": "查看原文",
     "chat.preview": "返回预览",
     "chat.system": "系统",
@@ -1181,6 +1188,9 @@
     "banner.dismiss": "Dismiss",
     "chat.empty": "No messages yet. Mention a member to start.",
     "chat.you": "You",
+    "chat.navigation": "User message navigation",
+    "chat.jump": "Jump to user message {n}",
+    "chat.toBottom": "Back to bottom",
     "chat.source": "View source",
     "chat.preview": "Show preview",
     "chat.system": "System",
@@ -6269,6 +6279,211 @@ Please report this to https://github.com/markedjs/marked.`;
     );
   }
 
+  // browser/src/components/MessageViewport.ts
+  function excerpt(text) {
+    return text.slice(0, 240).replace(/\s+/g, " ").trim();
+  }
+  function userTurns(messages) {
+    const turns = /* @__PURE__ */ new Map();
+    for (const message of messages) {
+      if (message.from.kind === "human") {
+        turns.set(message.id, { id: message.id, prompt: excerpt(message.text), replies: [] });
+      } else if (message.from.kind === "member" && message.source) {
+        const turn = turns.get(message.source.messageId);
+        if (turn && turn.replies.length < 3) turn.replies.push(memberLabel(message.from) + " · " + excerpt(message.text));
+      }
+    }
+    return [...turns.values()];
+  }
+  function reveal(track, mark) {
+    const top = mark.offsetTop - track.scrollTop;
+    if (top < 0 || top + mark.offsetHeight > track.clientHeight) {
+      track.scrollTop = mark.offsetTop + (mark.offsetHeight - track.clientHeight) / 2;
+    }
+  }
+  function MessageNavigator({ turns, active, jump }) {
+    const { useCallback, useId, useLayoutEffect, useRef, useState } = hooks;
+    const track = useRef(null);
+    const hovering = useRef(false);
+    const [preview, setPreview] = useState(null);
+    const tooltip = useId();
+    const item = preview && turns[preview.index];
+    const followActive = useCallback(() => {
+      const rail = track.current;
+      if (!rail || hovering.current) return;
+      const mark = rail.querySelector("button:focus-visible") ?? rail.querySelector("[aria-current]");
+      if (mark) reveal(rail, mark);
+    }, []);
+    useLayoutEffect(followActive, [active, turns.length, followActive]);
+    useLayoutEffect(() => {
+      if (!window.ResizeObserver) return;
+      const observer = new window.ResizeObserver(followActive);
+      observer.observe(track.current);
+      return () => observer.disconnect();
+    }, [followActive]);
+    const show = (mark, index) => {
+      const rail = track.current;
+      const center = mark.offsetTop - rail.scrollTop + mark.offsetHeight / 2;
+      setPreview(center < 0 || center > rail.clientHeight ? null : { index, top: rail.offsetTop + center });
+    };
+    return el(
+      "nav",
+      { className: "sqr-message-nav", "aria-label": t("chat.navigation") },
+      el("div", {
+        className: "sqr-nav-track",
+        ref: track,
+        onPointerEnter: () => {
+          hovering.current = true;
+        },
+        onPointerLeave: () => {
+          hovering.current = false;
+          setPreview(null);
+          followActive();
+        },
+        onScroll: (event) => {
+          if (!preview) return;
+          const mark = event.currentTarget.children[preview.index];
+          if (mark?.matches(":focus-visible")) show(mark, preview.index);
+          else setPreview(null);
+        }
+      }, turns.map((turn, index) => el("button", {
+        key: turn.id,
+        type: "button",
+        className: "sqr-nav-mark",
+        tabIndex: index === active ? 0 : -1,
+        "aria-label": t("chat.jump").replace("{n}", String(index + 1)),
+        "aria-current": index === active ? "true" : void 0,
+        "aria-describedby": preview?.index === index ? tooltip : void 0,
+        onPointerEnter: (event) => {
+          if (event.pointerType !== "touch") show(event.currentTarget, index);
+        },
+        onFocus: (event) => show(event.currentTarget, index),
+        onBlur: () => setPreview(null),
+        onKeyDown: (event) => {
+          if (event.key === "Escape") {
+            setPreview(null);
+            return;
+          }
+          const next = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? turns.length - 1 : null;
+          if (next === null) return;
+          event.preventDefault();
+          const rail = track.current;
+          const button = rail.children[next];
+          if (!button) return;
+          reveal(rail, button);
+          button.focus({ preventScroll: true });
+        },
+        onClick: () => {
+          setPreview(null);
+          jump(index);
+        }
+      }))),
+      item && preview ? el(
+        "div",
+        {
+          id: tooltip,
+          role: "tooltip",
+          className: "sqr-nav-preview",
+          style: { top: "clamp(50px, " + preview.top + "px, 100% - 50px)" }
+        },
+        el("strong", null, item.prompt || t("chat.jump").replace("{n}", String(preview.index + 1))),
+        item.replies.length ? el("div", null, item.replies.join("\n")) : null
+      ) : null
+    );
+  }
+  function visibleTurn(rows, list) {
+    const line2 = list.scrollTop + Math.min(96, list.clientHeight * 0.2);
+    let low = 0;
+    let high = rows.length;
+    while (low < high) {
+      const middle = low + high >>> 1;
+      if (rows[middle].offsetTop <= line2) low = middle + 1;
+      else high = middle;
+    }
+    return Math.max(0, low - 1);
+  }
+  function MessageViewport({ messages, children }) {
+    const { useCallback, useLayoutEffect, useMemo, useRef, useState } = hooks;
+    const list = useRef(null);
+    const flow = useRef(null);
+    const rows = useRef([]);
+    const following = useRef(true);
+    const landing = useRef(null);
+    const turns = useMemo(() => userTurns(messages), [messages]);
+    const [active, setActive] = useState(turns.length - 1);
+    const [away, setAway] = useState(false);
+    const measure = useCallback((layout) => {
+      const box = list.current;
+      if (!box || !box.clientHeight) return;
+      if (layout && following.current) box.scrollTop = box.scrollHeight;
+      following.current = box.scrollHeight - box.clientHeight - box.scrollTop < 32;
+      if (landing.current?.top !== box.scrollTop) landing.current = null;
+      setAway(!following.current);
+      setActive(landing.current?.index ?? (following.current ? rows.current.length - 1 : visibleTurn(rows.current, box)));
+    }, []);
+    useLayoutEffect(() => {
+      rows.current = Array.from(flow.current.querySelectorAll(":scope > .sqr-mine[data-message]"));
+      landing.current = null;
+      measure(true);
+    }, [turns, measure]);
+    useLayoutEffect(() => {
+      if (!window.ResizeObserver) return;
+      const observer = new window.ResizeObserver(() => measure(true));
+      observer.observe(list.current);
+      observer.observe(flow.current);
+      return () => observer.disconnect();
+    }, [measure]);
+    useLayoutEffect(() => {
+      if (!window.ResizeObserver) measure(true);
+    }, [children, measure]);
+    const jump = (index) => {
+      const box = list.current;
+      const row = rows.current[index];
+      if (!box || !row) return;
+      box.scrollTop = Math.max(0, row.offsetTop - 24);
+      landing.current = { index, top: box.scrollTop };
+      measure(false);
+      if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        row.animate?.([
+          { outline: "2px solid var(--dsw-alias-brand-primary, #4b81ff)" },
+          { outline: "2px solid transparent" }
+        ], { duration: 950, easing: "ease-out" });
+      }
+    };
+    return el(
+      "div",
+      { className: "sqr-transcript" },
+      el(
+        "div",
+        { className: "sqr-messages", ref: list, onScroll: () => measure(false) },
+        el("div", { className: "sqr-message-flow", ref: flow }, children)
+      ),
+      turns.length >= 2 ? h(MessageNavigator, { turns, active, jump }) : null,
+      away ? el("button", {
+        type: "button",
+        className: "sqr-to-bottom",
+        "aria-label": t("chat.toBottom"),
+        title: t("chat.toBottom"),
+        onClick: () => {
+          landing.current = null;
+          following.current = true;
+          measure(true);
+        }
+      }, el(
+        "svg",
+        { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": true },
+        el("path", {
+          d: "m3 6 5 5 5-5",
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth: 1.6,
+          strokeLinecap: "round",
+          strokeLinejoin: "round"
+        })
+      )) : null
+    );
+  }
+
   // browser/src/components/TaskProgress.ts
   function useClock(serverTime, live) {
     const anchor = hooks.useMemo(() => ({ at: window.performance.now(), value: serverTime ?? Date.now() }), [serverTime]);
@@ -6591,13 +6806,13 @@ Please report this to https://github.com/markedjs/marked.`;
     );
   }
   function MessageList(props) {
-    const { messages, deliveries, members, listRef, onScroll, actions = [], pending = {}, onCancel, onRetry } = props;
+    const { messages, deliveries, members, actions = [], pending = {}, onCancel, onRetry } = props;
     const live = !!props.monitor?.online && deliveries.some((row) => row.state === "running");
     const now = useClock(props.monitor?.serverTime, live);
     const display = { ...props.monitor, now };
-    return el(
-      "div",
-      { className: "sqr-messages", ref: listRef, onScroll },
+    return h(
+      MessageViewport,
+      { messages },
       messages.length === 0 ? el("div", { className: "sqr-center sqr-muted" }, t("chat.empty")) : messages.map((message) => h(MessageItem, {
         key: message.id,
         message,
@@ -7957,7 +8172,56 @@ ${PLAN_CSS}
 .sqr-ghost-button { border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .sqr-ghost-button:hover { background: var(--dsw-alias-bg-layer-2); }
 .sqr-offline { margin: 8px 16px 0; padding: 6px 10px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.sqr-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sqr-transcript { position: relative; flex: 1; min-height: 0; container: sqr-transcript / size; isolation: isolate; overflow: hidden; }
+.sqr-messages { position: absolute; inset: 0; overflow-y: auto; }
+.sqr-message-flow { position: relative; box-sizing: border-box; min-height: 100%; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sqr-transcript:has(.sqr-message-nav) .sqr-message-flow { padding-left: 44px; }
+.sqr-message-nav { position: absolute; inset: 0 auto 0 10px; width: 28px; display: flex; align-items: center; pointer-events: none; }
+.sqr-nav-track {
+  position: relative; width: 100%; max-height: min(420px, 100% - 24px); padding: 6px 0; box-sizing: border-box;
+  overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; pointer-events: auto;
+}
+.sqr-nav-track::-webkit-scrollbar { display: none; }
+.sqr-nav-mark {
+  display: flex; align-items: center; width: 100%; height: 10px; padding: 0; border: 0;
+  background: transparent; cursor: pointer; color: var(--dsw-alias-border-l4, var(--dsw-alias-label-secondary));
+}
+.sqr-nav-mark::before {
+  content: ''; width: 20px; height: 2px; border-radius: 2px; background-color: currentColor;
+  transform-origin: left; transform: scaleX(.6); transition: transform .14s, background-color .14s;
+}
+.sqr-nav-mark:is(:hover, :focus-visible) { color: var(--dsw-alias-label-secondary); }
+.sqr-nav-mark:is(:hover, :focus-visible)::before { transform: scaleX(.9); }
+.sqr-nav-mark[aria-current] { color: var(--dsw-alias-label-primary); }
+.sqr-nav-mark[aria-current]::before { transform: scaleX(1); }
+.sqr-nav-mark:focus-visible, .sqr-to-bottom:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4b81ff); outline-offset: -2px; }
+.sqr-nav-preview, .sqr-to-bottom {
+  box-sizing: border-box; position: absolute; color: var(--dsw-alias-label-primary);
+  border: 1px solid var(--sqr-line, var(--dsw-alias-border-l1)); box-shadow: var(--dsw-elevation-panel, 0 3px 14px #0002);
+}
+.sqr-nav-preview {
+  left: calc(100% + 8px); transform: translateY(-50%); width: min(300px, 100cqi - 56px); max-height: min(100px, 100cqh);
+  background: var(--sqr-solid, var(--dsw-alias-bg-layer-1, Canvas)); border-radius: 12px; padding: 10px 12px; overflow: hidden;
+}
+.sqr-nav-preview strong { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 600; line-height: 18px; }
+.sqr-nav-preview div {
+  margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: pre-line;
+  display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+}
+.sqr-to-bottom {
+  bottom: 16px; right: 16px; display: grid; place-items: center; width: 34px; height: 34px;
+  border-radius: 50%; padding: 0; cursor: pointer;
+  background: var(--sqr-solid, var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-1, Canvas)));
+}
+.sqr-to-bottom:hover { background: var(--sqr-raised, var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-layer-2))); }
+@container sqr-transcript (max-width: 480px) {
+  .sqr-message-nav { left: 5px; width: 24px; }
+  .sqr-transcript:has(.sqr-message-nav) .sqr-message-flow { padding-inline: 32px 10px; }
+  .sqr-nav-mark::before { width: 17px; }
+  .sqr-to-bottom { right: 10px; bottom: 10px; }
+}
+@media (pointer: coarse) { .sqr-nav-mark { height: 24px; } }
+@media (prefers-reduced-motion: reduce) { .sqr-nav-mark::before { transition: none; } }
 .sqr-message { box-sizing: border-box; max-width: 78%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 8px 10px; align-self: flex-start; }
 .sqr-mine { align-self: flex-end; background: var(--dsw-alias-bg-layer-2); }
 .sqr-system { align-self: center; max-width: 92%; background: transparent; border-style: dashed; color: var(--dsw-alias-label-secondary); font-size: 12px; }
@@ -8163,9 +8427,7 @@ ${SKIN_CSS}
     const [drafts, setDrafts] = useState({});
     const [pendingTasks, setPendingTasks] = useState({});
     const [pendingMembers, setPendingMembers] = useState({});
-    const listRef = useRef(null);
     const editor = useRef(null);
-    const stick = useRef(true);
     const sending = useRef(false);
     const sendIds = useRef(/* @__PURE__ */ new Map());
     const directoryRequest = useRef(0);
@@ -8261,10 +8523,6 @@ ${SKIN_CSS}
       }));
       setFormError(t("rooms.cwdReview"));
     }, [room, adding, form.cwd]);
-    useEffect(() => {
-      const element = listRef.current;
-      if (element !== null && stick.current) element.scrollTop = element.scrollHeight;
-    }, [state.messages, state.deliveries]);
     useEffect(() => {
       setPlanTab(null);
     }, [selectedId, streamId]);
@@ -8588,7 +8846,6 @@ ${SKIN_CSS}
     const select = useCallback((id) => {
       navigation?.takePending();
       setReading(null);
-      stick.current = true;
       closeForm();
       setConfirmRemove(false);
       setSelectedId(id);
@@ -8879,7 +9136,7 @@ ${SKIN_CSS}
             reload: feed.reload
           }) : null,
           h(MessageList, {
-            key: "messages-" + (streamId ?? room.id),
+            key: ["messages", room.id, streamId].join("/"),
             monitor: {
               streamId,
               history: canRead ? (taskId) => navigate({ kind: "room", room: room.id, name: room.name, archived: false, taskId }) : void 0,
@@ -8892,17 +9149,10 @@ ${SKIN_CSS}
             messages: state.messages,
             deliveries: state.deliveries,
             members: state.members,
-            listRef,
             actions,
             pending: pendingTasks,
             onCancel: (delivery) => taskAction(delivery, "cancel"),
-            onRetry: (delivery) => taskAction(delivery, "retry"),
-            onScroll: () => {
-              const element = listRef.current;
-              if (element !== null) {
-                stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32;
-              }
-            }
+            onRetry: (delivery) => taskAction(delivery, "retry")
           }),
           el(
             "div",

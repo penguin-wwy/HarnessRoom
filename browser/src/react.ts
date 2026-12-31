@@ -8,7 +8,7 @@ export type ReactNode = ReactNamespace.ReactNode
 export type RefObject<T> = ReactNamespace.RefObject<T>
 export type IntrinsicProps<K extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[K] & Record<`data-${string}`, string | undefined>
 
-type Hooks = Pick<ReactModule, 'useCallback' | 'useEffect' | 'useMemo' | 'useReducer' | 'useRef' | 'useState'>
+type Hooks = Pick<ReactModule, 'useCallback' | 'useEffect' | 'useId' | 'useLayoutEffect' | 'useMemo' | 'useReducer' | 'useRef' | 'useState'>
 
 /** Throws when a component renders before the plugin factory bound React. */
 function unbound(): never {
@@ -21,7 +21,7 @@ let current: ReactModule | undefined
 export let h: typeof ReactNamespace.createElement = unbound as typeof ReactNamespace.createElement
 export let Fragment: typeof ReactNamespace.Fragment = unbound as unknown as typeof ReactNamespace.Fragment
 export let hooks: Hooks = {
-  useCallback: unbound, useEffect: unbound, useMemo: unbound,
+  useCallback: unbound, useEffect: unbound, useId: unbound, useLayoutEffect: unbound, useMemo: unbound,
   useReducer: unbound, useRef: unbound, useState: unbound,
 } as Hooks
 
@@ -41,6 +41,7 @@ export function bindReact(value: ReactModule): void {
   Fragment = value.Fragment
   hooks = {
     useCallback: value.useCallback, useEffect: value.useEffect, useMemo: value.useMemo,
+    useId: value.useId, useLayoutEffect: value.useLayoutEffect,
     useReducer: value.useReducer, useRef: value.useRef, useState: value.useState,
   }
 }

@@ -118,7 +118,56 @@ ${PLAN_CSS}
 .sqr-ghost-button { border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .sqr-ghost-button:hover { background: var(--dsw-alias-bg-layer-2); }
 .sqr-offline { margin: 8px 16px 0; padding: 6px 10px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.sqr-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sqr-transcript { position: relative; flex: 1; min-height: 0; container: sqr-transcript / size; isolation: isolate; overflow: hidden; }
+.sqr-messages { position: absolute; inset: 0; overflow-y: auto; }
+.sqr-message-flow { position: relative; box-sizing: border-box; min-height: 100%; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sqr-transcript:has(.sqr-message-nav) .sqr-message-flow { padding-left: 44px; }
+.sqr-message-nav { position: absolute; inset: 0 auto 0 10px; width: 28px; display: flex; align-items: center; pointer-events: none; }
+.sqr-nav-track {
+  position: relative; width: 100%; max-height: min(420px, 100% - 24px); padding: 6px 0; box-sizing: border-box;
+  overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; pointer-events: auto;
+}
+.sqr-nav-track::-webkit-scrollbar { display: none; }
+.sqr-nav-mark {
+  display: flex; align-items: center; width: 100%; height: 10px; padding: 0; border: 0;
+  background: transparent; cursor: pointer; color: var(--dsw-alias-border-l4, var(--dsw-alias-label-secondary));
+}
+.sqr-nav-mark::before {
+  content: ''; width: 20px; height: 2px; border-radius: 2px; background-color: currentColor;
+  transform-origin: left; transform: scaleX(.6); transition: transform .14s, background-color .14s;
+}
+.sqr-nav-mark:is(:hover, :focus-visible) { color: var(--dsw-alias-label-secondary); }
+.sqr-nav-mark:is(:hover, :focus-visible)::before { transform: scaleX(.9); }
+.sqr-nav-mark[aria-current] { color: var(--dsw-alias-label-primary); }
+.sqr-nav-mark[aria-current]::before { transform: scaleX(1); }
+.sqr-nav-mark:focus-visible, .sqr-to-bottom:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4b81ff); outline-offset: -2px; }
+.sqr-nav-preview, .sqr-to-bottom {
+  box-sizing: border-box; position: absolute; color: var(--dsw-alias-label-primary);
+  border: 1px solid var(--sqr-line, var(--dsw-alias-border-l1)); box-shadow: var(--dsw-elevation-panel, 0 3px 14px #0002);
+}
+.sqr-nav-preview {
+  left: calc(100% + 8px); transform: translateY(-50%); width: min(300px, 100cqi - 56px); max-height: min(100px, 100cqh);
+  background: var(--sqr-solid, var(--dsw-alias-bg-layer-1, Canvas)); border-radius: 12px; padding: 10px 12px; overflow: hidden;
+}
+.sqr-nav-preview strong { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 600; line-height: 18px; }
+.sqr-nav-preview div {
+  margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: pre-line;
+  display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+}
+.sqr-to-bottom {
+  bottom: 16px; right: 16px; display: grid; place-items: center; width: 34px; height: 34px;
+  border-radius: 50%; padding: 0; cursor: pointer;
+  background: var(--sqr-solid, var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-1, Canvas)));
+}
+.sqr-to-bottom:hover { background: var(--sqr-raised, var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-layer-2))); }
+@container sqr-transcript (max-width: 480px) {
+  .sqr-message-nav { left: 5px; width: 24px; }
+  .sqr-transcript:has(.sqr-message-nav) .sqr-message-flow { padding-inline: 32px 10px; }
+  .sqr-nav-mark::before { width: 17px; }
+  .sqr-to-bottom { right: 10px; bottom: 10px; }
+}
+@media (pointer: coarse) { .sqr-nav-mark { height: 24px; } }
+@media (prefers-reduced-motion: reduce) { .sqr-nav-mark::before { transition: none; } }
 .sqr-message { box-sizing: border-box; max-width: 78%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 8px 10px; align-self: flex-start; }
 .sqr-mine { align-self: flex-end; background: var(--dsw-alias-bg-layer-2); }
 .sqr-system { align-self: center; max-width: 92%; background: transparent; border-style: dashed; color: var(--dsw-alias-label-secondary); font-size: 12px; }

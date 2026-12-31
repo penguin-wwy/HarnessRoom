@@ -1,8 +1,9 @@
 /** Messages, grouped receipts and streaming drafts. Formal messages come only from the message stream. */
-import { el, h, hooks, type ReactElement, type RefObject } from '../react.js'
+import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
 import { InteractionCard } from './InteractionCard.js'
+import { MessageViewport } from './MessageViewport.js'
 import { PermissionConflict } from './CodexPermissions.js'
 import { useMessageBody } from './ReplyMarkdown.js'
 import { Inspection, nativeHint, progressText, useClock, type Display, type Monitor } from './TaskProgress.js'
@@ -22,8 +23,6 @@ export interface MessageListProps {
   messages: readonly FeedMessage[]
   deliveries: readonly FeedDelivery[]
   members: readonly Member[]
-  listRef: RefObject<HTMLDivElement | null>
-  onScroll(): void
   /** Task actions the current user may take. Omit for none. */
   actions?: readonly TaskAction[]
   pending?: Readonly<Record<string, PendingTask>>
@@ -258,11 +257,11 @@ function Draft({ entry, members }: { entry: FeedDelivery; members: readonly Memb
 }
 
 export function MessageList(props: MessageListProps): ReactElement {
-  const { messages, deliveries, members, listRef, onScroll, actions = [], pending = {}, onCancel, onRetry } = props
+  const { messages, deliveries, members, actions = [], pending = {}, onCancel, onRetry } = props
   const live = !!props.monitor?.online && deliveries.some(row => row.state === 'running')
   const now = useClock(props.monitor?.serverTime,live)
   const display: Display = { ...props.monitor, now }
-  return el('div', { className: 'sqr-messages', ref: listRef, onScroll },
+  return h(MessageViewport, { messages },
     messages.length === 0
       ? el('div', { className: 'sqr-center sqr-muted' }, t('chat.empty'))
       : messages.map(message => h(MessageItem, {

@@ -73,9 +73,7 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [pendingTasks, setPendingTasks] = useState<Record<string, PendingTask>>({})
   const [pendingMembers, setPendingMembers] = useState<Record<string, 'recover' | 'reset'>>({})
-  const listRef = useRef<HTMLDivElement | null>(null)
   const editor = useRef<SegmentEditorHandle | null>(null)
-  const stick = useRef(true)
   const sending = useRef(false)
   const sendIds = useRef(new Map<string,{ value:string; requestId:string }>())
   const directoryRequest = useRef(0)
@@ -177,11 +175,6 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
       ...(current.fork && { fork: { sourceId: current.fork.sourceId }, provider: '', model: '', reasoningEffort: '' }) }))
     setFormError(t('rooms.cwdReview'))
   }, [room, adding, form.cwd])
-
-  useEffect(() => {
-    const element = listRef.current
-    if (element !== null && stick.current) element.scrollTop = element.scrollHeight
-  }, [state.messages, state.deliveries])
 
   useEffect(() => { setPlanTab(null) }, [selectedId, streamId])
 
@@ -517,7 +510,6 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
     // A later click supersedes a workspace selection still waiting for the directory.
     navigation?.takePending()
     setReading(null)
-    stick.current = true
     closeForm()
     setConfirmRemove(false)
     setSelectedId(id)
@@ -711,7 +703,7 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
               online: feed.synchronized, tab: planTab, select: tab => { closeForm(); setPlanTab(tab) }, reload: feed.reload,
             }) : null,
             h(MessageList, {
-              key: 'messages-' + (streamId ?? room.id),
+              key: ['messages', room.id, streamId].join('/'),
               monitor: { streamId, history:canRead?(taskId:string)=>navigate({kind:'room',room:room.id,name:room.name,archived:false,taskId}):undefined,
                 serverTime: state.serverTime, online: feed.synchronized,
                 respond: feed.synchronized && allowed?.includes('respond') ? resolved.respond : undefined,
@@ -720,17 +712,10 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
               messages: state.messages,
               deliveries: state.deliveries,
               members: state.members,
-              listRef,
               actions,
               pending: pendingTasks,
               onCancel: delivery => taskAction(delivery, 'cancel'),
               onRetry: delivery => taskAction(delivery, 'retry'),
-              onScroll: () => {
-                const element = listRef.current
-                if (element !== null) {
-                  stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32
-                }
-              },
             }),
             el('div', { className: 'sqr-composer' },
               h(SegmentEditor, {

@@ -49,6 +49,17 @@ the first tag and treats pasted handles as literal text. `@all` expands to
 the current roster for that segment. Segments with the same recipient set
 within one message form a single task per recipient under the default rules.
 
+### Jump between messages
+
+After the second user message, the left edge of the chat shows one mark
+per user message, even when several members reply. Hover to preview the
+message and linked replies. Click to jump to the message. With the keyboard,
+Tab to the marks, use ↑ or ↓ to choose one and press Enter to jump.
+Home and End select the first and last marks.
+
+Scroll up to read earlier messages at your own pace. Use the down arrow
+above the composer or scroll to the bottom to follow new replies again.
+
 ### Open a room from a workspace
 
 Group the DSH sidebar by workspace and expand the workspace for the

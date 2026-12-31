@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Jump to user messages from the room's navigation marks, preview linked
+  replies and return to the latest messages with the down arrow.
 - Show room shortcuts in the DSH workspace sidebar when exactly one
   workspace matches the room directory. Directory edits move the shortcut
   and archiving a room removes it.
