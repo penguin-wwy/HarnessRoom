@@ -6,8 +6,22 @@ export const CSS = `
 ${PLAN_CSS}
 .sqr-root { container: sqr-panel / inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
 .sqr-sidebar { grid-area: 1 / 1 / -1 / 2; width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
-.sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
-.sqr-sidebar-title { font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+.sqr-sidebar[hidden] { display: none; }
+.sqr-sidebar[hidden] + .sqr-main { grid-area: 1 / 1 / -1 / -1; }
+.sqr-sidebar-head { display: flex; align-items: center; padding: 10px 12px 10px 8px; gap: 6px; }
+.sqr-sidebar-title { margin-right: auto; font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+.sqr-sidebar-toggle, .sqr-tools-open {
+  display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0;
+  background: transparent; color: var(--dsw-alias-label-secondary); border: 0; border-radius: 7px; cursor: pointer;
+}
+.sqr-sidebar-toggle:hover, .sqr-tools-open:enabled:hover { color: var(--dsw-alias-label-primary); background: var(--sqr-raised, var(--dsw-alias-bg-layer-2)); }
+.sqr-sidebar-toggle:focus-visible, .sqr-tools-open:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.sqr-header:has(> .sqr-tools-open) { position: relative; padding-right: 50px; }
+.sqr-tools-open { position: absolute; right: 10px; top: 10px; }
+.sqr-tools-open:disabled { opacity: .55; cursor: default; }
+.sqr-tools-open[aria-busy=true] { cursor: progress; }
+.sqr-header > .sqr-sidebar-toggle { margin: -4px -4px 0 -8px; }
+.sqr-main > .sqr-sidebar-toggle { align-self: flex-start; margin: 10px 0 0 8px; }
 .sqr-create { min-width: 0; margin: 0; border: 0; max-height: 62vh; overflow-y: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
 .sqr-create-actions { display: flex; gap: 8px; }
 .sqr-room-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
@@ -18,7 +32,7 @@ ${PLAN_CSS}
 .sqr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-bg-layer-1); }
 .sqr-banner-close { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
 .sqr-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
-.sqr-header-title { flex: 1 1 240px; min-width: 0; }
+.sqr-header-title { flex: 1 1 min(240px, 100% - 36px); min-width: 0; }
 .sqr-title { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-room-cwd { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
@@ -311,6 +325,8 @@ ${PLAN_CSS}
 .sqr-queue-review p { margin: 6px 0; }
 @container sqr-panel (max-width: 800px) {
   .sqr-sidebar { width: 168px; }
+  .sqr-sidebar-title { display: none; }
+  .sqr-sidebar-head { justify-content: space-between; }
   .sqr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sqr-message { max-width: 92%; }
 }
@@ -318,7 +334,11 @@ ${PLAN_CSS}
   .sqr-fork-input .sqr-field { flex-basis: 100%; }
   .sqr-fork-input .sqr-ghost-button { width: 100%; }
   .sqr-sidebar { grid-area: 1 / 1 / 2 / -1; width: auto; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); }
-  .sqr-sidebar-head { padding: 8px; }
+  .sqr-sidebar-head { padding: 8px 4px; }
+  .sqr-sidebar-toggle svg { transform: rotate(90deg); }
+  .sqr-tools-open { right: 5px; top: 6px; }
+  .sqr-header > .sqr-sidebar-toggle { margin-right: 0; }
+  .sqr-main > .sqr-sidebar-toggle { margin: 6px 0 0 4px; }
   .sqr-sidebar:has(.sqr-probe-open) { grid-template-columns: auto minmax(0, 1fr) auto; }
   .sqr-probe-open { grid-row: 1; grid-column: 3; }
   .sqr-probe-line { flex-wrap: wrap; gap: 4px; }
@@ -336,6 +356,12 @@ ${PLAN_CSS}
 @container sqr-panel (max-width: 375px) {
   .sqr-add-grid { grid-template-columns: minmax(0, 1fr); }
   .sqr-create-actions { flex-wrap: wrap; }
+}
+@container sqr-panel (max-width: 570px) {
+  /* Only the title row needs room for the right sidebar button. */
+  .sqr-header:has(> .sqr-tools-open) { padding-right: 12px; }
+  .sqr-header:has(> .sqr-tools-open) .sqr-header-title { margin-right: 34px; flex-basis: calc(100% - 70px); }
+  .sqr-header:has(> .sqr-tools-open) .sqr-header-actions { flex-basis: 100%; }
 }
 ${SKIN_CSS}
 `

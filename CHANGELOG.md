@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Open DSH's native file tree, previews and terminal from the room's right
+  sidebar. On first use, a dedicated blank DSH session starts in the room
+  directory. Switching rooms or changing the directory hides the old tools.
+- Collapse the room sidebar for more chat space. The panel remembers
+  the choice locally and keeps unfinished room forms and message drafts
+  in place while the sidebar is hidden.
 - Jump to user messages from the room's navigation marks, preview linked
   replies and return to the latest messages with the down arrow.
 - Show room shortcuts in the DSH workspace sidebar when exactly one

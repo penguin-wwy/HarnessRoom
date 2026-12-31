@@ -3,9 +3,42 @@ import { el, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
 import { HistoryFields, historyDraft, historyValues } from './HistoryPolicy.js'
 import { validWorkingDirectory, WorkingDirectory } from './WorkingDirectory.js'
+import { SidebarIcon } from './primitives.js'
 import type { ContextMode, CreateRoomInput, RoomRef } from '../types.js'
 
+const SIDEBAR_KEY = 'dsh.harness-room.sidebar.collapsed'
+
+function readSidebarCollapsed(): boolean {
+  try { return window.localStorage.getItem(SIDEBAR_KEY) === 'true' }
+  catch { return false }
+}
+
+/** Move the control into the current view when the room list is hidden. */
+export function useRoomSidebar() {
+  const id = hooks.useId()
+  const [collapsed, setCollapsed] = hooks.useState(readSidebarCollapsed)
+  const button = hooks.useRef<HTMLButtonElement>(null)
+  const restoreFocus = hooks.useRef(false)
+  hooks.useLayoutEffect(() => {
+    if (restoreFocus.current) button.current?.focus({ preventScroll: true })
+    restoreFocus.current = false
+  }, [collapsed])
+  const label = t(collapsed ? 'rooms.expandSidebar' : 'rooms.collapseSidebar')
+  const toggle = el('button', {
+    type: 'button', className: 'sqr-sidebar-toggle', ref: button,
+    title: label, 'aria-label': label, 'aria-expanded': !collapsed, 'aria-controls': id,
+    onClick: event => {
+      restoreFocus.current = event.currentTarget === document.activeElement
+      setCollapsed(!collapsed)
+      try { window.localStorage.setItem(SIDEBAR_KEY, String(!collapsed)) }
+      catch { /* Private browsing can restrict storage. The panel still works in memory. */ }
+    },
+  }, h(SidebarIcon, { side: 'left', collapsed }))
+  return { id, collapsed, toggle }
+}
+
 export interface RoomSidebarProps {
+  sidebar: ReturnType<typeof useRoomSidebar>
   rooms: readonly RoomRef[]
   selected: string | null
   canCreate: boolean
@@ -19,7 +52,9 @@ export interface RoomSidebarProps {
 
 const MODES = ['full', 'group', 'direct'] as const
 
-export function RoomSidebar({ rooms, selected, canCreate, canLimitHistory, onSelect, onCreate, onArchives, readingArchives, environment }: RoomSidebarProps): ReactElement {
+export function RoomSidebar({
+  sidebar, rooms, selected, canCreate, canLimitHistory, onSelect, onCreate, onArchives, readingArchives, environment,
+}: RoomSidebarProps): ReactElement {
   const { useState } = hooks
   const [creating, setCreating] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -51,8 +86,9 @@ export function RoomSidebar({ rooms, selected, canCreate, canLimitHistory, onSel
       setSaving(false)
     }
   }
-  return el('aside', { className: 'sqr-sidebar' },
+  return el('aside', { className: 'sqr-sidebar', id: sidebar.id, hidden: sidebar.collapsed, 'aria-label': t('rooms.title') },
     el('div', { className: 'sqr-sidebar-head' },
+      sidebar.collapsed ? null : sidebar.toggle,
       el('span', { className: 'sqr-sidebar-title' }, t('rooms.title')),
       canCreate
         ? el('button', {

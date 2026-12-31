@@ -41,6 +41,16 @@ export function memberLabel(from: { name?: string; handle?: string }): string {
     : `@${handle ?? name ?? ''}`
 }
 
+export function SidebarIcon({ side, collapsed }: { side: 'left' | 'right'; collapsed: boolean }): ReactElement {
+  return el('svg', {
+    viewBox: '0 0 20 20', width: 18, height: 18, 'aria-hidden': true,
+    stroke: 'currentColor', strokeWidth: 1.5, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round',
+  }, el('g', { transform: side === 'right' ? 'translate(20 0) scale(-1 1)' : undefined },
+    el('rect', { x: 1.75, y: 2.75, width: 16.5, height: 14.5, rx: 2.5 }),
+    el('path', { d: 'M7 3v14' }),
+    el('path', { d: collapsed ? 'M11.5 7.5 14 10l-2.5 2.5' : 'M14 7.5 11.5 10l2.5 2.5' })))
+}
+
 /** The sidebar glyph: two speech bubbles with member dots. */
 export function RoomIcon({ size }: { size?: number }): ReactElement {
   return el('svg', {

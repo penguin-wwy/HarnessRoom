@@ -124,6 +124,13 @@ test('a single long reply still offers a bottom button and resizes follow only a
   assert.equal(ui.marks().length, 0)
   assert(observed.has(ui.list))
   assert(observed.has(ui.root.querySelector('.sqr-message-flow')!))
+  let width = 800
+  let replyTop = 120
+  Object.defineProperty(ui.list, 'clientWidth', { get: () => width })
+  Object.defineProperties(ui.root.querySelector('[data-message="r"]')!, {
+    offsetTop: { get: () => replyTop },
+    offsetHeight: { value: 1000 },
+  })
   ui.resize(1400)
   await run(notify)
   assert.equal(ui.list.scrollTop, 1100)
@@ -131,8 +138,22 @@ test('a single long reply still offers a bottom button and resizes follow only a
   ui.resize(1800)
   await run(notify)
   assert.equal(ui.list.scrollTop, 200)
+  width = 440
+  replyTop = 260
+  await run(notify)
+  assert.equal(ui.list.scrollTop, 340, 'rewrapping the prompt keeps the same offset inside the reply')
+  width = 800
+  replyTop = 120
+  await run(notify)
+  assert.equal(ui.list.scrollTop, 200)
   await click(ui.bottom()!)
   assert.equal(ui.list.scrollTop, 1500)
+  assert.equal(ui.bottom(), null)
+  width = 440
+  ui.resize(2100)
+  await ui.scroll(1500)
+  await run(notify)
+  assert.equal(ui.list.scrollTop, 1800, 'a scroll event before resize notification keeps following the latest message')
   assert.equal(ui.bottom(), null)
   t.after(() => assert.equal(observed.size, 0))
 })

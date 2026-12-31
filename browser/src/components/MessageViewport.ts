@@ -109,8 +109,7 @@ function MessageNavigator({ turns, active, jump }: NavigatorProps): ReactElement
 }
 
 // Marks and bubbles are in the same chronological order. Avoid scanning a long feed on every scroll.
-function visibleTurn(rows: readonly HTMLElement[], list: HTMLElement): number {
-  const line = list.scrollTop + Math.min(96, list.clientHeight * 0.2)
+function rowAt(rows: ArrayLike<HTMLElement>, line: number): number {
   let low = 0
   let high = rows.length
   while (low < high) {
@@ -130,6 +129,7 @@ export function MessageViewport({ messages, children }: {
   const flow = useRef<HTMLDivElement>(null)
   const rows = useRef<HTMLElement[]>([])
   const following = useRef(true)
+  const previous = useRef<{ width: number; height: number; row?: HTMLElement; offset: number } | null>(null)
   const landing = useRef<{ index: number; top: number } | null>(null)
   const turns = useMemo(() => userTurns(messages), [messages])
   const [active, setActive] = useState(turns.length - 1)
@@ -138,11 +138,24 @@ export function MessageViewport({ messages, children }: {
   const measure = useCallback((layout: boolean) => {
     const box = list.current
     if (!box || !box.clientHeight) return
-    if (layout && following.current) box.scrollTop = box.scrollHeight
-    following.current = box.scrollHeight - box.clientHeight - box.scrollTop < 32
+    // A sidebar resize rewraps earlier messages. Keep the same bubble in view, including member replies.
+    const saved = previous.current
+    const width = box.clientWidth
+    const height = box.clientHeight
+    // Chromium may fire a scroll before ResizeObserver reports the new size.
+    const resized = saved && (saved.width !== width || saved.height !== height)
+    if ((layout || resized) && following.current) box.scrollTop = box.scrollHeight
+    else if (saved?.row && saved.width !== width && saved.row.parentElement === flow.current) {
+      box.scrollTop = saved.row.offsetTop + Math.min(saved.offset, saved.row.offsetHeight - 1)
+    }
+    following.current = box.scrollHeight - height - box.scrollTop < 32
+    const bubbles = flow.current!.children as HTMLCollectionOf<HTMLElement>
+    const row = following.current ? undefined : bubbles[rowAt(bubbles, box.scrollTop + 10)]
+    previous.current = { width, height, row, offset: row ? box.scrollTop - row.offsetTop : 0 }
     if (landing.current?.top !== box.scrollTop) landing.current = null
     setAway(!following.current)
-    setActive(landing.current?.index ?? (following.current ? rows.current.length - 1 : visibleTurn(rows.current, box)))
+    const line = box.scrollTop + Math.min(96, height * 0.2)
+    setActive(landing.current?.index ?? (following.current ? rows.current.length - 1 : rowAt(rows.current, line)))
   }, [])
 
   useLayoutEffect(() => {
@@ -167,6 +180,7 @@ export function MessageViewport({ messages, children }: {
     const box = list.current
     const row = rows.current[index]
     if (!box || !row) return
+    previous.current = null
     box.scrollTop = Math.max(0, row.offsetTop - 24)
     // Several short final turns can share the same clamped scroll position.
     landing.current = { index, top: box.scrollTop }

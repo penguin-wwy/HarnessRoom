@@ -49,6 +49,35 @@ the first tag and treats pasted handles as literal text. `@all` expands to
 the current roster for that segment. Segments with the same recipient set
 within one message form a single task per recipient under the default rules.
 
+### Collapse the room sidebar
+
+Click **Collapse room sidebar** at the top left to hide the room list,
+**New room** and the environment check. On narrow screens this hides
+the top row. Click **Expand room sidebar** in the same corner to bring
+it back. DSH workspace shortcuts still let you switch rooms.
+
+The sidebar starts expanded. Your browser remembers your choice locally.
+Toggling the sidebar preserves your message draft and any unfinished
+room creation form.
+
+### Use files and terminals in a room
+
+Click **Open right sidebar** at the top right of the room to use DSH's
+file tree, previews, terminal and other conversation tools. The file tree
+and new terminals start in the **Room working directory**, regardless of
+individual member directories. Use DSH's top-right control to collapse or
+reopen the sidebar. Tools open full screen on narrow displays.
+
+The first click creates a dedicated blank DSH session for the room. It
+may appear under **Ungrouped → New session**. Opening tools makes no
+model request and sends no room messages to the session. The plugin
+tries to reuse it while it remains blank, idle and in the same directory.
+
+Switching rooms, changing the room directory or opening history hides the
+previous sidebar. Hiding it leaves terminals running. DSH manages tabs,
+terminals, available tools and permissions. Hosts without the required
+interfaces keep the room chat and omit the button.
+
 ### Jump between messages
 
 After the second user message, the left edge of the chat shows one mark

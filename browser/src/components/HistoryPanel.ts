@@ -10,6 +10,7 @@ export type HistorySelection = { kind: 'archives' } |
 interface Props {
   host: HistoryHost
   selection: HistorySelection
+  sidebarOpener: ReactElement | null
   navigate(next: HistorySelection | null): void
   denied(): void
 }
@@ -72,7 +73,7 @@ function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages:
 }
 
 /** No composer, member actions, SSE or implicit execution path is mounted by this component. */
-export function HistoryPanel({ host, selection, navigate, denied }: Props): ReactElement {
+export function HistoryPanel({ host, selection, sidebarOpener, navigate, denied }: Props): ReactElement {
   const { useState, useEffect, useRef } = hooks
   const room = selection.kind === 'room' ? selection.room : null
   const initialTask = selection.kind === 'room' ? selection.taskId : undefined
@@ -135,6 +136,7 @@ export function HistoryPanel({ host, selection, navigate, denied }: Props): Reac
   const archived = selection.kind === 'room' && selection.archived
   return el('section', { className: 'sqr-history', 'aria-busy': loading },
     el('header', { className: 'sqr-header' },
+      sidebarOpener,
       el('div', { className: 'sqr-header-title' },
         el('h1', { className: 'sqr-title' }, selection.kind === 'room' ? selection.name : t('history.list'),
           ' ', el('span', { className: 'sqr-badge' }, t('history.readOnly'))),

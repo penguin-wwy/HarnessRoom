@@ -2,6 +2,7 @@
 import { createRequestId } from '../request-id.js'
 import { el, Fragment, h, hooks, type ReactElement } from '../react.js'
 import { t } from '../locale.js'
+import type { RoomTools, ToolFailure } from '../host/right-sidebar.js'
 import type { RoomNavigation } from '../state/roomNavigation.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
 import {
@@ -9,11 +10,11 @@ import {
   type Backend, type ContextMode, type DirectoryCapabilities, type CreateRoomInput, type FeedDelivery, type Member, type PanelSources,
   type RoomRef, type SegmentInput,
 } from '../types.js'
-import { Banner } from './primitives.js'
+import { Banner, SidebarIcon } from './primitives.js'
 import { Environment } from './Environment.js'
 import { HistoryPolicyEditor, historySummary } from './HistoryPolicy.js'
 import { WorkingDirectoryEditor } from './WorkingDirectory.js'
-import { RoomSidebar } from './RoomSidebar.js'
+import { RoomSidebar, useRoomSidebar } from './RoomSidebar.js'
 import { HistoryPanel, type HistorySelection } from './HistoryPanel.js'
 import { QueueReview } from './QueueReview.js'
 import { ModelPanel } from './ModelPicker.js'
@@ -40,10 +41,13 @@ const emptyDraft: Draft = { tokens: [], singleRound: false, clearSignal: 0 }
 export interface RoomPageProps {
   sources: PanelSources
   navigation?: RoomNavigation
+  tools?: RoomTools
 }
 
-export function RoomPage({ sources: resolved, navigation }: RoomPageProps): ReactElement {
+export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps): ReactElement {
   const { useCallback, useEffect, useMemo, useRef, useState } = hooks
+  const sidebar = useRoomSidebar()
+  const sidebarOpener = sidebar.collapsed ? sidebar.toggle : null
   const [reading, setReading] = useState<HistorySelection|null>(null)
   const [planTab, setPlanTab] = useState<PlanPanelTab>(null)
   const [models, setModels] = useState<{ list: boolean; update: boolean } | undefined>()
@@ -103,6 +107,9 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
   const saveCwd = hasRoomCwd ? admin?.setRoomCwd?.bind(admin) : undefined
   const state = feed.state
   const room = state.roomId === selectedId ? state.room : null
+  hooks.useLayoutEffect(() => {
+    tools?.sync(!reading && room?.cwd ? { id: room.id, cwd: room.cwd } : undefined)
+  }, [tools, reading, room?.id, room?.cwd])
   const orchestration = admin?.orchestrate && admin.askCoordinator && streamId ? state.orchestration : undefined
   const editingMember = state.members.find(member => member.id === editing && member.roomId === selectedId)
   const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? emptyDraft
@@ -552,7 +559,9 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
 
   return el('div', { className: 'sqr-root' },
     el('style', null, CSS),
-    h(RoomSidebar, { rooms, selected:reading?null:selectedId, canCreate:canManage, canLimitHistory:hasLimits, onSelect:select, onCreate:createRoom,
+    h(RoomSidebar, {
+      sidebar, rooms, selected: reading ? null : selectedId, canCreate: canManage, canLimitHistory: hasLimits,
+      onSelect: select, onCreate: createRoom,
       environment: canCheck && resolved.checkEnvironment ? h(Environment, {
         check: resolved.checkEnvironment,
         denied: () => denied(t('action.denied')),
@@ -562,14 +571,15 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
     el('main', { className: 'sqr-main' },
       error !== null ? h(Banner, { message: error, onDismiss: () => setError(null) }) : null,
       reading && resolved.history && canRead
-        ? h(HistoryPanel,{key:reading.kind==='archives'?'archives':reading.room,host:resolved.history,selection:reading,navigate,
+        ? h(HistoryPanel, {
+          key: reading.kind === 'archives' ? 'archives' : reading.room,
+          host: resolved.history, selection: reading, navigate, sidebarOpener,
           denied: () => denied(t('history.denied')) })
-        : pending
-        ? el('div', { className: 'sqr-center' }, t('loading'))
-        : room === null
-          ? el('div', { className: 'sqr-center' }, t('noRoom'))
+        : pending || room === null
+          ? h(Fragment, null, sidebarOpener, el('div', { className: 'sqr-center' }, t(pending ? 'loading' : 'noRoom')))
           : h(Fragment, null,
             el('header', { className: 'sqr-header' },
+              sidebarOpener,
               el('div', { className: 'sqr-header-title' },
                 h('h1', { className: 'sqr-title' }, room.name),
                 room.cwd ? el('span', { className: 'sqr-room-cwd', title: room.cwd },
@@ -640,6 +650,8 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
                     }, t('rooms.archive')) : null,
                 )
                 : null,
+              tools && room.cwd ? h(OpenTools, { tools, room, disabled: !feed.synchronized,
+                fail: reason => setError(t(reason === 'timeout' ? 'rooms.toolsTimeout' : 'rooms.toolsFailed')) }) : null,
             ),
             editingCwd && saveCwd ? h(WorkingDirectoryEditor, {
               key: ['cwd', room.id, streamId].join('/'), room: room.id, cwd: room.cwd,
@@ -736,4 +748,16 @@ export function RoomPage({ sources: resolved, navigation }: RoomPageProps): Reac
           ),
     ),
   )
+}
+
+function OpenTools({ tools, room, disabled, fail }: {
+  tools: RoomTools; room: { id: string; cwd: string }; disabled: boolean; fail(reason: ToolFailure): void
+}) {
+  const { busy, sessionId } = hooks.useSyncExternalStore(tools.subscribe, tools.snapshot)
+  if (sessionId) return null
+  return el('button', {
+    type: 'button', className: 'sqr-tools-open', disabled: busy || disabled,
+    'aria-label': t('rooms.openTools'), 'aria-busy': busy, 'aria-expanded': false, title: t('rooms.toolsHint') + ' · ' + room.cwd,
+    onClick: () => { void tools.open({ id: room.id, cwd: room.cwd }, fail) },
+  }, h(SidebarIcon, { side: 'right', collapsed: true }))
 }

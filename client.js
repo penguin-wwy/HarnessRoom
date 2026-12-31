@@ -16,7 +16,8 @@
     useMemo: unbound,
     useReducer: unbound,
     useRef: unbound,
-    useState: unbound
+    useState: unbound,
+    useSyncExternalStore: unbound
   };
   function el(type, props, ...children) {
     if (current === void 0) unbound();
@@ -34,7 +35,8 @@
       useLayoutEffect: value.useLayoutEffect,
       useReducer: value.useReducer,
       useRef: value.useRef,
-      useState: value.useState
+      useState: value.useState,
+      useSyncExternalStore: value.useSyncExternalStore
     };
   }
 
@@ -461,6 +463,12 @@
     "page.title": "小队群聊",
     "page.subtitle": "把不同后端放进同一个房间，用 @ 点名让谁回复",
     "rooms.title": "房间",
+    "rooms.collapseSidebar": "收起房间管理栏",
+    "rooms.expandSidebar": "展开房间管理栏",
+    "rooms.openTools": "打开右侧边栏",
+    "rooms.toolsHint": "打开文件、终端等工具，使用该房间专用的 DSH 空白会话",
+    "rooms.toolsFailed": "无法打开右侧边栏。请检查房间工作目录和 DSH 创建会话的权限，然后重试。",
+    "rooms.toolsTimeout": "打开右侧边栏超时。请稍后重试。",
     "rooms.empty": "暂无活动房间",
     "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi、MiniMax 或 Antigravity 成员。",
     "rooms.new": "新建房间",
@@ -885,6 +893,12 @@
     "page.title": "Squad rooms",
     "page.subtitle": "One room for different backends; @-mention the members that should answer",
     "rooms.title": "Rooms",
+    "rooms.collapseSidebar": "Collapse room sidebar",
+    "rooms.expandSidebar": "Expand room sidebar",
+    "rooms.openTools": "Open right sidebar",
+    "rooms.toolsHint": "Open files, terminal and other tools in a blank DSH session for this room",
+    "rooms.toolsFailed": "Could not open the right sidebar. Check the room directory and DSH session creation permissions, then retry.",
+    "rooms.toolsTimeout": "Opening the right sidebar timed out. Please try again.",
     "rooms.empty": "No active rooms",
     "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi, MiniMax or Antigravity members.",
     "rooms.new": "New room",
@@ -1276,6 +1290,25 @@
   function memberLabel(from) {
     const { name, handle } = from;
     return name !== void 0 && handle !== void 0 && name.toLowerCase() !== handle ? `${name} @${handle}` : `@${handle ?? name ?? ""}`;
+  }
+  function SidebarIcon({ side, collapsed }) {
+    return el("svg", {
+      viewBox: "0 0 20 20",
+      width: 18,
+      height: 18,
+      "aria-hidden": true,
+      stroke: "currentColor",
+      strokeWidth: 1.5,
+      fill: "none",
+      strokeLinecap: "round",
+      strokeLinejoin: "round"
+    }, el(
+      "g",
+      { transform: side === "right" ? "translate(20 0) scale(-1 1)" : void 0 },
+      el("rect", { x: 1.75, y: 2.75, width: 16.5, height: 14.5, rx: 2.5 }),
+      el("path", { d: "M7 3v14" }),
+      el("path", { d: collapsed ? "M11.5 7.5 14 10l-2.5 2.5" : "M14 7.5 11.5 10l2.5 2.5" })
+    ));
   }
   function RoomIcon({ size }) {
     return el(
@@ -1922,8 +1955,56 @@
   }
 
   // browser/src/components/RoomSidebar.ts
+  var SIDEBAR_KEY = "dsh.harness-room.sidebar.collapsed";
+  function readSidebarCollapsed() {
+    try {
+      return window.localStorage.getItem(SIDEBAR_KEY) === "true";
+    } catch {
+      return false;
+    }
+  }
+  function useRoomSidebar() {
+    const id = hooks.useId();
+    const [collapsed, setCollapsed] = hooks.useState(readSidebarCollapsed);
+    const button = hooks.useRef(null);
+    const restoreFocus = hooks.useRef(false);
+    hooks.useLayoutEffect(() => {
+      if (restoreFocus.current) button.current?.focus({ preventScroll: true });
+      restoreFocus.current = false;
+    }, [collapsed]);
+    const label3 = t(collapsed ? "rooms.expandSidebar" : "rooms.collapseSidebar");
+    const toggle = el("button", {
+      type: "button",
+      className: "sqr-sidebar-toggle",
+      ref: button,
+      title: label3,
+      "aria-label": label3,
+      "aria-expanded": !collapsed,
+      "aria-controls": id,
+      onClick: (event) => {
+        restoreFocus.current = event.currentTarget === document.activeElement;
+        setCollapsed(!collapsed);
+        try {
+          window.localStorage.setItem(SIDEBAR_KEY, String(!collapsed));
+        } catch {
+        }
+      }
+    }, h(SidebarIcon, { side: "left", collapsed }));
+    return { id, collapsed, toggle };
+  }
   var MODES = ["full", "group", "direct"];
-  function RoomSidebar({ rooms, selected, canCreate, canLimitHistory, onSelect, onCreate, onArchives, readingArchives, environment }) {
+  function RoomSidebar({
+    sidebar,
+    rooms,
+    selected,
+    canCreate,
+    canLimitHistory,
+    onSelect,
+    onCreate,
+    onArchives,
+    readingArchives,
+    environment
+  }) {
     const { useState } = hooks;
     const [creating, setCreating] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -1958,10 +2039,11 @@
     };
     return el(
       "aside",
-      { className: "sqr-sidebar" },
+      { className: "sqr-sidebar", id: sidebar.id, hidden: sidebar.collapsed, "aria-label": t("rooms.title") },
       el(
         "div",
         { className: "sqr-sidebar-head" },
+        sidebar.collapsed ? null : sidebar.toggle,
         el("span", { className: "sqr-sidebar-title" }, t("rooms.title")),
         canCreate ? el("button", {
           type: "button",
@@ -4576,7 +4658,7 @@ Please report this to https://github.com/markedjs/marked.`;
       ) : null
     );
   }
-  function HistoryPanel({ host, selection, navigate, denied }) {
+  function HistoryPanel({ host, selection, sidebarOpener, navigate, denied }) {
     const { useState, useEffect, useRef } = hooks;
     const room = selection.kind === "room" ? selection.room : null;
     const initialTask = selection.kind === "room" ? selection.taskId : void 0;
@@ -4643,6 +4725,7 @@ Please report this to https://github.com/markedjs/marked.`;
       el(
         "header",
         { className: "sqr-header" },
+        sidebarOpener,
         el(
           "div",
           { className: "sqr-header-title" },
@@ -6391,8 +6474,7 @@ Please report this to https://github.com/markedjs/marked.`;
       ) : null
     );
   }
-  function visibleTurn(rows, list) {
-    const line2 = list.scrollTop + Math.min(96, list.clientHeight * 0.2);
+  function rowAt(rows, line2) {
     let low = 0;
     let high = rows.length;
     while (low < high) {
@@ -6408,6 +6490,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const flow = useRef(null);
     const rows = useRef([]);
     const following = useRef(true);
+    const previous = useRef(null);
     const landing = useRef(null);
     const turns = useMemo(() => userTurns(messages), [messages]);
     const [active, setActive] = useState(turns.length - 1);
@@ -6415,11 +6498,22 @@ Please report this to https://github.com/markedjs/marked.`;
     const measure = useCallback((layout) => {
       const box = list.current;
       if (!box || !box.clientHeight) return;
-      if (layout && following.current) box.scrollTop = box.scrollHeight;
-      following.current = box.scrollHeight - box.clientHeight - box.scrollTop < 32;
+      const saved = previous.current;
+      const width = box.clientWidth;
+      const height = box.clientHeight;
+      const resized = saved && (saved.width !== width || saved.height !== height);
+      if ((layout || resized) && following.current) box.scrollTop = box.scrollHeight;
+      else if (saved?.row && saved.width !== width && saved.row.parentElement === flow.current) {
+        box.scrollTop = saved.row.offsetTop + Math.min(saved.offset, saved.row.offsetHeight - 1);
+      }
+      following.current = box.scrollHeight - height - box.scrollTop < 32;
+      const bubbles = flow.current.children;
+      const row = following.current ? void 0 : bubbles[rowAt(bubbles, box.scrollTop + 10)];
+      previous.current = { width, height, row, offset: row ? box.scrollTop - row.offsetTop : 0 };
       if (landing.current?.top !== box.scrollTop) landing.current = null;
       setAway(!following.current);
-      setActive(landing.current?.index ?? (following.current ? rows.current.length - 1 : visibleTurn(rows.current, box)));
+      const line2 = box.scrollTop + Math.min(96, height * 0.2);
+      setActive(landing.current?.index ?? (following.current ? rows.current.length - 1 : rowAt(rows.current, line2)));
     }, []);
     useLayoutEffect(() => {
       rows.current = Array.from(flow.current.querySelectorAll(":scope > .sqr-mine[data-message]"));
@@ -6440,6 +6534,7 @@ Please report this to https://github.com/markedjs/marked.`;
       const box = list.current;
       const row = rows.current[index];
       if (!box || !row) return;
+      previous.current = null;
       box.scrollTop = Math.max(0, row.offsetTop - 24);
       landing.current = { index, top: box.scrollTop };
       measure(false);
@@ -8060,8 +8155,22 @@ ${skin} .sqr-message.sqr-coordinator { --sqr-bubble: var(--sqr-accent); backgrou
 ${PLAN_CSS}
 .sqr-root { container: sqr-panel / inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
 .sqr-sidebar { grid-area: 1 / 1 / -1 / 2; width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)); min-height: 0; }
-.sqr-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 12px; gap: 8px; }
-.sqr-sidebar-title { font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+.sqr-sidebar[hidden] { display: none; }
+.sqr-sidebar[hidden] + .sqr-main { grid-area: 1 / 1 / -1 / -1; }
+.sqr-sidebar-head { display: flex; align-items: center; padding: 10px 12px 10px 8px; gap: 6px; }
+.sqr-sidebar-title { margin-right: auto; font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+.sqr-sidebar-toggle, .sqr-tools-open {
+  display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0;
+  background: transparent; color: var(--dsw-alias-label-secondary); border: 0; border-radius: 7px; cursor: pointer;
+}
+.sqr-sidebar-toggle:hover, .sqr-tools-open:enabled:hover { color: var(--dsw-alias-label-primary); background: var(--sqr-raised, var(--dsw-alias-bg-layer-2)); }
+.sqr-sidebar-toggle:focus-visible, .sqr-tools-open:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.sqr-header:has(> .sqr-tools-open) { position: relative; padding-right: 50px; }
+.sqr-tools-open { position: absolute; right: 10px; top: 10px; }
+.sqr-tools-open:disabled { opacity: .55; cursor: default; }
+.sqr-tools-open[aria-busy=true] { cursor: progress; }
+.sqr-header > .sqr-sidebar-toggle { margin: -4px -4px 0 -8px; }
+.sqr-main > .sqr-sidebar-toggle { align-self: flex-start; margin: 10px 0 0 8px; }
 .sqr-create { min-width: 0; margin: 0; border: 0; max-height: 62vh; overflow-y: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 8px; }
 .sqr-create-actions { display: flex; gap: 8px; }
 .sqr-room-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
@@ -8072,7 +8181,7 @@ ${PLAN_CSS}
 .sqr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-bg-layer-1); }
 .sqr-banner-close { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
 .sqr-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
-.sqr-header-title { flex: 1 1 240px; min-width: 0; }
+.sqr-header-title { flex: 1 1 min(240px, 100% - 36px); min-width: 0; }
 .sqr-title { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .sqr-subtitle { display: block; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sqr-room-cwd { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
@@ -8365,6 +8474,8 @@ ${PLAN_CSS}
 .sqr-queue-review p { margin: 6px 0; }
 @container sqr-panel (max-width: 800px) {
   .sqr-sidebar { width: 168px; }
+  .sqr-sidebar-title { display: none; }
+  .sqr-sidebar-head { justify-content: space-between; }
   .sqr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sqr-message { max-width: 92%; }
 }
@@ -8372,7 +8483,11 @@ ${PLAN_CSS}
   .sqr-fork-input .sqr-field { flex-basis: 100%; }
   .sqr-fork-input .sqr-ghost-button { width: 100%; }
   .sqr-sidebar { grid-area: 1 / 1 / 2 / -1; width: auto; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); }
-  .sqr-sidebar-head { padding: 8px; }
+  .sqr-sidebar-head { padding: 8px 4px; }
+  .sqr-sidebar-toggle svg { transform: rotate(90deg); }
+  .sqr-tools-open { right: 5px; top: 6px; }
+  .sqr-header > .sqr-sidebar-toggle { margin-right: 0; }
+  .sqr-main > .sqr-sidebar-toggle { margin: 6px 0 0 4px; }
   .sqr-sidebar:has(.sqr-probe-open) { grid-template-columns: auto minmax(0, 1fr) auto; }
   .sqr-probe-open { grid-row: 1; grid-column: 3; }
   .sqr-probe-line { flex-wrap: wrap; gap: 4px; }
@@ -8391,13 +8506,21 @@ ${PLAN_CSS}
   .sqr-add-grid { grid-template-columns: minmax(0, 1fr); }
   .sqr-create-actions { flex-wrap: wrap; }
 }
+@container sqr-panel (max-width: 570px) {
+  /* Only the title row needs room for the right sidebar button. */
+  .sqr-header:has(> .sqr-tools-open) { padding-right: 12px; }
+  .sqr-header:has(> .sqr-tools-open) .sqr-header-title { margin-right: 34px; flex-basis: calc(100% - 70px); }
+  .sqr-header:has(> .sqr-tools-open) .sqr-header-actions { flex-basis: 100%; }
+}
 ${SKIN_CSS}
 `;
 
   // browser/src/components/RoomPage.ts
   var emptyDraft = { tokens: [], singleRound: false, clearSignal: 0 };
-  function RoomPage({ sources: resolved, navigation }) {
+  function RoomPage({ sources: resolved, navigation, tools }) {
     const { useCallback, useEffect, useMemo, useRef, useState } = hooks;
+    const sidebar = useRoomSidebar();
+    const sidebarOpener = sidebar.collapsed ? sidebar.toggle : null;
     const [reading, setReading] = useState(null);
     const [planTab, setPlanTab] = useState(null);
     const [models, setModels] = useState();
@@ -8454,6 +8577,9 @@ ${SKIN_CSS}
     const saveCwd = hasRoomCwd ? admin?.setRoomCwd?.bind(admin) : void 0;
     const state = feed.state;
     const room = state.roomId === selectedId ? state.room : null;
+    hooks.useLayoutEffect(() => {
+      tools?.sync(!reading && room?.cwd ? { id: room.id, cwd: room.cwd } : void 0);
+    }, [tools, reading, room?.id, room?.cwd]);
     const orchestration = admin?.orchestrate && admin.askCoordinator && streamId ? state.orchestration : void 0;
     const editingMember = state.members.find((member) => member.id === editing && member.roomId === selectedId);
     const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? emptyDraft;
@@ -8885,6 +9011,7 @@ ${SKIN_CSS}
       { className: "sqr-root" },
       el("style", null, CSS),
       h(RoomSidebar, {
+        sidebar,
         rooms,
         selected: reading ? null : selectedId,
         canCreate: canManage,
@@ -8907,13 +9034,15 @@ ${SKIN_CSS}
           host: resolved.history,
           selection: reading,
           navigate,
+          sidebarOpener,
           denied: () => denied(t("history.denied"))
-        }) : pending ? el("div", { className: "sqr-center" }, t("loading")) : room === null ? el("div", { className: "sqr-center" }, t("noRoom")) : h(
+        }) : pending || room === null ? h(Fragment, null, sidebarOpener, el("div", { className: "sqr-center" }, t(pending ? "loading" : "noRoom"))) : h(
           Fragment,
           null,
           el(
             "header",
             { className: "sqr-header" },
+            sidebarOpener,
             el(
               "div",
               { className: "sqr-header-title" },
@@ -9028,7 +9157,13 @@ ${SKIN_CSS}
                 className: "sqr-ghost-button",
                 onClick: () => setConfirmRemove(true)
               }, t("rooms.archive")) : null
-            ) : null
+            ) : null,
+            tools && room.cwd ? h(OpenTools, {
+              tools,
+              room,
+              disabled: !feed.synchronized,
+              fail: (reason) => setError(t(reason === "timeout" ? "rooms.toolsTimeout" : "rooms.toolsFailed"))
+            }) : null
           ),
           editingCwd && saveCwd ? h(WorkingDirectoryEditor, {
             key: ["cwd", room.id, streamId].join("/"),
@@ -9179,6 +9314,272 @@ ${SKIN_CSS}
         )
       )
     );
+  }
+  function OpenTools({ tools, room, disabled, fail }) {
+    const { busy, sessionId } = hooks.useSyncExternalStore(tools.subscribe, tools.snapshot);
+    if (sessionId) return null;
+    return el("button", {
+      type: "button",
+      className: "sqr-tools-open",
+      disabled: busy || disabled,
+      "aria-label": t("rooms.openTools"),
+      "aria-busy": busy,
+      "aria-expanded": false,
+      title: t("rooms.toolsHint") + " · " + room.cwd,
+      onClick: () => {
+        void tools.open({ id: room.id, cwd: room.cwd }, fail);
+      }
+    }, h(SidebarIcon, { side: "right", collapsed: true }));
+  }
+
+  // browser/src/host/right-sidebar.ts
+  function rightSidebarServices(ctx) {
+    const layout = ctx.get?.("layout");
+    const sessions = ctx.get?.("sessions");
+    const uiWorkspace = ctx.get?.("uiWorkspace");
+    const sidebarRight = ctx.get?.("sidebarRight");
+    if (typeof layout?.beginNavigation === "function" && typeof layout.selectPanel === "function" && typeof layout.panelInfo?.getSnapshot === "function" && typeof sessions?.create === "function" && typeof sessions.list?.getSnapshot === "function" && typeof uiWorkspace?.openSession === "function" && typeof sidebarRight?.mounted?.getSnapshot === "function" && typeof sidebarRight.isExpanded === "function" && typeof sidebarRight.toggleExpanded === "function") {
+      return { layout, sessions, uiWorkspace, sidebarRight };
+    }
+    return void 0;
+  }
+  var ROOM_PANEL = "harness-room";
+  var RoomTools = class {
+    constructor(host) {
+      this.host = host;
+    }
+    listeners = /* @__PURE__ */ new Set();
+    ids = /* @__PURE__ */ new Map();
+    request;
+    state = { busy: false };
+    subscribe = (listen) => {
+      this.listeners.add(listen);
+      return () => {
+        this.listeners.delete(listen);
+      };
+    };
+    snapshot = () => this.state;
+    publish(busy) {
+      const sessionId = this.request?.sessionId;
+      this.state = { busy, sessionId, mountedId: this.request?.mounted ? sessionId : void 0 };
+      for (const listen of this.listeners) listen();
+    }
+    release = () => {
+      const request = this.request;
+      if (!request) return;
+      this.request = void 0;
+      request.signal.removeEventListener("abort", this.release);
+      request.stopList?.();
+      request.stopMount?.();
+      window.clearTimeout(request.timeout);
+      this.publish(false);
+    };
+    /** A directory edit, a different room or a history view must not show the previous tools. */
+    sync(scope) {
+      const current2 = this.request?.scope;
+      if (current2 && (scope?.id !== current2.id || scope.cwd !== current2.cwd)) this.leave();
+    }
+    leave() {
+      const { layout, sidebarRight } = this.host;
+      const id = this.request?.sessionId;
+      const opening = this.state.busy;
+      this.release();
+      if (!id || layout.panelInfo.getSnapshot().activePanelId !== null) return;
+      const mounted = sidebarRight.mounted.getSnapshot();
+      if (mounted === id || opening && mounted === void 0) layout.selectPanel(ROOM_PANEL);
+    }
+    blank(id, cwd) {
+      const summary = this.host.sessions.list.getSnapshot().byId[id];
+      return summary?.blank && !summary.running && summary.cwd === cwd;
+    }
+    target(key, cwd) {
+      let cached = this.ids.get(key);
+      try {
+        cached ??= window.localStorage.getItem(key) ?? void 0;
+      } catch {
+      }
+      return cached?.startsWith("room-tools-") && this.blank(cached, cwd) ? cached : "room-tools-" + createRequestId();
+    }
+    async open(scope, fail) {
+      const { layout, sessions, sidebarRight, uiWorkspace } = this.host;
+      if (this.request || !scope.cwd) return;
+      let signal;
+      try {
+        if (layout.panelInfo.getSnapshot().activePanelId !== ROOM_PANEL) return;
+        signal = layout.beginNavigation();
+      } catch {
+        fail("unavailable");
+        return;
+      }
+      const request = { scope, fail, signal };
+      const failed = (reason = "unavailable") => {
+        if (this.request === request) {
+          this.leave();
+          fail(reason);
+        }
+      };
+      this.request = request;
+      signal.addEventListener("abort", this.release, { once: true });
+      this.publish(true);
+      try {
+        const key = "dsh.harness-room.tools." + scope.id;
+        const sessionId = this.target(key, scope.cwd);
+        request.timeout = window.setTimeout(() => failed("timeout"), 3e4);
+        const id = await sessions.create({ cwd: scope.cwd, sessionId });
+        if (this.request !== request || request.signal.aborted) return;
+        window.clearTimeout(request.timeout);
+        if (id !== sessionId || !this.blank(id, scope.cwd)) {
+          this.ids.delete(key);
+          try {
+            window.localStorage.removeItem(key);
+          } catch {
+          }
+          return failed();
+        }
+        this.ids.set(key, id);
+        try {
+          window.localStorage.setItem(key, id);
+        } catch {
+        }
+        request.signal.removeEventListener("abort", this.release);
+        request.sessionId = id;
+        this.publish(true);
+        const onMount = () => {
+          if (this.request !== request) return;
+          if (sidebarRight.mounted.getSnapshot() === id) {
+            if (request.mounted) return;
+            request.mounted = true;
+            this.publish(true);
+          } else if (request.mounted) this.release();
+        };
+        request.stopMount = sidebarRight.mounted.subscribe?.(onMount);
+        uiWorkspace.openSession(id);
+        onMount();
+        if (this.request !== request) return;
+        request.signal = layout.beginNavigation();
+        request.signal.addEventListener("abort", this.release, { once: true });
+        request.stopList = sessions.list.subscribe?.(() => {
+          if (this.request === request && !this.blank(id, scope.cwd)) this.leave();
+        });
+        if (this.state.busy) request.timeout = window.setTimeout(() => failed("timeout"), 5e3);
+      } catch {
+        failed();
+      }
+    }
+    /** The Session's own header takes over subsequent expand, collapse and fullscreen actions. */
+    expand(id) {
+      const current2 = this.request;
+      if (!current2 || !this.state.busy || this.state.mountedId !== id) return;
+      const { sidebarRight } = this.host;
+      try {
+        if (sidebarRight.mounted.getSnapshot() !== id) return this.release();
+        if (!sidebarRight.isExpanded()) sidebarRight.toggleExpanded();
+        if (this.request !== current2) return;
+        window.clearTimeout(current2.timeout);
+        this.publish(false);
+      } catch {
+        this.leave();
+        current2.fail("unavailable");
+      }
+    }
+  };
+
+  // browser/src/components/RoomTools.ts
+  var idleState = { busy: false, sessionId: void 0, mountedId: void 0 };
+  var idle = { subscribe: () => () => {
+  }, snapshot: () => idleState };
+  function installRoomTools(ctx, portal, page) {
+    const { slots } = ctx;
+    if (!ctx.get || !slots.spec) return;
+    const container = document.createElement("div");
+    container.style.height = "100%";
+    const positions = /* @__PURE__ */ new WeakMap();
+    let tools;
+    function available() {
+      if (tools) return tools;
+      try {
+        if (!slots.spec?.("rightbar.session") || !slots.spec("conversation.session.header.corner")) return;
+        const services = rightSidebarServices(ctx);
+        if (services) tools = new RoomTools(services);
+      } catch {
+        return;
+      }
+      return tools;
+    }
+    function Mount({ sessionId }) {
+      const parent = hooks.useRef(null);
+      hooks.useLayoutEffect(() => {
+        parent.current.append(container);
+        const lists = () => container.querySelectorAll(".sqr-messages, .sqr-nav-track, .sqr-room-list");
+        for (const node of lists()) {
+          const top = positions.get(node);
+          if (top !== void 0) node.scrollTop = top;
+        }
+        return () => {
+          for (const node of lists()) positions.set(node, node.scrollTop);
+        };
+      }, []);
+      hooks.useEffect(() => {
+        if (!sessionId) return;
+        const frame = window.requestAnimationFrame(() => tools?.expand(sessionId));
+        return () => window.cancelAnimationFrame(frame);
+      }, [sessionId]);
+      return el("div", { ref: parent, className: "sqr-room-mount", style: { height: "100%", minHeight: 0, width: "100%" } });
+    }
+    let portalReady = false;
+    let notifyMain;
+    function ready(value) {
+      portalReady = value;
+      notifyMain?.(value);
+    }
+    function Main(props) {
+      const [attached, setAttached] = hooks.useState();
+      hooks.useLayoutEffect(() => {
+        notifyMain = setAttached;
+        setAttached(portalReady);
+        return () => {
+          notifyMain = void 0;
+        };
+      }, []);
+      if (attached === void 0) return null;
+      return attached ? h(Mount) : h(RoomPage, props);
+    }
+    function Shell({ usePanelInfo }) {
+      const panel = usePanelInfo((info) => info.activePanelId);
+      const controller = panel === ROOM_PANEL ? available() : tools;
+      const store = controller ?? idle;
+      const { sessionId } = hooks.useSyncExternalStore(store.subscribe, store.snapshot);
+      const active = panel === ROOM_PANEL || panel === null && !!sessionId;
+      hooks.useLayoutEffect(() => {
+        if (!active) return;
+        ready(true);
+        return () => ready(false);
+      }, [active]);
+      return active ? portal(h(RoomPage, { ...page, tools: controller }), container) : null;
+    }
+    function Frame({ hero, children }) {
+      const controller = hero && tools ? tools : idle;
+      const { mountedId } = hooks.useSyncExternalStore(controller.subscribe, controller.snapshot);
+      return mountedId ? h(Mount, { sessionId: mountedId }) : children;
+    }
+    const dispose = slots.inject("conversation.hero.frame", () => {
+      if (slots.spec?.("conversation.hero.frame")?.kind !== "hoc") return () => {
+      };
+      return slots.inject("shell.overlay", () => {
+        const frame = slots.register({ name: "conversation.hero.frame", id: "harness-room.tools", order: -100 }, Frame);
+        const shell = slots.register({ name: "shell.overlay", id: "harness-room.view" }, Shell);
+        return () => {
+          try {
+            tools?.leave();
+          } finally {
+            tools = void 0;
+            shell();
+            frame();
+          }
+        };
+      });
+    });
+    return { Main, dispose };
   }
 
   // browser/src/components/WorkspaceRooms.ts
@@ -9498,8 +9899,17 @@ ${SKIN_CSS}
         const navigation = new RoomNavigation();
         const host = createHttpHostV2({ onRoomsChanged: () => navigation.refresh?.() });
         const sources = defaultSources(host);
+        let portal;
+        if (ctx.get) {
+          try {
+            portal = require2("react-dom").createPortal;
+          } catch {
+          }
+        }
+        const tools = portal && installRoomTools(ctx, portal, { sources, navigation });
+        if (tools) disposers.push(tools.dispose);
         function Main(props) {
-          return h(RoomPage, { sources: props.sources ?? sources, navigation });
+          return h(tools?.Main ?? RoomPage, { sources: props.sources ?? sources, navigation });
         }
         disposers.push(slots.inject("sidebar.panellist", () => slots.register({
           name: "sidebar.panellist",
@@ -9508,19 +9918,12 @@ ${SKIN_CSS}
           label: () => t("entry.label")
         }, RoomIcon)));
         disposers.push(slots.inject("main", () => slots.register({ name: "main", key: "harness-room" }, Main)));
-        if (ctx.get) disposers.push(slots.inject("sidebar.footer.action", () => {
+        if (ctx.get && portal) disposers.push(slots.inject("sidebar.footer.action", () => {
           const layout = ctx.get?.("layout");
           if (!layout?.selectPanel) return () => {
           };
-          let portal;
-          try {
-            portal = require2("react-dom").createPortal;
-          } catch {
-            return () => {
-            };
-          }
           const Sidebar = ({ wide, useWorkspaces }) => {
-            if (!wide || !useWorkspaces || !portal) return null;
+            if (!wide || !useWorkspaces) return null;
             return h(WorkspaceRooms, {
               useWorkspaces,
               portal,

@@ -3,6 +3,7 @@ import { bindReact, h, type ReactModule } from './react.js'
 import { t, useLocale, type LocaleSeat } from './locale.js'
 import { RoomIcon } from './components/primitives.js'
 import { RoomPage, type RoomPageProps } from './components/RoomPage.js'
+import { installRoomTools } from './components/RoomTools.js'
 import { WorkspaceRooms, type SidebarProps } from './components/WorkspaceRooms.js'
 import { RoomNavigation } from './state/roomNavigation.js'
 import { createHttpHostV2 } from './host/http.js'
@@ -19,6 +20,7 @@ export interface SlotOptions {
 export interface SlotsSeat {
   inject(name: string, mount: () => () => void): () => void
   register(options: SlotOptions, component: unknown): () => void
+  spec?(name: string): { kind: string } | undefined
 }
 
 export interface ClientContext {
@@ -40,8 +42,15 @@ export function defineRoomPlugin(require: Require): { inject: string[]; apply(ct
       const navigation = new RoomNavigation()
       const host = createHttpHostV2({ onRoomsChanged: () => navigation.refresh?.() })
       const sources = defaultSources(host)
+      let portal: typeof import('react-dom').createPortal | undefined
+      if (ctx.get) {
+        try { portal = (require('react-dom') as typeof import('react-dom')).createPortal }
+        catch { /* Optional on hosts without workspace or conversation portals. */ }
+      }
+      const tools = portal && installRoomTools(ctx, portal, { sources, navigation })
+      if (tools) disposers.push(tools.dispose)
       function Main(props: Partial<RoomPageProps>) {
-        return h(RoomPage, { sources: props.sources ?? sources, navigation })
+        return h(tools?.Main ?? RoomPage, { sources: props.sources ?? sources, navigation })
       }
       disposers.push(slots.inject('sidebar.panellist', () => slots.register({
         name: 'sidebar.panellist',
@@ -50,14 +59,11 @@ export function defineRoomPlugin(require: Require): { inject: string[]; apply(ct
         label: () => t('entry.label'),
       }, RoomIcon)))
       disposers.push(slots.inject('main', () => slots.register({ name: 'main', key: 'harness-room' }, Main)))
-      if (ctx.get) disposers.push(slots.inject('sidebar.footer.action', () => {
+      if (ctx.get && portal) disposers.push(slots.inject('sidebar.footer.action', () => {
         const layout = ctx.get?.('layout') as { selectPanel(id: string): void } | undefined
         if (!layout?.selectPanel) return () => {}
-        let portal: typeof import('react-dom').createPortal
-        try { portal = (require('react-dom') as typeof import('react-dom')).createPortal }
-        catch { return () => {} }
         const Sidebar = ({ wide, useWorkspaces }: SidebarProps) => {
-          if (!wide || !useWorkspaces || !portal) return null
+          if (!wide || !useWorkspaces) return null
           return h(WorkspaceRooms, { useWorkspaces, portal, navigation, load: host.listWorkspaceRooms,
             open(id) { navigation.open(id); layout.selectPanel('harness-room') } })
         }

@@ -140,6 +140,25 @@ test('a workspace click opens only the target feed, switches rooms, retains draf
   assert.equal(feeds.at(-1), ui.second.id)
 })
 
+test('workspace shortcuts still switch rooms and restore the collapsed room sidebar after a remount', async t => {
+  const ui = await sidebar(t)
+  const { root, rows } = ui
+  t.after(() => window.localStorage.removeItem('dsh.harness-room.sidebar.collapsed'))
+  const hidden = () => root.querySelector<HTMLElement>('.sqr-sidebar')?.hidden
+  await click(rows()[0]!)
+  await click(root.querySelector('.sqr-sidebar-toggle')!)
+  await click(rows()[1]!)
+  assert.equal(ui.title(), 'One')
+  assert.equal(hidden(), true)
+  await click(byText(root, 'Native'))
+  await click(rows()[0]!)
+  assert.equal(ui.title(), 'Two')
+  assert.equal(hidden(), true)
+  await click(root.querySelector('.sqr-sidebar-toggle')!)
+  assert.equal(hidden(), false)
+  assert.equal(root.querySelector('.sqr-room-active')?.textContent, 'Two')
+})
+
 test('collapsing, searching, remounting and changing workspaces reconcile the rows without duplicating native items', async t => {
   const { root, render, names, items, requests } = await sidebar(t)
   const native = () => root.querySelectorAll('[data-row-key="session:s"]')
