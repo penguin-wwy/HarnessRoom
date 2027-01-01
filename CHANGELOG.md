@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Open Markdown file links in member replies and active room history in
+  DSH's right sidebar. Resolve paths from the room directory and pass
+  source line numbers to the native preview.
 - Follow DSH's Chinese or English language setting in the room panel and
   sidebar. Switching languages keeps drafts and open forms in place.
 - Open DSH's native file tree, previews and terminal from the room's right

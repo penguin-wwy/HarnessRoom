@@ -36,7 +36,7 @@ export function installRoomTools(ctx: ClientContext, portal: typeof import('reac
     hooks.useLayoutEffect(() => {
       parent.current!.append(container)
       // A DOM move resets scrollTop in Chromium. Restore only nodes from this exact room view.
-      const lists = () => container.querySelectorAll<HTMLElement>('.sqr-messages, .sqr-nav-track, .sqr-room-list')
+      const lists = () => container.querySelectorAll<HTMLElement>('.sqr-messages, .sqr-nav-track, .sqr-room-list, .sqr-history-scroll')
       for (const node of lists()) {
         const top = positions.get(node)
         if (top !== undefined) node.scrollTop = top

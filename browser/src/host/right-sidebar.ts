@@ -1,6 +1,7 @@
 /** DSH's right sidebar belongs to the foreground Session. Global panels have no Session. */
 import type { ClientContext } from '../plugin.js'
 import { createRequestId } from '../request-id.js'
+import { fileAddress, type RoomFile } from './room-files.js'
 
 interface Snapshot<T> {
   getSnapshot(): T
@@ -28,6 +29,7 @@ interface Services {
     mounted: Snapshot<string | undefined>
     isExpanded(): boolean
     toggleExpanded(): void
+    openResource?(address: string, options?: { params: { line: number } }): void
   }
 }
 
@@ -47,13 +49,18 @@ export function rightSidebarServices(ctx: ClientContext): Services | undefined {
   return undefined
 }
 
-export interface ToolScope { id: string; cwd: string }
-export type ToolFailure = 'timeout' | 'unavailable'
+export interface ToolScope { id: string; cwd: string; history?: boolean }
+export type ToolFailure = 'timeout' | 'unavailable' | 'preview'
+
+function sameScope(a: ToolScope, b?: ToolScope) {
+  return a.id === b?.id && a.cwd === b.cwd && a.history === b.history
+}
 
 interface Opening {
   scope: ToolScope
   fail(reason: ToolFailure): void
   signal: AbortSignal
+  file?: RoomFile
   sessionId?: string
   mounted?: boolean
   timeout?: number
@@ -71,6 +78,8 @@ export class RoomTools {
   private state: { busy: boolean; sessionId?: string; mountedId?: string } = { busy: false }
 
   constructor(private readonly host: Services) {}
+
+  get canPreview() { return typeof this.host.sidebarRight.openResource === 'function' }
 
   readonly subscribe = (listen: () => void) => {
     this.listeners.add(listen)
@@ -98,7 +107,7 @@ export class RoomTools {
   /** A directory edit, a different room or a history view must not show the previous tools. */
   sync(scope?: ToolScope) {
     const current = this.request?.scope
-    if (current && (scope?.id !== current.id || scope.cwd !== current.cwd)) this.leave()
+    if (current && !sameScope(current, scope)) this.leave()
   }
 
   leave() {
@@ -124,17 +133,27 @@ export class RoomTools {
       ? cached : 'room-tools-' + createRequestId()
   }
 
-  async open(scope: ToolScope, fail: (reason: ToolFailure) => void) {
+  async open(scope: ToolScope, fail: (reason: ToolFailure) => void, file?: RoomFile) {
     const { layout, sessions, sidebarRight, uiWorkspace } = this.host
-    if (this.request || !scope.cwd) return
+    if (!scope.cwd) return
+    if (file && !this.canPreview) return fail('preview')
+    const current = this.request
+    if (current) {
+      if (!file || !sameScope(current.scope, scope)) return
+      // While DSH mounts the sidebar only the most recent click should open a tab.
+      current.file = file
+      current.fail = fail
+      if (!this.state.busy && current.sessionId) this.expand(current.sessionId)
+      return
+    }
     let signal: AbortSignal
     try {
       if (layout.panelInfo.getSnapshot().activePanelId !== ROOM_PANEL) return
       signal = layout.beginNavigation()
     } catch { fail('unavailable'); return }
-    const request: Opening = { scope, fail, signal }
+    const request: Opening = { scope, fail, signal, file }
     const failed = (reason: ToolFailure = 'unavailable') => {
-      if (this.request === request) { this.leave(); fail(reason) }
+      if (this.request === request) { this.leave(); request.fail(reason) }
     }
     this.request = request
     signal.addEventListener('abort', this.release, { once: true })
@@ -181,20 +200,34 @@ export class RoomTools {
     } catch { failed() }
   }
 
-  /** The Session's own header takes over subsequent expand, collapse and fullscreen actions. */
+  /** Called after the native frame mounts and again when a later file click needs the same sidebar. */
   expand(id: string) {
     const current = this.request
-    if (!current || !this.state.busy || this.state.mountedId !== id) return
+    if (!current || (!this.state.busy && !current.file) || this.state.mountedId !== id) return
     const { sidebarRight } = this.host
     try {
       if (sidebarRight.mounted.getSnapshot() !== id) return this.release()
+      if (!this.blank(id, current.scope.cwd)) return this.leave()
       if (!sidebarRight.isExpanded()) sidebarRight.toggleExpanded()
       if (this.request !== current) return
       window.clearTimeout(current.timeout)
-      this.publish(false)
+      if (this.state.busy) this.publish(false)
     } catch {
       this.leave()
       current.fail('unavailable')
+      return
+    }
+    const file = current.file
+    if (!file || this.request !== current) return
+    current.file = undefined
+    try {
+      // openResource always targets the foreground session. Never send a path to a different one.
+      if (sidebarRight.mounted.getSnapshot() !== id) return this.release()
+      const address = fileAddress(id, file)
+      if (file.line === undefined) sidebarRight.openResource!(address)
+      else sidebarRight.openResource!(address, { params: { line: file.line } })
+    } catch {
+      if (this.request === current) current.fail('preview')
     }
   }
 }

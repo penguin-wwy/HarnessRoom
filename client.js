@@ -469,6 +469,7 @@
     "rooms.toolsHint": "打开文件、终端等工具，使用该房间专用的 DSH 空白会话",
     "rooms.toolsFailed": "无法打开右侧边栏。请检查房间工作目录和 DSH 创建会话的权限，然后重试。",
     "rooms.toolsTimeout": "打开右侧边栏超时。请稍后重试。",
+    "rooms.previewFailed": "无法在右侧边栏预览文件。请检查文件路径和 DSH 的文件预览功能。",
     "rooms.empty": "暂无活动房间",
     "rooms.emptyHint": "建一个房间，再加入 DSH、Codex、Kimi、MiniMax 或 Antigravity 成员。",
     "rooms.new": "新建房间",
@@ -899,6 +900,7 @@
     "rooms.toolsHint": "Open files, terminal and other tools in a blank DSH session for this room",
     "rooms.toolsFailed": "Could not open the right sidebar. Check the room directory and DSH session creation permissions, then retry.",
     "rooms.toolsTimeout": "Opening the right sidebar timed out. Please try again.",
+    "rooms.previewFailed": "Could not preview the file in the right sidebar. Check the file path and DSH file preview support.",
     "rooms.empty": "No active rooms",
     "rooms.emptyHint": "Create a room, then add DSH, Codex, Kimi, MiniMax or Antigravity members.",
     "rooms.new": "New room",
@@ -4459,6 +4461,53 @@ Please report this to https://github.com/markedjs/marked.`;
   var gs = H.parse;
   var ks = q.lex;
 
+  // browser/src/host/room-files.ts
+  function resolveRoomFile(cwd, href) {
+    const [destination, fragment] = href.split("#", 2);
+    if (!destination || destination.includes("?")) return;
+    let path;
+    try {
+      path = decodeURIComponent(destination).replace(/\\/g, "/");
+    } catch {
+      return;
+    }
+    if (path.trim() !== path || /[\u0000-\u001f\u007f]/.test(path) || path.startsWith("//")) return;
+    const drive = /^[a-z]:\//i;
+    const scheme = /^[a-z][a-z\d+.-]*:/i.exec(path)?.[0];
+    const suffix = fragment === void 0 ? /:(\d+)(?::\d+|-(\d+))?$/.exec(destination) : null;
+    if (scheme && !drive.test(path) && !(scheme.includes(".") && suffix && path === scheme.slice(0, -1) + suffix[0])) return;
+    if (suffix) path = path.slice(0, -suffix[0].length);
+    const directory = cwd.replace(/\\/g, "/");
+    if (!directory.startsWith("/") && !drive.test(directory)) return;
+    const root = directory.replace(/\/+$/, "") + "/";
+    if (path.startsWith("/") || drive.test(path)) {
+      const prefix = path.slice(0, root.length);
+      if (drive.test(root) ? prefix.toLowerCase() !== root.toLowerCase() : prefix !== root) return;
+      path = path.slice(root.length);
+    }
+    const parts = [];
+    for (const part of path.split("/")) {
+      if (!part || part === ".") continue;
+      if (part === "..") {
+        if (!parts.length) return;
+        parts.pop();
+      } else parts.push(part);
+    }
+    if (!parts.length) return;
+    const file = { path: root + parts.join("/") };
+    const location = suffix ?? /^L(\d+)(?:-L(\d+))?$/.exec(fragment ?? "");
+    if (location) {
+      const line2 = Number(location[1]);
+      const end = Number(location[2] ?? line2);
+      if (Number.isSafeInteger(line2) && line2 > 0 && Number.isSafeInteger(end) && end >= line2) file.line = line2;
+    }
+    return file;
+  }
+  function fileAddress(sessionId, file) {
+    const path = file.path.split("/").map((part) => encodeURIComponent(part).replace(/%3A/g, ":")).join("/");
+    return "dsh-resource://file/session/" + encodeURIComponent(sessionId) + "/" + path;
+  }
+
   // browser/src/components/ReplyMarkdown.ts
   var headings = ["h1", "h2", "h3", "h4", "h5", "h6"];
   var cjk = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}]/u;
@@ -4473,15 +4522,26 @@ Please report this to https://github.com/markedjs/marked.`;
       return super.emStrong(src, mask, src.startsWith("**") && cjk.test(previous) ? "" : previous);
     }
   };
-  function tableRow(cells, key) {
+  function tableRow(cells, key, files) {
     return el("tr", { key }, cells.map((cell, index) => el(cell.header ? "th" : "td", {
       key: index,
       style: { textAlign: cell.align ?? "start" }
-    }, renderTokens(cell.tokens))));
+    }, renderTokens(cell.tokens, files))));
   }
-  function link(token, key) {
+  function link(token, key, files) {
     const label3 = renderTokens(token.tokens);
     const href = token.autolink ? token.href : decodeHTMLStrict(token.href);
+    if (files) {
+      const file = resolveRoomFile(files.cwd, href);
+      if (file) return el("button", {
+        key,
+        type: "button",
+        className: "sqr-file-link",
+        "data-action": "open-file",
+        title: file.path + (file.line ? ":" + file.line : ""),
+        onClick: () => files.open(file)
+      }, label3);
+    }
     try {
       const url = new URL(href);
       if (url.protocol === "http:" || url.protocol === "https:") {
@@ -4497,14 +4557,15 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     return label3;
   }
-  function renderTokens(tokens) {
+  function renderTokens(tokens, files) {
+    const children = (items) => renderTokens(items, files);
     return tokens.map((token, key) => {
       switch (token.type) {
         case "space":
         case "def":
           return null;
         case "text":
-          return token.tokens ? renderTokens(token.tokens) : decodeHTMLStrict(token.text);
+          return token.tokens ? children(token.tokens) : decodeHTMLStrict(token.text);
         case "escape":
           return token.text;
         case "html":
@@ -4512,19 +4573,19 @@ Please report this to https://github.com/markedjs/marked.`;
         case "image":
           return token.text || token.raw;
         case "link":
-          return link(token, key);
+          return link(token, key, files);
         case "br":
         case "hr":
           return el(token.type, { key });
         case "heading":
-          return el(headings[token.depth - 1], { key }, renderTokens(token.tokens));
+          return el(headings[token.depth - 1], { key }, children(token.tokens));
         case "paragraph":
-          return el("p", { key }, renderTokens(token.tokens));
+          return el("p", { key }, children(token.tokens));
         case "blockquote":
         case "strong":
         case "em":
         case "del":
-          return el(token.type, { key }, renderTokens(token.tokens));
+          return el(token.type, { key }, children(token.tokens));
         case "codespan":
           return el("code", { key }, token.text);
         case "code": {
@@ -4536,21 +4597,26 @@ Please report this to https://github.com/markedjs/marked.`;
           );
         }
         case "list":
-          return token.ordered ? el("ol", { key, start: typeof token.start === "number" ? token.start : void 0 }, renderTokens(token.items)) : el("ul", { key }, renderTokens(token.items));
+          return token.ordered ? el("ol", { key, start: typeof token.start === "number" ? token.start : void 0 }, children(token.items)) : el("ul", { key }, children(token.items));
         case "list_item":
-          return el("li", { key }, renderTokens(token.tokens));
+          return el("li", { key }, children(token.tokens));
         case "checkbox":
           return el("input", { key, type: "checkbox", disabled: true, checked: token.checked });
         case "table":
           return el(
             "div",
             { key, className: "sqr-table-scroll" },
-            el("table", null, el("thead", null, tableRow(token.header, 0)), el("tbody", null, token.rows.map(tableRow)))
+            el(
+              "table",
+              null,
+              el("thead", null, tableRow(token.header, 0, files)),
+              el("tbody", null, token.rows.map((row, index) => tableRow(row, index, files)))
+            )
           );
       }
     });
   }
-  function formatReply(text) {
+  function formatReply(text, files) {
     try {
       const tokens = q.lex(text, {
         gfm: true,
@@ -4559,15 +4625,15 @@ Please report this to https://github.com/markedjs/marked.`;
       });
       const first = tokens[0];
       if (tokens.length === 1 && first?.type === "paragraph" && first.tokens?.length === 1 && first.tokens[0]?.type === "text" && decodeHTMLStrict(first.tokens[0].text) === text) return null;
-      const content = renderTokens(tokens);
+      const content = renderTokens(tokens, files);
       return content.some((node) => node !== null) ? el("div", { className: "sqr-markdown" }, content) : null;
     } catch {
       return null;
     }
   }
-  function useMessageBody(text, member) {
+  function useMessageBody(text, member, files) {
     const [source, setSource] = hooks.useState(false);
-    const formatted = hooks.useMemo(() => member && text ? formatReply(text) : null, [member, text]);
+    const formatted = hooks.useMemo(() => member && text ? formatReply(text, files) : null, [member, text, files]);
     return {
       content: source || !formatted ? text : formatted,
       toggle: formatted && el("button", {
@@ -4582,10 +4648,10 @@ Please report this to https://github.com/markedjs/marked.`;
   // browser/src/components/HistoryPanel.ts
   var empty = () => ({ entries: [], archives: [] });
   var short = (id) => id.slice(0, 8);
-  function Entry({ row, filter, choose, messages }) {
+  function Entry({ row, filter, choose, messages, files }) {
     const m = row.message;
     const memberMessage = row.kind === "message.final" || row.kind === "message.transfer" || row.kind === "message.coordinator" || row.kind === "message.legacy" && !!row.memberId;
-    const body = useMessageBody(m?.text, memberMessage);
+    const body = useMessageBody(m?.text, memberMessage, files);
     const task = row.taskId;
     const root = row.rootMessageId;
     const execution = row.executionId;
@@ -4666,7 +4732,7 @@ Please report this to https://github.com/markedjs/marked.`;
       ) : null
     );
   }
-  function HistoryPanel({ host, selection, sidebarOpener, navigate, denied }) {
+  function HistoryPanel({ host, selection, files, sidebarOpener, navigate, denied }) {
     const { useState, useEffect, useRef } = hooks;
     const room = selection.kind === "room" ? selection.room : null;
     const initialTask = selection.kind === "room" ? selection.taskId : void 0;
@@ -4785,7 +4851,14 @@ Please report this to https://github.com/markedjs/marked.`;
       el(
         "div",
         { className: "sqr-history-scroll", ref: list },
-        room ? el("ol", { className: "sqr-history-list" }, page.entries.map((row) => h(Entry, { key: row.roomEventSeq, row, filter, choose, messages: view === "messages" }))) : page.archives.map((item) => el(
+        room ? el("ol", { className: "sqr-history-list" }, page.entries.map((row) => h(Entry, {
+          key: row.roomEventSeq,
+          row,
+          filter,
+          choose,
+          files,
+          messages: view === "messages"
+        }))) : page.archives.map((item) => el(
           "button",
           {
             key: item.id,
@@ -6865,13 +6938,13 @@ Please report this to https://github.com/markedjs/marked.`;
     const group = groupReceipts(trigger, deliveries).findIndex((entry) => entry.groupId === source.groupId) + 1;
     return el("span", { className: "sqr-reply" }, `${t("reply.to")} #${trigger.seq}${group === 0 ? "" : ` · G${group}`}`);
   }
-  function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }) {
+  function MessageItem({ message, messages, files, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }) {
     const { from } = message;
     const system = from.kind === "system";
     const mine = from.kind === "human";
     const coordinator = system && message.coordinator === true;
     const agent = from.kind === "member" || coordinator;
-    const body = useMessageBody(message.text, agent);
+    const body = useMessageBody(message.text, agent, files);
     const label3 = coordinator ? coordinatorLabel(from.name) : mine ? t("chat.you") : system ? t("chat.system") : memberLabel(from);
     return el(
       "div",
@@ -6920,6 +6993,7 @@ Please report this to https://github.com/markedjs/marked.`;
       { messages },
       messages.length === 0 ? el("div", { className: "sqr-center sqr-muted" }, t("chat.empty")) : messages.map((message) => h(MessageItem, {
         key: message.id,
+        files: props.files,
         message,
         messages,
         deliveries,
@@ -8370,7 +8444,9 @@ ${PLAN_CSS}
 .sqr-markdown li:has(> input[type=checkbox]) { list-style: none; }
 .sqr-markdown input[type=checkbox] { margin: 0 .45em 0 -1.5em; vertical-align: middle; }
 .sqr-markdown blockquote { padding-inline-start: .85em; border-inline-start: 3px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
-.sqr-markdown a { color: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); text-decoration: underline; text-underline-offset: .18em; }
+.sqr-file-link { appearance: none; display: inline; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; font: inherit; text-align: inherit; overflow-wrap: anywhere; }
+.sqr-markdown a, .sqr-file-link { color: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); text-decoration: underline; text-underline-offset: .18em; }
+.sqr-file-link:is(:hover, :focus-visible) { text-decoration-thickness: 2px; }
 .sqr-markdown hr { border: 0; border-top: 1px solid var(--dsw-alias-border-l1); margin: 1em 0; }
 .sqr-markdown code { font: .93em/1.55 var(--ds-font-family-code, ui-monospace, monospace); }
 .sqr-markdown :not(pre) > code { white-space: pre-wrap; padding: .1em .3em; border-radius: 4px; background: var(--dsw-alias-markdown-inline-code, var(--dsw-alias-bg-layer-2)); }
@@ -8600,9 +8676,22 @@ ${SKIN_CSS}
     const saveCwd = hasRoomCwd ? admin?.setRoomCwd?.bind(admin) : void 0;
     const state = feed.state;
     const room = state.roomId === selectedId ? state.room : null;
+    const toolScope = useMemo(() => {
+      if (reading) return reading.kind === "room" && !reading.archived && reading.cwd ? { id: reading.room, cwd: reading.cwd, history: true } : void 0;
+      return room?.cwd ? { id: room.id, cwd: room.cwd } : void 0;
+    }, [reading, room?.id, room?.cwd]);
     hooks.useLayoutEffect(() => {
-      tools?.sync(!reading && room?.cwd ? { id: room.id, cwd: room.cwd } : void 0);
-    }, [tools, reading, room?.id, room?.cwd]);
+      tools?.sync(toolScope);
+    }, [tools, toolScope]);
+    const failTools = useCallback((reason) => {
+      setError({ key: reason === "timeout" ? "rooms.toolsTimeout" : reason === "preview" ? "rooms.previewFailed" : "rooms.toolsFailed" });
+    }, [setError]);
+    const files = useMemo(() => {
+      if (!tools?.canPreview || !toolScope || !toolScope.history && !feed.synchronized) return;
+      return { cwd: toolScope.cwd, open: (file) => {
+        void tools.open(toolScope, failTools, file);
+      } };
+    }, [tools, toolScope, feed.synchronized, failTools]);
     const orchestration = admin?.orchestrate && admin.askCoordinator && streamId ? state.orchestration : void 0;
     const editingMember = state.members.find((member) => member.id === editing && member.roomId === selectedId);
     const draft = (selectedId === null ? void 0 : drafts[selectedId]) ?? emptyDraft;
@@ -9059,6 +9148,7 @@ ${SKIN_CSS}
           selection: reading,
           navigate,
           sidebarOpener,
+          files,
           denied: () => denied("history.denied")
         }) : pending || room === null ? h(Fragment, null, sidebarOpener, el("div", { className: "sqr-center" }, t(pending ? "loading" : "noRoom"))) : h(
           Fragment,
@@ -9158,7 +9248,7 @@ ${SKIN_CSS}
                 type: "button",
                 className: "sqr-ghost-button",
                 "data-action": "room-history",
-                onClick: () => navigate({ kind: "room", room: room.id, name: room.name, archived: false })
+                onClick: () => navigate({ kind: "room", room: room.id, name: room.name, cwd: room.cwd, archived: false })
               }, t("history.title")) : null,
               canManage && confirmRemove ? el(
                 "span",
@@ -9182,12 +9272,7 @@ ${SKIN_CSS}
                 onClick: () => setConfirmRemove(true)
               }, t("rooms.archive")) : null
             ) : null,
-            tools && room.cwd ? h(OpenTools, {
-              tools,
-              room,
-              disabled: !feed.synchronized,
-              fail: (reason) => setError({ key: reason === "timeout" ? "rooms.toolsTimeout" : "rooms.toolsFailed" })
-            }) : null
+            tools && room.cwd ? h(OpenTools, { tools, room, disabled: !feed.synchronized, fail: failTools }) : null
           ),
           editingCwd && saveCwd ? h(WorkingDirectoryEditor, {
             key: ["cwd", room.id, streamId].join("/"),
@@ -9295,10 +9380,11 @@ ${SKIN_CSS}
             reload: feed.reload
           }) : null,
           h(MessageList, {
+            files,
             key: ["messages", room.id, streamId].join("/"),
             monitor: {
               streamId,
-              history: canRead ? (taskId) => navigate({ kind: "room", room: room.id, name: room.name, archived: false, taskId }) : void 0,
+              history: canRead ? (taskId) => navigate({ kind: "room", room: room.id, name: room.name, cwd: room.cwd, archived: false, taskId }) : void 0,
               serverTime: state.serverTime,
               online: feed.synchronized,
               respond: feed.synchronized && allowed?.includes("respond") ? resolved.respond : void 0,
@@ -9367,6 +9453,9 @@ ${SKIN_CSS}
     }
     return void 0;
   }
+  function sameScope(a4, b) {
+    return a4.id === b?.id && a4.cwd === b.cwd && a4.history === b.history;
+  }
   var ROOM_PANEL = "harness-room";
   var RoomTools = class {
     constructor(host) {
@@ -9376,6 +9465,9 @@ ${SKIN_CSS}
     ids = /* @__PURE__ */ new Map();
     request;
     state = { busy: false };
+    get canPreview() {
+      return typeof this.host.sidebarRight.openResource === "function";
+    }
     subscribe = (listen) => {
       this.listeners.add(listen);
       return () => {
@@ -9401,7 +9493,7 @@ ${SKIN_CSS}
     /** A directory edit, a different room or a history view must not show the previous tools. */
     sync(scope) {
       const current2 = this.request?.scope;
-      if (current2 && (scope?.id !== current2.id || scope.cwd !== current2.cwd)) this.leave();
+      if (current2 && !sameScope(current2, scope)) this.leave();
     }
     leave() {
       const { layout, sidebarRight } = this.host;
@@ -9424,9 +9516,18 @@ ${SKIN_CSS}
       }
       return cached?.startsWith("room-tools-") && this.blank(cached, cwd) ? cached : "room-tools-" + createRequestId();
     }
-    async open(scope, fail) {
+    async open(scope, fail, file) {
       const { layout, sessions, sidebarRight, uiWorkspace } = this.host;
-      if (this.request || !scope.cwd) return;
+      if (!scope.cwd) return;
+      if (file && !this.canPreview) return fail("preview");
+      const current2 = this.request;
+      if (current2) {
+        if (!file || !sameScope(current2.scope, scope)) return;
+        current2.file = file;
+        current2.fail = fail;
+        if (!this.state.busy && current2.sessionId) this.expand(current2.sessionId);
+        return;
+      }
       let signal;
       try {
         if (layout.panelInfo.getSnapshot().activePanelId !== ROOM_PANEL) return;
@@ -9435,11 +9536,11 @@ ${SKIN_CSS}
         fail("unavailable");
         return;
       }
-      const request = { scope, fail, signal };
+      const request = { scope, fail, signal, file };
       const failed = (reason = "unavailable") => {
         if (this.request === request) {
           this.leave();
-          fail(reason);
+          request.fail(reason);
         }
       };
       this.request = request;
@@ -9490,20 +9591,33 @@ ${SKIN_CSS}
         failed();
       }
     }
-    /** The Session's own header takes over subsequent expand, collapse and fullscreen actions. */
+    /** Called after the native frame mounts and again when a later file click needs the same sidebar. */
     expand(id) {
       const current2 = this.request;
-      if (!current2 || !this.state.busy || this.state.mountedId !== id) return;
+      if (!current2 || !this.state.busy && !current2.file || this.state.mountedId !== id) return;
       const { sidebarRight } = this.host;
       try {
         if (sidebarRight.mounted.getSnapshot() !== id) return this.release();
+        if (!this.blank(id, current2.scope.cwd)) return this.leave();
         if (!sidebarRight.isExpanded()) sidebarRight.toggleExpanded();
         if (this.request !== current2) return;
         window.clearTimeout(current2.timeout);
-        this.publish(false);
+        if (this.state.busy) this.publish(false);
       } catch {
         this.leave();
         current2.fail("unavailable");
+        return;
+      }
+      const file = current2.file;
+      if (!file || this.request !== current2) return;
+      current2.file = void 0;
+      try {
+        if (sidebarRight.mounted.getSnapshot() !== id) return this.release();
+        const address = fileAddress(id, file);
+        if (file.line === void 0) sidebarRight.openResource(address);
+        else sidebarRight.openResource(address, { params: { line: file.line } });
+      } catch {
+        if (this.request === current2) current2.fail("preview");
       }
     }
   };
@@ -9534,7 +9648,7 @@ ${SKIN_CSS}
       const parent = hooks.useRef(null);
       hooks.useLayoutEffect(() => {
         parent.current.append(container);
-        const lists = () => container.querySelectorAll(".sqr-messages, .sqr-nav-track, .sqr-room-list");
+        const lists = () => container.querySelectorAll(".sqr-messages, .sqr-nav-track, .sqr-room-list, .sqr-history-scroll");
         for (const node of lists()) {
           const top = positions.get(node);
           if (top !== void 0) node.scrollTop = top;

@@ -2,7 +2,8 @@
 import { createRequestId } from '../request-id.js'
 import { el, Fragment, h, hooks, type ReactElement } from '../react.js'
 import { t, useLocaleUpdates } from '../locale.js'
-import type { RoomTools, ToolFailure } from '../host/right-sidebar.js'
+import type { RoomTools, ToolFailure, ToolScope } from '../host/right-sidebar.js'
+import type { FileLinks } from '../host/room-files.js'
 import type { RoomNavigation } from '../state/roomNavigation.js'
 import { useRoomFeed } from '../state/useRoomFeed.js'
 import {
@@ -114,9 +115,19 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
   const saveCwd = hasRoomCwd ? admin?.setRoomCwd?.bind(admin) : undefined
   const state = feed.state
   const room = state.roomId === selectedId ? state.room : null
-  hooks.useLayoutEffect(() => {
-    tools?.sync(!reading && room?.cwd ? { id: room.id, cwd: room.cwd } : undefined)
-  }, [tools, reading, room?.id, room?.cwd])
+  const toolScope = useMemo<ToolScope | undefined>(() => {
+    if (reading) return reading.kind === 'room' && !reading.archived && reading.cwd
+      ? { id: reading.room, cwd: reading.cwd, history: true } : undefined
+    return room?.cwd ? { id: room.id, cwd: room.cwd } : undefined
+  }, [reading, room?.id, room?.cwd])
+  hooks.useLayoutEffect(() => { tools?.sync(toolScope) }, [tools, toolScope])
+  const failTools = useCallback((reason: ToolFailure) => {
+    setError({ key: reason === 'timeout' ? 'rooms.toolsTimeout' : reason === 'preview' ? 'rooms.previewFailed' : 'rooms.toolsFailed' })
+  }, [setError])
+  const files = useMemo<FileLinks | undefined>(() => {
+    if (!tools?.canPreview || !toolScope || (!toolScope.history && !feed.synchronized)) return
+    return { cwd: toolScope.cwd, open: file => { void tools.open(toolScope, failTools, file) } }
+  }, [tools, toolScope, feed.synchronized, failTools])
   const orchestration = admin?.orchestrate && admin.askCoordinator && streamId ? state.orchestration : undefined
   const editingMember = state.members.find(member => member.id === editing && member.roomId === selectedId)
   const draft = (selectedId === null ? undefined : drafts[selectedId]) ?? emptyDraft
@@ -581,7 +592,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
       reading && resolved.history && canRead
         ? h(HistoryPanel, {
           key: reading.kind === 'archives' ? 'archives' : reading.room,
-          host: resolved.history, selection: reading, navigate, sidebarOpener,
+          host: resolved.history, selection: reading, navigate, sidebarOpener, files,
           denied: () => denied('history.denied') })
         : pending || room === null
           ? h(Fragment, null, sidebarOpener, el('div', { className: 'sqr-center' }, t(pending ? 'loading' : 'noRoom')))
@@ -635,7 +646,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
                     onClick: openForm,
                   }, `＋ ${t('members.add')}`) : null,
                   canRead ? el('button',{type:'button',className:'sqr-ghost-button','data-action':'room-history',
-                    onClick:()=>navigate({kind:'room',room:room.id,name:room.name,archived:false})},t('history.title')) : null,
+                    onClick:()=>navigate({kind:'room',room:room.id,name:room.name,cwd:room.cwd,archived:false})},t('history.title')) : null,
                   canManage && confirmRemove
                     ? el('span', { className: 'sqr-confirm' },
                       el('span', null, t('rooms.confirmArchive')),
@@ -658,8 +669,7 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
                     }, t('rooms.archive')) : null,
                 )
                 : null,
-              tools && room.cwd ? h(OpenTools, { tools, room, disabled: !feed.synchronized,
-                fail: reason => setError({ key: reason === 'timeout' ? 'rooms.toolsTimeout' : 'rooms.toolsFailed' }) }) : null,
+              tools && room.cwd ? h(OpenTools, { tools, room, disabled: !feed.synchronized, fail: failTools }) : null,
             ),
             editingCwd && saveCwd ? h(WorkingDirectoryEditor, {
               key: ['cwd', room.id, streamId].join('/'), room: room.id, cwd: room.cwd,
@@ -723,8 +733,9 @@ export function RoomPage({ sources: resolved, navigation, tools }: RoomPageProps
               online: feed.synchronized, tab: planTab, select: tab => { closeForm(); setPlanTab(tab) }, reload: feed.reload,
             }) : null,
             h(MessageList, {
+              files,
               key: ['messages', room.id, streamId].join('/'),
-              monitor: { streamId, history:canRead?(taskId:string)=>navigate({kind:'room',room:room.id,name:room.name,archived:false,taskId}):undefined,
+              monitor: { streamId, history:canRead?(taskId:string)=>navigate({kind:'room',room:room.id,name:room.name,cwd:room.cwd,archived:false,taskId}):undefined,
                 serverTime: state.serverTime, online: feed.synchronized,
                 respond: feed.synchronized && allowed?.includes('respond') ? resolved.respond : undefined,
                 reload: feed.reload,

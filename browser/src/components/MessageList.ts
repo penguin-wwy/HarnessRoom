@@ -1,6 +1,7 @@
 /** Messages, grouped receipts and streaming drafts. Formal messages come only from the message stream. */
 import { el, h, hooks, type ReactElement } from '../react.js'
 import { language, t } from '../locale.js'
+import type { FileLinks } from '../host/room-files.js'
 import { isUncertain, type FeedDelivery, type FeedMessage, type Member, type TaskAction } from '../types.js'
 import { InteractionCard } from './InteractionCard.js'
 import { MessageViewport } from './MessageViewport.js'
@@ -20,6 +21,7 @@ export interface PendingTask {
 
 export interface MessageListProps {
   monitor?: Monitor
+  files?: FileLinks
   messages: readonly FeedMessage[]
   deliveries: readonly FeedDelivery[]
   members: readonly Member[]
@@ -203,6 +205,7 @@ function ReplyLink({ message, messages, deliveries }: {
 
 interface MessageItemProps {
   message: FeedMessage
+  files?: FileLinks
   messages: readonly FeedMessage[]
   deliveries: readonly FeedDelivery[]
   pending: Readonly<Record<string, PendingTask>>
@@ -213,13 +216,13 @@ interface MessageItemProps {
   onRetry?(delivery: FeedDelivery): void
 }
 
-function MessageItem({ message, messages, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }: MessageItemProps): ReactElement {
+function MessageItem({ message, messages, files, deliveries, pending, display, canCancel, canRetry, onCancel, onRetry }: MessageItemProps): ReactElement {
   const { from } = message
   const system = from.kind === 'system'
   const mine = from.kind === 'human'
   const coordinator = system && message.coordinator === true
   const agent = from.kind === 'member' || coordinator
-  const body = useMessageBody(message.text, agent)
+  const body = useMessageBody(message.text, agent, files)
   const label = coordinator ? coordinatorLabel(from.name)
     : mine ? t('chat.you') : system ? t('chat.system') : memberLabel(from)
   return el('div', {
@@ -266,6 +269,7 @@ export function MessageList(props: MessageListProps): ReactElement {
       ? el('div', { className: 'sqr-center sqr-muted' }, t('chat.empty'))
       : messages.map(message => h(MessageItem, {
         key: message.id,
+        files: props.files,
         message,
         messages,
         deliveries,

@@ -9,14 +9,22 @@ const h = React.createElement
 const roomPanel = 'harness-room'
 type Target = { cwd: string; sessionId: string }
 type Summary = { cwd: string; blank: boolean; running: boolean }
-interface ShellOptions { supported?: boolean; startInChat?: boolean; overlay?: boolean; delayedMount?: boolean }
+interface ShellOptions {
+  supported?: boolean; startInChat?: boolean; overlay?: boolean; delayedMount?: boolean
+  reply?: string; preview?: boolean
+}
 
 /** Exercise the published entry with the three DSH outlets and an independently mounted tool session. */
 async function shell(t: TestContext, options: ShellOptions = {}) {
   let { supported = true } = options
-  const host = createMockPanelHost({ empty: true })
+  const host = createMockPanelHost({ empty: true, reply: () => ({ text: options.reply ?? '' }) })
   const one = (await host.createRoom({ name: 'One', cwd: '/one' })).room
   const two = (await host.createRoom({ name: 'Two', cwd: '/two' })).room
+  if (options.reply) {
+    const { member } = await host.addMember({ room: two.id, name: 'Dev', kind: 'codex', transport: 'app-server' })
+    await host.say({ room: two.id, segments: [{ to: [member.id], text: '[user](./not-a-link.md)' }] })
+    while (host.advance()) { /* Render a previously stored reply. */ }
+  }
   const page = createPage()
   const listeners = page.listeners()
   const { fetch, EventSource, requestAnimationFrame, cancelAnimationFrame } = window
@@ -27,6 +35,11 @@ async function shell(t: TestContext, options: ShellOptions = {}) {
     const json = () => {
       if (path === 'rooms') return host.listRooms()
       if (path === 'state') return host.getState(new URLSearchParams(query).get('room')!)
+      if (path === 'timeline') {
+        const params = new URLSearchParams(query)
+        return host.getTimeline!({ room: params.get('room')!, view: params.get('view') === 'messages' ? 'messages' : 'events' })
+      }
+      if (path === 'archives') return host.listArchives!({})
       if (path === 'room/cwd') return host.setRoomCwd!(JSON.parse(String(init?.body)))
       throw new Error('Unexpected route ' + path)
     }
@@ -67,6 +80,7 @@ async function shell(t: TestContext, options: ShellOptions = {}) {
   const created: Target[] = []
   const opened: string[] = []
   const toggles: string[] = []
+  const previews: Array<{ session: string; address: string; line?: number }> = []
   const expanded = new Set<string>()
   const byId: Record<string, Summary> = { ordinary: { cwd: '/two', blank: true, running: false } }
   const layout = {
@@ -106,6 +120,9 @@ async function shell(t: TestContext, options: ShellOptions = {}) {
         subscribe(fn: () => void) { mountChanges.add(fn); return () => mountChanges.delete(fn) },
       },
       isExpanded: () => expanded.has(current),
+      openResource: options.preview === false ? undefined : (address: string, placement?: { params: { line: number } }) => {
+        previews.push({ session: current, address, line: placement?.params.line })
+      },
       toggleExpanded() {
         toggles.push(current)
         if (!expanded.delete(current)) expanded.add(current)
@@ -163,10 +180,136 @@ async function shell(t: TestContext, options: ShellOptions = {}) {
   const open = async () => { await click(button()!); await frame() }
   const panelSelect = (id: string | null) => run(() => layout.selectPanel(id))
   const setHero = (blank: boolean) => run(() => { hero = blank; refresh() })
-  return { root, button, editor, open, frame, panelSelect, created, opened, toggles, services, one, two,
+  return { root, button, editor, open, frame, panelSelect, created, opened, toggles, services, one, two, previews, host,
     byId, changes, feeds, create, setHero, panel: () => panel, mountChanges,
     enableServices: () => { supported = true }, setMounted: (id?: string) => run(() => mountSession(id)) }
 }
+
+const report = '[完整实验报告](./report/README.md) · [交互性能图](./report/performance.html) · [复现文档](./docs/stack.md)'
+
+test('existing Markdown file links open the room sidebar on demand and reuse its session without resetting chat', async t => {
+  const { root, editor, frame, created, opened, previews, feeds, two, toggles, services } = await shell(t, { reply: report })
+  const links = [...root.querySelectorAll<HTMLButtonElement>('.sqr-file-link')]
+  assert.deepEqual(links.map(link => link.textContent), ['完整实验报告', '交互性能图', '复现文档'])
+  assert.equal(links[0]!.title, '/two/report/README.md')
+  assert.equal(root.querySelector('.sqr-mine button.sqr-file-link, .sqr-markdown a'), null)
+  assert.deepEqual(created, [])
+  const composer = editor()!
+  await typeInto(composer, 'keep my draft')
+  await click(links[0]!)
+  assert.equal(previews.length, 0)
+  await frame()
+  const session = opened[0]!
+  const prefix = 'dsh-resource://file/session/' + session + '//two/'
+  assert.deepEqual(previews, [{ session, address: prefix + 'report/README.md', line: undefined }])
+  await click(links[1]!)
+  services.sidebarRight.toggleExpanded()
+  await click(links[2]!)
+  assert.deepEqual(previews.map(p => p.address), ['report/README.md', 'report/performance.html', 'docs/stack.md'].map(p => prefix + p))
+  assert.equal(created.length, 1)
+  assert.deepEqual(toggles, [session, session, session])
+  assert.deepEqual(feeds, [two.id])
+  assert.ok(composer === editor())
+  assert.equal(composer.textContent, 'keep my draft')
+  await click(root.querySelector('[data-action="toggle-markdown"]')!)
+  assert.equal(root.querySelector('.sqr-message:not(.sqr-mine) .sqr-message-text')?.textContent, report)
+})
+
+test('a pending sidebar opens only the latest file and cannot deliver a path to an unrelated session', async t => {
+  const { root, frame, opened, previews, setMounted, created } = await shell(t, { reply: report, delayedMount: true })
+  await run(() => {
+    byText(root, '完整实验报告').click()
+    byText(root, '交互性能图').click()
+  })
+  await setMounted('ordinary')
+  await frame()
+  assert.equal(previews.length, 0)
+  await setMounted(opened[0])
+  await frame()
+  assert.equal(created.length, 1)
+  assert.equal(previews.length, 1)
+  assert.equal(previews[0]!.session, opened[0])
+  assert.match(previews[0]!.address, /performance\.html$/)
+})
+
+test('switching rooms before the preview frame cancels the file request', async t => {
+  const { root, frame, previews, panel } = await shell(t, { reply: report })
+  await click(byText(root, '复现文档'))
+  await click(byText(root, 'One'))
+  await frame()
+  assert.deepEqual(previews, [])
+  assert.equal(panel(), roomPanel)
+  assert.equal(root.querySelector('.sqr-file-link'), null)
+})
+
+test('live history uses its own room directory and archived history never borrows it', async t => {
+  const { root, frame, previews, feeds, host, two, panel } = await shell(t, { reply: report })
+  const action = (name: string) => click(root.querySelector('[data-action="' + name + '"]')!)
+  await action('room-history')
+  await click(byText(root, '交互性能图'))
+  await frame()
+  assert.match(previews[0]!.address, /\/\/two\/report\/performance\.html$/)
+  assert.deepEqual(feeds, [two.id])
+  assert.ok(root.querySelector('.sqr-history-body'))
+  await action('history-back')
+  assert.equal(panel(), roomPanel)
+  await action('archives')
+  await host.archiveRoom({ room: two.id })
+  await action('history-refresh')
+  await action('view-archive')
+  assert.ok(root.querySelector('.sqr-history-body .sqr-markdown'))
+  assert.equal(root.querySelector('.sqr-file-link'), null)
+})
+
+test('preview failures can be retried in the same room session', async t => {
+  const { root, frame, previews, services, created } = await shell(t, { reply: report })
+  const open = services.sidebarRight.openResource
+  services.sidebarRight.openResource = () => { throw new Error('no handler') }
+  await click(byText(root, '完整实验报告'))
+  await frame()
+  assert.match(root.querySelector('.sqr-banner')!.textContent, /预览文件/)
+  services.sidebarRight.openResource = open
+  await click(root.querySelector('.sqr-banner-close')!)
+  await click(byText(root, '复现文档'))
+  assert.equal(previews.length, 1)
+  assert.equal(created.length, 1)
+})
+
+test('a host without file previews still has the sidebar button and original Markdown', async t => {
+  const { root, open, toggles, created } = await shell(t, { reply: report, preview: false })
+  assert.equal(root.querySelector('.sqr-file-link, .sqr-markdown a'), null)
+  assert.equal(root.querySelector('.sqr-markdown')?.textContent, '完整实验报告 · 交互性能图 · 复现文档')
+  assert.equal(created.length, 0)
+  await open()
+  assert.equal(toggles.length, 1)
+})
+
+test('only local file targets become preview buttons, including formatted and nested labels', async t => {
+  const reply = [
+    '[unsafe](javascript:alert) [encoded](java%73cript%3Aalert) [numeric](javascript:1)',
+    '[protocol](//example.org/app.md) [file](file:///two/private) [escape](../other.txt)',
+    '[route](/dsh-harness-room/api) [data](data:text/html,hi) [web](https://example.org)',
+    '![pixel](./pixel.png) `[code](./code.ts)`', '',
+    '| Path |', '| --- |', '| [**example**](./docs/read%20me.ts#L12-L14) |', '',
+    '- [other](/two/src/main.ts:22:4)',
+  ].join('\n')
+  const { root, opened, previews, frame, created } = await shell(t, { reply })
+  const markdown = root.querySelector('.sqr-markdown')!
+  assert.equal(created.length, 0)
+  assert.equal(markdown.querySelector('img, script'), null)
+  assert.equal(markdown.querySelectorAll('a').length, 1)
+  assert.equal(markdown.querySelector('a')?.href, 'https://example.org/')
+  assert.deepEqual([...markdown.querySelectorAll('button')].map(node => node.textContent), ['example', 'other'])
+  await click(markdown.querySelector('td button strong')!)
+  await frame()
+  await click(markdown.querySelector('li button')!)
+  const session = opened[0]!
+  const prefix = 'dsh-resource://file/session/' + session + '//two/'
+  assert.deepEqual(previews, [
+    { session, address: prefix + 'docs/read%20me.ts', line: 12 },
+    { session, address: prefix + 'src/main.ts', line: 22 },
+  ])
+})
 
 test('tools use only the room directory, preserve the live composer and yield to native conversations', async t => {
   const { root, button, editor, frame, panelSelect, created, opened, toggles, feeds, two, open } = await shell(t)

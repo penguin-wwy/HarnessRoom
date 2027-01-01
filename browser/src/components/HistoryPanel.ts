@@ -1,14 +1,16 @@
 import { el, h, hooks, type ReactElement } from '../react.js'
 import { language, t } from '../locale.js'
+import type { FileLinks } from '../host/room-files.js'
 import { coordinatorLabel, RoundBadge } from './primitives.js'
 import { useMessageBody } from './ReplyMarkdown.js'
 import { errorCode, type HistoryEntry, type HistoryHost, type HistoryRoom, type TimelineQuery } from '../types.js'
 
 export type HistorySelection = { kind: 'archives' } |
-  { kind: 'room'; room: string; name: string; archived: boolean; taskId?: string }
+  { kind: 'room'; room: string; name: string; archived: boolean; cwd?: string; taskId?: string }
 
 interface Props {
   host: HistoryHost
+  files?: FileLinks
   selection: HistorySelection
   sidebarOpener: ReactElement | null
   navigate(next: HistorySelection | null): void
@@ -20,11 +22,13 @@ type Page = { entries: HistoryEntry[]; archives: HistoryRoom[]; through?: number
 const empty = (): Page => ({ entries: [], archives: [] })
 const short = (id: string) => id.slice(0, 8)
 
-function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages: boolean; filter: Filter; choose(next: Filter): void }): ReactElement {
+function Entry({ row, filter, choose, messages, files }: {
+  row: HistoryEntry; messages: boolean; filter: Filter; files?: FileLinks; choose(next: Filter): void
+}): ReactElement {
   const m = row.message
   const memberMessage = row.kind === 'message.final' || row.kind === 'message.transfer' || row.kind === 'message.coordinator' ||
     (row.kind === 'message.legacy' && !!row.memberId)
-  const body = useMessageBody(m?.text, memberMessage)
+  const body = useMessageBody(m?.text, memberMessage, files)
   const task = row.taskId
   const root = row.rootMessageId
   const execution = row.executionId
@@ -73,7 +77,7 @@ function Entry({ row, filter, choose, messages }: { row: HistoryEntry; messages:
 }
 
 /** No composer, member actions, SSE or implicit execution path is mounted by this component. */
-export function HistoryPanel({ host, selection, sidebarOpener, navigate, denied }: Props): ReactElement {
+export function HistoryPanel({ host, selection, files, sidebarOpener, navigate, denied }: Props): ReactElement {
   const { useState, useEffect, useRef } = hooks
   const room = selection.kind === 'room' ? selection.room : null
   const initialTask = selection.kind === 'room' ? selection.taskId : undefined
@@ -154,7 +158,8 @@ export function HistoryPanel({ host, selection, sidebarOpener, navigate, denied 
         t(filter.taskId ? 'history.taskId' : 'history.rootId') + ' ' + short((filter.taskId ?? filter.rootMessageId)!)) : null,
       page.through !== undefined ? el('small', { className: 'sqr-muted' }, t('history.until') + ' ' + page.through) : null) : null,
     el('div', { className: 'sqr-history-scroll', ref: list },
-      room ? el('ol', { className: 'sqr-history-list' }, page.entries.map(row => h(Entry, { key: row.roomEventSeq, row, filter, choose, messages: view === 'messages' })))
+      room ? el('ol', { className: 'sqr-history-list' }, page.entries.map(row => h(Entry, {
+        key: row.roomEventSeq, row, filter, choose, files, messages: view === 'messages' })))
         : page.archives.map(item => el('button', { key: item.id, type: 'button', className: 'sqr-archive-row',
           'data-action': 'view-archive', onClick: () => navigate({ kind: 'room', archived: true, room: item.id, name: item.name }) },
           el('strong', null, item.name), el('time', { dateTime: item.archivedAt }, new Date(item.archivedAt).toLocaleString(language())))),

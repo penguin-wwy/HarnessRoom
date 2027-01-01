@@ -203,7 +203,9 @@ ${PLAN_CSS}
 .sqr-markdown li:has(> input[type=checkbox]) { list-style: none; }
 .sqr-markdown input[type=checkbox] { margin: 0 .45em 0 -1.5em; vertical-align: middle; }
 .sqr-markdown blockquote { padding-inline-start: .85em; border-inline-start: 3px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
-.sqr-markdown a { color: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); text-decoration: underline; text-underline-offset: .18em; }
+.sqr-file-link { appearance: none; display: inline; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; font: inherit; text-align: inherit; overflow-wrap: anywhere; }
+.sqr-markdown a, .sqr-file-link { color: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); text-decoration: underline; text-underline-offset: .18em; }
+.sqr-file-link:is(:hover, :focus-visible) { text-decoration-thickness: 2px; }
 .sqr-markdown hr { border: 0; border-top: 1px solid var(--dsw-alias-border-l1); margin: 1em 0; }
 .sqr-markdown code { font: .93em/1.55 var(--ds-font-family-code, ui-monospace, monospace); }
 .sqr-markdown :not(pre) > code { white-space: pre-wrap; padding: .1em .3em; border-radius: 4px; background: var(--dsw-alias-markdown-inline-code, var(--dsw-alias-bg-layer-2)); }

@@ -72,6 +72,17 @@ and new terminals start in the **Room working directory**, regardless of
 individual member directories. Use DSH's top-right control to collapse or
 reopen the sidebar. Tools open full screen on narrow displays.
 
+In an active room or its history, click a file link in a member's reply
+to open it in the sidebar. Relative paths start at the room directory.
+Absolute paths inside that directory also work. DSH resolves symbolic
+links in the directory and checks access to the target. For example,
+`[Report](./report/README.md)` opens the report and
+`[Code](src/main.ts#L12)` jumps to line 12. HTML files use DSH's native preview.
+
+Archives have no working directory. Use **View source** to copy a path
+in an archive, for a file outside the room directory or on a host without
+file preview support. Web links still open in a new tab.
+
 The first click creates a dedicated blank DSH session for the room. It
 may appear under **Ungrouped → New session**. Opening tools makes no
 model request and sends no room messages to the session. The plugin
