@@ -2,7 +2,7 @@ import { canShareKimiSession, type KimiImporter } from './kimi-web.js'
 import { agyForks } from './agy-fork.js'
 import { acpApproval, acpRejection, onceOption } from './prompts.js'
 import type { Interactions } from '../server/interactions.js'
-import type { ExecutionResult, RemoteAgentSpec } from '../../contracts/agent.js'
+import type { AgyMode, ExecutionResult, RemoteAgentSpec } from '../../contracts/agent.js'
 import { toolInfo, tokenUsage } from './telemetry.js'
 import { SessionError, type OpenSession } from '../server/session.js'
 import { fields, type Fields } from '../transport/json-rpc.js'
@@ -175,6 +175,8 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
       const nativeMode = models.permissionMode?.currentValue
       const confirmed = typeof nativeMode === 'string' &&
         supportedSelection({ kind: 'mcode', transport: 'acp', permission: nativeMode }) ? nativeMode : undefined
+      let confirmedAgyMode: AgyMode | undefined
+      if (product === 'agy') confirmedAgyMode = await models.configureAgyMode(rpc, id, spec.mode, signal)
       let needsInstructions = firstTurnPending && !!spec.instructions
       return {
         id, models, kimiWebShared, catalog: () => models.catalog(),
@@ -188,8 +190,12 @@ export function acpProvider(product: 'kimi' | 'mcode' | 'agy', provider: Backend
           await lease.release()
         },
         get permission() { return product === 'mcode' ? confirmed : policy },
+        get mode() { return confirmedAgyMode },
         terminalSandbox: product === 'agy' ? spec.terminalSandbox ?? 'default' : undefined,
         setLocalPermission: product !== 'mcode' ? value => { policy = value ?? 'reject' } : undefined,
+        setMode: product === 'agy' ? async (value, abort) => {
+          confirmedAgyMode = await models.configureAgyMode(rpc, id, value, abort)
+        } : undefined,
         get closed() { return lease.closed },
         dispose: () => lease.release(),
         async execute(request, abort, emit, interactions) {

@@ -159,9 +159,11 @@ export class RoomApplication {
     const primary = route.permissionFields[0]
     const value = primary ? permissionValues?.[primary.name] : undefined
     const policy = permissionValues?.approvalPolicy
+    const mode = permissionValues?.mode
     const terminalSandbox = permissionValues?.terminalSandbox
     return { ...spec, handle,
       ...(typeof value === 'string' && { permission: value }),
+      ...((mode === 'default' || mode === 'accept-edits' || mode === 'auto' || mode === 'plan') && { mode }),
       ...((terminalSandbox === 'default' || terminalSandbox === 'enabled') && { terminalSandbox }),
       ...((policy === 'never' || policy === 'on-request') && { approvalPolicy: policy }),
       ...(interactions?.input && {interactions}),

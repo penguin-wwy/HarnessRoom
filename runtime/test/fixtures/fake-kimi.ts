@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const mini = process.argv[2] === 'mcode' || /[/\\]mcode$/.test(process.argv[1]!)
 let permissionMode = 'default'
+let agyMode = 'default'
 let model = 'mock/minimax'
 const catalog = existsSync('catalog-options')
 const agy = process.argv[2] === 'agy' || process.argv[1]?.endsWith('/agy')
@@ -14,6 +15,12 @@ if (agy) {
   const args = process.argv.slice(2)
   appendFileSync('agy-launches', JSON.stringify({ args, pid: process.pid }) + '\n')
   if (args.includes('--sandbox') && existsSync('unsupported-sandbox')) process.exit(2)
+}
+function agyModeConfig() {
+  return existsSync('no-agy-mode') ? {} : { configOptions: [{
+    id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: agyMode,
+    options: ['default', 'accept-edits', 'auto', 'plan'].map(value => ({ value })),
+  }] }
 }
 const effortKey = agy ? 'thought_level' : mini ? 'thinkingEffort' : 'thinking'
 let effort = mini || agy ? 'low' : 'off'
@@ -126,6 +133,7 @@ lines.on('line', raw => {
         { id: 'model', currentValue: 'native-model', meta: 'PRIVATE' },
         { id: 'thinking', currentValue: 'off' },
       ] })
+      else if (agy) reply({ sessionId, ...agyModeConfig() })
       else reply({ sessionId })
       return
     case 'session/load':
@@ -136,12 +144,19 @@ lines.on('line', raw => {
       if (mini || catalog) reply(settings())
       else if (existsSync('report-model')) reply({ models: { currentModelId: 'resumed-model' },
         configOptions: [{ category: 'thought_level', currentValue: 'medium' }] })
+      else if (agy) reply(agyModeConfig())
       else reply({})
       return
     case 'session/set_config_option':
       if (catalog && params.configId === effortKey && params.sessionId === sessionId) {
         effort = params.value
         reply(settings())
+        return
+      }
+      if (agy && params.sessionId === sessionId && params.configId === 'mode') {
+        if (existsSync('reject-agy-mode')) return void deny()
+        agyMode = params.value
+        reply(agyModeConfig())
         return
       }
       if (!mini || params.sessionId !== sessionId || params.configId !== 'permissionMode') return void deny()
@@ -169,6 +184,11 @@ lines.on('line', raw => {
       }
       if (mini && command === 'settings') {
         chunk(model + ' ' + permissionMode)
+        reply({ stopReason: 'end_turn' })
+        break
+      }
+      if (agy && command === 'mode') {
+        chunk(agyMode)
         reply({ stopReason: 'end_turn' })
         break
       }

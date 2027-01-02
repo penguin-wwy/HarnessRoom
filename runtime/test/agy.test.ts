@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -87,11 +87,11 @@ test('Antigravity reloads only the selected ACP process when native flags change
   const elevated = { permission: 'bypassPermissions', terminalSandbox: 'enabled' }
   const pending = await room.setPermissions({ ...target, expectedRevision: 0, action: 'set', values: elevated })
   assert.equal(pending.applyState, 'pending')
-  assert.deepEqual(pending.effective, { permission: 'ask', terminalSandbox: 'default' })
+  assert.deepEqual(pending.effective, { permission: 'ask', mode: 'default', terminalSandbox: 'default' })
   assert.deepEqual(launches(cwd), [['acp']])
   await send('a')
   assert.notEqual(adapter.bindingKey, key)
-  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective, elevated)
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective, { ...elevated, mode: 'default' })
   await send('b')
   assert.deepEqual(launches(cwd), [['acp'], ['acp', '--sandbox', bypass], ['acp']])
   const sandboxed = { permission: 'ask', terminalSandbox: 'enabled' }
@@ -99,7 +99,7 @@ test('Antigravity reloads only the selected ACP process when native flags change
   await send('a')
   const local = await room.setPermissions({ ...target, expectedRevision: 2, action: 'set',
     values: { ...sandboxed, permission: 'reject' } })
-  assert.deepEqual(local.effective, { permission: 'reject', terminalSandbox: 'enabled' })
+  assert.deepEqual(local.effective, { permission: 'reject', mode: 'default', terminalSandbox: 'enabled' })
   assert.equal(local.applyState, 'applied')
   await send('a')
   assert.equal((await room.setPermissions({ ...target, expectedRevision: 3, action: 'reset' })).applyState, 'pending')
@@ -110,7 +110,64 @@ test('Antigravity reloads only the selected ACP process when native flags change
   assert.equal(trace('session/prompt').length, 6)
   assert.equal(trace('session/new').length, 2)
   assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective,
-    { permission: 'reject', terminalSandbox: 'default' })
+    { permission: 'reject', mode: 'default', terminalSandbox: 'default' })
+})
+
+test('Antigravity switches native ACP mode in place without restarting the process and rejects unsupported modes', bounds, async t => {
+  const { runtime, room, cwd, trace } = fixture(t)
+  const member = room.addMember({ kind: 'agy', transport: 'acp', handle: 'a', permission: 'ask', mode: 'accept-edits' })
+  const target = { room: room.id, memberId: member.id }
+  const adapter = runtime.adapters.get(member.id)
+  assert.equal(member.permissions?.effective, null)
+  assert.equal(member.permissions?.applyState, 'unknown')
+  await room.send('@a mode')
+  await room.waitForIdle()
+  assert.equal((await room.getState(room.id)).messages.at(-1)?.text, 'accept-edits')
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective,
+    { permission: 'ask', mode: 'accept-edits', terminalSandbox: 'default' })
+  const original = adapter.sessionId
+  assert.deepEqual(launches(cwd), [['acp']])
+  assert.deepEqual(trace('session/set_config_option'),
+    [{ sessionId: original, configId: 'mode', value: 'accept-edits' }])
+
+  // Local permission change while keeping confirmed native mode applies immediately.
+  const local = await room.setPermissions({ ...target, expectedRevision: 0, action: 'set',
+    values: { permission: 'reject', mode: 'accept-edits' } })
+  assert.equal(local.applyState, 'applied')
+  assert.deepEqual(local.effective, { permission: 'reject', mode: 'accept-edits', terminalSandbox: 'default' })
+
+  // Switching native mode (and permission) applies in-place before the next turn without respawning.
+  const pending = await room.setPermissions({ ...target, expectedRevision: 1, action: 'set',
+    values: { permission: 'ask', mode: 'auto' } })
+  assert.equal(pending.applyState, 'pending')
+  await room.send('@a mode')
+  await room.waitForIdle()
+  assert.equal((await room.getState(room.id)).messages.at(-1)?.text, 'auto')
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective,
+    { permission: 'ask', mode: 'auto', terminalSandbox: 'default' })
+  assert.deepEqual(launches(cwd), [['acp']])
+  assert.equal(adapter.sessionId, original)
+
+  // Rejected mode blocks dispatch without sending the prompt and keeps last confirmed mode.
+  writeFileSync(join(cwd, 'reject-agy-mode'), '')
+  await room.setPermissions({ ...target, expectedRevision: 2, action: 'set', values: { permission: 'ask', mode: 'plan' } })
+  await room.send('@a mode')
+  await room.waitForIdle()
+  const rejected = (await room.getState(room.id)).members[0]!.permissions!
+  assert.equal(rejected.applyState, 'rejected')
+  assert.equal(rejected.effective?.mode, 'auto')
+  assert.equal(room.getTasks().at(-1)?.state, 'deferred')
+  assert.equal(trace('session/prompt').length, 2)
+
+  // Resetting returns to default mode in place and drains deferred work.
+  unlinkSync(join(cwd, 'reject-agy-mode'))
+  await room.setPermissions({ ...target, expectedRevision: 3, action: 'reset' })
+  await room.waitForIdle()
+  assert.equal(room.getTasks().at(-1)?.state, 'completed')
+  assert.equal((await room.getState(room.id)).messages.at(-1)?.text, 'default')
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective,
+    { permission: 'reject', mode: 'default', terminalSandbox: 'default' })
+  assert.deepEqual(launches(cwd), [['acp']])
 })
 
 test('switching to bypass never approves an existing card or grants access to other sessions', bounds, async t => {
@@ -179,7 +236,7 @@ test('an unstarted sandbox stays unconfirmed even after a local policy edit', bo
   await room.send('@a end_turn')
   await room.waitForIdle()
   assert.deepEqual(launches(cwd), [['acp', '--sandbox']])
-  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective, values)
+  assert.deepEqual((await room.getState(room.id)).members[0]?.permissions?.effective, { ...values, mode: 'default' })
 })
 
 test('a failed sandbox launch defers work without sending a prompt or retrying with weaker flags', bounds, async t => {
@@ -216,7 +273,7 @@ test('Antigravity CLI applies per-turn flags, restores a saved binding and remov
   const key = runtime.adapters.get(member.id).bindingKey
   await room.send('@a end_turn')
   await room.waitForIdle()
-  const values = { permission: 'bypassPermissions', terminalSandbox: 'enabled' }
+  const values = { permission: 'bypassPermissions', mode: 'accept-edits', terminalSandbox: 'enabled' }
   const change = await room.setPermissions({ ...target, expectedRevision: 0, action: 'set', values })
   assert.equal(change.applyState, 'pending')
   assert.equal(calls().length, 1)
@@ -235,8 +292,8 @@ test('Antigravity CLI applies per-turn flags, restores a saved binding and remov
     await same.waitForIdle()
     assert.equal(restored.adapters.get(member.id).bindingKey, key)
     const log = calls()
-    assert.deepEqual(log.map(row => row.args.filter(arg => arg === bypass || arg === '--sandbox')),
-      [[], ['--sandbox', bypass], ['--sandbox', bypass], []])
+    assert.deepEqual(log.map(row => row.args.filter(arg => arg === bypass || arg === '--sandbox' || arg.startsWith('--mode='))),
+      [[], ['--sandbox', bypass, '--mode=accept-edits'], ['--sandbox', bypass, '--mode=accept-edits'], []])
     assert.ok(log.slice(1).every(row => row.resume === log[0]!.sessionId))
   } finally { await restored.dispose() }
 })

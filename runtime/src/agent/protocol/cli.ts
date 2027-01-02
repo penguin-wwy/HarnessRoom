@@ -107,10 +107,11 @@ const mcode: CliDriver = {
 
 const agy: CliDriver = {
   command(spec, resume, prompt) {
-    const { model, reasoningEffort } = spec
+    const { model, reasoningEffort, mode } = spec
     // One NDJSON user message followed by EOF keeps room history out of argv.
     const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands',
       ...agyFlags(spec)]
+    if (mode && mode !== 'default') args.push('--mode=' + mode)
     if (model) args.push('--model=' + model)
     if (reasoningEffort) args.push('--effort=' + reasoningEffort)
     if (resume) args.push('--conversation', resume)

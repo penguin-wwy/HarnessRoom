@@ -5,7 +5,7 @@ import { Interactions } from './interactions.js'
 import { observe } from '../observation.js'
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { scalarPermission, approvalPolicy, localEffective, localPermission, terminalSandbox,
+import { agyMode, scalarPermission, approvalPolicy, localEffective, localPermission, terminalSandbox,
   PermissionMismatchError } from '../../contracts/permissions.js'
 import { resolveRemoteBackend } from '../../contracts/configuration.js'
 import type { Mode, RemoteKind, AgentUpdate, RemoteAgentSpec, ExecutionResult, ExecutionSnapshot } from '../../contracts/agent.js'
@@ -118,6 +118,7 @@ export class AgentServer {
     if (announce) this.publish({ version, type: 'session.bound', serverGeneration: this.generation,
       memberId: slot.spec.memberId, sessionGeneration: slot.generation, sessionId: session.id,
       permission: session.permission, approvalPolicy: session.approvalPolicy,
+      ...(session.mode && { mode: session.mode }),
       ...(session.terminalSandbox && { terminalSandbox: session.terminalSandbox }),
       ...(session.kimiWebShared !== undefined && { kimiWebShared: session.kimiWebShared }) })
     if (session.models) {
@@ -161,15 +162,17 @@ export class AgentServer {
     }
     let value: string | undefined
     try { value = scalarPermission(permissionFields, values) } catch { throw new SessionError('unsupported') }
-    const { permission: _prior, approvalPolicy: _oldPolicy, terminalSandbox: _oldSandbox, ...base } = slot.spec
+    const { permission: _prior, approvalPolicy: _oldPolicy, mode: _oldMode, terminalSandbox: _oldSandbox, ...base } = slot.spec
     const policy = approvalPolicy(values)
+    const mode = agyMode(values)
     const sandbox = terminalSandbox(values)
     const next = { ...base, ...(value !== undefined && { permission: value }), ...(policy && { approvalPolicy: policy }),
-      ...(sandbox && { terminalSandbox: sandbox }) }
+      ...(mode && { mode }), ...(sandbox && { terminalSandbox: sandbox }) }
     const receipt = { status: 'configured' as const, memberId, sessionGeneration: slot.generation, configRevision }
     const signal = slot.lifetime.signal
     if (localPermission(field, slot.spec, values) &&
-        (sandbox !== 'enabled' || (slot.session?.terminalSandbox === 'enabled' && !slot.session.closed))) {
+        (sandbox !== 'enabled' || (slot.session?.terminalSandbox === 'enabled' && !slot.session.closed)) &&
+        (!mode || mode === 'default' || (slot.session?.mode === mode && !slot.session.closed))) {
       if (slot.opening) await slot.opening
       signal.throwIfAborted()
       if (slot.session && !slot.session.closed) {
@@ -179,13 +182,28 @@ export class AgentServer {
       }
       slot.spec = next
       slot.configRevision = configRevision
-      return { ...receipt, effective: localEffective(kind, value, sandbox) }
+      return { ...receipt, effective: localEffective(kind, value, sandbox, mode) }
     }
     if (slot.active || slot.opening) return { status: 'busy' }
     if (this.mode === 'oneshot') {
       slot.spec = next
       slot.configRevision = configRevision
       return { ...receipt, effective: null }
+    }
+    if (kind === 'agy' && slot.session && !slot.session.closed && slot.session.setMode &&
+        (slot.spec.terminalSandbox ?? 'default') === (sandbox ?? 'default') &&
+        (slot.spec.permission === 'bypassPermissions') === (value === 'bypassPermissions')) {
+      const targetMode = mode ?? 'default'
+      await slot.session.setMode(targetMode, signal)
+      signal.throwIfAborted()
+      if (slot.session.closed || slot.session.mode !== targetMode || !slot.session.setLocalPermission) {
+        throw new SessionError('unsupported')
+      }
+      slot.session.setLocalPermission(value)
+      slot.spec = next
+      slot.configRevision = configRevision
+      return { ...receipt, effective: { [field.name]: slot.session.permission!,
+        mode: slot.session.mode, terminalSandbox: slot.session.terminalSandbox! }, sessionId: slot.session.id }
     }
     if (typeof this.open !== 'function') throw new SessionError('unsupported')
     // Close only this member's lease. Reopen the same conversation and verify
@@ -202,11 +220,13 @@ export class AgentServer {
           !field.options.some(o => o.value === session.permission)) throw new SessionError('unsupported')
       if (kind === 'codex' && session.approvalPolicy !== (policy ?? 'never')) throw new SessionError('unsupported')
       if (kind === 'agy' && (session.terminalSandbox !== (sandbox ?? 'default') ||
+          session.mode !== (mode ?? 'default') ||
           session.permission !== (value ?? 'reject'))) throw new SessionError('unsupported')
       slot.spec = next
       slot.configRevision = configRevision
       this.attach(slot, session, false)
       return { ...receipt, effective: { [field.name]: session.permission,
+        ...(session.mode && { mode: session.mode }),
         ...(session.terminalSandbox && { terminalSandbox: session.terminalSandbox }),
         ...(session.approvalPolicy && { approvalPolicy: session.approvalPolicy }) }, sessionId: session.id }
     } catch (error) {

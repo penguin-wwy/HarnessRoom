@@ -33,6 +33,11 @@ const mcodeCliPermission: PermissionField = {
   options: [{ value: 'smart' }, { value: 'full' }, { value: 'off' }],
 }
 
+const agyMode: PermissionField = {
+  name: 'mode', source: 'native', onCreate: true, updateAt: 'next-turn', defaultValue: 'default',
+  options: [{ value: 'default' }, { value: 'accept-edits' }, { value: 'auto' }, { value: 'plan' }],
+}
+
 const agySandbox: PermissionField = {
   name: 'terminalSandbox', source: 'native', onCreate: true, updateAt: 'next-session', defaultValue: 'default',
   options: [{ value: 'default' }, { value: 'enabled' }],
@@ -58,7 +63,7 @@ export const todayBackends: readonly Backend[] = [
   { kind: 'mcode', mode: 'persistent', transport: 'acp', streaming: true, permissionFields: [mcodeModePermission] },
   { kind: 'agy', mode: 'persistent', transport: 'acp', streaming: true,
     permissionFields: [{ ...kimiPermission, options: [{ value: 'reject' }, { value: 'ask' },
-      { value: 'bypassPermissions', source: 'native', updateAt: 'next-session' }] }, agySandbox],
+      { value: 'bypassPermissions', source: 'native', updateAt: 'next-session' }] }, agyMode, agySandbox],
     interactions: { approval: true, input: false } },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [codexCliPermission] },
   { kind: 'kimi', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [] },
@@ -66,6 +71,7 @@ export const todayBackends: readonly Backend[] = [
   { kind: 'agy', mode: 'oneshot', transport: 'cli', streaming: false, permissionFields: [
     { name: 'permission', source: 'native', onCreate: true, updateAt: 'next-turn', defaultValue: 'default',
       options: [{ value: 'default' }, { value: 'bypassPermissions' }] },
+    agyMode,
     { ...agySandbox, updateAt: 'next-turn' },
   ] },
 ]

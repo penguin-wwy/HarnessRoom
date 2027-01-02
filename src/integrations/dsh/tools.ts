@@ -50,9 +50,10 @@ function memberFields(backends: readonly Backend[]): Record<string, Field> {
     },
     ...(agy.length && { permissionValues: {
       type: 'object', additionalProperties: false,
-      description: 'Antigravity only. Omit the top-level permission when using this object. terminalSandbox=enabled requests terminal restrictions. Set bypassPermissions only with explicit consent for this member.',
+      description: 'Antigravity only. Omit the top-level permission when using this object. mode selects native execution mode (default, accept-edits, auto, plan). terminalSandbox=enabled requests terminal restrictions. Set bypassPermissions only with explicit consent for this member.',
       properties: {
         permission: { type: 'string' as const, enum: choices('permission') },
+        mode: { type: 'string' as const, enum: choices('mode') },
         terminalSandbox: { type: 'string' as const, enum: choices('terminalSandbox') },
       },
     } }),

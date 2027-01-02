@@ -1,3 +1,4 @@
+import type { AgyMode } from '../../contracts/agent.js'
 import { reportedModel, modelValue } from '../../contracts/model.js'
 import { emptyCatalog, effortChoices, publicChoice, type ModelCatalog, type ModelOption } from '../../contracts/models.js'
 import { SessionError, SessionModels, type AgentSession, type CatalogRequest } from '../server/session.js'
@@ -20,13 +21,16 @@ export class AcpModels extends SessionModels {
   private initial?: string
   private notify?: () => void
   permissionMode?: Fields
+  agyMode?: Fields
 
   read(response: Fields) {
     const config = Array.isArray(response.configOptions) ? response.configOptions.map(fields) : []
     const model = config.find(o => o.id === 'model' || o.category === 'model')
     const effort = config.find(o => o.id === 'thinking' || o.id === 'thinkingEffort' || o.id === 'thought_level')
     const mode = config.find(o => o.id === 'permissionMode')
+    const agyMode = config.find(o => o.category === 'mode' || o.id === 'mode')
     if (mode) this.permissionMode = mode
+    if (agyMode) this.agyMode = agyMode
     // A category-only report can be displayed but never authorizes a config setter.
     const report = effort ?? config.find(o => o.id === undefined && o.category === 'thought_level')
     const native = fields(response.models)
@@ -34,7 +38,10 @@ export class AcpModels extends SessionModels {
     if (values.length) this.models = values
     else if (Array.isArray(native.availableModels)) this.models = native.availableModels.map(fields)
     const id = modelValue(model?.currentValue ?? native.currentModelId)
-    if (!id && !report) return
+    if (!id && !report) {
+      if (agyMode) this.notify?.()
+      return
+    }
     this.initial ??= id
     this.effort = effort
     const next = reportedModel(id ?? this.current?.model, report?.currentValue)
@@ -103,6 +110,26 @@ export class AcpModels extends SessionModels {
     if (this.current?.reasoningEffort !== target || (model && this.current.model !== model)) {
       throw new SessionError('unsupported')
     }
+  }
+
+  async configureAgyMode(rpc: RpcPeer, sessionId: string, requested: AgyMode | undefined, signal: AbortSignal): Promise<AgyMode> {
+    const target: AgyMode = requested ?? 'default'
+    const current = this.agyMode
+    if (!current) {
+      if (target === 'default') return 'default'
+      throw new SessionError('unsupported')
+    }
+    const configId = current.id
+    if (typeof configId !== 'string' || !options(current.options).some(o => o.value === target)) {
+      if (target === 'default' && current.currentValue === 'default') return 'default'
+      throw new SessionError('unsupported')
+    }
+    if (current.currentValue === target) return target
+    const changed = await rpc.request('session/set_config_option', { sessionId, configId, value: target }, { signal, timeoutMs: 30_000 })
+    this.read(changed)
+    if (!changed.configOptions && this.agyMode?.currentValue !== target) await this.waitForSettings(signal)
+    if (this.agyMode?.currentValue !== target) throw new SessionError('unsupported')
+    return target
   }
 }
 

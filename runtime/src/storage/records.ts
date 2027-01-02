@@ -9,7 +9,7 @@ import type { StoredTask } from '../contracts/journal.js'
 import type { MemberOptions, Message } from '../contracts/room.js'
 import type { RoomRecord } from '../contracts/storage.js'
 import { acceptsValues, permissionMismatch, permissionState } from '../contracts/permissions.js'
-import { resolveRemoteBackend, supportedSelection, terminalSandboxes } from '../contracts/configuration.js'
+import { agyModes, resolveRemoteBackend, supportedSelection, terminalSandboxes } from '../contracts/configuration.js'
 import { profileRef, transport } from '../contracts/ipc.js'
 import { assignment, planningState } from '../orchestration/records.js'
 import { forkOrigin, forkIntent, nativeSessionId, threadId } from '../contracts/fork.js'
@@ -26,13 +26,14 @@ export const memberOptions = z.strictObject({
   kind, handle, name: z.string().trim().min(1).max(256).optional(), role: z.string().max(256).optional(),
   brief: z.string().max(4000).optional(), model: z.string().trim().max(256).optional(), cwd: cwd.optional(),
   transport: transport.optional(), approvalPolicy: z.enum(['never','on-request']).optional(),
+  mode: z.enum(agyModes).optional(),
   terminalSandbox: z.enum(terminalSandboxes).optional(),
   interactions: z.strictObject({ input: z.boolean() }).optional(),
   reasoningEffort: effortId.optional(), provider: id.optional(), preset: id.optional(), permission: id.optional(),
   profileRef: profileRef.optional(),
 }).refine(config => {
   if (config.kind === 'dsh') return config.transport === undefined && config.profileRef === undefined &&
-    !config.interactions && !config.approvalPolicy && !config.terminalSandbox
+    !config.interactions && !config.approvalPolicy && !config.mode && !config.terminalSandbox
   return config.preset === undefined && supportedSelection({ ...config, kind: config.kind, modelProvider: config.provider })
 }) satisfies z.ZodType<MemberOptions>
 
@@ -146,6 +147,7 @@ export function validateRecord(input: unknown): RoomRecord {
       if (!fields.length || !acceptsValues(fields, permissions.desired) ||
           (permissions.effective && !acceptsValues(fields, permissions.effective)) ||
           (permissions.applyState === 'applied' && (permissions.desired[fields[0]!.name] !== options.permission ||
+            permissions.desired.mode !== options.mode ||
             permissions.desired.approvalPolicy !== options.approvalPolicy ||
             permissions.desired.terminalSandbox !== options.terminalSandbox))) {
         throw new Error('Invalid permission state')

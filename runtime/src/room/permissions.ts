@@ -1,6 +1,6 @@
 import type { AgentAdapter, ExecutionResult } from '../contracts/agent.js'
 import { resolveRemoteBackend, type PermissionField, type PermissionValues } from '../contracts/configuration.js'
-import { acceptsValues, approvalPolicy, localEffective, localPermission, PermissionMismatchError, scalarPermission, terminalSandbox,
+import { acceptsValues, agyMode, approvalPolicy, localEffective, localPermission, PermissionMismatchError, scalarPermission, terminalSandbox,
   type MemberPermissions, type PermissionMismatch, type PermissionUpdate } from '../contracts/permissions.js'
 import type { Member, MemberOptions } from '../contracts/room.js'
 import { invalid } from './segments.js'
@@ -29,20 +29,29 @@ export class MemberPolicy {
     this.field = field
     if (saved) {
       member.permissions = structuredClone(saved)
-      // Pre-sandbox ACP rooms launched without a sandbox argument.
-      if (options.kind === 'agy' && saved.effective && saved.effective.terminalSandbox === undefined &&
-          options.terminalSandbox === undefined) {
-        member.permissions = { ...member.permissions, effective: { ...saved.effective, terminalSandbox: 'default' } }
+      // Pre-sandbox and pre-mode ACP rooms launched with native defaults.
+      if (options.kind === 'agy' && saved.effective) {
+        const patch: Record<string, string> = {}
+        if (saved.effective.terminalSandbox === undefined && options.terminalSandbox === undefined) {
+          patch.terminalSandbox = 'default'
+        }
+        if (saved.effective.mode === undefined && options.mode === undefined) {
+          patch.mode = 'default'
+        }
+        if (Object.keys(patch).length) {
+          member.permissions = { ...member.permissions, effective: { ...saved.effective, ...patch } }
+        }
       }
       return
     }
     const desired = { ...(options.permission !== undefined && { [field.name]: options.permission }),
+      ...(options.mode && { mode: options.mode }),
       ...(options.terminalSandbox && { terminalSandbox: options.terminalSandbox }),
       ...(options.approvalPolicy && { approvalPolicy: options.approvalPolicy }) }
     const local = localPermission(field, {}, desired)
     member.permissions = {
       memberId: member.id, configRevision: 0, desired, error: null,
-      effective: local ? localEffective(options.kind, options.permission, options.terminalSandbox) : null,
+      effective: local ? localEffective(options.kind, options.permission, options.terminalSandbox, options.mode) : null,
       effectiveRevision: local ? 0 : null, applyState: local ? 'applied' : 'unknown',
     }
   }
@@ -56,8 +65,9 @@ export class MemberPolicy {
   get immediate(): boolean {
     const state = this.member.permissions
     if (!this.field || !state || !localPermission(this.field, this.options, state.desired)) return false
-    // A member created with --sandbox may not have launched successfully yet.
-    return this.options.terminalSandbox !== 'enabled' || this.adapter.confirmedTerminalSandbox === 'enabled'
+    // A member created with native flags or mode may not have launched successfully yet.
+    return (this.options.terminalSandbox !== 'enabled' || this.adapter.confirmedTerminalSandbox === 'enabled') &&
+      (!this.options.mode || this.options.mode === 'default' || this.adapter.confirmedMode === this.options.mode)
   }
 
   request(update: PermissionUpdate): MemberPermissions {
@@ -85,16 +95,18 @@ export class MemberPolicy {
     const value = this.adapter.confirmedPermission
     if (value === undefined || (state.configRevision !== 0 && this.options.kind !== 'codex')) return false
     const policy = this.adapter.confirmedApprovalPolicy
+    const mode = this.adapter.confirmedMode
     const sandbox = this.adapter.confirmedTerminalSandbox
     if (this.options.kind === 'codex' && (value !== (this.options.permission ?? 'read-only') ||
         policy !== (this.options.approvalPolicy ?? 'never'))) return false
     if (this.options.kind === 'agy' && (value !== (this.options.permission ?? 'reject') ||
+        mode !== (this.options.mode ?? 'default') ||
         sandbox !== (this.options.terminalSandbox ?? 'default'))) return false
     const effective = { [this.field.name]: value, ...(policy && { approvalPolicy: policy }),
-      ...(sandbox && { terminalSandbox: sandbox }) }
+      ...(mode && { mode }), ...(sandbox && { terminalSandbox: sandbox }) }
     if (!acceptsValues(this.fields, effective) ||
         (!state.mismatch && state.effective?.[this.field.name] === value && state.effective.approvalPolicy === policy &&
-          state.effective.terminalSandbox === sandbox)) return false
+          state.effective.mode === mode && state.effective.terminalSandbox === sandbox)) return false
     const { mismatch: _previous, ...prior } = state
     this.member.permissions = { ...prior, effective, effectiveRevision: state.configRevision, applyState: 'applied', error: null }
     return true
@@ -121,7 +133,8 @@ export class MemberPolicy {
       if (this.options.kind === 'codex' && !this.cli &&
           reply.effective.approvalPolicy !== (desired.approvalPolicy ?? 'never')) throw new Error('confirmation-unavailable')
       if (this.options.kind === 'agy' &&
-          reply.effective.terminalSandbox !== (desired.terminalSandbox ?? 'default')) throw new Error('confirmation-unavailable')
+          (reply.effective.terminalSandbox !== (desired.terminalSandbox ?? 'default') ||
+            reply.effective.mode !== (desired.mode ?? 'default'))) throw new Error('confirmation-unavailable')
       this.confirm(reply.effective)
     } catch (cause) {
       if (state !== this.member.permissions) return
@@ -141,7 +154,7 @@ export class MemberPolicy {
     if (result.status === 'failed' && result.permissionMismatch) this.observe(result.permissionMismatch)
     if (!this.cli || !state || (this.prepared !== state.configRevision && state.configRevision !== 0)) return
     if (result.status === 'completed') this.confirm(this.options.kind === 'agy'
-      ? { permission: 'default', terminalSandbox: 'default', ...state.desired } : state.desired)
+      ? { permission: 'default', mode: 'default', terminalSandbox: 'default', ...state.desired } : state.desired)
     else if (this.prepared !== undefined) {
       this.member.permissions = { ...state, applyState: 'unknown', error: 'confirmation-unavailable' }
     }
@@ -152,7 +165,10 @@ export class MemberPolicy {
     const state = this.member.permissions!
     const permission = scalarPermission(this.fields, state.desired)
     const policy = approvalPolicy(state.desired)
+    const mode = agyMode(state.desired)
     const sandbox = terminalSandbox(state.desired)
+    if (mode) this.options.mode = mode
+    else delete this.options.mode
     if (sandbox) this.options.terminalSandbox = sandbox
     else delete this.options.terminalSandbox
     if (policy) this.options.approvalPolicy = policy

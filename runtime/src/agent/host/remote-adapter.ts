@@ -10,7 +10,7 @@ import { request as requestSchema, type Notice } from '../../contracts/ipc.js'
 import type { ServerConnection } from '../transport/node-ipc.js'
 import { RetiredIds } from '../retired-ids.js'
 import type { Supervisor } from './supervisor.js'
-import { acceptsValues, approvalPolicy, localEffective, localPermission, PermissionMismatchError, scalarPermission, terminalSandbox,
+import { acceptsValues, agyMode, approvalPolicy, localEffective, localPermission, PermissionMismatchError, scalarPermission, terminalSandbox,
   type PermissionChange, type PermissionMismatch, type PermissionReceipt } from '../../contracts/permissions.js'
 import { resolveRemoteBackend, RemoteConfigurationError } from '../../contracts/configuration.js'
 import { RemoteConfiguration } from './configuration.js'
@@ -39,6 +39,7 @@ export class RemoteAdapter implements AgentAdapter {
   private stagedKey?: string
   private observed?: string
   private observedPolicy?: string
+  private observedMode?: RemoteAgentSpec['mode']
   private observedSandbox?: RemoteAgentSpec['terminalSandbox']
   private shared?: boolean
   private configuring = false
@@ -94,6 +95,7 @@ export class RemoteAdapter implements AgentAdapter {
 
   get bindingKey(): string { return this.key }
   get confirmedApprovalPolicy(): string | undefined { return this.observedPolicy }
+  get confirmedMode() { return this.observedMode }
   get confirmedTerminalSandbox() { return this.observedSandbox }
   get kimiWebShared(): boolean | undefined { return this.shared }
   get confirmedPermission(): string | undefined { return this.observed }
@@ -218,6 +220,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.resumeId ??= frame.sessionId
       this.observed = frame.permission
       this.observedPolicy = frame.approvalPolicy
+      this.observedMode = frame.mode
       this.observedSandbox = frame.terminalSandbox
       if (this.spec.shareKimiWithWeb && frame.kimiWebShared !== undefined) this.shared = frame.kimiWebShared
       this.bindingChanged()
@@ -317,15 +320,16 @@ export class RemoteAdapter implements AgentAdapter {
     if (!Number.isSafeInteger(revision) || revision <= this.revision) throw new Error('stale-configuration')
     if (!this.configuration.current(kind)) throw new RemoteConfigurationError('binding-mismatch')
     const policy = approvalPolicy(change.values)
+    const mode = agyMode(change.values)
     const sandbox = terminalSandbox(change.values)
-    const next = this.configuration.register({ ...this.spec, permission: value, approvalPolicy: policy, terminalSandbox: sandbox })
+    const next = this.configuration.register({ ...this.spec, permission: value, approvalPolicy: policy, mode, terminalSandbox: sandbox })
     const generation = this.generation
     this.configuring = true
     try {
       let effective: PermissionReceipt['effective']
-      if (local && sandbox !== 'enabled' && !this.connection?.connected && !this.active) {
+      if (local && sandbox !== 'enabled' && (!mode || mode === 'default') && !this.connection?.connected && !this.active) {
         // No client is serving permission requests. The policy will accompany the first binding.
-        effective = localEffective(kind, value, sandbox)
+        effective = localEffective(kind, value, sandbox, mode)
       } else {
         const connection = await this.acquire()
         const reply = await connection.call({ method: 'session.configure', ...this.binding,
@@ -350,7 +354,8 @@ export class RemoteAdapter implements AgentAdapter {
           !effective || !acceptsValues(fields, effective) || typeof effective[field.name] !== 'string' ||
             (expected !== undefined && effective[field.name] !== expected) ||
             (kind === 'codex' && effective.approvalPolicy !== (policy ?? 'never')) ||
-            (kind === 'agy' && effective.terminalSandbox !== (sandbox ?? 'default'))) {
+            (kind === 'agy' && (effective.terminalSandbox !== (sandbox ?? 'default') ||
+              effective.mode !== (mode ?? 'default')))) {
           throw new Error('confirmation-unavailable')
         }
         this.resumeId ??= reply.sessionId
@@ -361,6 +366,7 @@ export class RemoteAdapter implements AgentAdapter {
       this.revision = revision
       const confirmed = effective?.[field.name]
       this.observedPolicy = typeof effective?.approvalPolicy === 'string' ? effective.approvalPolicy : undefined
+      this.observedMode = effective ? agyMode(effective) : undefined
       this.observedSandbox = effective ? terminalSandbox(effective) : undefined
       this.observed = typeof confirmed === 'string' ? confirmed : undefined
       return { memberId: this.memberId, configRevision: revision, effective }
@@ -407,6 +413,7 @@ export class RemoteAdapter implements AgentAdapter {
         this.shared = undefined
         this.observed = undefined
         this.observedPolicy = undefined
+        this.observedMode = undefined
         this.observedSandbox = undefined
         this.firstTurnPending = true
         this.uncertain = undefined

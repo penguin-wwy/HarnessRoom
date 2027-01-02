@@ -590,6 +590,7 @@ for (const transport of ['acp', 'cli'] as const) test('Antigravity ' + transport
   const options = (label: string) => Array.from((ui.field(label) as HTMLSelectElement).options, o => o.value)
   assert.deepEqual(options('权限'), transport === 'acp'
     ? ['', 'reject', 'ask', 'bypassPermissions'] : ['', 'default', 'bypassPermissions'])
+  assert.deepEqual(options('执行模式'), ['', 'default', 'accept-edits', 'auto', 'plan'])
   assert.deepEqual(options('终端沙箱'), ['', 'default', 'enabled'])
   const consent = () => page.container.querySelector<HTMLInputElement>('[data-action=confirm-agy-bypass]')
   const submit = () => page.container.querySelector<HTMLButtonElement>('.sqr-add .sqr-button')!
@@ -605,6 +606,8 @@ for (const transport of ['acp', 'cli'] as const) test('Antigravity ' + transport
   await setValue(ui.field('连接方式'), transport)
   await setValue(ui.field('权限'), 'bypassPermissions')
   await click(consent()!)
+  await setValue(ui.field('执行模式'), 'auto')
+  assert.equal(consent()!.checked, false)
   await setValue(ui.field('终端沙箱'), 'enabled')
   assert.equal(consent()!.checked, false)
   assert.equal(submit().disabled, true)
@@ -613,7 +616,7 @@ for (const transport of ['acp', 'cli'] as const) test('Antigravity ' + transport
   await click(consent()!)
   await ui.submit()
   assert.deepEqual(inputs, [{ room: 'room-1', expectedCwd: '/example', name: 'Dev', kind: 'agy', transport,
-    permissionValues: { permission: 'bypassPermissions', terminalSandbox: 'enabled' } }])
+    permissionValues: { permission: 'bypassPermissions', mode: 'auto', terminalSandbox: 'enabled' } }])
 })
 
 test('Codex full access requires fresh consent for the member and approval policy', async t => {

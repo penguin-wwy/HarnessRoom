@@ -138,6 +138,27 @@
           ]
         },
         {
+          "name": "mode",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": "next-turn",
+          "defaultValue": "default",
+          "options": [
+            {
+              "value": "default"
+            },
+            {
+              "value": "accept-edits"
+            },
+            {
+              "value": "auto"
+            },
+            {
+              "value": "plan"
+            }
+          ]
+        },
+        {
           "name": "terminalSandbox",
           "source": "native",
           "onCreate": true,
@@ -234,6 +255,27 @@
             },
             {
               "value": "bypassPermissions"
+            }
+          ]
+        },
+        {
+          "name": "mode",
+          "source": "native",
+          "onCreate": true,
+          "updateAt": "next-turn",
+          "defaultValue": "default",
+          "options": [
+            {
+              "value": "default"
+            },
+            {
+              "value": "accept-edits"
+            },
+            {
+              "value": "auto"
+            },
+            {
+              "value": "plan"
             }
           ]
         },

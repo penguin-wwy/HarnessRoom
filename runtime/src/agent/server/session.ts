@@ -1,7 +1,7 @@
 import type { ModelCatalog } from '../../contracts/models.js'
 import type { ForkOperation, ForkResult } from '../../contracts/fork.js'
 import type { Interactions } from './interactions.js'
-import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, FailureCode, ModelInfo } from '../../contracts/agent.js'
+import type { AgyMode, RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, FailureCode, ModelInfo } from '../../contracts/agent.js'
 
 /** Raw backend errors must never cross the process boundary. */
 export class SessionError extends Error {
@@ -22,8 +22,10 @@ export interface AgentSession {
   /** Confirmed by the native server or the installed local policy. */
   readonly permission?: string
   readonly approvalPolicy?: string
+  readonly mode?: AgyMode
   readonly terminalSandbox?: RemoteAgentSpec['terminalSandbox']
   setLocalPermission?(value: string | undefined): void
+  setMode?(value: AgyMode, signal: AbortSignal): Promise<void>
   readonly closed: boolean
   execute(request: ExecutionRequest, signal: AbortSignal, emit: (event: AgentUpdate) => void, interactions?: Interactions,
     located?: (turn: string) => void): Promise<ExecutionResult>

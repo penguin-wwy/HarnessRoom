@@ -3,7 +3,7 @@ import { forkOperation, forkResult } from './fork.js'
 import { effortId, modelId, modelCatalog, selection } from './models.js'
 import { interaction, decision } from './interactions.js'
 import { permissionMismatch, permissionValues } from './permissions.js'
-import { supportedSelection, terminalSandboxes } from './configuration.js'
+import { agyModes, supportedSelection, terminalSandboxes } from './configuration.js'
 import type { RemoteAgentSpec, AgentUpdate, ExecutionRequest, ExecutionResult, ExecutionSnapshot, FailureCode, ModelInfo, WorkerStats } from './agent.js'
 
 import { activity, detailFields, file, observationFields, retry, tool, usage } from './observation.js'
@@ -21,7 +21,7 @@ export const profileRef = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)
 export const spec = z.strictObject({
   memberId: id, kind, transport: transport.optional(), cwd: z.string().min(1).max(4096),
   approvalPolicy: z.enum(['never','on-request']).optional(), interactions: z.strictObject({ input: z.boolean() }).optional(),
-  permission: id.optional(), terminalSandbox: z.enum(terminalSandboxes).optional(), profileRef: profileRef.optional(),
+  permission: id.optional(), mode: z.enum(agyModes).optional(), terminalSandbox: z.enum(terminalSandboxes).optional(), profileRef: profileRef.optional(),
   modelProvider: modelId.optional(), reasoningEffort: effortId.optional(), shareKimiWithWeb: z.literal(true).optional(),
   instructions: z.string().max(16_000).optional(), model: z.string().trim().max(256).transform(s => s || undefined).optional(),
 }).refine(supportedSelection) satisfies z.ZodType<RemoteAgentSpec>
@@ -106,8 +106,8 @@ export const outgoing = z.discriminatedUnion('type', [
   z.strictObject({ ...lease, type: z.literal('process.release') }),
   z.strictObject({ ...header, type: z.literal('response'), requestId: id, response }),
   z.strictObject({ ...header, type: z.literal('session.bound'), ...target, sessionId: id,
-    permission: id.optional(), approvalPolicy: id.optional(), terminalSandbox: z.enum(terminalSandboxes).optional(),
-    kimiWebShared: z.boolean().optional() }),
+    permission: id.optional(), approvalPolicy: id.optional(), mode: z.enum(agyModes).optional(),
+    terminalSandbox: z.enum(terminalSandboxes).optional(), kimiWebShared: z.boolean().optional() }),
   z.strictObject({ ...header, type: z.literal('session.model'), ...target, sessionId: id, modelInfo: modelInfo.nullable() }),
   z.strictObject({ ...header, type: z.literal('turn.reference'), ...run, taskId: id, turn: id }),
   z.strictObject({ ...header, type: z.literal('session.prompted'), ...target, sessionId: id }),

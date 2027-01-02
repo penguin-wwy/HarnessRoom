@@ -16,6 +16,7 @@ function immediate(member: Member, field: PermissionField): boolean {
   const { desired, effective } = member.permissions!
   return field.updateAt === 'immediate' &&
     (desired.terminalSandbox ?? 'default') === (effective?.terminalSandbox ?? 'default') &&
+    (desired.mode ?? 'default') === (effective?.mode ?? 'default') &&
     !field.options.some(o => o.updateAt === 'next-session' &&
       (o.value === effective?.[field.name] || o.value === desired[field.name]))
 }
@@ -25,7 +26,10 @@ function confirm(member: Member, field: PermissionField): void {
   const effective = { ...state.desired }
   if (!Object.hasOwn(effective, field.name) && field.defaultValue !== undefined) effective[field.name] = field.defaultValue
   if (member.adapter.transport === 'app-server') effective.approvalPolicy ??= 'never'
-  if (member.adapter.kind === 'agy') effective.terminalSandbox ??= 'default'
+  if (member.adapter.kind === 'agy') {
+    effective.mode ??= 'default'
+    effective.terminalSandbox ??= 'default'
+  }
   member.permissions = { ...state, effective, effectiveRevision: state.configRevision, applyState: 'applied', error: null }
   const value = state.desired[field.name]
   if (typeof value === 'string') member.adapter.permission = value

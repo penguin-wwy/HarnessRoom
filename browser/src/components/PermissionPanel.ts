@@ -34,6 +34,7 @@ function optionText(kind: Backend['kind'], value: Json, label?: string): string 
 
 function fieldName(kind: Backend['kind'], field: PermissionField): string {
   if (kind === 'agy' && field.name === 'permission') return t('permission.approval')
+  if (kind === 'agy' && field.name === 'mode') return t('permission.agyMode')
   if (kind === 'agy' && field.name === 'terminalSandbox') return t('permission.terminalSandbox')
   return field.name
 }

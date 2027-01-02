@@ -61,6 +61,9 @@ export function permissionLabel(value: Json, label?: string, kind?: BackendKind)
   if (label !== undefined) return label
   if (kind === 'agy') {
     if (value === 'default') return t('permission.agyDefault')
+    if (value === 'accept-edits') return t('permission.agyAcceptEdits')
+    if (value === 'auto') return t('permission.agyAuto')
+    if (value === 'plan') return t('permission.agyPlan')
     if (value === 'enabled') return t('permission.agyEnabled')
     if (value === 'reject') return t('permission.agyReject')
     if (value === 'bypassPermissions') return t('permission.agyBypass')
@@ -230,9 +233,12 @@ export function toMemberInput(form: MemberFormState, room: string): MemberInput 
   if (form.transport !== 'acp' && form.transport !== 'cli') {
     throw new Error(form.kind + ' requires an explicit connection')
   }
-  if (form.kind === 'agy' && form.additional?.terminalSandbox) {
-    return { ...common, kind: form.kind, transport: form.transport,
-      permissionValues: { ...(permission && { permission }), terminalSandbox: form.additional.terminalSandbox } }
+  if (form.kind === 'agy') {
+    const options = Object.fromEntries(Object.entries(form.additional ?? {}).filter(([, value]) => value !== ''))
+    if (Object.keys(options).length) {
+      return { ...common, kind: form.kind, transport: form.transport,
+        permissionValues: { ...options, ...(permission && { permission }) } }
+    }
   }
   return { ...common, kind: form.kind, transport: form.transport, ...(permission === undefined ? {} : { permission }) }
 }
@@ -368,6 +374,7 @@ export function MemberForm({
         : createPermissionField(form.kind, field, form.additional?.[field.name] ?? '',
           value => set({ additional: { ...form.additional, [field.name]: value }, confirmedFullAccess: false }),
           field.name === 'approvalPolicy' ? t('permission.approval') :
+            field.name === 'mode' ? t('permission.agyMode') :
             field.name === 'terminalSandbox' ? t('permission.terminalSandbox') : field.name)),
       route?.interactions?.input ? el('label', { className: 'sqr-check' },
         el('input', { type: 'checkbox', checked: form.allowQuestions ?? false,

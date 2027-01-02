@@ -101,8 +101,20 @@ test('Antigravity edits keep pending and applied flags distinct and require fres
   await click(ui.entry(memberId))
   const consent = () => ui.panel().querySelector<HTMLInputElement>('[data-action=confirm-agy-bypass]')!
   const badge = () => ui.root.querySelector(`[data-member="${memberId}"] .sqr-chip-bypass`)
+  const mode = () => ui.panel().querySelector<HTMLSelectElement>('[data-permission=mode]')!
   const sandbox = () => ui.panel().querySelector<HTMLSelectElement>('[data-permission=terminalSandbox]')!
-  assert.match(ui.value('effective'), /ask.*default/)
+  assert.match(ui.value('effective'), /ask.*default.*default/)
+  await setValue(mode(), '2')
+  await click(ui.button('save'))
+  assert.deepEqual(updates, [{ room, memberId, action: 'set', expectedRevision: 0,
+    values: { permission: 'ask', mode: 'auto' } }])
+  assert.equal(ui.status(), 'pending')
+  await run(async () => {
+    await host.say({ room, segments: [{ to: [memberId], text: 'normal' }] })
+    while (host.advance()) { /* complete */ }
+  })
+  assert.match(ui.value('effective'), /ask.*auto.*default/)
+  assert.equal(badge(), null)
   await ui.choose('bypassPermissions')
   assert.equal(ui.button('save').disabled, true)
   await click(consent())
@@ -111,17 +123,17 @@ test('Antigravity edits keep pending and applied flags distinct and require fres
   assert.equal(ui.button('save').disabled, true)
   await click(consent())
   await doubleClick(ui.button('save'))
-  assert.deepEqual(updates, [{ room, memberId, action: 'set', expectedRevision: 0,
-    values: { permission: 'bypassPermissions', terminalSandbox: 'enabled' } }])
+  assert.deepEqual(updates.at(-1), { room, memberId, action: 'set', expectedRevision: 1,
+    values: { permission: 'bypassPermissions', mode: 'auto', terminalSandbox: 'enabled' } })
   assert.equal(ui.status(), 'pending')
-  assert.match(ui.value('desired'), /bypassPermissions.*enabled/)
-  assert.match(ui.value('effective'), /ask.*default/)
+  assert.match(ui.value('desired'), /bypassPermissions.*auto.*enabled/)
+  assert.match(ui.value('effective'), /ask.*auto.*default/)
   assert.equal(badge(), null)
   await run(async () => {
     await host.say({ room, segments: [{ to: [memberId], text: 'normal' }] })
     while (host.advance()) { /* complete */ }
   })
-  assert.match(ui.value('effective'), /bypassPermissions.*enabled/)
+  assert.match(ui.value('effective'), /bypassPermissions.*auto.*enabled/)
   assert.equal(badge()?.textContent, '自动批准')
   await setValue(sandbox(), '0')
   assert.equal(consent().checked, false)
@@ -129,8 +141,8 @@ test('Antigravity edits keep pending and applied flags distinct and require fres
   assert.equal(consent(), null)
   await click(ui.button('reset'))
   assert.equal(ui.status(), 'pending')
-  assert.match(ui.value('desired'), /reject.*default/)
-  assert.match(ui.value('effective'), /bypassPermissions.*enabled/)
+  assert.match(ui.value('desired'), /reject.*default.*default/)
+  assert.match(ui.value('effective'), /bypassPermissions.*auto.*enabled/)
   assert.ok(badge(), 'a pending reset keeps the last confirmed warning')
   await run(async () => {
     await host.say({ room, segments: [{ to: [memberId], text: 'normal' }] })

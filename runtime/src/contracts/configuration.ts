@@ -74,6 +74,7 @@ function choice(name: string, source: PermissionField['source'], updateAt: Apply
 }
 
 export const codexSandboxes = ['read-only', 'workspace-write', 'danger-full-access'] as const
+export const agyModes = ['default', 'accept-edits', 'auto', 'plan'] as const
 export const terminalSandboxes = ['default', 'enabled'] as const
 
 const agyApproval: PermissionField = {
@@ -96,7 +97,8 @@ const drivers: readonly RemoteBackend[] = [
       options: [{ value: 'default' }, { value: 'auto' }, { value: 'bypassPermissions' }] }] },
   { kind: 'agy', mode: 'persistent', transport: 'acp', ownership: 'dedicated', streaming: true,
     interactions: { approval: true, input: false },
-    permissionFields: [agyApproval, choice('terminalSandbox', 'native', 'next-session', ...terminalSandboxes)] },
+    permissionFields: [agyApproval, choice('mode', 'native', 'next-turn', ...agyModes),
+      choice('terminalSandbox', 'native', 'next-session', ...terminalSandboxes)] },
   { kind: 'codex', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [{ name: 'sandbox', source: 'native', onCreate: true, updateAt: 'next-turn',
       options: codexSandboxes.map(value => ({ value })) }] },
@@ -106,6 +108,7 @@ const drivers: readonly RemoteBackend[] = [
     permissionFields: [choice('permission', 'native', 'next-turn', 'smart', 'full', 'off')] },
   { kind: 'agy', mode: 'oneshot', transport: 'cli', ownership: 'dedicated', streaming: false,
     permissionFields: [choice('permission', 'native', 'next-turn', 'default', 'bypassPermissions'),
+      choice('mode', 'native', 'next-turn', ...agyModes),
       choice('terminalSandbox', 'native', 'next-turn', ...terminalSandboxes)] },
 ]
 
@@ -147,9 +150,10 @@ export function remoteCapabilities(kind: RemoteKind, transport?: string) {
     supportsProfiles: route.kind === 'kimi' && route.transport === 'acp' }
 }
 
-export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef' | 'approvalPolicy' | 'terminalSandbox' | 'interactions' | 'modelProvider' | 'reasoningEffort' | 'shareKimiWithWeb'>): boolean {
+export function supportedSelection(spec: Pick<RemoteAgentSpec, 'kind' | 'transport' | 'permission' | 'profileRef' | 'approvalPolicy' | 'mode' | 'terminalSandbox' | 'interactions' | 'modelProvider' | 'reasoningEffort' | 'shareKimiWithWeb'>): boolean {
   const route = lookup(spec.kind, spec.transport)
   return !!route && (!spec.modelProvider || route.kind === 'codex') &&
+    (spec.mode === undefined || (route.kind === 'agy' && agyModes.includes(spec.mode))) &&
     (spec.terminalSandbox === undefined || (route.kind === 'agy' && terminalSandboxes.includes(spec.terminalSandbox))) &&
     (!spec.reasoningEffort || !(route.kind === 'kimi' && route.transport === 'cli')) &&
     ((spec.approvalPolicy === undefined && spec.interactions === undefined) ||

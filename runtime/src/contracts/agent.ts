@@ -13,6 +13,8 @@ export type Mode = 'persistent' | 'oneshot'
 export type RemoteTransport = 'acp' | 'app-server' | 'cli'
 /** Antigravity's terminal sandbox is independent of its tool approval policy. */
 export type TerminalSandbox = 'default' | 'enabled'
+/** Antigravity's native execution mode, set via ACP config options or CLI --mode. */
+export type AgyMode = 'default' | 'accept-edits' | 'auto' | 'plan'
 export type ServerKey = `${RemoteKind}:${Mode}`
 
 /** Worker retention and host-side backpressure share the same upper bound. */
@@ -67,6 +69,7 @@ export interface RemoteAgentSpec extends BaseSpec {
   readonly kind: RemoteKind
   readonly transport?: RemoteTransport
   readonly approvalPolicy?: 'never' | 'on-request'
+  readonly mode?: AgyMode
   readonly terminalSandbox?: TerminalSandbox
   readonly interactions?: { input: boolean }
   readonly permission?: string
@@ -166,6 +169,7 @@ export interface AgentAdapter {
   /** Last result of requesting Kimi CLI/Web visibility for this conversation, if any. */
   readonly kimiWebShared?: boolean
   readonly confirmedApprovalPolicy?: string
+  readonly confirmedMode?: AgyMode
   readonly confirmedTerminalSandbox?: TerminalSandbox
   respond?(input: InteractionRef & { answer: Decision }): Promise<'submitted' | 'unknown' | 'expired'>
   /** Cache the next binding's desired selection without opening a session or changing the current turn. */
